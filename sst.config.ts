@@ -13,7 +13,7 @@ export default $config({
   },
   async run() {
     // Single table for all entities (Org, User, Store, Staff, Shift, Roster)
-    const eebraVault = new sst.aws.Dynamo("EebraVault", {
+    const eebraTable = new sst.aws.Dynamo("EebraTable", {
       fields: {
         PK: "string",
         SK: "string",
@@ -22,15 +22,37 @@ export default $config({
       },
       primaryIndex: { hashKey: "PK", rangeKey: "SK" },
       globalIndexes: {
-        // Auth lookup: GSI1PK = SUB#<cognitoSub>, GSI1SK = USER
-        "gsi1": { hashKey: "GSI1PK", rangeKey: "GSI1SK" },
+        gsi1: { hashKey: "GSI1PK", rangeKey: "GSI1SK" },
       },
-      // On-demand billing so you pay nothing at zero traffic
       transform: {
         table: { billingMode: "PAY_PER_REQUEST" },
       },
     });
 
-    return { eebraVaultName: eebraVault.name };
+    // Cognito User Pool for signup and login
+    const eebraAuth = new sst.aws.CognitoUserPool("EebraAuth", {
+      usernames: ["email"],
+      transform: {
+        userPool: {
+          passwordPolicy: {
+            minimumLength: 8,
+            requireLowercase: true,
+            requireUppercase: true,
+            requireNumbers: true,
+            requireSymbols: false,
+          },
+          autoVerifiedAttributes: ["email"],
+        },
+      },
+    });
+
+    // Web client for the React frontend (no secret, public client)
+    const eebraAuthClient = eebraAuth.addClient("EebraAuthClient");
+
+    return {
+      eebraTableName: eebraTable.name,
+      userPoolId: eebraAuth.id,
+      userPoolClientId: eebraAuthClient.id,
+    };
   },
 });
