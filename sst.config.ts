@@ -53,12 +53,34 @@ export default $config({
       },
     });
 
-    const eebraAuthClient = eebraAuth.addClient("EebraAuthClient");
+    const eebraAuthClient = eebraAuth.addClient("EebraAuthClient", {
+      transform: {
+        client: {
+          explicitAuthFlows: [
+            "ALLOW_USER_PASSWORD_AUTH",
+            "ALLOW_USER_SRP_AUTH",
+            "ALLOW_REFRESH_TOKEN_AUTH",
+          ],
+        },
+      },
+    });
+
+    const eebraApi = new sst.aws.Function("EebraApi", {
+      handler: "packages/backend/src/handler.handler",
+      url: true,
+      link: [eebraTable],
+      environment: {
+        EEBRA_TABLE_NAME: eebraTable.name,
+        USER_POOL_ID: eebraAuth.id,
+        USER_POOL_CLIENT_ID: eebraAuthClient.id,
+      },
+    });
 
     return {
       eebraTableName: eebraTable.name,
       userPoolId: eebraAuth.id,
       userPoolClientId: eebraAuthClient.id,
+      apiUrl: eebraApi.url,
     };
   },
 });

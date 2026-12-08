@@ -6,6 +6,11 @@
 
 declare module "sst" {
   export interface Resource {
+    "EebraApi": {
+      "name": string
+      "type": "sst.aws.Function"
+      "url": string
+    }
     "EebraAuth": {
       "id": string
       "type": "sst.aws.CognitoUserPool"
