@@ -1,0 +1,16 @@
+{
+  "name": "@eebra/functions",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./*": "./src/*.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@aws-sdk/client-dynamodb": "^3.1185.0",
+    "@aws-sdk/lib-dynamodb": "^3.1185.0",
+    "ulid": "^3.0.2"
+  }
+}

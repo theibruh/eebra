@@ -12,7 +12,6 @@ export default $config({
     };
   },
   async run() {
-    // Single table for all entities (Org, User, Store, Staff, Shift, Roster)
     const eebraTable = new sst.aws.Dynamo("EebraTable", {
       fields: {
         PK: "string",
@@ -29,9 +28,17 @@ export default $config({
       },
     });
 
-    // Cognito User Pool for signup and login
     const eebraAuth = new sst.aws.CognitoUserPool("EebraAuth", {
       usernames: ["email"],
+      triggers: {
+        postConfirmation: {
+          handler: "packages/functions/src/post-confirmation.handler",
+          link: [eebraTable],
+          environment: {
+            EEBRA_TABLE_NAME: eebraTable.name,
+          },
+        },
+      },
       transform: {
         userPool: {
           passwordPolicy: {
@@ -46,7 +53,6 @@ export default $config({
       },
     });
 
-    // Web client for the React frontend (no secret, public client)
     const eebraAuthClient = eebraAuth.addClient("EebraAuthClient");
 
     return {

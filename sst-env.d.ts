@@ -6,6 +6,19 @@
 
 declare module "sst" {
   export interface Resource {
+    "EebraAuth": {
+      "id": string
+      "type": "sst.aws.CognitoUserPool"
+    }
+    "EebraAuthClient": {
+      "id": string
+      "secret": string
+      "type": "sst.aws.CognitoUserPoolClient"
+    }
+    "EebraTable": {
+      "name": string
+      "type": "sst.aws.Dynamo"
+    }
   }
 }
 
