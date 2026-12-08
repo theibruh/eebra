@@ -17,38 +17,42 @@ export const handler = async (event: PostConfirmationConfirmSignUpTriggerEvent) 
   const cognitoSub = event.request.userAttributes.sub;
   const email = event.request.userAttributes.email;
   const orgId = ulid();
+  const userId = cognitoSub;
+  const timestamp = new Date().toISOString();
 
   await docClient.send(
     new TransactWriteCommand({
       TransactItems: [
         {
-          // Create the Org record
           Put: {
             TableName: tableName,
             Item: {
               PK: `ORG#${orgId}`,
-              SK: "METADATA",
+              SK: "META",
               orgId,
-              orgName: `${email}'s Organisation`,
-              createdAt: new Date().toISOString(),
+              name: `${email}'s Organisation`,
+              plan: "free",
+              createdAt: timestamp,
             },
             ConditionExpression: "attribute_not_exists(PK)",
           },
         },
         {
-          // Create the User record linked to the Org
           Put: {
             TableName: tableName,
             Item: {
               PK: `ORG#${orgId}`,
-              SK: `USER#${cognitoSub}`,
+              SK: `USER#${userId}`,
               GSI1PK: `SUB#${cognitoSub}`,
               GSI1SK: "USER",
+              orgId,
+              userId,
               cognitoSub,
               email,
+              name: null,
               role: "owner",
-              orgId,
-              createdAt: new Date().toISOString(),
+              storeIds: [],
+              createdAt: timestamp,
             },
             ConditionExpression: "attribute_not_exists(PK)",
           },
