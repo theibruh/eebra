@@ -37,6 +37,9 @@ export default $config({
           environment: {
             EEBRA_TABLE_NAME: eebraTable.name,
           },
+          logging: {
+            retention: "1 week",
+          },
         },
       },
       transform: {
@@ -73,6 +76,9 @@ export default $config({
         EEBRA_TABLE_NAME: eebraTable.name,
         USER_POOL_ID: eebraAuth.id,
         USER_POOL_CLIENT_ID: eebraAuthClient.id,
+      },
+      logging: {
+        retention: "1 week",
       },
     });
 
