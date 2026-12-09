@@ -1,4 +1,4 @@
-import type { RosterAccessTier } from "./constants.ts";
+import type { EebraAccessTier } from "./constants.ts";
 
 export interface OrgRecord {
   PK: string;
@@ -19,7 +19,7 @@ export interface UserRecord {
   cognitoSub: string;
   email: string;
   name: string | null;
-  role: RosterAccessTier;
+  role: EebraAccessTier;
   storeIds: string[];
   createdAt: string;
 }
@@ -29,6 +29,6 @@ export interface AuthenticatedContext {
   userId: string;
   cognitoSub: string;
   email: string;
-  role: RosterAccessTier;
+  role: EebraAccessTier;
   storeIds: string[];
 }
