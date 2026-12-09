@@ -1,0 +1,200 @@
+.bootNote {
+  padding: var(--pad-page);
+  color: var(--text-secondary);
+}
+
+.wordmark {
+  font-family: var(--font-brand);
+  font-weight: 500;
+  letter-spacing: -0.055em;
+  line-height: 1;
+}
+.wordmark-onLight .wordmark-text { color: var(--charcoal); }
+.wordmark-onLight .wordmark-dot { color: var(--teal); }
+.wordmark-onTeal .wordmark-text { color: #ffffff; }
+.wordmark-onTeal .wordmark-dot { color: var(--cream-period); }
+
+/* Auth screens */
+.authFrame {
+  display: flex;
+  flex-wrap: wrap;
+  min-height: 100vh;
+}
+.authBrandPanel {
+  flex: 1 1 520px;
+  background: var(--teal);
+  padding: 48px 56px;
+  display: flex;
+  align-items: center;
+}
+.authBrandStack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.authTagline {
+  margin: 0;
+  font-size: 26px;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+  color: #ffffff;
+}
+.authFullName {
+  margin: 0;
+  color: var(--on-teal-muted);
+}
+.authFormSide {
+  flex: 1 1 520px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 48px 32px;
+}
+.authFormBox {
+  width: 100%;
+  max-width: 380px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-md);
+}
+.authHeading { font-size: 26px; line-height: 1.2; }
+.authBlurb { margin: 0; color: var(--text-secondary); }
+.authForm { display: flex; flex-direction: column; gap: var(--gap-md); }
+.fieldLabel { display: block; font-size: 12px; color: var(--text-secondary); margin-bottom: 6px; }
+.fieldHint { font-size: 12px; color: var(--text-secondary); margin-top: 6px; }
+.textField {
+  display: block;
+  width: 100%;
+  min-height: var(--touch-min);
+  padding: 10px 12px;
+  border: 1px solid var(--border-input);
+  border-radius: var(--radius-sm);
+  background: #ffffff;
+  color: var(--text-primary);
+  font-size: 14px;
+}
+.codeField { text-align: center; font-size: 22px; font-weight: 500; letter-spacing: 0.4em; }
+.primaryButton,
+.secondaryButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--touch-min);
+  padding: 10px 16px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--teal);
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.primaryButton { background: var(--teal); color: #ffffff; }
+.secondaryButton { background: #ffffff; color: var(--teal); }
+.primaryButton:disabled { opacity: 0.6; cursor: default; }
+.footerNote { margin: 0; text-align: center; color: var(--text-secondary); }
+.bannerProblem,
+.bannerNotice {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 4px;
+  background: #ffffff;
+  border: 1px solid var(--border-cool);
+  border-left-width: var(--strip-width);
+}
+.bannerProblem { border-left-color: var(--danger); color: var(--danger-text); }
+.bannerNotice { border-left-color: var(--teal); }
+
+/* Signed in frame */
+.appNav {
+  position: relative;
+  background: var(--teal);
+  min-height: 56px;
+  padding: 0 var(--pad-page);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--gap-lg);
+}
+.appNavHome { display: flex; align-items: center; height: 56px; }
+.appNavLinks { flex: 1 1 320px; min-width: 0; display: flex; gap: 4px; overflow-x: auto; }
+.navLink {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  height: 56px;
+  padding: 2px 14px 0;
+  color: var(--on-teal-muted);
+  font-weight: 400;
+  border-bottom: 2px solid transparent;
+}
+.navLinkActive { color: #ffffff; font-weight: 500; border-bottom-color: var(--cream-period); }
+.navLinkDisabled { cursor: default; opacity: 0.6; }
+.appNavTail {
+  position: absolute;
+  right: var(--pad-page);
+  top: 0;
+  height: 56px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.signOutButton {
+  min-height: var(--touch-min);
+  padding: 0 8px;
+  background: none;
+  border: none;
+  color: var(--on-teal-muted);
+  font-size: 13px;
+  cursor: pointer;
+}
+.signOutButton:focus-visible { outline-color: var(--cream-period); }
+.avatarDot {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--cream-warm);
+  color: var(--teal);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 500;
+}
+.appBand {
+  background: var(--cream-pale);
+  border-bottom: 1px solid var(--border);
+  padding: 20px var(--pad-page);
+}
+.appBandTitle { font-size: 24px; line-height: 1.2; }
+.appBandSub { margin: 4px 0 0; color: var(--text-secondary); }
+.appMain { padding: var(--pad-page); display: flex; flex-direction: column; gap: var(--gap-lg); }
+.desktopHint {
+  display: none;
+  background: var(--cream-warm);
+  border-radius: var(--radius-sm);
+  padding: 12px;
+}
+.readCard {
+  background: var(--cream-pale);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: var(--pad-card);
+  max-width: 640px;
+}
+.problemCard { border-left: var(--strip-width) solid var(--danger); background: #ffffff; }
+.cardTitle { font-size: 18px; margin-bottom: 12px; }
+.detailList { margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px 24px; }
+.detailList dt { font-size: 12px; color: var(--text-secondary); }
+.detailList dd { margin: 2px 0 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.okLine { margin: 12px 0 0; font-size: 12px; color: var(--success); }
+
+@media (max-width: 640px) {
+  .authBrandPanel { min-height: 240px; padding: 32px 24px; }
+  .authFormSide { padding: 32px 24px; }
+  .appNav { padding: 0 16px; }
+  .appNavTail { right: 16px; }
+  .navLink { height: 48px; }
+  .appBand { padding: 20px 16px; }
+  .appMain { padding: 16px; }
+  .desktopHint { display: block; }
+}

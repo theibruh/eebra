@@ -1,0 +1,77 @@
+:root {
+  --teal: #0d6b6b;
+  --teal-bright: #2d8d87;
+  --teal-pm: #25807a;
+  --teal-ink: #0a3f3f;
+  --cream-warm: #f4e8d0;
+  --cream-pale: #faf5e9;
+  --cream-period: #f4d3a0;
+  --charcoal: #1d1f2a;
+
+  --success: #2d7a4a;
+  --warning: #c7961f;
+  --danger: #d8384f;
+  --danger-text: #b8283f;
+
+  --text-primary: #1d1f2a;
+  --text-secondary: #6a6555;
+  --text-muted: #757061;
+  --on-teal: #ffffff;
+  --on-teal-muted: rgba(255, 255, 255, 0.8);
+
+  --border: #eadfc9;
+  --border-cool: #e5dfd0;
+  --border-hairline: #f0ebdb;
+  --border-input: #8a8574;
+
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 12px;
+  --pad-page: 24px;
+  --pad-card: 16px;
+  --gap-sm: 8px;
+  --gap-md: 16px;
+  --gap-lg: 24px;
+  --strip-width: 6px;
+  --touch-min: 44px;
+
+  --font-ui: Inter, system-ui, sans-serif;
+  --font-brand: "Space Grotesk", system-ui, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.5;
+  color: var(--text-primary);
+  background: #ffffff;
+}
+
+h1,
+h2 {
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  margin: 0;
+}
+
+a {
+  color: var(--teal);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+button,
+input {
+  font-family: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--teal);
+  outline-offset: 2px;
+}
