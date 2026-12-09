@@ -70,7 +70,7 @@ export default $config({
 
     const eebraApi = new sst.aws.Function("EebraApi", {
       handler: "packages/backend/src/handler.handler",
-      url: true,
+      url: { cors: false },
       link: [eebraTable],
       environment: {
         EEBRA_TABLE_NAME: eebraTable.name,
