@@ -8,17 +8,19 @@ export interface WhoAmIPayload {
   storeIds: string[];
 }
 
-export interface StoreView {
-  storeId: string;
+export interface StoreDetails {
   name: string;
   address: string | null;
-  createdAt: string;
-  updatedAt: string;
+  // First day of the roster week, 1 is Monday up to 7 is Sunday
+  weekStartDay: number;
 }
 
-export interface StoreChanges {
-  name?: string;
-  address?: string | null;
+export type StoreChanges = Partial<StoreDetails>;
+
+export interface StoreView extends StoreDetails {
+  storeId: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface StaffDetails {
@@ -118,7 +120,7 @@ export async function fetchStores(): Promise<StoreView[]> {
   return listing.stores;
 }
 
-export function createStore(draft: { name: string; address: string | null }): Promise<StoreView> {
+export function createStore(draft: StoreDetails): Promise<StoreView> {
   return callApi<StoreView>("/stores", "POST", draft);
 }
 

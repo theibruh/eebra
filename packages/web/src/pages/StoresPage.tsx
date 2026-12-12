@@ -9,6 +9,7 @@ import {
   type StoreView,
   type WhoAmIPayload,
 } from "../api-client";
+import "../components/store-picker.css";
 import "./stores-page.css";
 
 type LoadPhase = "loading" | "ready" | "failed";
@@ -20,6 +21,21 @@ type FormTarget =
 
 const NAME_CEILING = 80;
 const ADDRESS_CEILING = 200;
+const DEFAULT_WEEK_START_DAY = 1;
+
+const WEEK_DAY_CHOICES = [
+  { value: 1, label: "Monday" },
+  { value: 2, label: "Tuesday" },
+  { value: 3, label: "Wednesday" },
+  { value: 4, label: "Thursday" },
+  { value: 5, label: "Friday" },
+  { value: 6, label: "Saturday" },
+  { value: 7, label: "Sunday" },
+];
+
+function weekDayLabel(dayNumber: number): string {
+  return WEEK_DAY_CHOICES.find((choice) => choice.value === dayNumber)?.label ?? "Monday";
+}
 
 function sortByName(rows: StoreView[]): StoreView[] {
   return [...rows].sort((left, right) => left.name.localeCompare(right.name));
@@ -47,6 +63,7 @@ export function StoresPage() {
   const [formTarget, setFormTarget] = useState<FormTarget>({ kind: "closed" });
   const [nameDraft, setNameDraft] = useState("");
   const [addressDraft, setAddressDraft] = useState("");
+  const [weekStartDraft, setWeekStartDraft] = useState(DEFAULT_WEEK_START_DAY);
   const [formProblem, setFormProblem] = useState("");
   const [saving, setSaving] = useState(false);
 
@@ -85,6 +102,7 @@ export function StoresPage() {
     setFormTarget({ kind: "closed" });
     setNameDraft("");
     setAddressDraft("");
+    setWeekStartDraft(DEFAULT_WEEK_START_DAY);
     setFormProblem("");
   }
 
@@ -93,6 +111,7 @@ export function StoresPage() {
     setRowProblem("");
     setNameDraft("");
     setAddressDraft("");
+    setWeekStartDraft(DEFAULT_WEEK_START_DAY);
     setFormProblem("");
     setFormTarget({ kind: "adding" });
   }
@@ -102,6 +121,7 @@ export function StoresPage() {
     setRowProblem("");
     setNameDraft(row.name);
     setAddressDraft(row.address ?? "");
+    setWeekStartDraft(row.weekStartDay);
     setFormProblem("");
     setFormTarget({ kind: "editing", storeId: row.storeId });
   }
@@ -119,17 +139,18 @@ export function StoresPage() {
     }
     const cleanAddress = addressDraft.trim();
     const addressValue = cleanAddress.length === 0 ? null : cleanAddress;
+    const details = { name: cleanName, address: addressValue, weekStartDay: weekStartDraft };
 
     setSaving(true);
     setFormProblem("");
     try {
       if (formTarget.kind === "editing") {
-        const changed = await updateStore(formTarget.storeId, { name: cleanName, address: addressValue });
+        const changed = await updateStore(formTarget.storeId, details);
         setStoreRows((current) =>
           sortByName(current.map((row) => (row.storeId === changed.storeId ? changed : row))),
         );
       } else if (formTarget.kind === "adding") {
-        const made = await createStore({ name: cleanName, address: addressValue });
+        const made = await createStore(details);
         setStoreRows((current) => sortByName([...current, made]));
       }
       closeForm();
@@ -233,6 +254,24 @@ export function StoresPage() {
                   onChange={(event) => setAddressDraft(event.target.value)}
                 />
               </div>
+              <div>
+                <label className="fieldLabel" htmlFor="storeWeekStartInput">
+                  Week starts on
+                </label>
+                <select
+                  id="storeWeekStartInput"
+                  className="textField storePickerSelect"
+                  value={weekStartDraft}
+                  onChange={(event) => setWeekStartDraft(Number(event.target.value))}
+                >
+                  {WEEK_DAY_CHOICES.map((choice) => (
+                    <option key={choice.value} value={choice.value}>
+                      {choice.label}
+                    </option>
+                  ))}
+                </select>
+                <p className="fieldHint">Each weekly roster for this store runs for seven days from this day.</p>
+              </div>
               <div className="storeFormActions">
                 <button type="submit" className="primaryButton" disabled={saving}>
                   {saving ? "Saving" : formTarget.kind === "editing" ? "Save changes" : "Add store"}
@@ -264,6 +303,7 @@ export function StoresPage() {
                   <tr>
                     <th scope="col">Name</th>
                     <th scope="col">Address</th>
+                    <th scope="col">Week starts</th>
                     <th scope="col">Added</th>
                     <th scope="col">
                       <span className="visuallyHidden">Actions</span>
@@ -277,6 +317,7 @@ export function StoresPage() {
                       <td className={row.address ? undefined : "storeMutedCell"}>
                         {row.address ?? "No address"}
                       </td>
+                      <td className="storeDateCell">{weekDayLabel(row.weekStartDay)}</td>
                       <td className="storeDateCell">{formatAddedDate(row.createdAt)}</td>
                       <td>
                         <div className="storeRowActions">
