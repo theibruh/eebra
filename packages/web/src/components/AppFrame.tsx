@@ -15,7 +15,7 @@ const NAV_ENTRIES = [
   { label: "Dashboard", to: "/" },
   { label: "Roster", to: null },
   { label: "Stores", to: "/stores" },
-  { label: "Staff", to: null },
+  { label: "Staff", to: "/staff" },
 ];
 
 export function AppFrame({ activeLabel, title, subtitle, initials, children }: AppFrameProps) {

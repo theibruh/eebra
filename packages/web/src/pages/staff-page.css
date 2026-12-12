@@ -1,0 +1,31 @@
+.staffPicker {
+  max-width: 320px;
+}
+
+.staffFormCard {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-md);
+  max-width: 760px;
+  padding: var(--pad-card);
+  background: #ffffff;
+  border: 1px solid var(--border-cool);
+  border-radius: var(--radius-md);
+}
+
+.staffFormGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--gap-md);
+}
+
+.staffTable {
+  min-width: 820px;
+}
+
+.staffContactCell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}

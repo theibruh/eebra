@@ -21,6 +21,25 @@ export interface StoreChanges {
   address?: string | null;
 }
 
+export interface StaffDetails {
+  fullName: string;
+  dateOfBirth: string;
+  positionTitle: string | null;
+  maxWeeklyHours: number | null;
+  classificationLevel: string | null;
+  contactEmail: string | null;
+  contactPhone: string | null;
+}
+
+export type StaffChanges = Partial<StaffDetails>;
+
+export interface StaffView extends StaffDetails {
+  staffId: string;
+  storeId: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export class ApiRejection extends Error {
   readonly statusCode: number;
 
@@ -88,4 +107,25 @@ export function updateStore(storeId: string, changes: StoreChanges): Promise<Sto
 
 export async function removeStore(storeId: string): Promise<void> {
   await callApi<void>(`/stores/${encodeURIComponent(storeId)}`, "DELETE");
+}
+
+function staffRoute(storeId: string): string {
+  return `/stores/${encodeURIComponent(storeId)}/staff`;
+}
+
+export async function fetchStaff(storeId: string): Promise<StaffView[]> {
+  const listing = await callApi<{ staff: StaffView[] }>(staffRoute(storeId));
+  return listing.staff;
+}
+
+export function createStaffMember(storeId: string, details: StaffDetails): Promise<StaffView> {
+  return callApi<StaffView>(staffRoute(storeId), "POST", details);
+}
+
+export function updateStaffMember(storeId: string, staffId: string, changes: StaffChanges): Promise<StaffView> {
+  return callApi<StaffView>(`${staffRoute(storeId)}/${encodeURIComponent(staffId)}`, "PATCH", changes);
+}
+
+export async function removeStaffMember(storeId: string, staffId: string): Promise<void> {
+  await callApi<void>(`${staffRoute(storeId)}/${encodeURIComponent(staffId)}`, "DELETE");
 }
