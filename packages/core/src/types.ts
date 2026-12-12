@@ -32,3 +32,21 @@ export interface AuthenticatedContext {
   role: EebraAccessTier;
   storeIds: string[];
 }
+
+// Stored as PK ORG#<orgId>, SK STORE#<storeId>
+export interface StoreRecord {
+  PK: string;
+  SK: string;
+  orgId: string;
+  storeId: string;
+  name: string;
+  address: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+// What the client sends when creating or editing a store
+export interface StoreDraft {
+  name: string;
+  address: string | null;
+}
