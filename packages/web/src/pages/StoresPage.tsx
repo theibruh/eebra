@@ -156,7 +156,9 @@ export function StoresPage() {
 
   const isOwner = profile?.role === "owner";
   const initials = profile ? profile.email.slice(0, 2).toUpperCase() : "";
-  let subtitle = "Loading your stores";
+
+  // The header line stays quiet while loading, so the page only says "Loading" once, in the body
+  let subtitle = "";
   if (loadPhase === "ready" && isOwner) {
     subtitle = storeRows.length === 1 ? "1 store" : `${storeRows.length} stores`;
   } else if (loadPhase === "ready") {

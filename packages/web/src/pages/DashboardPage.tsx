@@ -34,7 +34,9 @@ export function DashboardPage() {
   }, [attemptCount]);
 
   const initials = profile ? profile.email.slice(0, 2).toUpperCase() : "";
-  const subtitle = profile ? `Signed in as ${profile.email}` : "Checking your account";
+
+  // The header line stays quiet until the account loads, so the page only says "Loading" once, in the body
+  const subtitle = profile ? `Signed in as ${profile.email}` : "";
 
   return (
     <AppFrame activeLabel="Dashboard" title="Dashboard" subtitle={subtitle} initials={initials}>
