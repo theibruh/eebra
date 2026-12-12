@@ -2,3 +2,5 @@ node_modules
 .sst
 dist
 .env*
+CLAUDE.md
+CLAUDE.local.md
