@@ -44,6 +44,9 @@ importers:
       serverless-http:
         specifier: ^4.0.0
         version: 4.0.0
+      ulid:
+        specifier: ^3.0.2
+        version: 3.0.2
     devDependencies:
       '@types/cors':
         specifier: ^2.8.19
@@ -51,6 +54,9 @@ importers:
       '@types/express':
         specifier: ^5.0.6
         version: 5.0.6
+      '@types/node':
+        specifier: ^26.6.11
+        version: 26.6.11
 
   packages/core: {}
 
@@ -65,6 +71,10 @@ importers:
       ulid:
         specifier: ^3.0.2
         version: 3.0.2
+    devDependencies:
+      '@types/node':
+        specifier: ^26.6.11
+        version: 26.6.11
 
   packages/web:
     dependencies:
