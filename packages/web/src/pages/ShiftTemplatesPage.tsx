@@ -2,22 +2,19 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { formatClockTime, measureShift } from "@eebra/core/shift-math";
 import { AppFrame } from "../components/AppFrame";
+import { StorePicker } from "../components/StorePicker";
+import { useOwnerStores } from "../hooks/use-owner-stores";
 import {
   createShiftTemplate,
   fetchShiftTemplates,
-  fetchStores,
-  fetchWhoAmI,
   removeShiftTemplate,
   updateShiftTemplate,
   type ShiftTemplateDetails,
   type ShiftTemplateView,
-  type StoreView,
-  type WhoAmIPayload,
 } from "../api-client";
 import "./stores-page.css";
 import "./shift-templates-page.css";
 
-type LoadPhase = "loading" | "ready" | "failed";
 type TemplatePhase = "idle" | "loading" | "ready" | "failed";
 
 type FormTarget =
@@ -118,12 +115,7 @@ function LabeledInput(props: LabeledInputProps) {
 }
 
 export function ShiftTemplatesPage() {
-  const [loadPhase, setLoadPhase] = useState<LoadPhase>("loading");
-  const [loadFailure, setLoadFailure] = useState("");
-  const [attemptCount, setAttemptCount] = useState(0);
-  const [profile, setProfile] = useState<WhoAmIPayload | null>(null);
-  const [storeOptions, setStoreOptions] = useState<StoreView[]>([]);
-  const [selectedStoreId, setSelectedStoreId] = useState("");
+  const { phase, failure, profile, isOwner, stores, selectedStoreId, pickStore, retry } = useOwnerStores();
 
   const [templatePhase, setTemplatePhase] = useState<TemplatePhase>("idle");
   const [templateFailure, setTemplateFailure] = useState("");
@@ -138,35 +130,6 @@ export function ShiftTemplatesPage() {
   const [pendingRemovalId, setPendingRemovalId] = useState<string | null>(null);
   const [removingId, setRemovingId] = useState<string | null>(null);
   const [rowProblem, setRowProblem] = useState("");
-
-  useEffect(() => {
-    let abandoned = false;
-    setLoadPhase("loading");
-
-    async function loadProfileAndStores() {
-      const who = await fetchWhoAmI();
-      if (abandoned) return;
-      setProfile(who);
-      if (who.role === "owner") {
-        const fetchedStores = await fetchStores();
-        if (abandoned) return;
-        const orderedStores = [...fetchedStores].sort((left, right) => left.name.localeCompare(right.name));
-        setStoreOptions(orderedStores);
-        setSelectedStoreId((current) => current || orderedStores[0]?.storeId || "");
-      }
-      setLoadPhase("ready");
-    }
-
-    loadProfileAndStores().catch((caught: unknown) => {
-      if (abandoned) return;
-      setLoadFailure(describeFailure(caught));
-      setLoadPhase("failed");
-    });
-
-    return () => {
-      abandoned = true;
-    };
-  }, [attemptCount]);
 
   useEffect(() => {
     if (!selectedStoreId) {
@@ -225,7 +188,7 @@ export function ShiftTemplatesPage() {
     closeForm();
     setPendingRemovalId(null);
     setRowProblem("");
-    setSelectedStoreId(nextStoreId);
+    pickStore(nextStoreId);
   }
 
   async function handleSubmit(event: FormEvent) {
@@ -298,17 +261,18 @@ export function ShiftTemplatesPage() {
     }
   }
 
-  const isOwner = profile?.role === "owner";
   const initials = profile ? profile.email.slice(0, 2).toUpperCase() : "";
-  const chosenStore = storeOptions.find((option) => option.storeId === selectedStoreId);
-  let subtitle = "Loading your shifts";
-  if (loadPhase === "ready" && !isOwner) {
+  const chosenStore = stores.find((option) => option.storeId === selectedStoreId);
+
+  // The header line stays quiet while loading, so the page only says "Loading" once, in the body
+  let subtitle = "";
+  if (phase === "ready" && !isOwner) {
     subtitle = "Shift templates";
-  } else if (loadPhase === "ready" && chosenStore && templatePhase === "ready") {
+  } else if (phase === "ready" && stores.length === 0) {
+    subtitle = "No stores yet";
+  } else if (phase === "ready" && chosenStore && templatePhase === "ready") {
     const count = templateRows.length;
     subtitle = `${count === 1 ? "1 shift" : `${count} shifts`} at ${chosenStore.name}`;
-  } else if (loadPhase === "ready" && storeOptions.length === 0) {
-    subtitle = "No stores yet";
   }
 
   const formIsOpen = formTarget.kind !== "closed";
@@ -322,26 +286,26 @@ export function ShiftTemplatesPage() {
 
   return (
     <AppFrame activeLabel="Shifts" title="Shifts" subtitle={subtitle} initials={initials}>
-      {loadPhase === "loading" && <p>Loading your shifts</p>}
+      {phase === "loading" && <p>Loading your shifts</p>}
 
-      {loadPhase === "failed" && (
+      {phase === "failed" && (
         <section className="readCard problemCard" role="alert">
           <h2 className="cardTitle">Could not load shifts</h2>
-          <p>{loadFailure}</p>
-          <button type="button" className="secondaryButton" onClick={() => setAttemptCount((n) => n + 1)}>
+          <p>{failure}</p>
+          <button type="button" className="secondaryButton" onClick={retry}>
             Try again
           </button>
         </section>
       )}
 
-      {loadPhase === "ready" && !isOwner && (
+      {phase === "ready" && !isOwner && (
         <section className="readCard">
           <h2 className="cardTitle">Not available here yet</h2>
           <p>Shift templates for manager accounts are coming soon. For now they are available to owners.</p>
         </section>
       )}
 
-      {loadPhase === "ready" && isOwner && storeOptions.length === 0 && (
+      {phase === "ready" && isOwner && stores.length === 0 && (
         <section className="readCard">
           <h2 className="cardTitle">Add a store first</h2>
           <p>Shift templates belong to a store, so create your first store before adding shifts.</p>
@@ -353,27 +317,11 @@ export function ShiftTemplatesPage() {
         </section>
       )}
 
-      {loadPhase === "ready" && isOwner && storeOptions.length > 0 && (
+      {phase === "ready" && isOwner && stores.length > 0 && (
         <>
-          <div className="shiftPicker">
-            <label className="fieldLabel" htmlFor="shiftStoreSelect">
-              Store
-            </label>
-            <select
-              id="shiftStoreSelect"
-              className="textField"
-              value={selectedStoreId}
-              onChange={(event) => chooseStore(event.target.value)}
-            >
-              {storeOptions.map((option) => (
-                <option key={option.storeId} value={option.storeId}>
-                  {option.name}
-                </option>
-              ))}
-            </select>
-          </div>
+          <StorePicker fieldId="shiftStoreSelect" stores={stores} value={selectedStoreId} onChange={chooseStore} />
 
-          {templatePhase === "loading" && <p>Loading shifts</p>}
+          {(templatePhase === "loading" || templatePhase === "idle") && <p>Loading your shifts</p>}
 
           {templatePhase === "failed" && (
             <section className="readCard problemCard" role="alert">

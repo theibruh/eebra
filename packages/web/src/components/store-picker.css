@@ -1,0 +1,45 @@
+.storePicker {
+  max-width: 320px;
+}
+
+/* Browsers that support customizable selects get a themed open list. Others keep the normal native list. */
+@supports (appearance: base-select) {
+  .storePickerSelect,
+  .storePickerSelect::picker(select) {
+    appearance: base-select;
+  }
+
+  .storePickerSelect::picker(select) {
+    margin-top: 4px;
+    padding: 4px;
+    background: #ffffff;
+    border: 1px solid var(--border-input);
+    border-radius: var(--radius-sm);
+    box-shadow: 0 6px 18px rgba(29, 31, 42, 0.12);
+  }
+
+  .storePickerSelect::picker-icon {
+    color: var(--teal);
+  }
+
+  .storePickerSelect option {
+    min-height: var(--touch-min);
+    padding: 10px 12px;
+    border-radius: 4px;
+    color: var(--text-primary);
+  }
+
+  .storePickerSelect option:hover,
+  .storePickerSelect option:focus-visible {
+    background: var(--cream-pale);
+  }
+
+  .storePickerSelect option:checked {
+    background: var(--cream-warm);
+    font-weight: 500;
+  }
+
+  .storePickerSelect option::checkmark {
+    color: var(--teal);
+  }
+}

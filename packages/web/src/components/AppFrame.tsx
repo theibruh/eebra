@@ -55,7 +55,7 @@ export function AppFrame({ activeLabel, title, subtitle, initials, children }: A
       </header>
       <div className="appBand">
         <h1 className="appBandTitle">{title}</h1>
-        <p className="appBandSub">{subtitle}</p>
+        {subtitle && <p className="appBandSub">{subtitle}</p>}
       </div>
       <main className="appMain">
         <div className="desktopHint">Eebra works best on a desktop, but you can still view and edit rosters here.</div>
