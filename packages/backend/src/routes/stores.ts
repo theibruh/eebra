@@ -16,10 +16,15 @@ const storeTableName = process.env.EEBRA_TABLE_NAME!;
 const NAME_CEILING = 80;
 const ADDRESS_CEILING = 200;
 const STORE_ID_SHAPE = /^[0-9A-HJKMNP-TV-Z]{26}$/;
+const FIRST_WEEK_DAY = 1;
+const LAST_WEEK_DAY = 7;
+// Monday, so stores created before the setting existed keep behaving the same
+const DEFAULT_WEEK_START_DAY = 1;
 
 interface ParsedStoreFields {
   name?: string;
   address?: string | null;
+  weekStartDay?: number;
 }
 
 type ParseOutcome =
@@ -31,6 +36,7 @@ function toStoreView(record: StoreRecord) {
     storeId: record.storeId,
     name: record.name,
     address: record.address,
+    weekStartDay: record.weekStartDay ?? DEFAULT_WEEK_START_DAY,
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,
   };
@@ -66,6 +72,22 @@ function readStoreFields(rawBody: unknown): ParseOutcome {
     } else {
       return { ok: false, message: "Address must be text or null" };
     }
+  }
+
+  if ("weekStartDay" in body) {
+    const rawDay = body.weekStartDay;
+    if (
+      typeof rawDay !== "number" ||
+      !Number.isInteger(rawDay) ||
+      rawDay < FIRST_WEEK_DAY ||
+      rawDay > LAST_WEEK_DAY
+    ) {
+      return {
+        ok: false,
+        message: `Week start must be a whole number from ${FIRST_WEEK_DAY} (Monday) to ${LAST_WEEK_DAY} (Sunday)`,
+      };
+    }
+    fields.weekStartDay = rawDay;
   }
 
   return { ok: true, fields };
@@ -120,6 +142,7 @@ storesRouter.post("/", async (req, res) => {
     storeId,
     name: outcome.fields.name,
     address: outcome.fields.address ?? null,
+    weekStartDay: outcome.fields.weekStartDay ?? DEFAULT_WEEK_START_DAY,
     createdAt: stamp,
     updatedAt: stamp,
   };
@@ -146,8 +169,8 @@ storesRouter.patch("/:id", async (req, res) => {
     res.status(400).json({ error: outcome.message });
     return;
   }
-  const { name, address } = outcome.fields;
-  if (name === undefined && address === undefined) {
+  const { name, address, weekStartDay } = outcome.fields;
+  if (name === undefined && address === undefined && weekStartDay === undefined) {
     res.status(400).json({ error: "Nothing to update" });
     return;
   }
@@ -165,6 +188,10 @@ storesRouter.patch("/:id", async (req, res) => {
   if (address !== undefined) {
     setClauses.push("address = :storeAddress");
     valueMap[":storeAddress"] = address;
+  }
+  if (weekStartDay !== undefined) {
+    setClauses.push("weekStartDay = :storeWeekStart");
+    valueMap[":storeWeekStart"] = weekStartDay;
   }
 
   try {
@@ -196,7 +223,7 @@ storesRouter.delete("/:id", async (req, res) => {
     return;
   }
 
-  // Anything stored under STORE#<id> (staff now, shifts and rosters later) blocks the delete
+  // Anything stored under STORE#<id> (staff, shifts, and later rosters) blocks the delete
   const childProbe = await storeDocClient.send(
     new QueryCommand({
       TableName: storeTableName,
@@ -206,7 +233,7 @@ storesRouter.delete("/:id", async (req, res) => {
     }),
   );
   if ((childProbe.Items?.length ?? 0) > 0) {
-    res.status(409).json({ error: "This store still has staff or roster data. Remove that first." });
+    res.status(409).json({ error: "This store still has staff, shifts or roster data. Remove that first." });
     return;
   }
 

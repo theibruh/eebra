@@ -41,6 +41,9 @@ export interface StoreRecord {
   storeId: string;
   name: string;
   address: string | null;
+  // First day of the roster week, 1 is Monday up to 7 is Sunday.
+  // Missing on stores created before this setting existed, which read as Monday.
+  weekStartDay?: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -49,6 +52,7 @@ export interface StoreRecord {
 export interface StoreDraft {
   name: string;
   address: string | null;
+  weekStartDay: number;
 }
 
 // Stored as PK STORE#<storeId>, SK STAFF#<staffId>
