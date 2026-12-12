@@ -40,6 +40,27 @@ export interface StaffView extends StaffDetails {
   updatedAt: string;
 }
 
+export type ShiftPeriod = "AM" | "PM";
+
+export interface ShiftTemplateDetails {
+  name: string;
+  startTime: string;
+  endTime: string;
+  unpaidBreakMinutes: number;
+}
+
+export type ShiftTemplateChanges = Partial<ShiftTemplateDetails>;
+
+export interface ShiftTemplateView extends ShiftTemplateDetails {
+  templateId: string;
+  storeId: string;
+  period: ShiftPeriod;
+  paidMinutes: number;
+  crossesMidnight: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export class ApiRejection extends Error {
   readonly statusCode: number;
 
@@ -128,4 +149,33 @@ export function updateStaffMember(storeId: string, staffId: string, changes: Sta
 
 export async function removeStaffMember(storeId: string, staffId: string): Promise<void> {
   await callApi<void>(`${staffRoute(storeId)}/${encodeURIComponent(staffId)}`, "DELETE");
+}
+
+function shiftTemplateRoute(storeId: string): string {
+  return `/stores/${encodeURIComponent(storeId)}/shift-templates`;
+}
+
+export async function fetchShiftTemplates(storeId: string): Promise<ShiftTemplateView[]> {
+  const listing = await callApi<{ templates: ShiftTemplateView[] }>(shiftTemplateRoute(storeId));
+  return listing.templates;
+}
+
+export function createShiftTemplate(storeId: string, details: ShiftTemplateDetails): Promise<ShiftTemplateView> {
+  return callApi<ShiftTemplateView>(shiftTemplateRoute(storeId), "POST", details);
+}
+
+export function updateShiftTemplate(
+  storeId: string,
+  templateId: string,
+  changes: ShiftTemplateChanges,
+): Promise<ShiftTemplateView> {
+  return callApi<ShiftTemplateView>(
+    `${shiftTemplateRoute(storeId)}/${encodeURIComponent(templateId)}`,
+    "PATCH",
+    changes,
+  );
+}
+
+export async function removeShiftTemplate(storeId: string, templateId: string): Promise<void> {
+  await callApi<void>(`${shiftTemplateRoute(storeId)}/${encodeURIComponent(templateId)}`, "DELETE");
 }

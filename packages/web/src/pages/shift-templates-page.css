@@ -1,0 +1,60 @@
+.shiftPicker {
+  max-width: 320px;
+}
+
+.shiftFormCard {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-md);
+  max-width: 760px;
+  padding: var(--pad-card);
+  background: #ffffff;
+  border: 1px solid var(--border-cool);
+  border-radius: var(--radius-md);
+}
+
+.shiftFormGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--gap-md);
+}
+
+.shiftPreview {
+  margin: 0;
+  padding: 8px 12px;
+  background: var(--cream-pale);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.shiftTable {
+  min-width: 640px;
+}
+
+.shiftNameCell {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--gap-sm);
+  font-weight: 500;
+}
+
+.shiftChip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: #ffffff;
+}
+
+.shiftChipAm {
+  background: var(--teal);
+}
+
+.shiftChipPm {
+  background: var(--teal-pm);
+}
