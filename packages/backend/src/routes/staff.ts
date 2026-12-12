@@ -1,0 +1,345 @@
+import { Router, type Request, type Response, type NextFunction } from "express";
+import { DynamoDBClient, ConditionalCheckFailedException } from "@aws-sdk/client-dynamodb";
+import {
+  DynamoDBDocumentClient,
+  GetCommand,
+  QueryCommand,
+  PutCommand,
+  UpdateCommand,
+  DeleteCommand,
+} from "@aws-sdk/lib-dynamodb";
+import { ulid } from "ulid";
+import type { StaffRecord } from "@eebra/core/types";
+
+const staffDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
+const staffTableName = process.env.EEBRA_TABLE_NAME!;
+
+const ULID_SHAPE = /^[0-9A-HJKMNP-TV-Z]{26}$/;
+const BIRTH_DATE_SHAPE = /^\d{4}-\d{2}-\d{2}$/;
+const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const PHONE_SHAPE = /^[0-9+()\s-]{6,30}$/;
+
+const NAME_CEILING = 80;
+const POSITION_CEILING = 60;
+const LEVEL_CEILING = 40;
+const EMAIL_CEILING = 120;
+const MIN_STAFF_AGE = 13;
+const MAX_STAFF_AGE = 100;
+const MIN_WEEKLY_HOURS = 1;
+const MAX_WEEKLY_HOURS = 80;
+
+interface ParsedStaffFields {
+  fullName?: string;
+  dateOfBirth?: string;
+  positionTitle?: string | null;
+  maxWeeklyHours?: number | null;
+  classificationLevel?: string | null;
+  contactEmail?: string | null;
+  contactPhone?: string | null;
+}
+
+type ParseOutcome = { ok: true; fields: ParsedStaffFields } | { ok: false; message: string };
+type TextReading = { value: string | null } | { error: string };
+
+function fail(message: string): ParseOutcome {
+  return { ok: false, message };
+}
+
+function toStaffView(record: StaffRecord) {
+  return {
+    staffId: record.staffId,
+    storeId: record.storeId,
+    fullName: record.fullName,
+    dateOfBirth: record.dateOfBirth,
+    positionTitle: record.positionTitle,
+    maxWeeklyHours: record.maxWeeklyHours,
+    classificationLevel: record.classificationLevel,
+    contactEmail: record.contactEmail,
+    contactPhone: record.contactPhone,
+    createdAt: record.createdAt,
+    updatedAt: record.updatedAt,
+  };
+}
+
+function readOptionalText(raw: unknown, ceiling: number, label: string): TextReading {
+  if (raw === null) return { value: null };
+  if (typeof raw !== "string") return { error: `${label} must be text or null` };
+  const trimmed = raw.trim();
+  if (trimmed.length > ceiling) return { error: `${label} must be at most ${ceiling} characters` };
+  return { value: trimmed.length === 0 ? null : trimmed };
+}
+
+function checkBirthDate(raw: unknown): { value: string } | { error: string } {
+  if (typeof raw !== "string" || !BIRTH_DATE_SHAPE.test(raw)) {
+    return { error: "Date of birth must look like 2004-03-27" };
+  }
+  const year = Number(raw.slice(0, 4));
+  const month = Number(raw.slice(5, 7));
+  const day = Number(raw.slice(8, 10));
+
+  const probe = new Date(Date.UTC(year, month - 1, day));
+  if (probe.getUTCFullYear() !== year || probe.getUTCMonth() !== month - 1 || probe.getUTCDate() !== day) {
+    return { error: "Date of birth is not a real calendar date" };
+  }
+
+  const now = new Date();
+  const nowMonth = now.getUTCMonth() + 1;
+  let ageInYears = now.getUTCFullYear() - year;
+  const birthdayHasPassed = nowMonth > month || (nowMonth === month && now.getUTCDate() >= day);
+  if (!birthdayHasPassed) ageInYears -= 1;
+
+  if (ageInYears < MIN_STAFF_AGE) {
+    return { error: `Staff must be at least ${MIN_STAFF_AGE} years old` };
+  }
+  if (ageInYears > MAX_STAFF_AGE) {
+    return { error: "Date of birth looks too far in the past" };
+  }
+  return { value: raw };
+}
+
+function readStaffFields(rawBody: unknown): ParseOutcome {
+  if (typeof rawBody !== "object" || rawBody === null) {
+    return fail("Request body must be a JSON object");
+  }
+  const body = rawBody as Record<string, unknown>;
+  const fields: ParsedStaffFields = {};
+
+  if ("fullName" in body) {
+    if (typeof body.fullName !== "string") return fail("Full name must be text");
+    const trimmedName = body.fullName.trim();
+    if (trimmedName.length === 0 || trimmedName.length > NAME_CEILING) {
+      return fail(`Full name must be 1 to ${NAME_CEILING} characters`);
+    }
+    fields.fullName = trimmedName;
+  }
+
+  if ("dateOfBirth" in body) {
+    const checked = checkBirthDate(body.dateOfBirth);
+    if ("error" in checked) return fail(checked.error);
+    fields.dateOfBirth = checked.value;
+  }
+
+  if ("positionTitle" in body) {
+    const reading = readOptionalText(body.positionTitle, POSITION_CEILING, "Position title");
+    if ("error" in reading) return fail(reading.error);
+    fields.positionTitle = reading.value;
+  }
+
+  if ("maxWeeklyHours" in body) {
+    const rawHours = body.maxWeeklyHours;
+    if (rawHours === null) {
+      fields.maxWeeklyHours = null;
+    } else if (
+      typeof rawHours !== "number" ||
+      !Number.isFinite(rawHours) ||
+      rawHours < MIN_WEEKLY_HOURS ||
+      rawHours > MAX_WEEKLY_HOURS
+    ) {
+      return fail(`Max weekly hours must be a number from ${MIN_WEEKLY_HOURS} to ${MAX_WEEKLY_HOURS}`);
+    } else {
+      fields.maxWeeklyHours = rawHours;
+    }
+  }
+
+  if ("classificationLevel" in body) {
+    const reading = readOptionalText(body.classificationLevel, LEVEL_CEILING, "Classification level");
+    if ("error" in reading) return fail(reading.error);
+    fields.classificationLevel = reading.value;
+  }
+
+  if ("contactEmail" in body) {
+    const reading = readOptionalText(body.contactEmail, EMAIL_CEILING, "Contact email");
+    if ("error" in reading) return fail(reading.error);
+    if (reading.value !== null && !EMAIL_SHAPE.test(reading.value)) {
+      return fail("Contact email does not look valid");
+    }
+    fields.contactEmail = reading.value;
+  }
+
+  if ("contactPhone" in body) {
+    const reading = readOptionalText(body.contactPhone, 30, "Contact phone");
+    if ("error" in reading) return fail(reading.error);
+    if (reading.value !== null && !PHONE_SHAPE.test(reading.value)) {
+      return fail("Contact phone does not look valid");
+    }
+    fields.contactPhone = reading.value;
+  }
+
+  return { ok: true, fields };
+}
+
+// Runs before every staff route: role check, store scope check, then proof the store is in the caller's org
+async function gateStoreAccess(req: Request, res: Response, next: NextFunction): Promise<void> {
+  const caller = req.auth!;
+  if (caller.role !== "owner" && caller.role !== "manager") {
+    res.status(403).json({ error: "Only owners and managers can manage staff" });
+    return;
+  }
+
+  // Plain Request types a param as string or string[], so keep only a real string
+  const rawStoreId = req.params.storeId;
+  const storeId = typeof rawStoreId === "string" ? rawStoreId : undefined;
+  if (!storeId || !ULID_SHAPE.test(storeId)) {
+    res.status(400).json({ error: "Invalid store id" });
+    return;
+  }
+
+  if (caller.role === "manager" && !caller.storeIds.includes(storeId)) {
+    res.status(403).json({ error: "You do not manage this store" });
+    return;
+  }
+
+  const storeLookup = await staffDocClient.send(
+    new GetCommand({
+      TableName: staffTableName,
+      Key: { PK: `ORG#${caller.orgId}`, SK: `STORE#${storeId}` },
+    }),
+  );
+  if (!storeLookup.Item) {
+    res.status(404).json({ error: "Store not found" });
+    return;
+  }
+
+  res.locals.storeId = storeId;
+  next();
+}
+
+function storeIdFrom(res: Response): string {
+  return res.locals.storeId as string;
+}
+
+export const staffRouter = Router({ mergeParams: true });
+staffRouter.use(gateStoreAccess);
+
+// One store has a modest roster, so a single Query page is enough for now
+staffRouter.get("/", async (_req, res) => {
+  const found = await staffDocClient.send(
+    new QueryCommand({
+      TableName: staffTableName,
+      KeyConditionExpression: "PK = :storePartition AND begins_with(SK, :staffPrefix)",
+      ExpressionAttributeValues: {
+        ":storePartition": `STORE#${storeIdFrom(res)}`,
+        ":staffPrefix": "STAFF#",
+      },
+    }),
+  );
+  const records = (found.Items ?? []) as StaffRecord[];
+  res.json({ staff: records.map(toStaffView) });
+});
+
+staffRouter.post("/", async (req, res) => {
+  const outcome = readStaffFields(req.body);
+  if (!outcome.ok) {
+    res.status(400).json({ error: outcome.message });
+    return;
+  }
+  const { fullName, dateOfBirth } = outcome.fields;
+  if (fullName === undefined || dateOfBirth === undefined) {
+    res.status(400).json({ error: "Full name and date of birth are required" });
+    return;
+  }
+
+  const storeId = storeIdFrom(res);
+  const staffId = ulid();
+  const stamp = new Date().toISOString();
+  const freshRecord: StaffRecord = {
+    PK: `STORE#${storeId}`,
+    SK: `STAFF#${staffId}`,
+    orgId: req.auth!.orgId,
+    storeId,
+    staffId,
+    fullName,
+    dateOfBirth,
+    positionTitle: outcome.fields.positionTitle ?? null,
+    maxWeeklyHours: outcome.fields.maxWeeklyHours ?? null,
+    classificationLevel: outcome.fields.classificationLevel ?? null,
+    contactEmail: outcome.fields.contactEmail ?? null,
+    contactPhone: outcome.fields.contactPhone ?? null,
+    createdAt: stamp,
+    updatedAt: stamp,
+  };
+
+  await staffDocClient.send(
+    new PutCommand({
+      TableName: staffTableName,
+      Item: freshRecord,
+      ConditionExpression: "attribute_not_exists(PK)",
+    }),
+  );
+  res.status(201).json(toStaffView(freshRecord));
+});
+
+staffRouter.patch("/:staffId", async (req, res) => {
+  const staffId = req.params.staffId;
+  if (!staffId || !ULID_SHAPE.test(staffId)) {
+    res.status(400).json({ error: "Invalid staff id" });
+    return;
+  }
+
+  const outcome = readStaffFields(req.body);
+  if (!outcome.ok) {
+    res.status(400).json({ error: outcome.message });
+    return;
+  }
+  if (Object.keys(outcome.fields).length === 0) {
+    res.status(400).json({ error: "Nothing to update" });
+    return;
+  }
+
+  const setClauses = ["updatedAt = :editStamp"];
+  const aliasMap: Record<string, string> = {};
+  const valueMap: Record<string, unknown> = { ":editStamp": new Date().toISOString() };
+
+  Object.entries(outcome.fields).forEach(([fieldName, fieldValue], position) => {
+    if (fieldValue === undefined) return;
+    setClauses.push(`#field${position} = :value${position}`);
+    aliasMap[`#field${position}`] = fieldName;
+    valueMap[`:value${position}`] = fieldValue;
+  });
+
+  try {
+    const changed = await staffDocClient.send(
+      new UpdateCommand({
+        TableName: staffTableName,
+        Key: { PK: `STORE#${storeIdFrom(res)}`, SK: `STAFF#${staffId}` },
+        UpdateExpression: `SET ${setClauses.join(", ")}`,
+        ExpressionAttributeNames: aliasMap,
+        ExpressionAttributeValues: valueMap,
+        ConditionExpression: "attribute_exists(PK)",
+        ReturnValues: "ALL_NEW",
+      }),
+    );
+    res.json(toStaffView(changed.Attributes as StaffRecord));
+  } catch (caught) {
+    if (caught instanceof ConditionalCheckFailedException) {
+      res.status(404).json({ error: "Staff member not found" });
+      return;
+    }
+    throw caught;
+  }
+});
+
+staffRouter.delete("/:staffId", async (req, res) => {
+  const staffId = req.params.staffId;
+  if (!staffId || !ULID_SHAPE.test(staffId)) {
+    res.status(400).json({ error: "Invalid staff id" });
+    return;
+  }
+
+  try {
+    await staffDocClient.send(
+      new DeleteCommand({
+        TableName: staffTableName,
+        Key: { PK: `STORE#${storeIdFrom(res)}`, SK: `STAFF#${staffId}` },
+        ConditionExpression: "attribute_exists(PK)",
+      }),
+    );
+    res.status(204).end();
+  } catch (caught) {
+    if (caught instanceof ConditionalCheckFailedException) {
+      res.status(404).json({ error: "Staff member not found" });
+      return;
+    }
+    throw caught;
+  }
+});
