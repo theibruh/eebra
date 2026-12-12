@@ -5,6 +5,7 @@ import { LoginPage } from "./pages/LoginPage";
 import { SignupPage } from "./pages/SignupPage";
 import { ConfirmPage } from "./pages/ConfirmPage";
 import { DashboardPage } from "./pages/DashboardPage";
+import { StoresPage } from "./pages/StoresPage";
 
 function MembersOnly({ children }: { children: ReactElement }) {
   const { phase } = useSession();
@@ -27,6 +28,7 @@ export function App() {
       <Route path="/signup" element={<VisitorsOnly><SignupPage /></VisitorsOnly>} />
       <Route path="/confirm" element={<VisitorsOnly><ConfirmPage /></VisitorsOnly>} />
       <Route path="/" element={<MembersOnly><DashboardPage /></MembersOnly>} />
+      <Route path="/stores" element={<MembersOnly><StoresPage /></MembersOnly>} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );

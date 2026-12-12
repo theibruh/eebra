@@ -1,0 +1,330 @@
+import { useEffect, useState, type FormEvent } from "react";
+import { AppFrame } from "../components/AppFrame";
+import {
+  createStore,
+  fetchStores,
+  fetchWhoAmI,
+  removeStore,
+  updateStore,
+  type StoreView,
+  type WhoAmIPayload,
+} from "../api-client";
+import "./stores-page.css";
+
+type LoadPhase = "loading" | "ready" | "failed";
+
+type FormTarget =
+  | { kind: "closed" }
+  | { kind: "adding" }
+  | { kind: "editing"; storeId: string };
+
+const NAME_CEILING = 80;
+const ADDRESS_CEILING = 200;
+
+function sortByName(rows: StoreView[]): StoreView[] {
+  return [...rows].sort((left, right) => left.name.localeCompare(right.name));
+}
+
+function describeFailure(caught: unknown): string {
+  return caught instanceof Error ? caught.message : "Something went wrong.";
+}
+
+function formatAddedDate(isoStamp: string): string {
+  return new Date(isoStamp).toLocaleDateString("en-AU", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
+}
+
+export function StoresPage() {
+  const [loadPhase, setLoadPhase] = useState<LoadPhase>("loading");
+  const [loadFailure, setLoadFailure] = useState("");
+  const [attemptCount, setAttemptCount] = useState(0);
+  const [profile, setProfile] = useState<WhoAmIPayload | null>(null);
+  const [storeRows, setStoreRows] = useState<StoreView[]>([]);
+
+  const [formTarget, setFormTarget] = useState<FormTarget>({ kind: "closed" });
+  const [nameDraft, setNameDraft] = useState("");
+  const [addressDraft, setAddressDraft] = useState("");
+  const [formProblem, setFormProblem] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  const [pendingRemovalId, setPendingRemovalId] = useState<string | null>(null);
+  const [removingId, setRemovingId] = useState<string | null>(null);
+  const [rowProblem, setRowProblem] = useState("");
+
+  useEffect(() => {
+    let abandoned = false;
+    setLoadPhase("loading");
+
+    async function loadEverything() {
+      const who = await fetchWhoAmI();
+      if (abandoned) return;
+      setProfile(who);
+      if (who.role === "owner") {
+        const fetched = await fetchStores();
+        if (abandoned) return;
+        setStoreRows(sortByName(fetched));
+      }
+      setLoadPhase("ready");
+    }
+
+    loadEverything().catch((caught: unknown) => {
+      if (abandoned) return;
+      setLoadFailure(describeFailure(caught));
+      setLoadPhase("failed");
+    });
+
+    return () => {
+      abandoned = true;
+    };
+  }, [attemptCount]);
+
+  function closeForm() {
+    setFormTarget({ kind: "closed" });
+    setNameDraft("");
+    setAddressDraft("");
+    setFormProblem("");
+  }
+
+  function openAddForm() {
+    setPendingRemovalId(null);
+    setRowProblem("");
+    setNameDraft("");
+    setAddressDraft("");
+    setFormProblem("");
+    setFormTarget({ kind: "adding" });
+  }
+
+  function openEditForm(row: StoreView) {
+    setPendingRemovalId(null);
+    setRowProblem("");
+    setNameDraft(row.name);
+    setAddressDraft(row.address ?? "");
+    setFormProblem("");
+    setFormTarget({ kind: "editing", storeId: row.storeId });
+  }
+
+  async function handleSubmit(event: FormEvent) {
+    event.preventDefault();
+    const cleanName = nameDraft.trim();
+    if (cleanName.length === 0) {
+      setFormProblem("Give the store a name.");
+      return;
+    }
+    if (cleanName.length > NAME_CEILING) {
+      setFormProblem(`Store names can be up to ${NAME_CEILING} characters.`);
+      return;
+    }
+    const cleanAddress = addressDraft.trim();
+    const addressValue = cleanAddress.length === 0 ? null : cleanAddress;
+
+    setSaving(true);
+    setFormProblem("");
+    try {
+      if (formTarget.kind === "editing") {
+        const changed = await updateStore(formTarget.storeId, { name: cleanName, address: addressValue });
+        setStoreRows((current) =>
+          sortByName(current.map((row) => (row.storeId === changed.storeId ? changed : row))),
+        );
+      } else if (formTarget.kind === "adding") {
+        const made = await createStore({ name: cleanName, address: addressValue });
+        setStoreRows((current) => sortByName([...current, made]));
+      }
+      closeForm();
+    } catch (caught) {
+      setFormProblem(describeFailure(caught));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function confirmRemoval(storeId: string) {
+    setRemovingId(storeId);
+    setRowProblem("");
+    try {
+      await removeStore(storeId);
+      setStoreRows((current) => current.filter((row) => row.storeId !== storeId));
+      setPendingRemovalId(null);
+    } catch (caught) {
+      setRowProblem(describeFailure(caught));
+    } finally {
+      setRemovingId(null);
+    }
+  }
+
+  const isOwner = profile?.role === "owner";
+  const initials = profile ? profile.email.slice(0, 2).toUpperCase() : "";
+  let subtitle = "Loading your stores";
+  if (loadPhase === "ready" && isOwner) {
+    subtitle = storeRows.length === 1 ? "1 store" : `${storeRows.length} stores`;
+  } else if (loadPhase === "ready") {
+    subtitle = "Store management";
+  }
+
+  const formIsOpen = formTarget.kind !== "closed";
+
+  return (
+    <AppFrame activeLabel="Stores" title="Stores" subtitle={subtitle} initials={initials}>
+      {loadPhase === "loading" && <p>Loading your stores</p>}
+
+      {loadPhase === "failed" && (
+        <section className="readCard problemCard" role="alert">
+          <h2 className="cardTitle">Could not load your stores</h2>
+          <p>{loadFailure}</p>
+          <button type="button" className="secondaryButton" onClick={() => setAttemptCount((n) => n + 1)}>
+            Try again
+          </button>
+        </section>
+      )}
+
+      {loadPhase === "ready" && !isOwner && (
+        <section className="readCard">
+          <h2 className="cardTitle">Owners only</h2>
+          <p>Only the owner of the organisation can add, edit or remove stores.</p>
+        </section>
+      )}
+
+      {loadPhase === "ready" && isOwner && (
+        <>
+          {!formIsOpen && (
+            <div className="storeToolbar">
+              <button type="button" className="primaryButton" onClick={openAddForm}>
+                Add store
+              </button>
+            </div>
+          )}
+
+          {formIsOpen && (
+            <form className="storeFormCard" onSubmit={(event) => void handleSubmit(event)} noValidate>
+              <h2 className="cardTitle">{formTarget.kind === "editing" ? "Edit store" : "Add a store"}</h2>
+              {formProblem && (
+                <p className="bannerProblem" role="alert">
+                  {formProblem}
+                </p>
+              )}
+              <div>
+                <label className="fieldLabel" htmlFor="storeNameInput">
+                  Store name
+                </label>
+                <input
+                  id="storeNameInput"
+                  className="textField"
+                  type="text"
+                  value={nameDraft}
+                  maxLength={NAME_CEILING}
+                  onChange={(event) => setNameDraft(event.target.value)}
+                  autoFocus
+                />
+              </div>
+              <div>
+                <label className="fieldLabel" htmlFor="storeAddressInput">
+                  Address (optional)
+                </label>
+                <input
+                  id="storeAddressInput"
+                  className="textField"
+                  type="text"
+                  value={addressDraft}
+                  maxLength={ADDRESS_CEILING}
+                  onChange={(event) => setAddressDraft(event.target.value)}
+                />
+              </div>
+              <div className="storeFormActions">
+                <button type="submit" className="primaryButton" disabled={saving}>
+                  {saving ? "Saving" : formTarget.kind === "editing" ? "Save changes" : "Add store"}
+                </button>
+                <button type="button" className="secondaryButton" onClick={closeForm} disabled={saving}>
+                  Cancel
+                </button>
+              </div>
+            </form>
+          )}
+
+          {rowProblem && (
+            <p className="bannerProblem" role="alert">
+              {rowProblem}
+            </p>
+          )}
+
+          {storeRows.length === 0 && !formIsOpen && (
+            <section className="readCard">
+              <h2 className="cardTitle">No stores yet</h2>
+              <p>Add your first store to start building rosters.</p>
+            </section>
+          )}
+
+          {storeRows.length > 0 && (
+            <div className="storeTableScroller">
+              <table className="storeTable">
+                <thead>
+                  <tr>
+                    <th scope="col">Name</th>
+                    <th scope="col">Address</th>
+                    <th scope="col">Added</th>
+                    <th scope="col">
+                      <span className="visuallyHidden">Actions</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {storeRows.map((row) => (
+                    <tr key={row.storeId}>
+                      <td className="storeNameCell">{row.name}</td>
+                      <td className={row.address ? undefined : "storeMutedCell"}>
+                        {row.address ?? "No address"}
+                      </td>
+                      <td className="storeDateCell">{formatAddedDate(row.createdAt)}</td>
+                      <td>
+                        <div className="storeRowActions">
+                          {pendingRemovalId === row.storeId ? (
+                            <>
+                              <span>Delete this store?</span>
+                              <button
+                                type="button"
+                                className="dangerButtonFilled"
+                                disabled={removingId === row.storeId}
+                                onClick={() => void confirmRemoval(row.storeId)}
+                              >
+                                {removingId === row.storeId ? "Deleting" : "Yes, delete"}
+                              </button>
+                              <button
+                                type="button"
+                                className="secondaryButton"
+                                disabled={removingId === row.storeId}
+                                onClick={() => setPendingRemovalId(null)}
+                              >
+                                Keep
+                              </button>
+                            </>
+                          ) : (
+                            <>
+                              <button type="button" className="secondaryButton" onClick={() => openEditForm(row)}>
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                className="dangerButton"
+                                onClick={() => {
+                                  setRowProblem("");
+                                  setPendingRemovalId(row.storeId);
+                                }}
+                              >
+                                Delete
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
+    </AppFrame>
+  );
+}

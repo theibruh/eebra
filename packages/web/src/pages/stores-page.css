@@ -1,0 +1,116 @@
+.storeToolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-md);
+  flex-wrap: wrap;
+}
+
+.storeFormCard {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-md);
+  max-width: 520px;
+  padding: var(--pad-card);
+  background: #ffffff;
+  border: 1px solid var(--border-cool);
+  border-radius: var(--radius-md);
+}
+
+.storeFormActions {
+  display: flex;
+  gap: var(--gap-sm);
+  flex-wrap: wrap;
+}
+
+.storeTableScroller {
+  overflow-x: auto;
+  background: #ffffff;
+  border: 1px solid var(--border-cool);
+  border-radius: var(--radius-md);
+}
+
+.storeTable {
+  width: 100%;
+  min-width: 560px;
+  border-collapse: collapse;
+}
+
+.storeTable th {
+  padding: 10px 16px;
+  text-align: left;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-secondary);
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.storeTable td {
+  padding: 8px 16px;
+  vertical-align: middle;
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.storeTable tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.storeNameCell {
+  font-weight: 500;
+}
+
+.storeMutedCell {
+  color: var(--text-muted);
+}
+
+.storeDateCell {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.storeRowActions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--gap-sm);
+}
+
+.dangerButton,
+.dangerButtonFilled {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--touch-min);
+  padding: 10px 16px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--danger-text);
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.dangerButton {
+  background: #ffffff;
+  color: var(--danger-text);
+}
+
+.dangerButtonFilled {
+  background: var(--danger-text);
+  color: #ffffff;
+}
+
+.secondaryButton:disabled,
+.dangerButton:disabled,
+.dangerButtonFilled:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.visuallyHidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}

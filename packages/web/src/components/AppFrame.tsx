@@ -14,7 +14,7 @@ interface AppFrameProps {
 const NAV_ENTRIES = [
   { label: "Dashboard", to: "/" },
   { label: "Roster", to: null },
-  { label: "Stores", to: null },
+  { label: "Stores", to: "/stores" },
   { label: "Staff", to: null },
 ];
 
