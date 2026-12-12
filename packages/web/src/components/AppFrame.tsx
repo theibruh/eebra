@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { Wordmark } from "./Wordmark";
 import { useSession } from "../session-keeper";
@@ -11,20 +11,155 @@ interface AppFrameProps {
   children: ReactNode;
 }
 
-const NAV_ENTRIES = [
-  { label: "Dashboard", to: "/" },
-  { label: "Roster", to: null },
-  { label: "Shifts", to: "/shifts" },
-  { label: "Stores", to: "/stores" },
-  { label: "Staff", to: "/staff" },
+type GlyphName = "menu" | "dashboard" | "calendar" | "clock";
+
+interface NavEntry {
+  label: string;
+  to: string | null;
+  placement: "quick" | "more";
+  glyph?: GlyphName;
+}
+
+// Quick entries sit in the phone bottom bar, more entries live in the phone drawer.
+// Desktop shows every entry inline in the top bar.
+const NAV_ENTRIES: NavEntry[] = [
+  { label: "Dashboard", to: "/", placement: "quick", glyph: "dashboard" },
+  { label: "Roster", to: null, placement: "quick", glyph: "calendar" },
+  { label: "Shifts", to: "/shifts", placement: "quick", glyph: "clock" },
+  { label: "Stores", to: "/stores", placement: "more" },
+  { label: "Staff", to: "/staff", placement: "more" },
 ];
+
+const GLYPH_SHAPES: Record<GlyphName, ReactNode> = {
+  menu: (
+    <>
+      <line x1="4" x2="20" y1="6" y2="6" />
+      <line x1="4" x2="20" y1="12" y2="12" />
+      <line x1="4" x2="20" y1="18" y2="18" />
+    </>
+  ),
+  dashboard: (
+    <>
+      <rect width="7" height="9" x="3" y="3" rx="1" />
+      <rect width="7" height="5" x="14" y="3" rx="1" />
+      <rect width="7" height="9" x="14" y="12" rx="1" />
+      <rect width="7" height="5" x="3" y="16" rx="1" />
+    </>
+  ),
+  calendar: (
+    <>
+      <path d="M8 2v4" />
+      <path d="M16 2v4" />
+      <rect width="18" height="18" x="3" y="4" rx="2" />
+      <path d="M3 10h18" />
+    </>
+  ),
+  clock: (
+    <>
+      <circle cx="12" cy="12" r="10" />
+      <polyline points="12 6 12 12 16 14" />
+    </>
+  ),
+};
+
+function NavGlyph({ name }: { name: GlyphName }) {
+  return (
+    <svg
+      width="22"
+      height="22"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      {GLYPH_SHAPES[name]}
+    </svg>
+  );
+}
 
 export function AppFrame({ activeLabel, title, subtitle, initials, children }: AppFrameProps) {
   const { leave } = useSession();
+  const [panelOpen, setPanelOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [leaving, setLeaving] = useState(false);
+  const accountAreaRef = useRef<HTMLDivElement>(null);
+  const avatarButtonRef = useRef<HTMLButtonElement>(null);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const drawerPanelRef = useRef<HTMLElement>(null);
+
+  // Desktop account panel: an outside press or Escape closes it
+  useEffect(() => {
+    if (!panelOpen) return;
+
+    function handleOutsidePress(event: PointerEvent) {
+      const area = accountAreaRef.current;
+      if (area && event.target instanceof Node && !area.contains(event.target)) {
+        setPanelOpen(false);
+      }
+    }
+    function handleEscape(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setPanelOpen(false);
+        avatarButtonRef.current?.focus();
+      }
+    }
+
+    document.addEventListener("pointerdown", handleOutsidePress);
+    document.addEventListener("keydown", handleEscape);
+    return () => {
+      document.removeEventListener("pointerdown", handleOutsidePress);
+      document.removeEventListener("keydown", handleEscape);
+    };
+  }, [panelOpen]);
+
+  // Phone drawer: focus moves inside when it opens, Escape closes it and returns focus
+  useEffect(() => {
+    if (!drawerOpen) return;
+
+    function handleEscape(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setDrawerOpen(false);
+        menuButtonRef.current?.focus();
+      }
+    }
+
+    drawerPanelRef.current?.querySelector<HTMLElement>("a, button")?.focus();
+    document.addEventListener("keydown", handleEscape);
+    return () => {
+      document.removeEventListener("keydown", handleEscape);
+    };
+  }, [drawerOpen]);
+
+  async function handleSignOut() {
+    setLeaving(true);
+    try {
+      await leave();
+    } catch {
+      setLeaving(false);
+    }
+  }
+
+  const quickEntries = NAV_ENTRIES.filter((entry) => entry.placement === "quick");
+  const moreEntries = NAV_ENTRIES.filter((entry) => entry.placement === "more");
 
   return (
     <>
       <header className="appNav">
+        <button
+          ref={menuButtonRef}
+          type="button"
+          className="menuButton"
+          aria-label="Open menu"
+          aria-expanded={drawerOpen}
+          aria-controls="mobileDrawer"
+          onClick={() => setDrawerOpen(true)}
+        >
+          <NavGlyph name="menu" />
+        </button>
         <Link to="/" className="appNavHome" aria-label="eebra home">
           <Wordmark sizePx={22} tone="onTeal" />
         </Link>
@@ -47,12 +182,72 @@ export function AppFrame({ activeLabel, title, subtitle, initials, children }: A
           )}
         </nav>
         <div className="appNavTail">
-          <button type="button" className="signOutButton" onClick={() => void leave()}>
-            Sign out
-          </button>
-          <div className="avatarDot" aria-hidden="true">{initials}</div>
+          <div className="accountArea" ref={accountAreaRef}>
+            <button
+              ref={avatarButtonRef}
+              type="button"
+              className="avatarButton"
+              aria-label="Account menu"
+              aria-expanded={panelOpen}
+              aria-controls="accountPanel"
+              onClick={() => setPanelOpen((open) => !open)}
+            >
+              <span className="avatarDot" aria-hidden="true">
+                {initials}
+              </span>
+            </button>
+            {panelOpen && (
+              <div id="accountPanel" className="accountPanel">
+                <button
+                  type="button"
+                  className="accountPanelItem"
+                  disabled={leaving}
+                  onClick={() => void handleSignOut()}
+                >
+                  {leaving ? "Signing out" : "Sign out"}
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </header>
+
+      {drawerOpen && (
+        <>
+          <div className="drawerScrim" onClick={() => setDrawerOpen(false)} aria-hidden="true" />
+          <aside id="mobileDrawer" className="drawerPanel" ref={drawerPanelRef} aria-label="More">
+            <div className="drawerHead">
+              <Wordmark sizePx={22} tone="onLight" />
+            </div>
+            <nav className="drawerLinks" aria-label="More pages">
+              {moreEntries.map((entry) =>
+                entry.to ? (
+                  <Link
+                    key={entry.label}
+                    to={entry.to}
+                    className={`drawerLink${entry.label === activeLabel ? " drawerLinkActive" : ""}`}
+                    aria-current={entry.label === activeLabel ? "page" : undefined}
+                    onClick={() => setDrawerOpen(false)}
+                  >
+                    {entry.label}
+                  </Link>
+                ) : null,
+              )}
+            </nav>
+            <div className="drawerFoot">
+              <button
+                type="button"
+                className="drawerSignOut"
+                disabled={leaving}
+                onClick={() => void handleSignOut()}
+              >
+                {leaving ? "Signing out" : "Sign out"}
+              </button>
+            </div>
+          </aside>
+        </>
+      )}
+
       <div className="appBand">
         <h1 className="appBandTitle">{title}</h1>
         {subtitle && <p className="appBandSub">{subtitle}</p>}
@@ -61,6 +256,28 @@ export function AppFrame({ activeLabel, title, subtitle, initials, children }: A
         <div className="desktopHint">Eebra works best on a desktop, but you can still view and edit rosters here.</div>
         {children}
       </main>
+
+      <nav className="bottomBar" aria-label="Quick">
+        {quickEntries.map((entry) => {
+          const glyph = entry.glyph ? <NavGlyph name={entry.glyph} /> : null;
+          return entry.to ? (
+            <Link
+              key={entry.label}
+              to={entry.to}
+              className={`bottomTab${entry.label === activeLabel ? " bottomTabActive" : ""}`}
+              aria-current={entry.label === activeLabel ? "page" : undefined}
+            >
+              {glyph}
+              <span>{entry.label}</span>
+            </Link>
+          ) : (
+            <span key={entry.label} className="bottomTab bottomTabDisabled" aria-disabled="true">
+              {glyph}
+              <span>{entry.label}</span>
+            </span>
+          );
+        })}
+      </nav>
     </>
   );
 }
