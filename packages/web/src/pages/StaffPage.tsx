@@ -1,22 +1,19 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { AppFrame } from "../components/AppFrame";
+import { StorePicker } from "../components/StorePicker";
+import { useOwnerStores } from "../hooks/use-owner-stores";
 import {
   createStaffMember,
   fetchStaff,
-  fetchStores,
-  fetchWhoAmI,
   removeStaffMember,
   updateStaffMember,
   type StaffDetails,
   type StaffView,
-  type StoreView,
-  type WhoAmIPayload,
 } from "../api-client";
 import "./stores-page.css";
 import "./staff-page.css";
 
-type LoadPhase = "loading" | "ready" | "failed";
 type StaffPhase = "idle" | "loading" | "ready" | "failed";
 
 type FormTarget =
@@ -125,12 +122,7 @@ function FormField(props: FormFieldProps) {
 }
 
 export function StaffPage() {
-  const [loadPhase, setLoadPhase] = useState<LoadPhase>("loading");
-  const [loadFailure, setLoadFailure] = useState("");
-  const [attemptCount, setAttemptCount] = useState(0);
-  const [profile, setProfile] = useState<WhoAmIPayload | null>(null);
-  const [storeOptions, setStoreOptions] = useState<StoreView[]>([]);
-  const [selectedStoreId, setSelectedStoreId] = useState("");
+  const { phase, failure, profile, isOwner, stores, selectedStoreId, pickStore, retry } = useOwnerStores();
 
   const [staffPhase, setStaffPhase] = useState<StaffPhase>("idle");
   const [staffFailure, setStaffFailure] = useState("");
@@ -145,35 +137,6 @@ export function StaffPage() {
   const [pendingRemovalId, setPendingRemovalId] = useState<string | null>(null);
   const [removingId, setRemovingId] = useState<string | null>(null);
   const [rowProblem, setRowProblem] = useState("");
-
-  useEffect(() => {
-    let abandoned = false;
-    setLoadPhase("loading");
-
-    async function loadProfileAndStores() {
-      const who = await fetchWhoAmI();
-      if (abandoned) return;
-      setProfile(who);
-      if (who.role === "owner") {
-        const fetchedStores = await fetchStores();
-        if (abandoned) return;
-        const orderedStores = [...fetchedStores].sort((left, right) => left.name.localeCompare(right.name));
-        setStoreOptions(orderedStores);
-        setSelectedStoreId((current) => current || orderedStores[0]?.storeId || "");
-      }
-      setLoadPhase("ready");
-    }
-
-    loadProfileAndStores().catch((caught: unknown) => {
-      if (abandoned) return;
-      setLoadFailure(describeFailure(caught));
-      setLoadPhase("failed");
-    });
-
-    return () => {
-      abandoned = true;
-    };
-  }, [attemptCount]);
 
   useEffect(() => {
     if (!selectedStoreId) {
@@ -232,7 +195,7 @@ export function StaffPage() {
     closeForm();
     setPendingRemovalId(null);
     setRowProblem("");
-    setSelectedStoreId(nextStoreId);
+    pickStore(nextStoreId);
   }
 
   async function handleSubmit(event: FormEvent) {
@@ -304,16 +267,17 @@ export function StaffPage() {
     }
   }
 
-  const isOwner = profile?.role === "owner";
   const initials = profile ? profile.email.slice(0, 2).toUpperCase() : "";
-  const chosenStore = storeOptions.find((option) => option.storeId === selectedStoreId);
-  let subtitle = "Loading your staff";
-  if (loadPhase === "ready" && !isOwner) {
+  const chosenStore = stores.find((option) => option.storeId === selectedStoreId);
+
+  // The header line stays quiet while loading, so the page only says "Loading" once, in the body
+  let subtitle = "";
+  if (phase === "ready" && !isOwner) {
     subtitle = "Staff management";
-  } else if (loadPhase === "ready" && chosenStore && staffPhase === "ready") {
-    subtitle = `${staffRows.length} at ${chosenStore.name}`;
-  } else if (loadPhase === "ready" && storeOptions.length === 0) {
+  } else if (phase === "ready" && stores.length === 0) {
     subtitle = "No stores yet";
+  } else if (phase === "ready" && chosenStore && staffPhase === "ready") {
+    subtitle = `${staffRows.length} at ${chosenStore.name}`;
   }
 
   const formIsOpen = formTarget.kind !== "closed";
@@ -321,26 +285,26 @@ export function StaffPage() {
 
   return (
     <AppFrame activeLabel="Staff" title="Staff" subtitle={subtitle} initials={initials}>
-      {loadPhase === "loading" && <p>Loading your staff</p>}
+      {phase === "loading" && <p>Loading your staff</p>}
 
-      {loadPhase === "failed" && (
+      {phase === "failed" && (
         <section className="readCard problemCard" role="alert">
           <h2 className="cardTitle">Could not load staff</h2>
-          <p>{loadFailure}</p>
-          <button type="button" className="secondaryButton" onClick={() => setAttemptCount((n) => n + 1)}>
+          <p>{failure}</p>
+          <button type="button" className="secondaryButton" onClick={retry}>
             Try again
           </button>
         </section>
       )}
 
-      {loadPhase === "ready" && !isOwner && (
+      {phase === "ready" && !isOwner && (
         <section className="readCard">
           <h2 className="cardTitle">Not available here yet</h2>
           <p>Staff management for manager accounts is coming soon. For now it is available to owners.</p>
         </section>
       )}
 
-      {loadPhase === "ready" && isOwner && storeOptions.length === 0 && (
+      {phase === "ready" && isOwner && stores.length === 0 && (
         <section className="readCard">
           <h2 className="cardTitle">Add a store first</h2>
           <p>Staff belong to a store, so create your first store before adding people.</p>
@@ -352,27 +316,11 @@ export function StaffPage() {
         </section>
       )}
 
-      {loadPhase === "ready" && isOwner && storeOptions.length > 0 && (
+      {phase === "ready" && isOwner && stores.length > 0 && (
         <>
-          <div className="staffPicker">
-            <label className="fieldLabel" htmlFor="staffStoreSelect">
-              Store
-            </label>
-            <select
-              id="staffStoreSelect"
-              className="textField"
-              value={selectedStoreId}
-              onChange={(event) => chooseStore(event.target.value)}
-            >
-              {storeOptions.map((option) => (
-                <option key={option.storeId} value={option.storeId}>
-                  {option.name}
-                </option>
-              ))}
-            </select>
-          </div>
+          <StorePicker fieldId="staffStoreSelect" stores={stores} value={selectedStoreId} onChange={chooseStore} />
 
-          {staffPhase === "loading" && <p>Loading staff</p>}
+          {(staffPhase === "loading" || staffPhase === "idle") && <p>Loading your staff</p>}
 
           {staffPhase === "failed" && (
             <section className="readCard problemCard" role="alert">
