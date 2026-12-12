@@ -196,6 +196,20 @@ storesRouter.delete("/:id", async (req, res) => {
     return;
   }
 
+  // Anything stored under STORE#<id> (staff now, shifts and rosters later) blocks the delete
+  const childProbe = await storeDocClient.send(
+    new QueryCommand({
+      TableName: storeTableName,
+      KeyConditionExpression: "PK = :storePartition",
+      ExpressionAttributeValues: { ":storePartition": `STORE#${storeId}` },
+      Limit: 1,
+    }),
+  );
+  if ((childProbe.Items?.length ?? 0) > 0) {
+    res.status(409).json({ error: "This store still has staff or roster data. Remove that first." });
+    return;
+  }
+
   try {
     await storeDocClient.send(
       new DeleteCommand({
