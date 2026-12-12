@@ -80,3 +80,27 @@ export interface StaffDraft {
   contactEmail: string | null;
   contactPhone: string | null;
 }
+
+// Stored as PK STORE#<storeId>, SK TEMPLATE#<templateId>
+export interface ShiftTemplateRecord {
+  PK: string;
+  SK: string;
+  orgId: string;
+  storeId: string;
+  templateId: string;
+  name: string;
+  // 24 hour clock times as HH:MM. An end time earlier than the start means the shift runs past midnight.
+  startTime: string;
+  endTime: string;
+  unpaidBreakMinutes: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+// What the client sends when creating or editing a shift template
+export interface ShiftTemplateDraft {
+  name: string;
+  startTime: string;
+  endTime: string;
+  unpaidBreakMinutes: number;
+}

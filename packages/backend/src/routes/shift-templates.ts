@@ -1,0 +1,274 @@
+import { Router } from "express";
+import { DynamoDBClient, ConditionalCheckFailedException } from "@aws-sdk/client-dynamodb";
+import {
+  DynamoDBDocumentClient,
+  GetCommand,
+  QueryCommand,
+  PutCommand,
+  UpdateCommand,
+  DeleteCommand,
+} from "@aws-sdk/lib-dynamodb";
+import { ulid } from "ulid";
+import type { ShiftTemplateRecord } from "@eebra/core/types";
+import { isClockTime, measureShift } from "@eebra/core/shift-math";
+import { requireStoreAccess, readGatedStoreId } from "../middleware/store-gate";
+
+const templateDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
+const templateTableName = process.env.EEBRA_TABLE_NAME!;
+
+const TEMPLATE_ID_PATTERN = /^[0-9A-HJKMNP-TV-Z]{26}$/;
+const NAME_CEILING = 60;
+const BREAK_MINUTES_CEILING = 120;
+
+interface ParsedTemplateFields {
+  name?: string;
+  startTime?: string;
+  endTime?: string;
+  unpaidBreakMinutes?: number;
+}
+
+type ParseOutcome = { ok: true; fields: ParsedTemplateFields } | { ok: false; message: string };
+
+function fail(message: string): ParseOutcome {
+  return { ok: false, message };
+}
+
+function toTemplateView(record: ShiftTemplateRecord) {
+  const span = measureShift(record.startTime, record.endTime, record.unpaidBreakMinutes);
+  return {
+    templateId: record.templateId,
+    storeId: record.storeId,
+    name: record.name,
+    startTime: record.startTime,
+    endTime: record.endTime,
+    unpaidBreakMinutes: record.unpaidBreakMinutes,
+    // Calculated from the times, never stored, so they cannot go stale
+    period: span.period,
+    paidMinutes: span.paidMinutes,
+    crossesMidnight: span.crossesMidnight,
+    createdAt: record.createdAt,
+    updatedAt: record.updatedAt,
+  };
+}
+
+function describeShiftProblem(startTime: string, endTime: string, unpaidBreakMinutes: number): string | null {
+  if (startTime === endTime) {
+    return "Start and end times must be different";
+  }
+  const span = measureShift(startTime, endTime, unpaidBreakMinutes);
+  if (unpaidBreakMinutes >= span.grossMinutes) {
+    return "The unpaid break must be shorter than the shift";
+  }
+  return null;
+}
+
+function readTemplateFields(rawBody: unknown): ParseOutcome {
+  if (typeof rawBody !== "object" || rawBody === null) {
+    return fail("Request body must be a JSON object");
+  }
+  const body = rawBody as Record<string, unknown>;
+  const fields: ParsedTemplateFields = {};
+
+  if ("name" in body) {
+    if (typeof body.name !== "string") return fail("Name must be text");
+    const trimmedName = body.name.trim();
+    if (trimmedName.length === 0 || trimmedName.length > NAME_CEILING) {
+      return fail(`Name must be 1 to ${NAME_CEILING} characters`);
+    }
+    fields.name = trimmedName;
+  }
+
+  if ("startTime" in body) {
+    if (typeof body.startTime !== "string" || !isClockTime(body.startTime)) {
+      return fail("Start time must look like 06:00 on a 24 hour clock");
+    }
+    fields.startTime = body.startTime;
+  }
+
+  if ("endTime" in body) {
+    if (typeof body.endTime !== "string" || !isClockTime(body.endTime)) {
+      return fail("End time must look like 14:00 on a 24 hour clock");
+    }
+    fields.endTime = body.endTime;
+  }
+
+  if ("unpaidBreakMinutes" in body) {
+    const rawBreak = body.unpaidBreakMinutes;
+    if (
+      typeof rawBreak !== "number" ||
+      !Number.isInteger(rawBreak) ||
+      rawBreak < 0 ||
+      rawBreak > BREAK_MINUTES_CEILING
+    ) {
+      return fail(`Unpaid break must be a whole number of minutes from 0 to ${BREAK_MINUTES_CEILING}`);
+    }
+    fields.unpaidBreakMinutes = rawBreak;
+  }
+
+  return { ok: true, fields };
+}
+
+export const shiftTemplatesRouter = Router({ mergeParams: true });
+shiftTemplatesRouter.use(requireStoreAccess);
+
+shiftTemplatesRouter.get("/", async (_req, res) => {
+  const found = await templateDocClient.send(
+    new QueryCommand({
+      TableName: templateTableName,
+      KeyConditionExpression: "PK = :storePartition AND begins_with(SK, :templatePrefix)",
+      ExpressionAttributeValues: {
+        ":storePartition": `STORE#${readGatedStoreId(res)}`,
+        ":templatePrefix": "TEMPLATE#",
+      },
+    }),
+  );
+  const records = (found.Items ?? []) as ShiftTemplateRecord[];
+  records.sort((left, right) => left.startTime.localeCompare(right.startTime) || left.name.localeCompare(right.name));
+  res.json({ templates: records.map(toTemplateView) });
+});
+
+shiftTemplatesRouter.post("/", async (req, res) => {
+  const outcome = readTemplateFields(req.body);
+  if (!outcome.ok) {
+    res.status(400).json({ error: outcome.message });
+    return;
+  }
+  const { name, startTime, endTime } = outcome.fields;
+  if (name === undefined || startTime === undefined || endTime === undefined) {
+    res.status(400).json({ error: "Name, start time and end time are required" });
+    return;
+  }
+  const unpaidBreakMinutes = outcome.fields.unpaidBreakMinutes ?? 0;
+
+  const shiftProblem = describeShiftProblem(startTime, endTime, unpaidBreakMinutes);
+  if (shiftProblem) {
+    res.status(400).json({ error: shiftProblem });
+    return;
+  }
+
+  const storeId = readGatedStoreId(res);
+  const templateId = ulid();
+  const stamp = new Date().toISOString();
+  const freshRecord: ShiftTemplateRecord = {
+    PK: `STORE#${storeId}`,
+    SK: `TEMPLATE#${templateId}`,
+    orgId: req.auth!.orgId,
+    storeId,
+    templateId,
+    name,
+    startTime,
+    endTime,
+    unpaidBreakMinutes,
+    createdAt: stamp,
+    updatedAt: stamp,
+  };
+
+  await templateDocClient.send(
+    new PutCommand({
+      TableName: templateTableName,
+      Item: freshRecord,
+      ConditionExpression: "attribute_not_exists(PK)",
+    }),
+  );
+  res.status(201).json(toTemplateView(freshRecord));
+});
+
+shiftTemplatesRouter.patch("/:templateId", async (req, res) => {
+  const templateId = req.params.templateId;
+  if (!templateId || !TEMPLATE_ID_PATTERN.test(templateId)) {
+    res.status(400).json({ error: "Invalid template id" });
+    return;
+  }
+
+  const outcome = readTemplateFields(req.body);
+  if (!outcome.ok) {
+    res.status(400).json({ error: outcome.message });
+    return;
+  }
+  if (Object.keys(outcome.fields).length === 0) {
+    res.status(400).json({ error: "Nothing to update" });
+    return;
+  }
+
+  const storeKey = `STORE#${readGatedStoreId(res)}`;
+  const itemKey = { PK: storeKey, SK: `TEMPLATE#${templateId}` };
+
+  // A change to any timing field must be checked against the stored values for the other two
+  const { startTime, endTime, unpaidBreakMinutes } = outcome.fields;
+  if (startTime !== undefined || endTime !== undefined || unpaidBreakMinutes !== undefined) {
+    const existing = await templateDocClient.send(
+      new GetCommand({ TableName: templateTableName, Key: itemKey }),
+    );
+    if (!existing.Item) {
+      res.status(404).json({ error: "Shift template not found" });
+      return;
+    }
+    const current = existing.Item as ShiftTemplateRecord;
+    const shiftProblem = describeShiftProblem(
+      startTime ?? current.startTime,
+      endTime ?? current.endTime,
+      unpaidBreakMinutes ?? current.unpaidBreakMinutes,
+    );
+    if (shiftProblem) {
+      res.status(400).json({ error: shiftProblem });
+      return;
+    }
+  }
+
+  const setClauses = ["updatedAt = :editStamp"];
+  const aliasMap: Record<string, string> = {};
+  const valueMap: Record<string, unknown> = { ":editStamp": new Date().toISOString() };
+
+  Object.entries(outcome.fields).forEach(([fieldName, fieldValue], position) => {
+    if (fieldValue === undefined) return;
+    setClauses.push(`#field${position} = :value${position}`);
+    aliasMap[`#field${position}`] = fieldName;
+    valueMap[`:value${position}`] = fieldValue;
+  });
+
+  try {
+    const changed = await templateDocClient.send(
+      new UpdateCommand({
+        TableName: templateTableName,
+        Key: itemKey,
+        UpdateExpression: `SET ${setClauses.join(", ")}`,
+        ExpressionAttributeNames: aliasMap,
+        ExpressionAttributeValues: valueMap,
+        ConditionExpression: "attribute_exists(PK)",
+        ReturnValues: "ALL_NEW",
+      }),
+    );
+    res.json(toTemplateView(changed.Attributes as ShiftTemplateRecord));
+  } catch (caught) {
+    if (caught instanceof ConditionalCheckFailedException) {
+      res.status(404).json({ error: "Shift template not found" });
+      return;
+    }
+    throw caught;
+  }
+});
+
+shiftTemplatesRouter.delete("/:templateId", async (req, res) => {
+  const templateId = req.params.templateId;
+  if (!templateId || !TEMPLATE_ID_PATTERN.test(templateId)) {
+    res.status(400).json({ error: "Invalid template id" });
+    return;
+  }
+
+  try {
+    await templateDocClient.send(
+      new DeleteCommand({
+        TableName: templateTableName,
+        Key: { PK: `STORE#${readGatedStoreId(res)}`, SK: `TEMPLATE#${templateId}` },
+        ConditionExpression: "attribute_exists(PK)",
+      }),
+    );
+    res.status(204).end();
+  } catch (caught) {
+    if (caught instanceof ConditionalCheckFailedException) {
+      res.status(404).json({ error: "Shift template not found" });
+      return;
+    }
+    throw caught;
+  }
+});
