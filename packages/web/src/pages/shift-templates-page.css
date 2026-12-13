@@ -46,17 +46,21 @@
   padding: 2px 8px;
   border-radius: var(--radius-sm);
   font-size: 12px;
-  font-weight: 500;
+  font-weight: 600;
   line-height: 1.4;
-  color: #ffffff;
 }
 
+/* Same AM and PM tints with a left stripe as the roster blocks, so a shift looks the same on both pages */
 .shiftChipAm {
-  background: var(--teal);
+  background: #fde7c8;
+  color: #7a3e00;
+  border-left: 4px solid #e08a1e;
 }
 
 .shiftChipPm {
-  background: var(--teal-pm);
+  background: #d9e7f5;
+  color: #1d3557;
+  border-left: 4px solid #2f5d8a;
 }
 
 .shiftIntro {
