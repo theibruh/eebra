@@ -14,7 +14,7 @@ import type {
   StaffRecord,
 } from "@eebra/core/types";
 import { measureShift } from "@eebra/core/shift-math";
-import { WEEKDAY_NAMES, isCalendarDate, isWithinWeek, isoWeekday, weekDates } from "@eebra/core/roster-week";
+import { WEEKDAY_NAMES, addDays, isCalendarDate, isWithinWeek, isoWeekday, weekDates } from "@eebra/core/roster-week";
 import { requireStoreAccess, readGatedStore } from "../middleware/store-gate";
 
 const rosterDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
@@ -89,6 +89,24 @@ function checkShiftPath(rawDate: unknown, rawStaffId: unknown, weekStart: string
   return { date, staffId };
 }
 
+// Shifts from the day before the week that run past midnight, so they count toward cover on the first morning.
+// That day belongs to the previous week. The week start day is locked once rosters exist, so it began 7 days earlier.
+async function loadPreviousOvernight(storeId: string, weekStart: string) {
+  const dayBefore = addDays(weekStart, -1);
+  const found = await rosterDocClient.send(
+    new QueryCommand({
+      TableName: rosterTableName,
+      KeyConditionExpression: "PK = :storePartition AND begins_with(SK, :dayPrefix)",
+      ExpressionAttributeValues: {
+        ":storePartition": `STORE#${storeId}`,
+        ":dayPrefix": rosterShiftKey(addDays(weekStart, -7), dayBefore, ""),
+      },
+    }),
+  );
+  const records = (found.Items ?? []) as RosterShiftRecord[];
+  return records.map(toShiftView).filter((shift) => shift.crossesMidnight);
+}
+
 export const rostersRouter = Router({ mergeParams: true });
 rostersRouter.use(requireStoreAccess);
 
@@ -128,6 +146,8 @@ rostersRouter.get("/:weekStart", async (req, res) => {
     // Null until the first shift is assigned in this week
     status: header?.status ?? null,
     shifts: shifts.map(toShiftView),
+    // Kept apart from shifts so they never count toward this week's hours
+    previousOvernight: await loadPreviousOvernight(store.storeId, weekStart),
   });
 });
 
