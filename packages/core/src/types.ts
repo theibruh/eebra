@@ -108,3 +108,39 @@ export interface ShiftTemplateDraft {
   endTime: string;
   unpaidBreakMinutes: number;
 }
+
+// Published and locked arrive with the roster lifecycle in Phase 3
+export type RosterStatus = "draft";
+
+// Stored as PK STORE#<storeId>, SK ROSTER#<weekStart>
+export interface RosterRecord {
+  PK: string;
+  SK: string;
+  orgId: string;
+  storeId: string;
+  // YYYY-MM-DD, always falls on the store's weekStartDay
+  weekStart: string;
+  status: RosterStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+
+// Stored as PK STORE#<storeId>, SK ROSTER#<weekStart>#SHIFT#<date>#<staffId>
+// One shift per staff member per day. A shift belongs to the day it starts.
+export interface RosterShiftRecord {
+  PK: string;
+  SK: string;
+  orgId: string;
+  storeId: string;
+  weekStart: string;
+  date: string;
+  staffId: string;
+  // Reference only. The fields below are a copy taken at assign time, so later template edits never change this shift.
+  templateId: string;
+  templateName: string;
+  startTime: string;
+  endTime: string;
+  unpaidBreakMinutes: number;
+  createdAt: string;
+  updatedAt: string;
+}

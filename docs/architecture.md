@@ -88,11 +88,13 @@ flowchart TB
   guard --> owners["ownersOnly"]
 
   gate --> templates["/stores/:storeId/shift-templates"]
+  gate --> rosters["/stores/:storeId/rosters<br/>load a week, assign and clear a cell"]
   staffGate --> staff["/stores/:storeId/staff"]
   owners --> stores["/stores<br/>delete blocked while the STORE# partition has items"]
 
-  core["@eebra/core<br/>types, shift-math, constants"]
+  core["@eebra/core<br/>types, shift-math, roster-week, constants"]
   templates -. "measureShift" .-> core
+  rosters -. "measureShift, week dates" .-> core
   staff -. "types" .-> core
   stores -. "types" .-> core
 
@@ -101,6 +103,7 @@ flowchart TB
   gate --> table
   me --> table
   templates --> table
+  rosters --> table
   staff --> table
   stores --> table
 ```
@@ -144,3 +147,7 @@ One DynamoDB table, keys `PK` and `SK`, plus index `gsi1` on `GSI1PK` and `GSI1S
 | Store | `ORG#<orgId>` | `STORE#<storeId>` | `/stores` |
 | Staff | `STORE#<storeId>` | `STAFF#<staffId>` | `/stores/:storeId/staff` |
 | Shift template | `STORE#<storeId>` | `TEMPLATE#<templateId>` | `/stores/:storeId/shift-templates` |
+| Roster week | `STORE#<storeId>` | `ROSTER#<weekStart>` | `/stores/:storeId/rosters`, created on the first assign |
+| Roster shift | `STORE#<storeId>` | `ROSTER#<weekStart>#SHIFT#<date>#<staffId>` | `/stores/:storeId/rosters` |
+
+A roster shift keeps a copy of the template's name, times and break taken at assign time, so editing a template never changes an existing roster. Paid hours are calculated with `measureShift` on read. Loading a week is one Query on `begins_with(SK, "ROSTER#<weekStart>")`, which returns the header and every shift. There is one shift per staff member per day.

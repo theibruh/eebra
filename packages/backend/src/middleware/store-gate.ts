@@ -1,6 +1,7 @@
 import type { Request, Response, NextFunction } from "express";
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient, GetCommand } from "@aws-sdk/lib-dynamodb";
+import type { StoreRecord } from "@eebra/core/types";
 
 const gateDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 const gateTableName = process.env.EEBRA_TABLE_NAME!;
@@ -40,10 +41,16 @@ export async function requireStoreAccess(req: Request, res: Response, next: Next
   }
 
   res.locals.storeId = storeId;
+  res.locals.store = storeLookup.Item as StoreRecord;
   next();
 }
 
 // Only call this after requireStoreAccess has run on the route
 export function readGatedStoreId(res: Response): string {
   return res.locals.storeId as string;
+}
+
+// The store item the gate already read, so routes need no second read. Only call after requireStoreAccess.
+export function readGatedStore(res: Response): StoreRecord {
+  return res.locals.store as StoreRecord;
 }

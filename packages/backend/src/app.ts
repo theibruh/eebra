@@ -5,6 +5,7 @@ import { meRouter } from "./routes/me";
 import { storesRouter } from "./routes/stores";
 import { staffRouter } from "./routes/staff";
 import { shiftTemplatesRouter } from "./routes/shift-templates";
+import { rostersRouter } from "./routes/rosters";
 import { authGuard } from "./middleware/auth-guard";
 import "./augmentations";
 
@@ -19,6 +20,7 @@ eebraApp.use("/me", authGuard, meRouter);
 // The store scoped mounts must come before /stores, otherwise the owner only stores router would catch their paths first
 eebraApp.use("/stores/:storeId/staff", authGuard, staffRouter);
 eebraApp.use("/stores/:storeId/shift-templates", authGuard, shiftTemplatesRouter);
+eebraApp.use("/stores/:storeId/rosters", authGuard, rostersRouter);
 eebraApp.use("/stores", authGuard, storesRouter);
 
 eebraApp.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
