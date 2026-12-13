@@ -2,6 +2,7 @@ import { Router, type Request, type Response, type NextFunction } from "express"
 import { DynamoDBClient, ConditionalCheckFailedException } from "@aws-sdk/client-dynamodb";
 import {
   DynamoDBDocumentClient,
+  GetCommand,
   QueryCommand,
   PutCommand,
   UpdateCommand,
@@ -175,6 +176,33 @@ storesRouter.patch("/:id", async (req, res) => {
     return;
   }
 
+  const storeKey = { PK: `ORG#${req.auth!.orgId}`, SK: `STORE#${storeId}` };
+
+  // Saved rosters are keyed by their week start date, so the week start day is fixed once any exist.
+  // The edit form always sends the field, so only a real change is refused.
+  if (weekStartDay !== undefined) {
+    const rosterProbe = await storeDocClient.send(
+      new QueryCommand({
+        TableName: storeTableName,
+        KeyConditionExpression: "PK = :storePartition AND begins_with(SK, :rosterPrefix)",
+        ExpressionAttributeValues: { ":storePartition": `STORE#${storeId}`, ":rosterPrefix": "ROSTER#" },
+        Limit: 1,
+      }),
+    );
+    if ((rosterProbe.Items?.length ?? 0) > 0) {
+      const current = await storeDocClient.send(new GetCommand({ TableName: storeTableName, Key: storeKey }));
+      if (!current.Item) {
+        res.status(404).json({ error: "Store not found" });
+        return;
+      }
+      const currentDay = (current.Item as StoreRecord).weekStartDay ?? DEFAULT_WEEK_START_DAY;
+      if (weekStartDay !== currentDay) {
+        res.status(409).json({ error: "This store already has rosters, so its week start day can't change" });
+        return;
+      }
+    }
+  }
+
   const setClauses = ["updatedAt = :editStamp"];
   const aliasMap: Record<string, string> = {};
   const valueMap: Record<string, unknown> = { ":editStamp": new Date().toISOString() };
@@ -198,7 +226,7 @@ storesRouter.patch("/:id", async (req, res) => {
     const changed = await storeDocClient.send(
       new UpdateCommand({
         TableName: storeTableName,
-        Key: { PK: `ORG#${req.auth!.orgId}`, SK: `STORE#${storeId}` },
+        Key: storeKey,
         UpdateExpression: `SET ${setClauses.join(", ")}`,
         ExpressionAttributeNames: Object.keys(aliasMap).length > 0 ? aliasMap : undefined,
         ExpressionAttributeValues: valueMap,
