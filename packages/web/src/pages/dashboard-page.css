@@ -1,0 +1,112 @@
+/* Needs attention: one card per store, a line per problem */
+.attentionList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-md);
+  max-width: 760px;
+}
+
+.attentionCard {
+  background: #ffffff;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.attentionCardHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap-sm);
+  padding: 10px var(--pad-card);
+  background: var(--cream-pale);
+  border-bottom: 1px solid var(--border);
+}
+
+.attentionCardHead h2 {
+  font-size: 16px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.attentionPill {
+  flex: 0 0 auto;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  background: #fbe9ec;
+  color: var(--danger-text);
+}
+
+.attentionPillClear {
+  background: #e6f2ea;
+  color: var(--success);
+}
+
+.attentionGroup {
+  margin: 0;
+  padding: 10px var(--pad-card) 2px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-secondary);
+}
+
+.attentionRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  padding: 8px var(--pad-card);
+  border-bottom: 1px solid var(--border-hairline);
+  color: var(--text-primary);
+  font-weight: 400;
+}
+
+.attentionRow:last-child {
+  border-bottom: none;
+}
+
+a.attentionRow:hover {
+  background: var(--cream-pale);
+}
+
+.attentionDot {
+  flex: 0 0 auto;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+
+.attentionDotNone { background: var(--danger); }
+.attentionDotShort { background: var(--warning); }
+.attentionDotOver { background: var(--danger); border-radius: 2px; }
+.attentionDotSetup { background: #ffffff; border: 2px solid var(--teal); }
+
+.attentionText {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.attentionText small {
+  display: block;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.attentionGo {
+  flex: 0 0 auto;
+  color: var(--teal);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.attentionClearRow {
+  padding: 12px var(--pad-card);
+  color: var(--text-secondary);
+}
+
+@media (max-width: 640px) {
+  /* The arrow alone is enough on a phone; the whole row is the link */
+  .attentionGoWords { display: none; }
+}

@@ -1,5 +1,6 @@
 import { fetchAuthSession } from "aws-amplify/auth";
 import type { OpeningHours } from "@eebra/core/types";
+import type { AttentionStoreInput } from "@eebra/core/attention";
 
 export interface WhoAmIPayload {
   orgId: string;
@@ -265,4 +266,15 @@ export async function clearRosterShift(
   staffId: string,
 ): Promise<void> {
   await callApi<void>(rosterShiftRoute(storeId, weekStart, date, staffId), "DELETE");
+}
+
+export interface AttentionPayload {
+  today: string;
+  // Every store the caller can access: owners all of them, managers their own
+  stores: AttentionStoreInput[];
+}
+
+// today is the browser's own date, so "this week" matches what the person sees
+export function fetchAttention(today: string): Promise<AttentionPayload> {
+  return callApi<AttentionPayload>(`/attention?today=${encodeURIComponent(today)}`);
 }

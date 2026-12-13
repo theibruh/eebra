@@ -1,26 +1,168 @@
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
+import { addDays } from "@eebra/core/roster-week";
+import { formatClockTime, formatDuration } from "@eebra/core/shift-math";
+import type { CoverGap } from "@eebra/core/cover-check";
+import { collectAttention, type AttentionItem, type StoreAttention } from "@eebra/core/attention";
 import { AppFrame } from "../components/AppFrame";
-import { fetchWhoAmI, type WhoAmIPayload } from "../api-client";
+import { fetchAttention, fetchWhoAmI, type WhoAmIPayload } from "../api-client";
+import "./dashboard-page.css";
 
 type LoadPhase = "loading" | "ready" | "failed";
 
-function capitalise(word: string): string {
-  return word.charAt(0).toUpperCase() + word.slice(1);
+// Today on this device's clock as YYYY-MM-DD
+function localToday(): string {
+  const now = new Date();
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+  return `${now.getFullYear()}-${month}-${day}`;
+}
+
+function formatDay(calendarDate: string, options: Intl.DateTimeFormatOptions): string {
+  return new Intl.DateTimeFormat("en-AU", { ...options, timeZone: "UTC" }).format(
+    new Date(`${calendarDate}T00:00:00Z`),
+  );
+}
+
+// "14 to 20 Dec", or "28 Dec to 3 Jan" across a month end
+function weekRange(weekStart: string): string {
+  const weekEnd = addDays(weekStart, 6);
+  const sameMonth = weekStart.slice(0, 7) === weekEnd.slice(0, 7);
+  const first = formatDay(weekStart, sameMonth ? { day: "numeric" } : { day: "numeric", month: "short" });
+  return `${first} to ${formatDay(weekEnd, { day: "numeric", month: "short" })}`;
+}
+
+// Turns minutes from midnight into 2:00pm, with 1440 read as midnight
+function minuteClock(minute: number): string {
+  if (minute >= 24 * 60) return "midnight";
+  const hourPart = String(Math.floor(minute / 60)).padStart(2, "0");
+  const minutePart = String(minute % 60).padStart(2, "0");
+  return formatClockTime(`${hourPart}:${minutePart}`);
+}
+
+function describeGap(gap: CoverGap, minStaff: number): string {
+  const span = `${minuteClock(gap.startMinute)} to ${minuteClock(gap.endMinute)}`;
+  return gap.level === "none" ? `Nobody on ${span}` : `Only ${gap.fewestOn} on ${span} (need ${minStaff})`;
+}
+
+interface AttentionLine {
+  key: string;
+  dot: string;
+  text: string;
+  detail: string;
+  to: string;
+  goWords: string;
+}
+
+function rosterLink(storeId: string, param: "day" | "week", date: string): string {
+  return `/roster?store=${encodeURIComponent(storeId)}&${param}=${date}`;
+}
+
+function toLine(storeId: string, item: AttentionItem): AttentionLine {
+  switch (item.kind) {
+    case "cover":
+      return {
+        key: `cover|${item.date}`,
+        dot: item.level === "none" ? "attentionDotNone" : "attentionDotShort",
+        text: item.gaps.map((gap) => describeGap(gap, item.minStaff)).join(", "),
+        detail: formatDay(item.date, { weekday: "short", day: "numeric", month: "short" }),
+        to: rosterLink(storeId, "day", item.date),
+        goWords: "Open roster",
+      };
+    case "overHours":
+      return {
+        key: `over|${item.weekStart}|${item.staffId}`,
+        dot: "attentionDotOver",
+        text: `${item.fullName} is ${formatDuration(item.paidMinutes - item.maxWeeklyHours * 60)} over their ${
+          item.maxWeeklyHours
+        }h limit`,
+        detail: `Week of ${formatDay(item.weekStart, { day: "numeric", month: "short" })}`,
+        to: rosterLink(storeId, "week", item.weekStart),
+        goWords: "Open roster",
+      };
+    case "noOpeningHours":
+      return {
+        key: "hours",
+        dot: "attentionDotSetup",
+        text: "Opening hours aren't set, so cover can't be checked",
+        detail: "",
+        to: "/stores",
+        goWords: "Set hours",
+      };
+    case "removedStaffShifts":
+      return {
+        key: `removed|${item.weekStart}`,
+        dot: "attentionDotSetup",
+        text: `${item.count === 1 ? "1 shift belongs" : `${item.count} shifts belong`} to removed staff`,
+        detail: `Week of ${formatDay(item.weekStart, { day: "numeric", month: "short" })}`,
+        to: rosterLink(storeId, "week", item.weekStart),
+        goWords: "Open roster",
+      };
+  }
+}
+
+function AttentionGroup({ title, storeId, items }: { title: string; storeId: string; items: AttentionItem[] }) {
+  if (items.length === 0) return null;
+  return (
+    <>
+      <h3 className="attentionGroup">{title}</h3>
+      {items.map((item) => {
+        const line = toLine(storeId, item);
+        return (
+          <Link key={line.key} className="attentionRow" to={line.to}>
+            <span className={`attentionDot ${line.dot}`} aria-hidden="true" />
+            <span className="attentionText">
+              {line.text}
+              {line.detail && <small>{line.detail}</small>}
+            </span>
+            <span className="attentionGo">
+              <span className="attentionGoWords">{line.goWords} </span>›
+            </span>
+          </Link>
+        );
+      })}
+    </>
+  );
+}
+
+function StoreCard({ store }: { store: StoreAttention }) {
+  return (
+    <section className="attentionCard" aria-label={store.name}>
+      <div className="attentionCardHead">
+        <h2>{store.name}</h2>
+        <span className={`attentionPill${store.total === 0 ? " attentionPillClear" : ""}`}>
+          {store.total === 0 ? "All clear" : store.total === 1 ? "1 thing" : `${store.total} things`}
+        </span>
+      </div>
+      {store.total === 0 ? (
+        <p className="attentionClearRow">Every open day this week and next has enough people</p>
+      ) : (
+        <>
+          <AttentionGroup title={`This week, ${weekRange(store.thisWeekStart)}`} storeId={store.storeId} items={store.thisWeek} />
+          <AttentionGroup title={`Next week, ${weekRange(store.nextWeekStart)}`} storeId={store.storeId} items={store.nextWeek} />
+          <AttentionGroup title="Setup" storeId={store.storeId} items={store.setup} />
+        </>
+      )}
+    </section>
+  );
 }
 
 export function DashboardPage() {
   const [loadPhase, setLoadPhase] = useState<LoadPhase>("loading");
   const [profile, setProfile] = useState<WhoAmIPayload | null>(null);
+  const [stores, setStores] = useState<StoreAttention[]>([]);
   const [failureText, setFailureText] = useState("");
   const [attemptCount, setAttemptCount] = useState(0);
 
   useEffect(() => {
     let abandoned = false;
     setLoadPhase("loading");
-    fetchWhoAmI()
-      .then((payload) => {
+    const today = localToday();
+    Promise.all([fetchWhoAmI(), fetchAttention(today)])
+      .then(([who, attention]) => {
         if (abandoned) return;
-        setProfile(payload);
+        setProfile(who);
+        setStores(attention.stores.map((store) => collectAttention(store, today)));
         setLoadPhase("ready");
       })
       .catch((caught: unknown) => {
@@ -34,17 +176,22 @@ export function DashboardPage() {
   }, [attemptCount]);
 
   const initials = profile ? profile.email.slice(0, 2).toUpperCase() : "";
+  const total = stores.reduce((sum, store) => sum + store.total, 0);
 
-  // The header line stays quiet until the account loads, so the page only says "Loading" once, in the body
-  const subtitle = profile ? `Signed in as ${profile.email}` : "";
+  // The header line stays quiet while loading, so the page only says "Loading" once, in the body
+  let subtitle = "";
+  if (loadPhase === "ready" && stores.length > 0) {
+    const where = stores.length === 1 ? "this week and next" : "across your stores, this week and next";
+    subtitle = total === 0 ? "Nothing needs attention" : `${total === 1 ? "1 thing" : `${total} things`} ${where}`;
+  }
 
   return (
-    <AppFrame activeLabel="Dashboard" title="Dashboard" subtitle={subtitle} initials={initials}>
-      {loadPhase === "loading" && <p>Loading your account</p>}
+    <AppFrame activeLabel="Dashboard" title="Needs attention" subtitle={subtitle} initials={initials}>
+      {loadPhase === "loading" && <p>Loading your stores</p>}
 
       {loadPhase === "failed" && (
         <section className="readCard problemCard" role="alert">
-          <h2 className="cardTitle">Could not reach your account</h2>
+          <h2 className="cardTitle">Could not load what needs attention</h2>
           <p>{failureText}</p>
           <p>If you just signed up, wait a few seconds for your organisation to be created, then try again.</p>
           <button type="button" className="secondaryButton" onClick={() => setAttemptCount((n) => n + 1)}>
@@ -53,21 +200,33 @@ export function DashboardPage() {
         </section>
       )}
 
-      {loadPhase === "ready" && profile && (
+      {loadPhase === "ready" && stores.length === 0 && (
         <section className="readCard">
-          <h2 className="cardTitle">Your account</h2>
-          <dl className="detailList">
-            <div><dt>Email</dt><dd>{profile.email}</dd></div>
-            <div><dt>Role</dt><dd>{capitalise(profile.role)}</dd></div>
-            <div><dt>Organisation ID</dt><dd>{profile.orgId}</dd></div>
-            <div><dt>User ID</dt><dd>{profile.userId}</dd></div>
-            <div>
-              <dt>Stores</dt>
-              <dd>{profile.storeIds.length === 0 ? "All stores" : profile.storeIds.join(", ")}</dd>
-            </div>
-          </dl>
-          <p className="okLine">Connected to the Eebra API.</p>
+          {profile?.role === "owner" ? (
+            <>
+              <h2 className="cardTitle">Add a store first</h2>
+              <p>Once a store has staff, shifts and opening hours, anything that needs fixing shows up here.</p>
+              <p>
+                <Link className="primaryButton" to="/stores">
+                  Go to stores
+                </Link>
+              </p>
+            </>
+          ) : (
+            <>
+              <h2 className="cardTitle">No stores yet</h2>
+              <p>Ask your owner to give you access to a store.</p>
+            </>
+          )}
         </section>
+      )}
+
+      {loadPhase === "ready" && stores.length > 0 && (
+        <div className="attentionList">
+          {stores.map((store) => (
+            <StoreCard key={store.storeId} store={store} />
+          ))}
+        </div>
       )}
     </AppFrame>
   );
