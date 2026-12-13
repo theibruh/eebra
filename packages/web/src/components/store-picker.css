@@ -9,6 +9,14 @@
     appearance: base-select;
   }
 
+  /* textField makes the select a block, which stacks the chosen text over the arrow. Keep them on one line. */
+  .storePickerSelect {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--gap-sm);
+  }
+
   .storePickerSelect::picker(select) {
     margin-top: 4px;
     padding: 4px;
