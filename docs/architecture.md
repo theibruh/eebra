@@ -26,6 +26,7 @@ Everything runs in one AWS account in `ap-southeast-2`, defined in `sst.config.t
 4. `api-client.ts` sends HTTPS JSON requests with the access token to the Lambda function URL, which runs the API Lambda.
 5. `authGuard` checks the token signature against the user pool's public keys.
 6. The API routes read and write the single DynamoDB table.
+7. When an owner invites or removes a manager, the API Lambda also creates, reads or deletes that user in the Cognito user pool (see Manager invites below).
 
 Both Lambdas write logs to CloudWatch with one week retention.
 
@@ -35,11 +36,11 @@ Both Lambdas write logs to CloudWatch with one week retention.
 flowchart LR
   manager["Store owner or manager<br/>builds stores, staff, shifts and rosters"]
   eebra["Eebra<br/>roster and wage web app"]
-  email["Cognito default email sender<br/>verification codes"]
+  email["Cognito default email sender<br/>verification codes and manager invites"]
 
   manager -- "uses in a browser" --> eebra
-  eebra -- "sends sign up codes through" --> email
-  email -- "verification email" --> manager
+  eebra -- "sends sign up codes and invites through" --> email
+  email -- "verification code or temporary password" --> manager
 ```
 
 ## Level 2: containers
@@ -66,6 +67,7 @@ flowchart LR
   url --> api
   api -- "5 verify token with pool keys" --> pool
   api -- "6 read and write items" --> table
+  api -- "7 create, read and delete manager users" --> pool
   api --> logs
   trigger --> logs
 ```
@@ -87,11 +89,14 @@ flowchart TB
   guard --> gate["requireStoreAccess<br/>owner or manager, store scope, store in caller org"]
   guard --> staffGate["staff.ts own store check<br/>same rules, to be replaced by requireStoreAccess"]
   guard --> owners["ownersOnly"]
+  guard --> managers["/managers<br/>owner only: invite, list, change stores, remove"]
+  managers -- "AdminCreateUser, AdminGetUser, AdminDeleteUser" --> pool["Cognito user pool"]
 
   gate --> templates["/stores/:storeId/shift-templates"]
   gate --> rosters["/stores/:storeId/rosters<br/>load a week, assign and clear a cell"]
   staffGate --> staff["/stores/:storeId/staff"]
-  owners --> stores["/stores<br/>opening hours and minimum staff per weekday<br/>delete blocked while the STORE# partition has items"]
+  guard --> stores["/stores<br/>list: owners every store, managers their storeIds<br/>create, edit, delete: owners only<br/>delete blocked while the STORE# partition has items"]
+  owners -. "on create, edit, delete" .-> stores
 
   core["@eebra/core<br/>types, shift-math, roster-week, cover-check, constants"]
   templates -. "measureShift" .-> core
@@ -109,6 +114,7 @@ flowchart TB
   rosters --> table
   staff --> table
   stores --> table
+  managers --> table
 ```
 
 Store scoped mounts sit before `/stores` in `app.ts` so the owner only stores router does not catch their paths. The org always comes from `req.auth`, never from the client.
@@ -151,6 +157,36 @@ The route returns raw data for each store the caller can access (owners every st
 
 Per call it reads the caller's stores, then two Queries per store (staff, and one key range across both roster weeks). No new AWS resources.
 
+### Manager invites
+
+There are two fixed roles. An owner signs up and gets a new org. A manager is invited by an owner and only sees the stores the owner gives them.
+
+```
+ BROWSER                          AWS ap-southeast-2
++----------------------+   (1)   +----------------------+  (2)  +----------------------+
+| Owner: Managers page |-------->| EebraApi /managers   |------>| Cognito user pool    |
+| [new]                |<--------| [new]                |       | AdminCreateUser      |
++----------------------+  (5)    +----------+-----------+       +----------+-----------+
+                                            | (4)                          | (3)
++----------------------+   (6)              v                              v
+| Manager: sign in,    |-------> +----------------------+       +----------------------+
+| choose password [new]|         | DynamoDB manager     |       | Invite email with a  |
+| then every page      |-------->| USER# item           |       | temporary password   |
++----------------------+   (7)   +----------------------+       +----------------------+
+```
+
+1. The owner sends `POST /managers` with an email and the stores to give.
+2. The API checks the caller is an owner and the stores are in the org, then asks Cognito to create the user with the email marked verified.
+3. Cognito emails the temporary password itself, using the invite template in `sst.config.ts`.
+4. The API writes a `USER#` item in the owner's org with `role` manager, the chosen `storeIds` and `userId` equal to the Cognito `sub`. If that write fails, the Cognito user is deleted again.
+5. The API returns the new manager with status invited.
+6. The manager signs in with the temporary password. Cognito asks for a new password, then issues tokens. The post confirmation Lambda does not run for invited users, so no new org is made.
+7. From then on `authGuard` finds the `USER#` item by `sub` on every request, so store changes and removals apply straight away.
+
+Routes, all owner only: `GET /managers` (status invited or active, read from Cognito), `POST /managers`, `PATCH /managers/:userId` with `{ storeIds }`, and `DELETE /managers/:userId`. Delete removes the Cognito user first and then the `USER#` item, so a retry after a failure still finishes. An email that already has an Eebra account gets a 409, and an org can have up to 10 managers.
+
+The API Lambda has one extra IAM permission for this, `AdminCreateUser`, `AdminGetUser` and `AdminDeleteUser` on this user pool only. No new AWS resources.
+
 ## Data model
 
 One DynamoDB table, keys `PK` and `SK`, plus index `gsi1` on `GSI1PK` and `GSI1SK`. IDs are ULIDs.
@@ -158,7 +194,7 @@ One DynamoDB table, keys `PK` and `SK`, plus index `gsi1` on `GSI1PK` and `GSI1S
 | Item | PK | SK | Written by |
 | --- | --- | --- | --- |
 | Org | `ORG#<orgId>` | `META` | post confirmation Lambda |
-| User | `ORG#<orgId>` | `USER#<userId>` (gsi1 `SUB#<sub>` / `USER`) | post confirmation Lambda |
+| User | `ORG#<orgId>` | `USER#<userId>` (gsi1 `SUB#<sub>` / `USER`) | post confirmation Lambda (owners), `/managers` (managers) |
 | Store | `ORG#<orgId>` | `STORE#<storeId>` | `/stores`, includes optional `openingHours` |
 | Staff | `STORE#<storeId>` | `STAFF#<staffId>` | `/stores/:storeId/staff` |
 | Shift template | `STORE#<storeId>` | `TEMPLATE#<templateId>` | `/stores/:storeId/shift-templates` |

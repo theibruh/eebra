@@ -52,6 +52,18 @@ export default $config({
             requireSymbols: false,
           },
           autoVerifiedAttributes: ["email"],
+          // The email Cognito sends when an owner invites a manager. It must keep {username} and {####}.
+          adminCreateUserConfig: {
+            inviteMessageTemplate: {
+              emailSubject: "You have been invited to Eebra",
+              emailMessage:
+                "You have been invited to manage stores on Eebra.<br><br>" +
+                "Sign in with your email {username} and this temporary password: {####}<br><br>" +
+                "You will choose your own password when you first sign in. The temporary password works for 7 days.",
+              // AWS requires this even though the pool never sends SMS
+              smsMessage: "Eebra invite. Email {username}, temporary password {####}",
+            },
+          },
         },
       },
     });
@@ -72,6 +84,13 @@ export default $config({
       handler: "packages/backend/src/handler.handler",
       url: { cors: false },
       link: [eebraTable],
+      // Owners invite and remove managers, so the API may create, read and delete users in this pool only
+      permissions: [
+        {
+          actions: ["cognito-idp:AdminCreateUser", "cognito-idp:AdminGetUser", "cognito-idp:AdminDeleteUser"],
+          resources: [eebraAuth.arn],
+        },
+      ],
       environment: {
         EEBRA_TABLE_NAME: eebraTable.name,
         USER_POOL_ID: eebraAuth.id,
