@@ -207,11 +207,16 @@ function ownersOnly(req: Request, res: Response, next: NextFunction): void {
 }
 
 export const storesRouter = Router();
-storesRouter.use(ownersOnly);
 
+// Owners see every store in the org, managers only the stores the owner gave them, view only
 // Stores are few per org, so one Query page is enough for now
 storesRouter.get("/", async (req, res) => {
-  const orgPartition = `ORG#${req.auth!.orgId}`;
+  const caller = req.auth!;
+  if (caller.role !== "owner" && caller.role !== "manager") {
+    res.status(403).json({ error: "Only owners and managers can view stores" });
+    return;
+  }
+  const orgPartition = `ORG#${caller.orgId}`;
   const found = await storeDocClient.send(
     new QueryCommand({
       TableName: storeTableName,
@@ -223,10 +228,11 @@ storesRouter.get("/", async (req, res) => {
     }),
   );
   const records = (found.Items ?? []) as StoreRecord[];
-  res.json({ stores: records.map(toStoreView) });
+  const visible = caller.role === "owner" ? records : records.filter((record) => caller.storeIds.includes(record.storeId));
+  res.json({ stores: visible.map(toStoreView) });
 });
 
-storesRouter.post("/", async (req, res) => {
+storesRouter.post("/", ownersOnly, async (req, res) => {
   const outcome = readStoreFields(req.body);
   if (!outcome.ok) {
     res.status(400).json({ error: outcome.message });
@@ -266,8 +272,9 @@ storesRouter.post("/", async (req, res) => {
   res.status(201).json(toStoreView(freshRecord));
 });
 
-storesRouter.patch("/:id", async (req, res) => {
-  const storeId = req.params.id;
+storesRouter.patch("/:id", ownersOnly, async (req, res) => {
+  const rawStoreId = req.params.id;
+  const storeId = typeof rawStoreId === "string" ? rawStoreId : undefined;
   if (!storeId || !STORE_ID_SHAPE.test(storeId)) {
     res.status(400).json({ error: "Invalid store id" });
     return;
@@ -361,8 +368,9 @@ storesRouter.patch("/:id", async (req, res) => {
   }
 });
 
-storesRouter.delete("/:id", async (req, res) => {
-  const storeId = req.params.id;
+storesRouter.delete("/:id", ownersOnly, async (req, res) => {
+  const rawStoreId = req.params.id;
+  const storeId = typeof rawStoreId === "string" ? rawStoreId : undefined;
   if (!storeId || !STORE_ID_SHAPE.test(storeId)) {
     res.status(400).json({ error: "Invalid store id" });
     return;
