@@ -92,7 +92,7 @@ flowchart TB
   staffGate --> staff["/stores/:storeId/staff"]
   owners --> stores["/stores<br/>opening hours and minimum staff per weekday<br/>delete blocked while the STORE# partition has items"]
 
-  core["@eebra/core<br/>types, shift-math, roster-week, constants"]
+  core["@eebra/core<br/>types, shift-math, roster-week, cover-check, constants"]
   templates -. "measureShift" .-> core
   rosters -. "measureShift, week dates" .-> core
   staff -. "types" .-> core
