@@ -234,9 +234,23 @@
   padding: 8px;
 }
 
-.rosterSelectFilled {
-  background: var(--cream-warm);
-  font-weight: 500;
+/* Phone shift picker, tinted like the desktop blocks once a shift is chosen */
+.rosterSelectAm,
+.rosterSelectPm {
+  font-weight: 600;
+  border-left-width: 5px;
+}
+
+.rosterSelectAm {
+  background: #fde7c8;
+  color: #7a3e00;
+  border-left-color: #e08a1e;
+}
+
+.rosterSelectPm {
+  background: #d9e7f5;
+  color: #1d3557;
+  border-left-color: #2f5d8a;
 }
 
 .rosterSelect:disabled {
@@ -395,6 +409,72 @@
 
 .rosterDayHead h2 {
   font-size: 16px;
+}
+
+/* Phone day timeline, from opening to closing time */
+.rosterTimeline {
+  margin-top: 12px;
+}
+
+.rosterTimelineAxis {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.rosterLaneLabel {
+  display: block;
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.rosterLane {
+  position: relative;
+  height: 30px;
+  margin-top: 2px;
+  background: #f7f4ec;
+  border-radius: 4px;
+}
+
+.rosterLaneBar,
+.rosterLaneGap {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  padding: 6px;
+  overflow: hidden;
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+.rosterLaneAm {
+  background: #fde7c8;
+  color: #7a3e00;
+  border-left: 4px solid #e08a1e;
+}
+
+.rosterLanePm {
+  background: #d9e7f5;
+  color: #1d3557;
+  border-left: 4px solid #2f5d8a;
+}
+
+.rosterLaneGapNone {
+  background: #fbe3e7;
+  border: 1px dashed var(--danger-text);
+  color: var(--danger-text);
+}
+
+.rosterLaneGapShort {
+  background: #fdf0d9;
+  border: 1px dashed #c07a12;
+  color: #8a5300;
 }
 
 .rosterDayList {
