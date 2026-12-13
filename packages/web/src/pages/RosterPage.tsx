@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { formatClockTime, formatDuration } from "@eebra/core/shift-math";
-import { addDays, weekDates, weekStartFor } from "@eebra/core/roster-week";
+import { addDays, isoWeekday, weekDates, weekStartFor } from "@eebra/core/roster-week";
+import type { OpeningHours, WeekdayKey } from "@eebra/core/types";
 import { AppFrame } from "../components/AppFrame";
 import { StorePicker } from "../components/StorePicker";
 import { useOwnerStores } from "../hooks/use-owner-stores";
@@ -74,7 +75,14 @@ function sumMinutes(shifts: RosterShiftView[]): number {
   return shifts.reduce((total, shift) => total + shift.paidMinutes, 0);
 }
 
+// Only a store with opening hours set can have closed days. Without hours every day is treated as open.
+function isClosedDay(hours: OpeningHours | null | undefined, calendarDate: string): boolean {
+  if (!hours) return false;
+  return hours[String(isoWeekday(calendarDate)) as WeekdayKey] === null;
+}
+
 interface ShiftSelectProps {
+  className: string;
   label: string;
   shift: RosterShiftView | undefined;
   templates: ShiftTemplateView[];
@@ -82,7 +90,7 @@ interface ShiftSelectProps {
   onPick: (templateId: string) => void;
 }
 
-function ShiftSelect({ label, shift, templates, busy, onPick }: ShiftSelectProps) {
+function ShiftSelect({ className, label, shift, templates, busy, onPick }: ShiftSelectProps) {
   const current = shift && templates.find((option) => option.templateId === shift.templateId);
   const matchesTemplate =
     !!shift &&
@@ -95,7 +103,7 @@ function ShiftSelect({ label, shift, templates, busy, onPick }: ShiftSelectProps
 
   return (
     <select
-      className={`textField storePickerSelect rosterSelect${shift ? " rosterSelectFilled" : ""}`}
+      className={className}
       aria-label={label}
       value={value}
       disabled={busy}
@@ -232,16 +240,38 @@ export function RosterPage() {
     }
   }
 
-  function renderSelect(member: StaffView, date: string) {
+  function renderSelect(member: StaffView, date: string, className: string) {
     const key = cellKey(member.staffId, date);
     return (
       <ShiftSelect
+        className={className}
         label={`${member.fullName}, ${formatDay(date, { weekday: "long", day: "numeric", month: "long" })}`}
         shift={shiftByCell.get(key)}
         templates={team.templates}
         busy={busyCells.includes(`${weekKey}|${key}`)}
         onPick={(templateId) => void pickShift(member.staffId, date, templateId)}
       />
+    );
+  }
+
+  // A tinted block for a shift, or a dashed Add box. The select sits over the whole block, so a click opens it.
+  function renderBlock(member: StaffView, date: string) {
+    const key = cellKey(member.staffId, date);
+    const shift = shiftByCell.get(key);
+    const busy = busyCells.includes(`${weekKey}|${key}`);
+    const tone = shift ? (shift.period === "AM" ? "rosterBlockAm" : "rosterBlockPm") : "rosterBlockAdd";
+    return (
+      <div className={`rosterBlock ${tone}${busy ? " rosterBlockBusy" : ""}`}>
+        {shift ? (
+          <>
+            <span className="rosterBlockName">{shift.templateName}</span>
+            <span className="rosterBlockTimes">{formatTimes(shift)}</span>
+          </>
+        ) : (
+          <span aria-hidden="true">+ Add</span>
+        )}
+        {renderSelect(member, date, "storePickerSelect rosterBlockSelect")}
+      </div>
     );
   }
 
@@ -268,6 +298,7 @@ export function RosterPage() {
   }
 
   const hasTeam = team.staff.length > 0 && team.templates.length > 0;
+  const openingHours = chosenStore?.openingHours;
 
   return (
     <AppFrame activeLabel="Roster" title="Roster" subtitle={subtitle} initials={initials}>
@@ -382,14 +413,17 @@ export function RosterPage() {
 
           {ready && hasTeam && (
             <>
-              <div className="rosterWide storeTableScroller">
+              <div className="rosterWide rosterGridScroller">
                 <table className="rosterTable">
                   <thead>
                     <tr>
                       <th scope="col">Staff</th>
                       {days.map((date) => (
                         <th key={date} scope="col" className={date === today ? "rosterToday" : undefined}>
-                          {formatDay(date, { weekday: "short", day: "numeric" })}
+                          <span className="rosterHeadDay">{formatDay(date, { weekday: "short" })}</span>
+                          <span className="rosterHeadDate">{formatDay(date, { day: "numeric", month: "short" })}</span>
+                          {date === today && <span className="visuallyHidden">, today</span>}
+                          {isClosedDay(openingHours, date) && <span className="rosterHeadNote">Closed</span>}
                         </th>
                       ))}
                       <th scope="col">Total</th>
@@ -400,11 +434,16 @@ export function RosterPage() {
                       <tr key={member.staffId}>
                         <th scope="row">{member.fullName}</th>
                         {days.map((date) => {
+                          const closed = isClosedDay(openingHours, date);
                           const shift = shiftByCell.get(cellKey(member.staffId, date));
+                          // A shift saved before the day was marked closed still shows, so it can be cleared
                           return (
-                            <td key={date}>
-                              {renderSelect(member, date)}
-                              <span className="rosterTimes">{shift ? formatTimes(shift) : ""}</span>
+                            <td key={date} className={closed ? "rosterCellClosed" : undefined}>
+                              {closed && !shift ? (
+                                <span className="rosterClosedText">Closed</span>
+                              ) : (
+                                renderBlock(member, date)
+                              )}
                             </td>
                           );
                         })}
@@ -461,7 +500,11 @@ export function RosterPage() {
                           />
                         </div>
                         <div className="rosterPick">
-                          {renderSelect(member, day)}
+                          {renderSelect(
+                            member,
+                            day,
+                            `textField storePickerSelect rosterSelect${shift ? " rosterSelectFilled" : ""}`,
+                          )}
                           <span className="rosterTimes">{shift ? formatTimes(shift) : ""}</span>
                         </div>
                       </li>
