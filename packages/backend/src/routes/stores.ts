@@ -9,7 +9,7 @@ import {
   DeleteCommand,
 } from "@aws-sdk/lib-dynamodb";
 import { ulid } from "ulid";
-import { WEEKDAY_KEYS, type DayOpeningHours, type OpeningHours, type StoreRecord } from "@eebra/core/types";
+import { WEEKDAY_KEYS, type DayOpeningHours, type OpeningHours, type StoreRecord, type UserRecord } from "@eebra/core/types";
 import { isClockTime, minuteOfDay } from "@eebra/core/shift-math";
 
 const storeDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
@@ -196,6 +196,40 @@ function readStoreFields(rawBody: unknown): ParseOutcome {
   }
 
   return { ok: true, fields };
+}
+
+// Takes a deleted store off every manager who had it. A leftover id grants nothing, so a failure is only logged.
+async function dropStoreFromManagers(orgId: string, storeId: string): Promise<void> {
+  try {
+    const found = await storeDocClient.send(
+      new QueryCommand({
+        TableName: storeTableName,
+        KeyConditionExpression: "PK = :orgPartition AND begins_with(SK, :userPrefix)",
+        ExpressionAttributeValues: { ":orgPartition": `ORG#${orgId}`, ":userPrefix": "USER#" },
+      }),
+    );
+    const holders = ((found.Items ?? []) as UserRecord[]).filter(
+      (record) => record.role === "manager" && record.storeIds.includes(storeId),
+    );
+    await Promise.all(
+      holders.map((record) =>
+        storeDocClient.send(
+          new UpdateCommand({
+            TableName: storeTableName,
+            Key: { PK: record.PK, SK: record.SK },
+            UpdateExpression: "SET storeIds = :remaining, updatedAt = :now",
+            ConditionExpression: "attribute_exists(PK)",
+            ExpressionAttributeValues: {
+              ":remaining": record.storeIds.filter((heldId) => heldId !== storeId),
+              ":now": new Date().toISOString(),
+            },
+          }),
+        ),
+      ),
+    );
+  } catch (err) {
+    console.error("Could not remove a deleted store from managers:", err);
+  }
 }
 
 function ownersOnly(req: Request, res: Response, next: NextFunction): void {
@@ -398,6 +432,7 @@ storesRouter.delete("/:id", ownersOnly, async (req, res) => {
         ConditionExpression: "attribute_exists(PK)",
       }),
     );
+    await dropStoreFromManagers(req.auth!.orgId, storeId);
     res.status(204).end();
   } catch (caught) {
     if (caught instanceof ConditionalCheckFailedException) {
