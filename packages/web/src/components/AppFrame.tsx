@@ -24,7 +24,7 @@ interface NavEntry {
 // Desktop shows every entry inline in the top bar.
 const NAV_ENTRIES: NavEntry[] = [
   { label: "Dashboard", to: "/", placement: "quick", glyph: "dashboard" },
-  { label: "Roster", to: null, placement: "quick", glyph: "calendar" },
+  { label: "Roster", to: "/roster", placement: "quick", glyph: "calendar" },
   { label: "Shifts", to: "/shifts", placement: "quick", glyph: "clock" },
   { label: "Stores", to: "/stores", placement: "more" },
   { label: "Staff", to: "/staff", placement: "more" },

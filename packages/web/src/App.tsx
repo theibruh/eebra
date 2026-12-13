@@ -8,6 +8,7 @@ import { DashboardPage } from "./pages/DashboardPage";
 import { StoresPage } from "./pages/StoresPage";
 import { StaffPage } from "./pages/StaffPage";
 import { ShiftTemplatesPage } from "./pages/ShiftTemplatesPage";
+import { RosterPage } from "./pages/RosterPage";
 
 function MembersOnly({ children }: { children: ReactElement }) {
   const { phase } = useSession();
@@ -32,6 +33,7 @@ export function App() {
       <Route path="/" element={<MembersOnly><DashboardPage /></MembersOnly>} />
       <Route path="/stores" element={<MembersOnly><StoresPage /></MembersOnly>} />
       <Route path="/staff" element={<MembersOnly><StaffPage /></MembersOnly>} />
+      <Route path="/roster" element={<MembersOnly><RosterPage /></MembersOnly>} />
       <Route path="/shifts" element={<MembersOnly><ShiftTemplatesPage /></MembersOnly>} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

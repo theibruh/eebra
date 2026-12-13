@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
-import { formatClockTime, measureShift } from "@eebra/core/shift-math";
+import { formatClockTime, formatDuration, measureShift } from "@eebra/core/shift-math";
 import { AppFrame } from "../components/AppFrame";
 import { StorePicker } from "../components/StorePicker";
 import { useOwnerStores } from "../hooks/use-owner-stores";
@@ -49,14 +49,6 @@ function sortTemplates(rows: ShiftTemplateView[]): ShiftTemplateView[] {
   return [...rows].sort(
     (left, right) => left.startTime.localeCompare(right.startTime) || left.name.localeCompare(right.name),
   );
-}
-
-function formatDuration(totalMinutes: number): string {
-  const hoursPart = Math.floor(totalMinutes / 60);
-  const minutesPart = totalMinutes % 60;
-  if (hoursPart === 0) return `${minutesPart}m`;
-  if (minutesPart === 0) return `${hoursPart}h`;
-  return `${hoursPart}h ${minutesPart}m`;
 }
 
 // A blank break box means no break. Returns null when the text is not a valid whole number of minutes.

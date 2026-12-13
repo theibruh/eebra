@@ -85,7 +85,7 @@ async function buildBearerHeader(): Promise<Record<string, string>> {
 
 async function callApi<ReplyShape>(
   route: string,
-  verb: "GET" | "POST" | "PATCH" | "DELETE" = "GET",
+  verb: "GET" | "POST" | "PUT" | "PATCH" | "DELETE" = "GET",
   jsonPayload?: unknown,
 ): Promise<ReplyShape> {
   const outgoingHeaders = await buildBearerHeader();
@@ -180,4 +180,58 @@ export function updateShiftTemplate(
 
 export async function removeShiftTemplate(storeId: string, templateId: string): Promise<void> {
   await callApi<void>(`${shiftTemplateRoute(storeId)}/${encodeURIComponent(templateId)}`, "DELETE");
+}
+
+export interface RosterShiftView {
+  staffId: string;
+  date: string;
+  templateId: string;
+  // Copied from the template when the shift was assigned, so it can differ from the template today
+  templateName: string;
+  startTime: string;
+  endTime: string;
+  unpaidBreakMinutes: number;
+  paidMinutes: number;
+  crossesMidnight: boolean;
+  period: ShiftPeriod;
+  updatedAt: string;
+}
+
+export interface RosterWeekView {
+  weekStart: string;
+  weekStartDay: number;
+  days: string[];
+  status: "draft" | null;
+  shifts: RosterShiftView[];
+}
+
+function rosterRoute(storeId: string, weekStart: string): string {
+  return `/stores/${encodeURIComponent(storeId)}/rosters/${encodeURIComponent(weekStart)}`;
+}
+
+function rosterShiftRoute(storeId: string, weekStart: string, date: string, staffId: string): string {
+  return `${rosterRoute(storeId, weekStart)}/shifts/${encodeURIComponent(date)}/${encodeURIComponent(staffId)}`;
+}
+
+export function fetchRosterWeek(storeId: string, weekStart: string): Promise<RosterWeekView> {
+  return callApi<RosterWeekView>(rosterRoute(storeId, weekStart));
+}
+
+export function assignRosterShift(
+  storeId: string,
+  weekStart: string,
+  date: string,
+  staffId: string,
+  templateId: string,
+): Promise<RosterShiftView> {
+  return callApi<RosterShiftView>(rosterShiftRoute(storeId, weekStart, date, staffId), "PUT", { templateId });
+}
+
+export async function clearRosterShift(
+  storeId: string,
+  weekStart: string,
+  date: string,
+  staffId: string,
+): Promise<void> {
+  await callApi<void>(rosterShiftRoute(storeId, weekStart, date, staffId), "DELETE");
 }

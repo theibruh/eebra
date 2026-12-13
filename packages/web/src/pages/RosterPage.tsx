@@ -1,0 +1,478 @@
+import { useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
+import { formatClockTime, formatDuration } from "@eebra/core/shift-math";
+import { addDays, weekDates, weekStartFor } from "@eebra/core/roster-week";
+import { AppFrame } from "../components/AppFrame";
+import { StorePicker } from "../components/StorePicker";
+import { useOwnerStores } from "../hooks/use-owner-stores";
+import {
+  assignRosterShift,
+  clearRosterShift,
+  fetchRosterWeek,
+  fetchShiftTemplates,
+  fetchStaff,
+  type RosterShiftView,
+  type ShiftTemplateView,
+  type StaffView,
+} from "../api-client";
+import "./stores-page.css";
+import "./roster-page.css";
+
+type LoadPhase = "loading" | "ready" | "failed";
+
+// Each loaded result remembers what it was loaded for, so a slow reply never shows under the wrong store or week
+interface TeamData {
+  storeId: string;
+  phase: LoadPhase;
+  failure: string;
+  staff: StaffView[];
+  templates: ShiftTemplateView[];
+}
+
+interface WeekData {
+  key: string;
+  phase: LoadPhase;
+  failure: string;
+  shifts: RosterShiftView[];
+}
+
+const NO_TEAM: TeamData = { storeId: "", phase: "loading", failure: "", staff: [], templates: [] };
+const NO_WEEK: WeekData = { key: "", phase: "loading", failure: "", shifts: [] };
+
+// The cell's copy of a shift no longer matches any template, so it needs its own option in the list
+const SAVED_COPY = "saved";
+
+function describeFailure(caught: unknown): string {
+  return caught instanceof Error ? caught.message : "Something went wrong.";
+}
+
+// Today on this device's clock as YYYY-MM-DD
+function localToday(): string {
+  const now = new Date();
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+  return `${now.getFullYear()}-${month}-${day}`;
+}
+
+function formatDay(calendarDate: string, options: Intl.DateTimeFormatOptions): string {
+  return new Intl.DateTimeFormat("en-AU", { ...options, timeZone: "UTC" }).format(
+    new Date(`${calendarDate}T00:00:00Z`),
+  );
+}
+
+function cellKey(staffId: string, date: string): string {
+  return `${staffId}|${date}`;
+}
+
+function formatTimes(shift: RosterShiftView): string {
+  return `${formatClockTime(shift.startTime)} to ${formatClockTime(shift.endTime)}${
+    shift.crossesMidnight ? " (next day)" : ""
+  }`;
+}
+
+function sumMinutes(shifts: RosterShiftView[]): number {
+  return shifts.reduce((total, shift) => total + shift.paidMinutes, 0);
+}
+
+interface ShiftSelectProps {
+  label: string;
+  shift: RosterShiftView | undefined;
+  templates: ShiftTemplateView[];
+  busy: boolean;
+  onPick: (templateId: string) => void;
+}
+
+function ShiftSelect({ label, shift, templates, busy, onPick }: ShiftSelectProps) {
+  const current = shift && templates.find((option) => option.templateId === shift.templateId);
+  const matchesTemplate =
+    !!shift &&
+    !!current &&
+    current.name === shift.templateName &&
+    current.startTime === shift.startTime &&
+    current.endTime === shift.endTime &&
+    current.unpaidBreakMinutes === shift.unpaidBreakMinutes;
+  const value = !shift ? "" : matchesTemplate ? shift.templateId : SAVED_COPY;
+
+  return (
+    <select
+      className={`textField storePickerSelect rosterSelect${shift ? " rosterSelectFilled" : ""}`}
+      aria-label={label}
+      value={value}
+      disabled={busy}
+      onChange={(event) => onPick(event.target.value)}
+    >
+      <option value="">Off</option>
+      {shift && !matchesTemplate && <option value={SAVED_COPY}>{shift.templateName} (saved)</option>}
+      {templates.map((option) => (
+        <option key={option.templateId} value={option.templateId}>
+          {option.name}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+function HoursLine({ minutes, maxHours }: { minutes: number; maxHours: number | null }) {
+  const over = maxHours !== null && minutes > maxHours * 60;
+  return (
+    <span className={`rosterHours${over ? " rosterHoursOver" : ""}`}>
+      {formatDuration(minutes)}
+      {maxHours !== null && ` of ${maxHours}h`}
+      {over && " ⚑ over limit"}
+    </span>
+  );
+}
+
+export function RosterPage() {
+  const { phase, failure, profile, isOwner, stores, selectedStoreId, pickStore, retry } = useOwnerStores();
+  const chosenStore = stores.find((option) => option.storeId === selectedStoreId);
+
+  const [weekOffset, setWeekOffset] = useState(0);
+  const [chosenDay, setChosenDay] = useState<number | null>(null);
+  const [team, setTeam] = useState<TeamData>(NO_TEAM);
+  const [week, setWeek] = useState<WeekData>(NO_WEEK);
+  const [teamAttempt, setTeamAttempt] = useState(0);
+  const [weekAttempt, setWeekAttempt] = useState(0);
+  const [busyCells, setBusyCells] = useState<string[]>([]);
+  const [saveProblem, setSaveProblem] = useState("");
+
+  const today = localToday();
+  const weekStartDay = chosenStore?.weekStartDay ?? 1;
+  const thisWeekStart = weekStartFor(today, weekStartDay);
+  const weekStart = addDays(thisWeekStart, weekOffset * 7);
+  const days = weekDates(weekStart);
+  const weekKey = `${selectedStoreId}|${weekStart}`;
+  // The phone view opens on today in the current week, otherwise on the first day
+  const dayIndex = chosenDay ?? Math.max(0, days.indexOf(today));
+  const day = days[dayIndex] ?? weekStart;
+
+  // Lets a save that finishes late know whether its week is still on screen
+  const shownWeekKey = useRef(weekKey);
+  shownWeekKey.current = weekKey;
+
+  useEffect(() => {
+    if (!selectedStoreId) return;
+    let abandoned = false;
+    setTeam({ ...NO_TEAM, storeId: selectedStoreId });
+
+    Promise.all([fetchStaff(selectedStoreId), fetchShiftTemplates(selectedStoreId)])
+      .then(([staff, templates]) => {
+        if (abandoned) return;
+        setTeam({
+          storeId: selectedStoreId,
+          phase: "ready",
+          failure: "",
+          staff: [...staff].sort((left, right) => left.fullName.localeCompare(right.fullName)),
+          templates: [...templates].sort((left, right) => left.startTime.localeCompare(right.startTime)),
+        });
+      })
+      .catch((caught: unknown) => {
+        if (abandoned) return;
+        setTeam({ ...NO_TEAM, storeId: selectedStoreId, phase: "failed", failure: describeFailure(caught) });
+      });
+
+    return () => {
+      abandoned = true;
+    };
+  }, [selectedStoreId, teamAttempt]);
+
+  useEffect(() => {
+    if (!selectedStoreId) return;
+    let abandoned = false;
+    const key = `${selectedStoreId}|${weekStart}`;
+    setWeek({ ...NO_WEEK, key });
+    setSaveProblem("");
+
+    fetchRosterWeek(selectedStoreId, weekStart)
+      .then((fetched) => {
+        if (abandoned) return;
+        setWeek({ key, phase: "ready", failure: "", shifts: fetched.shifts });
+      })
+      .catch((caught: unknown) => {
+        if (abandoned) return;
+        setWeek({ ...NO_WEEK, key, phase: "failed", failure: describeFailure(caught) });
+      });
+
+    return () => {
+      abandoned = true;
+    };
+  }, [selectedStoreId, weekStart, weekAttempt]);
+
+  const teamPhase: LoadPhase = team.storeId === selectedStoreId ? team.phase : "loading";
+  const weekPhase: LoadPhase = week.key === weekKey ? week.phase : "loading";
+  const ready = teamPhase === "ready" && weekPhase === "ready";
+
+  // Shifts left behind by removed staff are not shown or counted, only mentioned
+  const staffIds = new Set(team.staff.map((member) => member.staffId));
+  const shifts = ready ? week.shifts.filter((shift) => staffIds.has(shift.staffId)) : [];
+  const orphanCount = ready ? week.shifts.length - shifts.length : 0;
+  const shiftByCell = new Map(shifts.map((shift) => [cellKey(shift.staffId, shift.date), shift]));
+
+  async function pickShift(staffId: string, date: string, templateId: string) {
+    if (templateId === SAVED_COPY) return;
+    const key = cellKey(staffId, date);
+    const savingFor = weekKey;
+    const busyId = `${savingFor}|${key}`;
+    setBusyCells((current) => [...current, busyId]);
+    setSaveProblem("");
+
+    try {
+      const saved = templateId
+        ? await assignRosterShift(selectedStoreId, weekStart, date, staffId, templateId)
+        : (await clearRosterShift(selectedStoreId, weekStart, date, staffId), undefined);
+      setWeek((current) => {
+        if (current.key !== savingFor) return current;
+        const others = current.shifts.filter((shift) => cellKey(shift.staffId, shift.date) !== key);
+        return { ...current, shifts: saved ? [...others, saved] : others };
+      });
+    } catch (caught) {
+      if (shownWeekKey.current === savingFor) setSaveProblem(describeFailure(caught));
+    } finally {
+      setBusyCells((current) => current.filter((id) => id !== busyId));
+    }
+  }
+
+  function renderSelect(member: StaffView, date: string) {
+    const key = cellKey(member.staffId, date);
+    return (
+      <ShiftSelect
+        label={`${member.fullName}, ${formatDay(date, { weekday: "long", day: "numeric", month: "long" })}`}
+        shift={shiftByCell.get(key)}
+        templates={team.templates}
+        busy={busyCells.includes(`${weekKey}|${key}`)}
+        onPick={(templateId) => void pickShift(member.staffId, date, templateId)}
+      />
+    );
+  }
+
+  function chooseStore(nextStoreId: string) {
+    setSaveProblem("");
+    pickStore(nextStoreId);
+  }
+
+  function moveWeek(step: number) {
+    setChosenDay(null);
+    setWeekOffset((current) => current + step);
+  }
+
+  const initials = profile ? profile.email.slice(0, 2).toUpperCase() : "";
+
+  // The header line stays quiet while loading, so the page only says "Loading" once, in the body
+  let subtitle = "";
+  if (phase === "ready" && !isOwner) {
+    subtitle = "Weekly roster";
+  } else if (phase === "ready" && stores.length === 0) {
+    subtitle = "No stores yet";
+  } else if (phase === "ready" && chosenStore && ready) {
+    subtitle = `${formatDuration(sumMinutes(shifts))} rostered at ${chosenStore.name}`;
+  }
+
+  const hasTeam = team.staff.length > 0 && team.templates.length > 0;
+
+  return (
+    <AppFrame activeLabel="Roster" title="Roster" subtitle={subtitle} initials={initials}>
+      {phase === "loading" && <p>Loading your roster</p>}
+
+      {phase === "failed" && (
+        <section className="readCard problemCard" role="alert">
+          <h2 className="cardTitle">Could not load the roster</h2>
+          <p>{failure}</p>
+          <button type="button" className="secondaryButton" onClick={retry}>
+            Try again
+          </button>
+        </section>
+      )}
+
+      {phase === "ready" && !isOwner && (
+        <section className="readCard">
+          <h2 className="cardTitle">Not available here yet</h2>
+          <p>Rosters for manager accounts are coming soon. For now they are available to owners.</p>
+        </section>
+      )}
+
+      {phase === "ready" && isOwner && stores.length === 0 && (
+        <section className="readCard">
+          <h2 className="cardTitle">Add a store first</h2>
+          <p>A roster belongs to a store, so create your first store before building one.</p>
+          <p>
+            <Link className="primaryButton" to="/stores">
+              Go to stores
+            </Link>
+          </p>
+        </section>
+      )}
+
+      {phase === "ready" && isOwner && stores.length > 0 && (
+        <>
+          <StorePicker fieldId="rosterStoreSelect" stores={stores} value={selectedStoreId} onChange={chooseStore} />
+
+          <div className="rosterWeekBar">
+            <button type="button" className="secondaryButton" aria-label="Previous week" onClick={() => moveWeek(-1)}>
+              ‹
+            </button>
+            <p className="rosterWeekLabel" aria-live="polite">
+              {formatDay(weekStart, { day: "numeric", month: "short" })} to{" "}
+              {formatDay(addDays(weekStart, 6), { day: "numeric", month: "short", year: "numeric" })}
+            </p>
+            <button type="button" className="secondaryButton" aria-label="Next week" onClick={() => moveWeek(1)}>
+              ›
+            </button>
+            {weekOffset !== 0 && (
+              <button type="button" className="secondaryButton" onClick={() => moveWeek(-weekOffset)}>
+                This week
+              </button>
+            )}
+          </div>
+
+          {teamPhase !== "failed" && weekPhase !== "failed" && !ready && <p>Loading your roster</p>}
+
+          {(teamPhase === "failed" || weekPhase === "failed") && (
+            <section className="readCard problemCard" role="alert">
+              <h2 className="cardTitle">Could not load this roster</h2>
+              <p>{teamPhase === "failed" ? team.failure : week.failure}</p>
+              <button
+                type="button"
+                className="secondaryButton"
+                onClick={() => {
+                  if (teamPhase === "failed") setTeamAttempt((n) => n + 1);
+                  if (weekPhase === "failed") setWeekAttempt((n) => n + 1);
+                }}
+              >
+                Try again
+              </button>
+            </section>
+          )}
+
+          {ready && team.staff.length === 0 && (
+            <section className="readCard">
+              <h2 className="cardTitle">Add staff first</h2>
+              <p>This store has no staff to roster yet.</p>
+              <p>
+                <Link className="primaryButton" to="/staff">
+                  Go to staff
+                </Link>
+              </p>
+            </section>
+          )}
+
+          {ready && team.staff.length > 0 && team.templates.length === 0 && (
+            <section className="readCard">
+              <h2 className="cardTitle">Add shifts first</h2>
+              <p>Add the shift patterns this store uses, then pick them here.</p>
+              <p>
+                <Link className="primaryButton" to="/shifts">
+                  Go to shifts
+                </Link>
+              </p>
+            </section>
+          )}
+
+          {saveProblem && (
+            <p className="bannerProblem" role="alert">
+              {saveProblem}
+            </p>
+          )}
+
+          {orphanCount > 0 && (
+            <p className="bannerNotice">
+              {orphanCount === 1 ? "1 shift belongs" : `${orphanCount} shifts belong`} to staff who have been removed,
+              and {orphanCount === 1 ? "is" : "are"} not shown.
+            </p>
+          )}
+
+          {ready && hasTeam && (
+            <>
+              <div className="rosterWide storeTableScroller">
+                <table className="rosterTable">
+                  <thead>
+                    <tr>
+                      <th scope="col">Staff</th>
+                      {days.map((date) => (
+                        <th key={date} scope="col" className={date === today ? "rosterToday" : undefined}>
+                          {formatDay(date, { weekday: "short", day: "numeric" })}
+                        </th>
+                      ))}
+                      <th scope="col">Total</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {team.staff.map((member) => (
+                      <tr key={member.staffId}>
+                        <th scope="row">{member.fullName}</th>
+                        {days.map((date) => {
+                          const shift = shiftByCell.get(cellKey(member.staffId, date));
+                          return (
+                            <td key={date}>
+                              {renderSelect(member, date)}
+                              <span className="rosterTimes">{shift ? formatTimes(shift) : ""}</span>
+                            </td>
+                          );
+                        })}
+                        <td>
+                          <HoursLine
+                            minutes={sumMinutes(shifts.filter((shift) => shift.staffId === member.staffId))}
+                            maxHours={member.maxWeeklyHours}
+                          />
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot>
+                    <tr>
+                      <th scope="row">Day hours</th>
+                      {days.map((date) => (
+                        <td key={date}>{formatDuration(sumMinutes(shifts.filter((shift) => shift.date === date)))}</td>
+                      ))}
+                      <td>{formatDuration(sumMinutes(shifts))}</td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+
+              <div className="rosterNarrow">
+                <div className="rosterDayTabs" role="group" aria-label="Day">
+                  {days.map((date, index) => (
+                    <button
+                      key={date}
+                      type="button"
+                      className="rosterDayTab"
+                      aria-pressed={index === dayIndex}
+                      onClick={() => setChosenDay(index)}
+                    >
+                      <span>{formatDay(date, { weekday: "short" })}</span>
+                      <span>{formatDay(date, { day: "numeric" })}</span>
+                    </button>
+                  ))}
+                </div>
+                <div className="rosterDayHead">
+                  <h2>{formatDay(day, { weekday: "long", day: "numeric", month: "short" })}</h2>
+                  <span>{formatDuration(sumMinutes(shifts.filter((shift) => shift.date === day)))}</span>
+                </div>
+                <ul className="rosterDayList">
+                  {team.staff.map((member) => {
+                    const shift = shiftByCell.get(cellKey(member.staffId, day));
+                    return (
+                      <li key={member.staffId}>
+                        <div className="rosterPerson">
+                          <span className="rosterPersonName">{member.fullName}</span>
+                          <HoursLine
+                            minutes={sumMinutes(shifts.filter((row) => row.staffId === member.staffId))}
+                            maxHours={member.maxWeeklyHours}
+                          />
+                        </div>
+                        <div className="rosterPick">
+                          {renderSelect(member, day)}
+                          <span className="rosterTimes">{shift ? formatTimes(shift) : ""}</span>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            </>
+          )}
+        </>
+      )}
+    </AppFrame>
+  );
+}

@@ -39,6 +39,16 @@ export function measureShift(startTime: string, endTime: string, unpaidBreakMinu
   return { startMinute, endMinute, grossMinutes, paidMinutes, crossesMidnight, period };
 }
 
+// Turns 450 into 7h 30m for display
+export function formatDuration(totalMinutes: number): string {
+  const hoursPart = Math.floor(totalMinutes / 60);
+  const minutesPart = totalMinutes % 60;
+  if (totalMinutes === 0) return "0h";
+  if (hoursPart === 0) return `${minutesPart}m`;
+  if (minutesPart === 0) return `${hoursPart}h`;
+  return `${hoursPart}h ${minutesPart}m`;
+}
+
 // Turns 14:30 into 2:30pm for display
 export function formatClockTime(clockTime: string): string {
   const total = minuteOfDay(clockTime);

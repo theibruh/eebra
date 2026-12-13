@@ -123,9 +123,11 @@ flowchart TB
   frame --> storesPage["StoresPage"]
   frame --> staffPage["StaffPage"]
   frame --> shiftsPage["ShiftTemplatesPage"]
+  frame --> rosterPage["RosterPage<br/>week grid on desktop, one day at a time on phones"]
 
   staffPage --> picker["StorePicker and useOwnerStores"]
   shiftsPage --> picker
+  rosterPage --> picker
 
   authPages --> amplify["Amplify Auth<br/>Cognito sign in, sign up, tokens"]
   dashboard --> client["api-client.ts<br/>callApi, one function per endpoint"]
@@ -133,6 +135,7 @@ flowchart TB
   picker --> client
   staffPage --> client
   shiftsPage --> client
+  rosterPage --> client
   client -- "reads the access token" --> amplify
 ```
 
