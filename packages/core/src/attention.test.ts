@@ -1,0 +1,127 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { collectAttention, type AttentionShift, type AttentionStoreInput } from "./attention.ts";
+import type { DayOpeningHours, OpeningHours } from "./types.ts";
+import { addDays } from "./roster-week.ts";
+
+// Wednesday. With Monday week starts, this week is 14 Dec and next week is 21 Dec.
+const TODAY = "2026-12-16";
+const nineToFive: DayOpeningHours = { open: "09:00", close: "17:00", minStaff: 1 };
+
+// Monday to Saturday 9 to 5, closed Sunday
+function weekdayHours(day: DayOpeningHours = nineToFive): OpeningHours {
+  return { "1": day, "2": day, "3": day, "4": day, "5": day, "6": day, "7": null };
+}
+
+function shift(staffId: string, date: string, startTime = "09:00", endTime = "17:00"): AttentionShift {
+  return { staffId, date, startTime, endTime, unpaidBreakMinutes: 0 };
+}
+
+// One 9 to 5 shift for staffId on every day from the first date to the last, inclusive
+function dailyShifts(staffId: string, first: string, last: string): AttentionShift[] {
+  const shifts: AttentionShift[] = [];
+  for (let date = first; date <= last; date = addDays(date, 1)) shifts.push(shift(staffId, date));
+  return shifts;
+}
+
+function store(overrides: Partial<AttentionStoreInput> = {}): AttentionStoreInput {
+  return {
+    storeId: "S1",
+    name: "Test store",
+    weekStartDay: 1,
+    openingHours: weekdayHours(),
+    staff: [{ staffId: "A", fullName: "Alex", maxWeeklyHours: null }],
+    shifts: dailyShifts("A", TODAY, "2026-12-27"),
+    ...overrides,
+  };
+}
+
+test("every open day from today covered means nothing to show", () => {
+  const result = collectAttention(store(), TODAY);
+  assert.equal(result.thisWeekStart, "2026-12-14");
+  assert.equal(result.nextWeekStart, "2026-12-21");
+  assert.equal(result.total, 0);
+});
+
+test("days before today are skipped even when nobody is on", () => {
+  // The default store has no shifts on Monday 14 or Tuesday 15
+  assert.deepEqual(collectAttention(store(), TODAY).thisWeek, []);
+});
+
+test("an empty open day next week shows as nobody on", () => {
+  const shifts = store().shifts.filter((item) => item.date !== "2026-12-23");
+  const result = collectAttention(store({ shifts }), TODAY);
+  assert.equal(result.total, 1);
+  assert.deepEqual(result.nextWeek, [
+    {
+      kind: "cover",
+      date: "2026-12-23",
+      weekStart: "2026-12-21",
+      level: "none",
+      minStaff: 1,
+      gaps: [{ startMinute: 540, endMinute: 1020, level: "none", fewestOn: 0 }],
+    },
+  ]);
+});
+
+test("a day below the minimum is short", () => {
+  const hours = weekdayHours();
+  hours["4"] = { open: "09:00", close: "17:00", minStaff: 2 };
+  const result = collectAttention(store({ openingHours: hours }), TODAY);
+  const thursday = result.thisWeek.find((item) => item.kind === "cover" && item.date === "2026-12-17");
+  assert.equal(thursday?.kind === "cover" && thursday.level, "short");
+});
+
+test("weekly hours count past days, and only staff with a limit", () => {
+  const staff = [
+    { staffId: "A", fullName: "Alex", maxWeeklyHours: null },
+    { staffId: "B", fullName: "Bo", maxWeeklyHours: 20 },
+  ];
+  const shifts = [...store().shifts, ...dailyShifts("B", "2026-12-14", "2026-12-16")];
+  const result = collectAttention(store({ staff, shifts }), TODAY);
+  assert.deepEqual(result.thisWeek, [
+    {
+      kind: "overHours",
+      weekStart: "2026-12-14",
+      staffId: "B",
+      fullName: "Bo",
+      paidMinutes: 24 * 60,
+      maxWeeklyHours: 20,
+    },
+  ]);
+});
+
+test("a store without opening hours asks for them and skips cover", () => {
+  const result = collectAttention(store({ openingHours: null, shifts: [] }), TODAY);
+  assert.deepEqual(result.setup, [{ kind: "noOpeningHours" }]);
+  assert.equal(result.total, 1);
+});
+
+test("shifts of removed staff from today on are counted, and never cover a day", () => {
+  const shifts = [
+    ...store().shifts.filter((item) => item.date !== "2026-12-22"),
+    shift("GONE", "2026-12-15"),
+    shift("GONE", "2026-12-22"),
+  ];
+  const result = collectAttention(store({ shifts }), TODAY);
+  assert.deepEqual(result.setup, [{ kind: "removedStaffShifts", weekStart: "2026-12-21", count: 1 }]);
+  assert.equal(result.nextWeek.length, 1);
+  assert.equal(result.nextWeek[0]?.kind === "cover" && result.nextWeek[0].date, "2026-12-22");
+});
+
+test("last week's overnight shift covers the first morning", () => {
+  // Monday 21 Dec is today and the only open day, 6am to 2pm
+  const hours: OpeningHours = { "1": { open: "06:00", close: "14:00", minStaff: 1 }, "2": null, "3": null, "4": null, "5": null, "6": null, "7": null };
+  const shifts = [shift("A", "2026-12-20", "22:00", "08:00"), shift("A", "2026-12-21", "08:00", "14:00")];
+  const result = collectAttention(store({ openingHours: hours, shifts }), "2026-12-21");
+  assert.equal(result.thisWeekStart, "2026-12-21");
+  // Next Monday has nobody on, which is fine here: only this week's first morning matters
+  assert.deepEqual(result.thisWeek, []);
+});
+
+test("the store's own week start day sets the weeks", () => {
+  // Weeks start on Wednesday, so on Tuesday 15 Dec this week began on 9 Dec
+  const result = collectAttention(store({ weekStartDay: 3, openingHours: null }), "2026-12-15");
+  assert.equal(result.thisWeekStart, "2026-12-09");
+  assert.equal(result.nextWeekStart, "2026-12-16");
+});
