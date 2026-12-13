@@ -80,6 +80,16 @@ export class ApiRejection extends Error {
 
 const apiRoot = import.meta.env.VITE_API_URL.replace(/\/+$/, "");
 
+const UNREACHABLE_MESSAGE = "Couldn't reach Eebra. Check your connection and try again.";
+
+// What the person sees. Refusals such as 400 or 409 carry a message written for them, so those pass through.
+function messageForUser(status: number, serverMessage: string | undefined): string {
+  if (status === 401) return "Your sign in has expired. Sign out and sign in again.";
+  if (status === 429) return "Eebra is temporarily unavailable. Try again in a moment.";
+  if (status >= 500) return "Something went wrong on our end. Try again.";
+  return serverMessage ?? "That didn't work. Try again.";
+}
+
 async function buildBearerHeader(): Promise<Record<string, string>> {
   const liveSession = await fetchAuthSession();
   const accessToken = liveSession.tokens?.accessToken?.toString();
@@ -94,22 +104,31 @@ async function callApi<ReplyShape>(
   verb: "GET" | "POST" | "PUT" | "PATCH" | "DELETE" = "GET",
   jsonPayload?: unknown,
 ): Promise<ReplyShape> {
-  const outgoingHeaders = await buildBearerHeader();
-  if (jsonPayload !== undefined) {
-    outgoingHeaders["Content-Type"] = "application/json";
+  // The console keeps the technical detail for debugging. Never log tokens or request bodies.
+  const callName = `${verb} ${route}`;
+  let reply: Response;
+  try {
+    const outgoingHeaders = await buildBearerHeader();
+    if (jsonPayload !== undefined) {
+      outgoingHeaders["Content-Type"] = "application/json";
+    }
+    reply = await fetch(`${apiRoot}${route}`, {
+      method: verb,
+      headers: outgoingHeaders,
+      body: jsonPayload !== undefined ? JSON.stringify(jsonPayload) : undefined,
+    });
+  } catch (cause) {
+    console.error(`[api] ${callName} got no reply`, cause);
+    if (cause instanceof ApiRejection) throw cause;
+    throw new ApiRejection(0, UNREACHABLE_MESSAGE);
   }
-
-  const reply = await fetch(`${apiRoot}${route}`, {
-    method: verb,
-    headers: outgoingHeaders,
-    body: jsonPayload !== undefined ? JSON.stringify(jsonPayload) : undefined,
-  });
 
   if (!reply.ok) {
     const failureBody = await reply.json().catch(() => null);
+    console.error(`[api] ${callName} failed with status ${reply.status}`, failureBody);
     throw new ApiRejection(
       reply.status,
-      failureBody?.error ?? `Request failed with status ${reply.status}.`,
+      messageForUser(reply.status, failureBody?.error),
       failureBody?.nextShiftDate ?? null,
     );
   }
