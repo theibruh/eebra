@@ -36,10 +36,11 @@ interface WeekData {
   phase: LoadPhase;
   failure: string;
   shifts: RosterShiftView[];
+  previousOvernight: RosterShiftView[];
 }
 
 const NO_TEAM: TeamData = { storeId: "", phase: "loading", failure: "", staff: [], templates: [] };
-const NO_WEEK: WeekData = { key: "", phase: "loading", failure: "", shifts: [] };
+const NO_WEEK: WeekData = { key: "", phase: "loading", failure: "", shifts: [], previousOvernight: [] };
 
 // The cell's copy of a shift no longer matches any template, so it needs its own option in the list
 const SAVED_COPY = "saved";
@@ -256,7 +257,13 @@ export function RosterPage() {
     fetchRosterWeek(selectedStoreId, weekStart)
       .then((fetched) => {
         if (abandoned) return;
-        setWeek({ key, phase: "ready", failure: "", shifts: fetched.shifts });
+        setWeek({
+          key,
+          phase: "ready",
+          failure: "",
+          shifts: fetched.shifts,
+          previousOvernight: fetched.previousOvernight,
+        });
       })
       .catch((caught: unknown) => {
         if (abandoned) return;
@@ -277,6 +284,9 @@ export function RosterPage() {
   const shifts = ready ? week.shifts.filter((shift) => staffIds.has(shift.staffId)) : [];
   const orphanCount = ready ? week.shifts.length - shifts.length : 0;
   const shiftByCell = new Map(shifts.map((shift) => [cellKey(shift.staffId, shift.date), shift]));
+  // Cover also counts last week's final night. Hours and the grid use this week's shifts only.
+  const overnightBefore = ready ? week.previousOvernight.filter((shift) => staffIds.has(shift.staffId)) : [];
+  const coverShifts = [...overnightBefore, ...shifts];
 
   async function pickShift(staffId: string, date: string, templateId: string) {
     if (templateId === SAVED_COPY) return;
@@ -363,7 +373,6 @@ export function RosterPage() {
   const openingHours = chosenStore?.openingHours;
 
   // Cover per day, or nothing when the store has no opening hours yet.
-  // A shift from the day before the week starts isn't loaded, so it can't cover the first morning yet.
   const coverByDate = new Map<string, { cover: DayCover; hours: DayOpeningHours | null }>();
   if (openingHours && ready) {
     for (const date of days) {
@@ -372,7 +381,7 @@ export function RosterPage() {
       const cover = checkDayCover(
         hours,
         shifts.filter((shift) => shift.date === date),
-        shifts.filter((shift) => shift.date === previousDate),
+        coverShifts.filter((shift) => shift.date === previousDate),
       );
       coverByDate.set(date, { cover, hours });
     }
@@ -412,7 +421,7 @@ export function RosterPage() {
           return { shift, from, to };
         }),
       // Overnight shifts from the day before cover the early hours
-      ...shifts
+      ...coverShifts
         .filter((shift) => shift.date === previousDate && shift.crossesMidnight)
         .map((shift) => ({ shift, from: 0, to: minuteOfDay(shift.endTime) })),
     ]

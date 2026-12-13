@@ -213,6 +213,8 @@ export interface RosterWeekView {
   days: string[];
   status: "draft" | null;
   shifts: RosterShiftView[];
+  // Shifts from the day before the week that run past midnight, used only for cover
+  previousOvernight: RosterShiftView[];
 }
 
 function rosterRoute(storeId: string, weekStart: string): string {
