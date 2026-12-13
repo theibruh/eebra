@@ -68,10 +68,13 @@ export interface ShiftTemplateView extends ShiftTemplateDetails {
 
 export class ApiRejection extends Error {
   readonly statusCode: number;
+  // Set when a staff delete is refused because the person is still rostered
+  readonly nextShiftDate: string | null;
 
-  constructor(statusCode: number, message: string) {
+  constructor(statusCode: number, message: string, nextShiftDate: string | null = null) {
     super(message);
     this.statusCode = statusCode;
+    this.nextShiftDate = nextShiftDate;
   }
 }
 
@@ -104,7 +107,11 @@ async function callApi<ReplyShape>(
 
   if (!reply.ok) {
     const failureBody = await reply.json().catch(() => null);
-    throw new ApiRejection(reply.status, failureBody?.error ?? `Request failed with status ${reply.status}.`);
+    throw new ApiRejection(
+      reply.status,
+      failureBody?.error ?? `Request failed with status ${reply.status}.`,
+      failureBody?.nextShiftDate ?? null,
+    );
   }
 
   // A 204 reply has no body to parse

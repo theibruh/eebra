@@ -1,9 +1,10 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { AppFrame } from "../components/AppFrame";
 import { StorePicker } from "../components/StorePicker";
 import { useOwnerStores } from "../hooks/use-owner-stores";
 import {
+  ApiRejection,
   createStaffMember,
   fetchStaff,
   removeStaffMember,
@@ -48,6 +49,18 @@ const MAX_WEEKLY_HOURS = 80;
 
 function describeFailure(caught: unknown): string {
   return caught instanceof Error ? caught.message : "Something went wrong.";
+}
+
+// A refused delete names the next rostered day, so the manager knows where to look
+function describeRemovalFailure(caught: unknown, fullName: string): string {
+  if (!(caught instanceof ApiRejection) || !caught.nextShiftDate) return describeFailure(caught);
+  const nextDay = new Intl.DateTimeFormat("en-AU", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    timeZone: "UTC",
+  }).format(new Date(`${caught.nextShiftDate}T00:00:00Z`));
+  return `${fullName} can't be deleted yet. Their next shift is ${nextDay}. Remove their shifts from today on using the Roster page, then delete them.`;
 }
 
 function sortByFullName(rows: StaffView[]): StaffView[] {
@@ -137,6 +150,12 @@ export function StaffPage() {
   const [pendingRemovalId, setPendingRemovalId] = useState<string | null>(null);
   const [removingId, setRemovingId] = useState<string | null>(null);
   const [rowProblem, setRowProblem] = useState("");
+  const rowProblemRef = useRef<HTMLParagraphElement>(null);
+
+  // The banner sits above the table, so bring it into view when Delete was pressed further down
+  useEffect(() => {
+    if (rowProblem) rowProblemRef.current?.scrollIntoView({ block: "nearest" });
+  }, [rowProblem]);
 
   useEffect(() => {
     if (!selectedStoreId) {
@@ -252,7 +271,7 @@ export function StaffPage() {
     }
   }
 
-  async function confirmRemoval(staffId: string) {
+  async function confirmRemoval({ staffId, fullName }: StaffView) {
     if (!selectedStoreId) return;
     setRemovingId(staffId);
     setRowProblem("");
@@ -261,7 +280,8 @@ export function StaffPage() {
       setStaffRows((current) => current.filter((row) => row.staffId !== staffId));
       setPendingRemovalId(null);
     } catch (caught) {
-      setRowProblem(describeFailure(caught));
+      setRowProblem(describeRemovalFailure(caught, fullName));
+      setPendingRemovalId(null);
     } finally {
       setRemovingId(null);
     }
@@ -423,7 +443,7 @@ export function StaffPage() {
               )}
 
               {rowProblem && (
-                <p className="bannerProblem" role="alert">
+                <p ref={rowProblemRef} className="bannerProblem" role="alert">
                   {rowProblem}
                 </p>
               )}
@@ -484,7 +504,7 @@ export function StaffPage() {
                                     type="button"
                                     className="dangerButtonFilled"
                                     disabled={removingId === row.staffId}
-                                    onClick={() => void confirmRemoval(row.staffId)}
+                                    onClick={() => void confirmRemoval(row)}
                                   >
                                     {removingId === row.staffId ? "Deleting" : "Yes, delete"}
                                   </button>
