@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { formatClockTime, formatDuration, minuteOfDay } from "@eebra/core/shift-math";
-import { addDays, isoWeekday, weekDates, weekStartFor } from "@eebra/core/roster-week";
+import { addDays, isCalendarDate, isoWeekday, weekDates, weekStartFor } from "@eebra/core/roster-week";
 import type { DayOpeningHours, OpeningHours, WeekdayKey } from "@eebra/core/types";
 import { checkDayCover, type CoverGap, type DayCover } from "@eebra/core/cover-check";
 import { AppFrame } from "../components/AppFrame";
@@ -61,6 +61,12 @@ function formatDay(calendarDate: string, options: Intl.DateTimeFormatOptions): s
   return new Intl.DateTimeFormat("en-AU", { ...options, timeZone: "UTC" }).format(
     new Date(`${calendarDate}T00:00:00Z`),
   );
+}
+
+// Whole weeks from one week start to another, both YYYY-MM-DD
+function weeksBetween(fromWeekStart: string, toWeekStart: string): number {
+  const dayCount = (Date.parse(`${toWeekStart}T00:00:00Z`) - Date.parse(`${fromWeekStart}T00:00:00Z`)) / 86_400_000;
+  return Math.round(dayCount / 7);
 }
 
 function cellKey(staffId: string, date: string): string {
@@ -200,6 +206,8 @@ export function RosterPage() {
 
   const [weekOffset, setWeekOffset] = useState(0);
   const [chosenDay, setChosenDay] = useState<number | null>(null);
+  // Links such as /roster?store=ID&day=2026-12-17 (or &week=) open on that store, week and day
+  const [searchParams, setSearchParams] = useSearchParams();
   const [team, setTeam] = useState<TeamData>(NO_TEAM);
   const [week, setWeek] = useState<WeekData>(NO_WEEK);
   const [teamAttempt, setTeamAttempt] = useState(0);
@@ -216,6 +224,24 @@ export function RosterPage() {
   // The phone view opens on today in the current week, otherwise on the first day
   const dayIndex = chosenDay ?? Math.max(0, days.indexOf(today));
   const day = days[dayIndex] ?? weekStart;
+
+  // Applies a link's store, week and day once the stores have loaded, then clears them from the address,
+  // so the week arrows and store picker work as normal afterwards
+  useEffect(() => {
+    if (phase !== "ready") return;
+    const linkStoreId = searchParams.get("store");
+    if (!linkStoreId) return;
+    const linkDay = searchParams.get("day");
+    const linkDate = linkDay ?? searchParams.get("week");
+    const linkStore = stores.find((option) => option.storeId === linkStoreId);
+    if (linkStore && linkDate && isCalendarDate(linkDate)) {
+      const linkWeekStart = weekStartFor(linkDate, linkStore.weekStartDay);
+      pickStore(linkStore.storeId);
+      setWeekOffset(weeksBetween(weekStartFor(localToday(), linkStore.weekStartDay), linkWeekStart));
+      setChosenDay(linkDay ? weekDates(linkWeekStart).indexOf(linkDay) : null);
+    }
+    setSearchParams({}, { replace: true });
+  }, [phase, stores, searchParams, pickStore, setSearchParams]);
 
   // Lets a save that finishes late know whether its week is still on screen
   const shownWeekKey = useRef(weekKey);
