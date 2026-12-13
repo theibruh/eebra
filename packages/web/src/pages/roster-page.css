@@ -264,6 +264,92 @@
   font-weight: 600;
 }
 
+/* Cover check. Green has enough people, amber is below the minimum, red has nobody on. */
+.rosterStrip {
+  display: flex;
+  height: 8px;
+  margin-top: 6px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: #e7f1ef;
+}
+
+.rosterStripOk,
+.rosterStripShort,
+.rosterStripNone {
+  display: block;
+  height: 100%;
+}
+
+.rosterStripOk {
+  background: #7fb7b0;
+}
+
+.rosterStripShort {
+  background: #e8a33d;
+}
+
+.rosterStripNone {
+  background: var(--danger-text);
+}
+
+.rosterCoverLine {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.3;
+}
+
+.rosterCoverOk {
+  color: var(--success);
+}
+
+.rosterCoverShort {
+  color: #8a5300;
+  font-weight: 600;
+}
+
+.rosterCoverBad {
+  color: var(--danger-text);
+  font-weight: 600;
+}
+
+.rosterCoverAllGood {
+  margin: 0;
+  color: var(--success);
+  font-weight: 500;
+}
+
+.rosterCoverBanner {
+  padding: 8px 12px;
+  background: #ffffff;
+  border: 1px solid var(--border-cool);
+  border-left: var(--strip-width) solid #e8a33d;
+  border-radius: 4px;
+}
+
+.rosterCoverBannerBad {
+  border-left-color: var(--danger);
+}
+
+.rosterCoverTitle {
+  margin: 0;
+  font-weight: 600;
+}
+
+.rosterCoverList {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+
+.rosterCoverList li {
+  overflow-wrap: anywhere;
+}
+
+.rosterCoverDay {
+  font-weight: 600;
+}
+
 /* Phone view, one day at a time */
 .rosterNarrow {
   display: none;

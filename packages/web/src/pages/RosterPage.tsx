@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { formatClockTime, formatDuration } from "@eebra/core/shift-math";
+import { formatClockTime, formatDuration, minuteOfDay } from "@eebra/core/shift-math";
 import { addDays, isoWeekday, weekDates, weekStartFor } from "@eebra/core/roster-week";
-import type { OpeningHours, WeekdayKey } from "@eebra/core/types";
+import type { DayOpeningHours, OpeningHours, WeekdayKey } from "@eebra/core/types";
+import { checkDayCover, type CoverGap, type DayCover } from "@eebra/core/cover-check";
 import { AppFrame } from "../components/AppFrame";
 import { StorePicker } from "../components/StorePicker";
 import { useOwnerStores } from "../hooks/use-owner-stores";
@@ -73,6 +74,67 @@ function formatTimes(shift: RosterShiftView): string {
 
 function sumMinutes(shifts: RosterShiftView[]): number {
   return shifts.reduce((total, shift) => total + shift.paidMinutes, 0);
+}
+
+function hoursForDay(hours: OpeningHours, calendarDate: string): DayOpeningHours | null {
+  return hours[String(isoWeekday(calendarDate)) as WeekdayKey];
+}
+
+// Turns minutes from midnight into 2:00pm, with 1440 read as midnight
+function minuteClock(minute: number): string {
+  if (minute >= 24 * 60) return "midnight";
+  const hourPart = String(Math.floor(minute / 60)).padStart(2, "0");
+  const minutePart = String(minute % 60).padStart(2, "0");
+  return formatClockTime(`${hourPart}:${minutePart}`);
+}
+
+function describeGap(gap: CoverGap, minStaff: number): string {
+  const span = `${minuteClock(gap.startMinute)} to ${minuteClock(gap.endMinute)}`;
+  return gap.level === "none" ? `Nobody on ${span}` : `Only ${gap.fewestOn} on ${span} (need ${minStaff})`;
+}
+
+// Keeps the header short. The week banner lists every gap in full.
+const HEADER_GAP_LIMIT = 2;
+
+function coverLine(cover: DayCover): string {
+  if (cover.gaps.length === 0) return "Covered";
+  const shown = cover.gaps.slice(0, HEADER_GAP_LIMIT).map((gap) => describeGap(gap, cover.minStaff));
+  const hidden = cover.gaps.length - shown.length;
+  return hidden > 0 ? `${shown.join(", ")} and ${hidden} more` : shown.join(", ");
+}
+
+const COVER_TONES: Record<DayCover["status"], string> = {
+  closed: "",
+  covered: "rosterCoverOk",
+  short: "rosterCoverShort",
+  uncovered: "rosterCoverBad",
+};
+
+const STRIP_TONES: Record<StripPiece["kind"], string> = {
+  ok: "rosterStripOk",
+  short: "rosterStripShort",
+  none: "rosterStripNone",
+};
+
+interface StripPiece {
+  kind: "ok" | "none" | "short";
+  share: number;
+}
+
+// Splits the opening hours into covered and gap pieces, each sized as a share of the day
+function stripPieces(cover: DayCover, day: DayOpeningHours): StripPiece[] {
+  const openMinute = minuteOfDay(day.open);
+  const closeMinute = minuteOfDay(day.close);
+  const length = closeMinute - openMinute;
+  const pieces: StripPiece[] = [];
+  let cursor = openMinute;
+  for (const gap of cover.gaps) {
+    if (gap.startMinute > cursor) pieces.push({ kind: "ok", share: (gap.startMinute - cursor) / length });
+    pieces.push({ kind: gap.level, share: (gap.endMinute - gap.startMinute) / length });
+    cursor = gap.endMinute;
+  }
+  if (closeMinute > cursor) pieces.push({ kind: "ok", share: (closeMinute - cursor) / length });
+  return pieces;
 }
 
 // Only a store with opening hours set can have closed days. Without hours every day is treated as open.
@@ -300,6 +362,44 @@ export function RosterPage() {
   const hasTeam = team.staff.length > 0 && team.templates.length > 0;
   const openingHours = chosenStore?.openingHours;
 
+  // Cover per day, or nothing when the store has no opening hours yet.
+  // A shift from the day before the week starts isn't loaded, so it can't cover the first morning yet.
+  const coverByDate = new Map<string, { cover: DayCover; hours: DayOpeningHours | null }>();
+  if (openingHours && ready) {
+    for (const date of days) {
+      const hours = hoursForDay(openingHours, date);
+      const previousDate = addDays(date, -1);
+      const cover = checkDayCover(
+        hours,
+        shifts.filter((shift) => shift.date === date),
+        shifts.filter((shift) => shift.date === previousDate),
+      );
+      coverByDate.set(date, { cover, hours });
+    }
+  }
+  const problemDays = days.filter((date) => {
+    const status = coverByDate.get(date)?.cover.status;
+    return status === "uncovered" || status === "short";
+  });
+  const anyNobodyOn = problemDays.some((date) => coverByDate.get(date)?.cover.status === "uncovered");
+
+  // The strip and line under a day header. Closed days and stores without hours show nothing here.
+  function renderDayCover(date: string) {
+    const entry = coverByDate.get(date);
+    if (!entry || !entry.hours || entry.cover.status === "closed") return null;
+    const tone = COVER_TONES[entry.cover.status];
+    return (
+      <>
+        <span className="rosterStrip" aria-hidden="true">
+          {stripPieces(entry.cover, entry.hours).map((piece, index) => (
+            <span key={index} className={STRIP_TONES[piece.kind]} style={{ width: `${piece.share * 100}%` }} />
+          ))}
+        </span>
+        <span className={`rosterCoverLine ${tone}`}>{coverLine(entry.cover)}</span>
+      </>
+    );
+  }
+
   return (
     <AppFrame activeLabel="Roster" title="Roster" subtitle={subtitle} initials={initials}>
       {phase === "loading" && <p>Loading your roster</p>}
@@ -411,6 +511,37 @@ export function RosterPage() {
             </p>
           )}
 
+          {ready && hasTeam && !openingHours && (
+            <p className="bannerNotice">
+              {chosenStore?.name ?? "This store"} has no opening hours yet, so gaps in cover can't be checked.{" "}
+              <Link to="/stores">Set opening hours</Link>
+            </p>
+          )}
+
+          {ready && hasTeam && openingHours && problemDays.length === 0 && (
+            <p className="rosterCoverAllGood">Every open hour this week has enough staff</p>
+          )}
+
+          {ready && hasTeam && openingHours && problemDays.length > 0 && (
+            <div className={`rosterCoverBanner${anyNobodyOn ? " rosterCoverBannerBad" : ""}`} role="status">
+              <p className="rosterCoverTitle">
+                {problemDays.length === 1 ? "1 day needs" : `${problemDays.length} days need`} more cover
+              </p>
+              <ul className="rosterCoverList">
+                {problemDays.map((date) => {
+                  const cover = coverByDate.get(date)?.cover;
+                  if (!cover) return null;
+                  return (
+                    <li key={date}>
+                      <span className="rosterCoverDay">{formatDay(date, { weekday: "short", day: "numeric" })}</span>{" "}
+                      {cover.gaps.map((gap) => describeGap(gap, cover.minStaff)).join(", ")}
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          )}
+
           {ready && hasTeam && (
             <>
               <div className="rosterWide rosterGridScroller">
@@ -424,6 +555,7 @@ export function RosterPage() {
                           <span className="rosterHeadDate">{formatDay(date, { day: "numeric", month: "short" })}</span>
                           {date === today && <span className="visuallyHidden">, today</span>}
                           {isClosedDay(openingHours, date) && <span className="rosterHeadNote">Closed</span>}
+                          {renderDayCover(date)}
                         </th>
                       ))}
                       <th scope="col">Total</th>
