@@ -1,0 +1,204 @@
+.hoursSection {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-md);
+  padding-top: var(--gap-md);
+  border-top: 1px solid var(--border-hairline);
+}
+
+.hoursHeading {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 500;
+}
+
+.hoursIntro {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.hoursCheckRow {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-sm);
+  min-height: var(--touch-min);
+  align-self: flex-start;
+  cursor: pointer;
+}
+
+.hoursCheck {
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--teal);
+}
+
+.hoursPatterns {
+  display: flex;
+  flex-direction: column;
+  max-width: 420px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.hoursPatterns legend {
+  padding: 0;
+}
+
+/* Stacked choices share borders, so each one pulls up by 1px and the chosen one sits on top */
+.hoursPattern {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  margin-top: -1px;
+  padding: 0 12px;
+  background: #ffffff;
+  border: 1px solid var(--border-cool);
+  cursor: pointer;
+}
+
+.hoursPattern:first-of-type {
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+}
+
+.hoursPattern:last-of-type {
+  border-radius: 0 0 var(--radius-sm) var(--radius-sm);
+}
+
+.hoursPatternChosen {
+  z-index: 1;
+  background: #eef6f5;
+  border-color: var(--teal);
+}
+
+.hoursDaysBlock {
+  max-width: 420px;
+}
+
+.hoursDayChips {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.hoursDayChip {
+  min-height: var(--touch-min);
+  padding: 0;
+  border: 1px solid var(--border-input);
+  border-radius: var(--radius-sm);
+  background: #ffffff;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  text-decoration: line-through;
+  cursor: pointer;
+}
+
+.hoursDayChipOn {
+  border-color: var(--teal);
+  background: var(--teal);
+  color: #ffffff;
+  text-decoration: none;
+}
+
+/* One column on phones, two side by side once there is room */
+.hoursGroups {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
+  gap: var(--gap-md);
+}
+
+.hoursGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px;
+  background: var(--cream-pale);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.hoursGroupProblem {
+  border-color: var(--danger);
+}
+
+.hoursGroupHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: var(--touch-min);
+}
+
+.hoursGroupTitle {
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.hoursClosedToggle {
+  padding-left: 12px;
+  color: var(--text-secondary);
+}
+
+.hoursTimes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--gap-sm);
+}
+
+.hoursStaffRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap-sm);
+}
+
+.hoursStepper {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-sm);
+}
+
+.hoursStepButton {
+  width: var(--touch-min);
+  height: var(--touch-min);
+  border: 1px solid var(--teal);
+  border-radius: var(--radius-sm);
+  background: #ffffff;
+  color: var(--teal);
+  font-size: 20px;
+  cursor: pointer;
+}
+
+.hoursStepButton:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.hoursStepValue {
+  width: 28px;
+  text-align: center;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.storeHoursCell {
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.storeSetHoursButton {
+  min-height: var(--touch-min);
+  padding: 0 8px;
+  background: none;
+  border: 0;
+  color: var(--teal);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}

@@ -1,6 +1,15 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { AppFrame } from "../components/AppFrame";
 import {
+  OpeningHoursFields,
+  describeHours,
+  draftFromSaved,
+  findHoursProblem,
+  savedFromDraft,
+  type HoursDraft,
+  type HoursProblem,
+} from "../components/OpeningHoursFields";
+import {
   createStore,
   fetchStores,
   fetchWhoAmI,
@@ -64,6 +73,8 @@ export function StoresPage() {
   const [nameDraft, setNameDraft] = useState("");
   const [addressDraft, setAddressDraft] = useState("");
   const [weekStartDraft, setWeekStartDraft] = useState(DEFAULT_WEEK_START_DAY);
+  const [hoursDraft, setHoursDraft] = useState<HoursDraft>(() => draftFromSaved(null, true));
+  const [hoursProblem, setHoursProblem] = useState<HoursProblem | null>(null);
   const [formProblem, setFormProblem] = useState("");
   const [saving, setSaving] = useState(false);
 
@@ -103,6 +114,7 @@ export function StoresPage() {
     setNameDraft("");
     setAddressDraft("");
     setWeekStartDraft(DEFAULT_WEEK_START_DAY);
+    setHoursProblem(null);
     setFormProblem("");
   }
 
@@ -112,16 +124,22 @@ export function StoresPage() {
     setNameDraft("");
     setAddressDraft("");
     setWeekStartDraft(DEFAULT_WEEK_START_DAY);
+    setHoursDraft(draftFromSaved(null, true));
+    setHoursProblem(null);
     setFormProblem("");
     setFormTarget({ kind: "adding" });
   }
 
-  function openEditForm(row: StoreView) {
+  // Plain Edit on a store without hours leaves the box unticked, so a rename never saves hours by accident.
+  // The "Set hours" link passes true to start with it ticked.
+  function openEditForm(row: StoreView, startWithHours = false) {
     setPendingRemovalId(null);
     setRowProblem("");
     setNameDraft(row.name);
     setAddressDraft(row.address ?? "");
     setWeekStartDraft(row.weekStartDay);
+    setHoursDraft(draftFromSaved(row.openingHours, row.openingHours !== null || startWithHours));
+    setHoursProblem(null);
     setFormProblem("");
     setFormTarget({ kind: "editing", storeId: row.storeId });
   }
@@ -139,9 +157,21 @@ export function StoresPage() {
     }
     const cleanAddress = addressDraft.trim();
     const addressValue = cleanAddress.length === 0 ? null : cleanAddress;
-    const details = { name: cleanName, address: addressValue, weekStartDay: weekStartDraft };
+    const foundHoursProblem = findHoursProblem(hoursDraft);
+    if (foundHoursProblem) {
+      setHoursProblem(foundHoursProblem);
+      setFormProblem(foundHoursProblem.message);
+      return;
+    }
+    const details = {
+      name: cleanName,
+      address: addressValue,
+      weekStartDay: weekStartDraft,
+      openingHours: savedFromDraft(hoursDraft),
+    };
 
     setSaving(true);
+    setHoursProblem(null);
     setFormProblem("");
     try {
       if (formTarget.kind === "editing") {
@@ -272,6 +302,15 @@ export function StoresPage() {
                 </select>
                 <p className="fieldHint">Each weekly roster for this store runs for seven days from this day.</p>
               </div>
+              <OpeningHoursFields
+                draft={hoursDraft}
+                problemGroup={hoursProblem?.group ?? null}
+                disabled={saving}
+                onChange={(next) => {
+                  setHoursDraft(next);
+                  setHoursProblem(null);
+                }}
+              />
               <div className="storeFormActions">
                 <button type="submit" className="primaryButton" disabled={saving}>
                   {saving ? "Saving" : formTarget.kind === "editing" ? "Save changes" : "Add store"}
@@ -302,6 +341,7 @@ export function StoresPage() {
                 <thead>
                   <tr>
                     <th scope="col">Name</th>
+                    <th scope="col">Opening hours</th>
                     <th scope="col">Address</th>
                     <th scope="col">Week starts</th>
                     <th scope="col">Added</th>
@@ -314,6 +354,22 @@ export function StoresPage() {
                   {storeRows.map((row) => (
                     <tr key={row.storeId}>
                       <td className="storeNameCell">{row.name}</td>
+                      <td className="storeHoursCell">
+                        {row.openingHours ? (
+                          describeHours(row.openingHours).map((line) => <div key={line}>{line}</div>)
+                        ) : (
+                          <>
+                            <span className="storeMutedCell">Not set</span>
+                            <button
+                              type="button"
+                              className="storeSetHoursButton"
+                              onClick={() => openEditForm(row, true)}
+                            >
+                              Set hours
+                            </button>
+                          </>
+                        )}
+                      </td>
                       <td className={row.address ? undefined : "storeMutedCell"}>
                         {row.address ?? "No address"}
                       </td>

@@ -1,4 +1,5 @@
 import { fetchAuthSession } from "aws-amplify/auth";
+import type { OpeningHours } from "@eebra/core/types";
 
 export interface WhoAmIPayload {
   orgId: string;
@@ -13,6 +14,8 @@ export interface StoreDetails {
   address: string | null;
   // First day of the roster week, 1 is Monday up to 7 is Sunday
   weekStartDay: number;
+  // Null means not set yet, so the roster skips the cover check
+  openingHours: OpeningHours | null;
 }
 
 export type StoreChanges = Partial<StoreDetails>;
