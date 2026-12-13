@@ -305,12 +305,6 @@
 .appBandTitle { font-size: 24px; line-height: 1.2; }
 .appBandSub { margin: 4px 0 0; color: var(--text-secondary); }
 .appMain { padding: var(--pad-page); display: flex; flex-direction: column; gap: var(--gap-lg); }
-.desktopHint {
-  display: none;
-  background: var(--cream-warm);
-  border-radius: var(--radius-sm);
-  padding: 12px;
-}
 .readCard {
   background: var(--cream-pale);
   border: 1px solid var(--border);
@@ -337,5 +331,4 @@
   .drawerPanel { display: flex; }
   .appBand { padding: 20px 16px; }
   .appMain { padding: 16px 16px calc(56px + 16px + env(safe-area-inset-bottom)); }
-  .desktopHint { display: block; }
 }

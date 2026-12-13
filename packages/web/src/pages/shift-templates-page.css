@@ -58,3 +58,9 @@
 .shiftChipPm {
   background: var(--teal-pm);
 }
+
+.shiftIntro {
+  margin: 0;
+  max-width: 560px;
+  color: var(--text-secondary);
+}

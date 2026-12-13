@@ -277,7 +277,7 @@ export function ShiftTemplatesPage() {
       : null;
 
   return (
-    <AppFrame activeLabel="Shifts" title="Shifts" subtitle={subtitle} initials={initials}>
+    <AppFrame activeLabel="Shifts" title="Shift templates" subtitle={subtitle} initials={initials}>
       {phase === "loading" && <p>Loading your shifts</p>}
 
       {phase === "failed" && (
@@ -311,6 +311,9 @@ export function ShiftTemplatesPage() {
 
       {phase === "ready" && isOwner && stores.length > 0 && (
         <>
+          <p className="shiftIntro">
+            Reusable shifts like Open or Close. Pick them on the roster to fill your week.
+          </p>
           <StorePicker fieldId="shiftStoreSelect" stores={stores} value={selectedStoreId} onChange={chooseStore} />
 
           {(templatePhase === "loading" || templatePhase === "idle") && <p>Loading your shifts</p>}
@@ -332,6 +335,11 @@ export function ShiftTemplatesPage() {
                   <button type="button" className="primaryButton" onClick={openAddForm}>
                     Add shift
                   </button>
+                  {templateRows.length > 0 && (
+                    <Link className="secondaryButton" to="/roster">
+                      Go to roster
+                    </Link>
+                  )}
                 </div>
               )}
 
@@ -406,7 +414,7 @@ export function ShiftTemplatesPage() {
               {templateRows.length === 0 && !formIsOpen && (
                 <section className="readCard">
                   <h2 className="cardTitle">No shifts yet</h2>
-                  <p>Add the shift patterns this store uses, such as Open and Close, to build rosters faster.</p>
+                  <p>Add the shifts this store uses, such as Open and Close. You then pick them on the roster for each person and day.</p>
                 </section>
               )}
 
