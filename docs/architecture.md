@@ -83,6 +83,7 @@ flowchart TB
   app --> guard["authGuard<br/>verify access token, find User by gsi1 SUB#sub"]
 
   guard --> me["/me<br/>caller profile"]
+  guard --> attention["/attention<br/>every store the caller can access:<br/>hours, staff, shifts this week and next"]
   guard --> gate["requireStoreAccess<br/>owner or manager, store scope, store in caller org"]
   guard --> staffGate["staff.ts own store check<br/>same rules, to be replaced by requireStoreAccess"]
   guard --> owners["ownersOnly"]
@@ -97,11 +98,13 @@ flowchart TB
   rosters -. "measureShift, week dates" .-> core
   staff -. "types" .-> core
   stores -. "types" .-> core
+  attention -. "week dates" .-> core
 
   table[("EebraTable")]
   guard --> table
   gate --> table
   me --> table
+  attention --> table
   templates --> table
   rosters --> table
   staff --> table
@@ -119,7 +122,7 @@ flowchart TB
   appRoutes --> authPages["LoginPage, SignupPage, ConfirmPage<br/>inside AuthShell"]
   appRoutes --> frame["AppFrame<br/>teal nav, phone bottom bar and drawer"]
 
-  frame --> dashboard["DashboardPage"]
+  frame --> dashboard["DashboardPage<br/>Needs attention, a card per store"]
   frame --> storesPage["StoresPage"]
   frame --> staffPage["StaffPage"]
   frame --> shiftsPage["ShiftTemplatesPage"]
@@ -130,6 +133,7 @@ flowchart TB
   rosterPage --> picker
 
   authPages --> amplify["Amplify Auth<br/>Cognito sign in, sign up, tokens"]
+  dashboard -. "collectAttention" .-> coreWeb["@eebra/core attention<br/>runs in the browser"]
   dashboard --> client["api-client.ts<br/>callApi, one function per endpoint"]
   storesPage --> client
   picker --> client
@@ -138,6 +142,14 @@ flowchart TB
   rosterPage --> client
   client -- "reads the access token" --> amplify
 ```
+
+### Needs attention
+
+The Dashboard makes **one** call, `GET /attention?today=YYYY-MM-DD`, instead of three per store. With the account's Lambda concurrency limit of 10, an owner with four stores would otherwise fire twelve calls at once and some would be throttled.
+
+The route returns raw data for each store the caller can access (owners every store in the org, managers their `storeIds`): opening hours, week start day, staff, and every shift from the day before this week to the end of next week. It decides nothing. `collectAttention` in `@eebra/core` turns that into the list in the browser, using the browser's own date, and is unit tested. Nothing is stored.
+
+Per call it reads the caller's stores, then two Queries per store (staff, and one key range across both roster weeks). No new AWS resources.
 
 ## Data model
 

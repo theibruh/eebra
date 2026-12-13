@@ -1,0 +1,111 @@
+import { Router } from "express";
+import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
+import { DynamoDBDocumentClient, QueryCommand, type QueryCommandInput } from "@aws-sdk/lib-dynamodb";
+import type { RosterShiftRecord, StaffRecord, StoreRecord } from "@eebra/core/types";
+import type { AttentionShift, AttentionStaff, AttentionStoreInput } from "@eebra/core/attention";
+import { addDays, isCalendarDate, weekStartFor } from "@eebra/core/roster-week";
+
+const attentionDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
+const attentionTableName = process.env.EEBRA_TABLE_NAME!;
+
+// Stores created before the setting existed read as Monday
+const DEFAULT_WEEK_START_DAY = 1;
+
+// Follows every page, so a big partition never drops items
+async function queryAll<Item>(input: QueryCommandInput): Promise<Item[]> {
+  const items: Item[] = [];
+  let resumeKey: Record<string, unknown> | undefined;
+  do {
+    const page = await attentionDocClient.send(new QueryCommand({ ...input, ExclusiveStartKey: resumeKey }));
+    items.push(...((page.Items ?? []) as Item[]));
+    resumeKey = page.LastEvaluatedKey;
+  } while (resumeKey);
+  return items;
+}
+
+// Raw data for one store: staff, and every shift from the day before this week to the end of next week
+async function loadStore(store: StoreRecord, today: string): Promise<AttentionStoreInput> {
+  const weekStartDay = store.weekStartDay ?? DEFAULT_WEEK_START_DAY;
+  const thisWeekStart = weekStartFor(today, weekStartDay);
+  const storePartition = `STORE#${store.storeId}`;
+
+  const [staffItems, rosterItems] = await Promise.all([
+    queryAll<StaffRecord>({
+      TableName: attentionTableName,
+      KeyConditionExpression: "PK = :storePartition AND begins_with(SK, :staffPrefix)",
+      ExpressionAttributeValues: { ":storePartition": storePartition, ":staffPrefix": "STAFF#" },
+    }),
+    // One key range across both weeks. It starts at the last day of the previous week, which sits under that
+    // week's key, and "$" sorts straight after "#", so it ends after every key of next week.
+    queryAll<RosterShiftRecord>({
+      TableName: attentionTableName,
+      KeyConditionExpression: "PK = :storePartition AND SK BETWEEN :fromKey AND :toKey",
+      ExpressionAttributeValues: {
+        ":storePartition": storePartition,
+        ":fromKey": `ROSTER#${addDays(thisWeekStart, -7)}#SHIFT#${addDays(thisWeekStart, -1)}`,
+        ":toKey": `ROSTER#${addDays(thisWeekStart, 7)}$`,
+      },
+    }),
+  ]);
+
+  const staff: AttentionStaff[] = staffItems.map((member) => ({
+    staffId: member.staffId,
+    fullName: member.fullName,
+    maxWeeklyHours: member.maxWeeklyHours,
+  }));
+  // Week headers sit in the same range but have no staffId
+  const shifts: AttentionShift[] = rosterItems
+    .filter((item) => typeof item.staffId === "string")
+    .map((item) => ({
+      staffId: item.staffId,
+      date: item.date,
+      startTime: item.startTime,
+      endTime: item.endTime,
+      unpaidBreakMinutes: item.unpaidBreakMinutes,
+    }));
+
+  return {
+    storeId: store.storeId,
+    name: store.name,
+    weekStartDay,
+    openingHours: store.openingHours ?? null,
+    staff,
+    shifts,
+  };
+}
+
+export const attentionRouter = Router();
+
+// Returns raw data only. collectAttention in @eebra/core decides what needs attention, in the browser.
+attentionRouter.get("/", async (req, res) => {
+  const caller = req.auth!;
+  if (caller.role !== "owner" && caller.role !== "manager") {
+    res.status(403).json({ error: "Only owners and managers can see this" });
+    return;
+  }
+
+  // The browser sends its own date. Australia is up to a day ahead of the server's UTC date, so allow one day either way.
+  const today = req.query.today;
+  if (typeof today !== "string" || !isCalendarDate(today)) {
+    res.status(400).json({ error: "today must be a date like 2026-12-14" });
+    return;
+  }
+  const serverToday = new Date().toISOString().slice(0, 10);
+  if (today < addDays(serverToday, -1) || today > addDays(serverToday, 1)) {
+    res.status(400).json({ error: "today is too far from the current date" });
+    return;
+  }
+
+  // The org always comes from the token. Managers only see the stores they were given.
+  const orgStores = await queryAll<StoreRecord>({
+    TableName: attentionTableName,
+    KeyConditionExpression: "PK = :orgPartition AND begins_with(SK, :storePrefix)",
+    ExpressionAttributeValues: { ":orgPartition": `ORG#${caller.orgId}`, ":storePrefix": "STORE#" },
+  });
+  const visibleStores =
+    caller.role === "owner" ? orgStores : orgStores.filter((store) => caller.storeIds.includes(store.storeId));
+
+  const stores = await Promise.all(visibleStores.map((store) => loadStore(store, today)));
+  stores.sort((left, right) => left.name.localeCompare(right.name));
+  res.json({ today, stores });
+});
