@@ -9,7 +9,8 @@ import {
   DeleteCommand,
 } from "@aws-sdk/lib-dynamodb";
 import { ulid } from "ulid";
-import type { StoreRecord } from "@eebra/core/types";
+import { WEEKDAY_KEYS, type DayOpeningHours, type OpeningHours, type StoreRecord } from "@eebra/core/types";
+import { isClockTime, minuteOfDay } from "@eebra/core/shift-math";
 
 const storeDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 const storeTableName = process.env.EEBRA_TABLE_NAME!;
@@ -21,11 +22,20 @@ const FIRST_WEEK_DAY = 1;
 const LAST_WEEK_DAY = 7;
 // Monday, so stores created before the setting existed keep behaving the same
 const DEFAULT_WEEK_START_DAY = 1;
+const MIN_STAFF_FLOOR = 1;
+const MIN_STAFF_CEILING = 20;
+const DEFAULT_MIN_STAFF = 1;
+// Allowed as a closing time only, so a store can trade right up to midnight
+const MIDNIGHT_CLOSE = "24:00";
+const DAY_HOURS_KEYS = new Set(["open", "close", "minStaff"]);
+const WEEKDAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 
 interface ParsedStoreFields {
   name?: string;
   address?: string | null;
   weekStartDay?: number;
+  // Null means clear the hours back to not set
+  openingHours?: OpeningHours | null;
 }
 
 type ParseOutcome =
@@ -38,9 +48,95 @@ function toStoreView(record: StoreRecord) {
     name: record.name,
     address: record.address,
     weekStartDay: record.weekStartDay ?? DEFAULT_WEEK_START_DAY,
+    openingHours: record.openingHours ?? null,
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,
   };
+}
+
+type HoursOutcome =
+  | { ok: true; hours: OpeningHours | null }
+  | { ok: false; message: string };
+
+function closeMinute(clockTime: string): number {
+  return clockTime === MIDNIGHT_CLOSE ? 24 * 60 : minuteOfDay(clockTime);
+}
+
+function readDayHours(rawDay: unknown, dayName: string): { ok: true; day: DayOpeningHours | null } | { ok: false; message: string } {
+  if (rawDay === null) {
+    return { ok: true, day: null };
+  }
+  if (typeof rawDay !== "object" || Array.isArray(rawDay)) {
+    return { ok: false, message: `${dayName} must be opening hours or null for closed` };
+  }
+  const day = rawDay as Record<string, unknown>;
+  for (const key of Object.keys(day)) {
+    if (!DAY_HOURS_KEYS.has(key)) {
+      return { ok: false, message: `${dayName} has an unknown field: ${key}` };
+    }
+  }
+
+  const { open, close } = day;
+  if (typeof open !== "string" || !isClockTime(open)) {
+    return { ok: false, message: `${dayName} opening time must be HH:MM` };
+  }
+  if (typeof close !== "string" || (close !== MIDNIGHT_CLOSE && !isClockTime(close))) {
+    return { ok: false, message: `${dayName} closing time must be HH:MM, or 24:00 for midnight` };
+  }
+  // No overnight trading for now, so close must come after open on the same day
+  if (closeMinute(close) <= minuteOfDay(open)) {
+    return { ok: false, message: `${dayName} closing time must be after the opening time` };
+  }
+
+  let minStaff = DEFAULT_MIN_STAFF;
+  if ("minStaff" in day) {
+    const rawMin = day.minStaff;
+    if (
+      typeof rawMin !== "number" ||
+      !Number.isInteger(rawMin) ||
+      rawMin < MIN_STAFF_FLOOR ||
+      rawMin > MIN_STAFF_CEILING
+    ) {
+      return {
+        ok: false,
+        message: `${dayName} minimum staff must be a whole number from ${MIN_STAFF_FLOOR} to ${MIN_STAFF_CEILING}`,
+      };
+    }
+    minStaff = rawMin;
+  }
+
+  return { ok: true, day: { open, close, minStaff } };
+}
+
+// The whole week is sent together, so every weekday key must be present
+function readOpeningHours(rawHours: unknown): HoursOutcome {
+  if (rawHours === null) {
+    return { ok: true, hours: null };
+  }
+  if (typeof rawHours !== "object" || Array.isArray(rawHours)) {
+    return { ok: false, message: "Opening hours must be an object keyed 1 (Monday) to 7 (Sunday), or null" };
+  }
+  const week = rawHours as Record<string, unknown>;
+  const allowedKeys = new Set<string>(WEEKDAY_KEYS);
+  for (const key of Object.keys(week)) {
+    if (!allowedKeys.has(key)) {
+      return { ok: false, message: `Opening hours has an unknown day: ${key}` };
+    }
+  }
+
+  const hours = {} as OpeningHours;
+  for (const [index, key] of WEEKDAY_KEYS.entries()) {
+    const dayName = WEEKDAY_NAMES[index] ?? `Day ${key}`;
+    if (!(key in week)) {
+      return { ok: false, message: `Opening hours is missing ${dayName}` };
+    }
+    const outcome = readDayHours(week[key], dayName);
+    if (!outcome.ok) {
+      return outcome;
+    }
+    hours[key] = outcome.day;
+  }
+  return { ok: true, hours };
 }
 
 function readStoreFields(rawBody: unknown): ParseOutcome {
@@ -89,6 +185,14 @@ function readStoreFields(rawBody: unknown): ParseOutcome {
       };
     }
     fields.weekStartDay = rawDay;
+  }
+
+  if ("openingHours" in body) {
+    const hoursOutcome = readOpeningHours(body.openingHours);
+    if (!hoursOutcome.ok) {
+      return hoursOutcome;
+    }
+    fields.openingHours = hoursOutcome.hours;
   }
 
   return { ok: true, fields };
@@ -147,6 +251,10 @@ storesRouter.post("/", async (req, res) => {
     createdAt: stamp,
     updatedAt: stamp,
   };
+  // Left off the item when not set, so missing always means not set
+  if (outcome.fields.openingHours) {
+    freshRecord.openingHours = outcome.fields.openingHours;
+  }
 
   await storeDocClient.send(
     new PutCommand({
@@ -170,8 +278,8 @@ storesRouter.patch("/:id", async (req, res) => {
     res.status(400).json({ error: outcome.message });
     return;
   }
-  const { name, address, weekStartDay } = outcome.fields;
-  if (name === undefined && address === undefined && weekStartDay === undefined) {
+  const { name, address, weekStartDay, openingHours } = outcome.fields;
+  if (name === undefined && address === undefined && weekStartDay === undefined && openingHours === undefined) {
     res.status(400).json({ error: "Nothing to update" });
     return;
   }
@@ -221,13 +329,22 @@ storesRouter.patch("/:id", async (req, res) => {
     setClauses.push("weekStartDay = :storeWeekStart");
     valueMap[":storeWeekStart"] = weekStartDay;
   }
+  // Null removes the attribute, so the store reads as not set again
+  const removeClauses: string[] = [];
+  if (openingHours === null) {
+    removeClauses.push("openingHours");
+  } else if (openingHours !== undefined) {
+    setClauses.push("openingHours = :storeHours");
+    valueMap[":storeHours"] = openingHours;
+  }
+  const removePart = removeClauses.length > 0 ? ` REMOVE ${removeClauses.join(", ")}` : "";
 
   try {
     const changed = await storeDocClient.send(
       new UpdateCommand({
         TableName: storeTableName,
         Key: storeKey,
-        UpdateExpression: `SET ${setClauses.join(", ")}`,
+        UpdateExpression: `SET ${setClauses.join(", ")}${removePart}`,
         ExpressionAttributeNames: Object.keys(aliasMap).length > 0 ? aliasMap : undefined,
         ExpressionAttributeValues: valueMap,
         ConditionExpression: "attribute_exists(PK)",

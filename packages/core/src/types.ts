@@ -44,15 +44,34 @@ export interface StoreRecord {
   // First day of the roster week, 1 is Monday up to 7 is Sunday.
   // Missing on stores created before this setting existed, which read as Monday.
   weekStartDay?: number;
+  // Missing means not set yet, so the cover check is skipped
+  openingHours?: OpeningHours;
   createdAt: string;
   updatedAt: string;
 }
+
+// One trading day. Close is later than open on the same day, and "24:00" means midnight.
+export interface DayOpeningHours {
+  open: string;
+  close: string;
+  // Fewest people who should be on at any time while open, 1 to 20
+  minStaff: number;
+}
+
+// 1 is Monday up to 7 is Sunday
+export const WEEKDAY_KEYS = ["1", "2", "3", "4", "5", "6", "7"] as const;
+export type WeekdayKey = (typeof WEEKDAY_KEYS)[number];
+
+// Every weekday is present, and null means closed that day
+export type OpeningHours = Record<WeekdayKey, DayOpeningHours | null>;
 
 // What the client sends when creating or editing a store
 export interface StoreDraft {
   name: string;
   address: string | null;
   weekStartDay: number;
+  // Null clears the hours back to not set
+  openingHours?: OpeningHours | null;
 }
 
 // Stored as PK STORE#<storeId>, SK STAFF#<staffId>

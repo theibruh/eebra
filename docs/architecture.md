@@ -90,7 +90,7 @@ flowchart TB
   gate --> templates["/stores/:storeId/shift-templates"]
   gate --> rosters["/stores/:storeId/rosters<br/>load a week, assign and clear a cell"]
   staffGate --> staff["/stores/:storeId/staff"]
-  owners --> stores["/stores<br/>delete blocked while the STORE# partition has items"]
+  owners --> stores["/stores<br/>opening hours and minimum staff per weekday<br/>delete blocked while the STORE# partition has items"]
 
   core["@eebra/core<br/>types, shift-math, roster-week, constants"]
   templates -. "measureShift" .-> core
@@ -147,10 +147,12 @@ One DynamoDB table, keys `PK` and `SK`, plus index `gsi1` on `GSI1PK` and `GSI1S
 | --- | --- | --- | --- |
 | Org | `ORG#<orgId>` | `META` | post confirmation Lambda |
 | User | `ORG#<orgId>` | `USER#<userId>` (gsi1 `SUB#<sub>` / `USER`) | post confirmation Lambda |
-| Store | `ORG#<orgId>` | `STORE#<storeId>` | `/stores` |
+| Store | `ORG#<orgId>` | `STORE#<storeId>` | `/stores`, includes optional `openingHours` |
 | Staff | `STORE#<storeId>` | `STAFF#<staffId>` | `/stores/:storeId/staff` |
 | Shift template | `STORE#<storeId>` | `TEMPLATE#<templateId>` | `/stores/:storeId/shift-templates` |
 | Roster week | `STORE#<storeId>` | `ROSTER#<weekStart>` | `/stores/:storeId/rosters`, created on the first assign |
 | Roster shift | `STORE#<storeId>` | `ROSTER#<weekStart>#SHIFT#<date>#<staffId>` | `/stores/:storeId/rosters` |
 
 A roster shift keeps a copy of the template's name, times and break taken at assign time, so editing a template never changes an existing roster. Paid hours are calculated with `measureShift` on read. Loading a week is one Query on `begins_with(SK, "ROSTER#<weekStart>")`, which returns the header and every shift. There is one shift per staff member per day.
+
+A store can hold `openingHours`, a map keyed `"1"` (Monday) to `"7"` (Sunday). Each day is `null` for closed or `{ open, close, minStaff }` with `HH:MM` times, close after open on the same day (`24:00` allowed for midnight) and `minStaff` from 1 to 20. A store without the field has no hours set, and the cover check is skipped for it.
