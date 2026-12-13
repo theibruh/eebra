@@ -10,6 +10,7 @@ import {
 } from "@aws-sdk/lib-dynamodb";
 import { ulid } from "ulid";
 import type { StaffRecord } from "@eebra/core/types";
+import { addDays } from "@eebra/core/roster-week";
 
 const staffDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 const staffTableName = process.env.EEBRA_TABLE_NAME!;
@@ -208,6 +209,48 @@ function storeIdFrom(res: Response): string {
   return res.locals.storeId as string;
 }
 
+// Earliest date this person is rostered on, today or later, or null when they have none.
+// Today is the UTC date: Australia is ahead of UTC, so this never skips a local today.
+async function findUpcomingShiftDate(storeId: string, staffId: string): Promise<string | null> {
+  const today = new Date().toISOString().slice(0, 10);
+  // Any week that holds today or a later day starts no earlier than six days ago
+  const earliestWeekKey = `ROSTER#${addDays(today, -6)}`;
+  let earliestFound: string | null = null;
+  let resumeKey: Record<string, unknown> | undefined;
+
+  do {
+    const page = await staffDocClient.send(
+      new QueryCommand({
+        TableName: staffTableName,
+        // "ROSTER$" sorts straight after every "ROSTER#" key, so this covers all later weeks
+        KeyConditionExpression: "PK = :storePartition AND SK BETWEEN :fromKey AND :toKey",
+        // A shift assigned a moment ago must still block the delete
+        ConsistentRead: true,
+        // Week headers have no staffId, so the filter drops them too
+        FilterExpression: "staffId = :staffId AND #shiftDate >= :today",
+        // "date" is a DynamoDB reserved word, so it needs an alias
+        ExpressionAttributeNames: { "#shiftDate": "date" },
+        ExpressionAttributeValues: {
+          ":storePartition": `STORE#${storeId}`,
+          ":fromKey": earliestWeekKey,
+          ":toKey": "ROSTER$",
+          ":staffId": staffId,
+          ":today": today,
+        },
+        ProjectionExpression: "#shiftDate",
+        ExclusiveStartKey: resumeKey,
+      }),
+    );
+    for (const item of page.Items ?? []) {
+      const shiftDate = item.date as string;
+      if (earliestFound === null || shiftDate < earliestFound) earliestFound = shiftDate;
+    }
+    resumeKey = page.LastEvaluatedKey;
+  } while (resumeKey);
+
+  return earliestFound;
+}
+
 export const staffRouter = Router({ mergeParams: true });
 staffRouter.use(gateStoreAccess);
 
@@ -323,6 +366,16 @@ staffRouter.delete("/:staffId", async (req, res) => {
   const staffId = req.params.staffId;
   if (!staffId || !ULID_SHAPE.test(staffId)) {
     res.status(400).json({ error: "Invalid staff id" });
+    return;
+  }
+
+  // Deleting someone still rostered would leave shifts with no name on the grid
+  const nextShiftDate = await findUpcomingShiftDate(storeIdFrom(res), staffId);
+  if (nextShiftDate !== null) {
+    res.status(409).json({
+      error: "This person still has shifts from today on. Remove them from the roster first",
+      nextShiftDate,
+    });
     return;
   }
 
