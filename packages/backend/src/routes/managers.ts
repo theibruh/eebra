@@ -15,16 +15,19 @@ import {
   AdminGetUserCommand,
   UsernameExistsException,
   UserNotFoundException,
+  LimitExceededException,
+  TooManyRequestsException,
 } from "@aws-sdk/client-cognito-identity-provider";
 import type { UserRecord } from "@eebra/core/types";
+import { MANAGER_CEILING, SUPPORT_EMAIL } from "@eebra/core/constants";
 
 const managerDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 const managerTableName = process.env.EEBRA_TABLE_NAME!;
 const cognito = new CognitoIdentityProviderClient({});
 const userPoolId = process.env.USER_POOL_ID!;
 
-// Keeps invites well under the default Cognito sender's limit of about 50 emails a day
-const MANAGER_CEILING = 10;
+// Cognito status reads run this many at a time so a big org doesn't get throttled
+const STATUS_BATCH = 10;
 const EMAIL_CEILING = 254;
 const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const STORE_ID_SHAPE = /^[0-9A-HJKMNP-TV-Z]{26}$/;
@@ -84,15 +87,34 @@ async function readStoreIds(orgId: string, raw: unknown): Promise<StoreIdsOutcom
   return { ok: true, storeIds: wanted };
 }
 
+// Pages through every user in the org, so the count stays right as orgs grow
 async function listOrgManagers(orgId: string): Promise<UserRecord[]> {
-  const found = await managerDocClient.send(
-    new QueryCommand({
-      TableName: managerTableName,
-      KeyConditionExpression: "PK = :orgPartition AND begins_with(SK, :userPrefix)",
-      ExpressionAttributeValues: { ":orgPartition": `ORG#${orgId}`, ":userPrefix": "USER#" },
-    }),
-  );
-  return ((found.Items ?? []) as UserRecord[]).filter((record) => record.role === "manager");
+  const managers: UserRecord[] = [];
+  let startKey: Record<string, unknown> | undefined;
+  do {
+    const found = await managerDocClient.send(
+      new QueryCommand({
+        TableName: managerTableName,
+        KeyConditionExpression: "PK = :orgPartition AND begins_with(SK, :userPrefix)",
+        ExpressionAttributeValues: { ":orgPartition": `ORG#${orgId}`, ":userPrefix": "USER#" },
+        ExclusiveStartKey: startKey,
+      }),
+    );
+    for (const record of (found.Items ?? []) as UserRecord[]) {
+      if (record.role === "manager") managers.push(record);
+    }
+    startKey = found.LastEvaluatedKey;
+  } while (startKey);
+  return managers;
+}
+
+async function readStatusesInBatches(managers: UserRecord[]): Promise<ManagerStatus[]> {
+  const statuses: ManagerStatus[] = [];
+  for (let start = 0; start < managers.length; start += STATUS_BATCH) {
+    const batch = managers.slice(start, start + STATUS_BATCH);
+    statuses.push(...(await Promise.all(batch.map((record) => readCognitoStatus(record.email)))));
+  }
+  return statuses;
 }
 
 // Reads the manager's org item, and only counts it when it really is a manager
@@ -135,8 +157,7 @@ managersRouter.use(ownersOnly);
 
 managersRouter.get("/", async (req, res) => {
   const managers = await listOrgManagers(req.auth!.orgId);
-  // At most ten managers, so one Cognito read each in parallel is fine
-  const statuses = await Promise.all(managers.map((record) => readCognitoStatus(record.email)));
+  const statuses = await readStatusesInBatches(managers);
   const views = managers.map((record, index) => toManagerView(record, statuses[index] ?? "missing"));
   views.sort((left, right) => left.email.localeCompare(right.email));
   res.json({ managers: views });
@@ -166,7 +187,9 @@ managersRouter.post("/", async (req, res) => {
 
   const existing = await listOrgManagers(caller.orgId);
   if (existing.length >= MANAGER_CEILING) {
-    res.status(409).json({ error: `An organisation can have up to ${MANAGER_CEILING} managers` });
+    res.status(409).json({
+      error: `An organisation can have up to ${MANAGER_CEILING} managers. To add more, contact Eebra support at ${SUPPORT_EMAIL}`,
+    });
     return;
   }
 
@@ -188,6 +211,13 @@ managersRouter.post("/", async (req, res) => {
   } catch (err) {
     if (err instanceof UsernameExistsException) {
       res.status(409).json({ error: "That email already has an Eebra account" });
+      return;
+    }
+    // The default Cognito sender allows about 50 emails a day until SES is set up
+    if (err instanceof LimitExceededException || err instanceof TooManyRequestsException) {
+      res.status(429).json({
+        error: `Eebra has sent as many invite emails as it can for now. Try again tomorrow, or contact Eebra support at ${SUPPORT_EMAIL}`,
+      });
       return;
     }
     throw err;
