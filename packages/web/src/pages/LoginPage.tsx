@@ -1,19 +1,46 @@
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { signIn } from "aws-amplify/auth";
+import { confirmSignIn, signIn } from "aws-amplify/auth";
 import { AuthShell } from "../components/AuthShell";
 import { PasswordField } from "../components/PasswordField";
 import { useSession } from "../session-keeper";
+
+// Invited managers sign in with the emailed temporary password, then choose their own
+type LoginStage = "credentials" | "newPassword";
+
+const PASSWORD_RULES = "Use 8 or more characters with upper and lower case letters and a number.";
+
+function failureNameOf(caught: unknown): string {
+  return caught instanceof Error ? caught.name : "";
+}
+
+function failureMessageOf(caught: unknown): string {
+  return caught instanceof Error ? caught.message : "";
+}
 
 export function LoginPage() {
   const navigate = useNavigate();
   const [queryBag] = useSearchParams();
   const { recheck } = useSession();
+  const [stage, setStage] = useState<LoginStage>("credentials");
   const [emailDraft, setEmailDraft] = useState("");
   const [passwordDraft, setPasswordDraft] = useState("");
+  const [newPasswordDraft, setNewPasswordDraft] = useState("");
   const [problemNote, setProblemNote] = useState<string | null>(null);
   const [inFlight, setInFlight] = useState(false);
   const justConfirmed = queryBag.get("confirmed") === "1";
+
+  async function finishSignIn() {
+    await recheck();
+    navigate("/", { replace: true });
+  }
+
+  function backToCredentials(note: string | null) {
+    setStage("credentials");
+    setPasswordDraft("");
+    setNewPasswordDraft("");
+    setProblemNote(note);
+  }
 
   async function submitLogin(submitEvent: FormEvent<HTMLFormElement>) {
     submitEvent.preventDefault();
@@ -21,26 +48,39 @@ export function LoginPage() {
     setInFlight(true);
     const cleanEmail = emailDraft.trim();
     try {
-      const outcome = await signIn({ username: cleanEmail, password: passwordDraft });
-      if (outcome.nextStep.signInStep === "CONFIRM_SIGN_UP") {
+      // Cognito never allows a password to start or end with a space, so trimming only removes copy and paste noise
+      const outcome = await signIn({ username: cleanEmail, password: passwordDraft.trim() });
+      const step = outcome.nextStep.signInStep;
+      if (step === "CONFIRM_SIGN_UP") {
         navigate(`/confirm?email=${encodeURIComponent(cleanEmail)}`);
+        return;
+      }
+      if (step === "CONFIRM_SIGN_IN_WITH_NEW_PASSWORD_REQUIRED") {
+        setPasswordDraft("");
+        setNewPasswordDraft("");
+        setStage("newPassword");
         return;
       }
       if (!outcome.isSignedIn) {
         setProblemNote("This account needs an extra step that is not built yet.");
         return;
       }
-      await recheck();
-      navigate("/", { replace: true });
+      await finishSignIn();
     } catch (caught) {
-      const failureName = caught instanceof Error ? caught.name : "";
+      const failureName = failureNameOf(caught);
+      // Name and message only, never the password
+      console.error(`[login] sign in failed: ${failureName}: ${failureMessageOf(caught)}`);
       if (failureName === "UserAlreadyAuthenticatedException") {
-        await recheck();
-        navigate("/", { replace: true });
+        await finishSignIn();
         return;
       }
       if (failureName === "UserNotConfirmedException") {
         navigate(`/confirm?email=${encodeURIComponent(cleanEmail)}`);
+        return;
+      }
+      // Cognito refuses a temporary password more than 7 days old
+      if (failureName === "NotAuthorizedException" && /temporary password has expired/i.test(failureMessageOf(caught))) {
+        setProblemNote("Your invite has expired. Ask the owner to remove you and invite you again.");
         return;
       }
       const credentialsWrong = failureName === "NotAuthorizedException" || failureName === "UserNotFoundException";
@@ -48,6 +88,66 @@ export function LoginPage() {
     } finally {
       setInFlight(false);
     }
+  }
+
+  async function submitNewPassword(submitEvent: FormEvent<HTMLFormElement>) {
+    submitEvent.preventDefault();
+    setProblemNote(null);
+    setInFlight(true);
+    try {
+      // Trimmed the same way as sign in, so the saved password always matches what they type later
+      const outcome = await confirmSignIn({ challengeResponse: newPasswordDraft.trim() });
+      if (!outcome.isSignedIn) {
+        setProblemNote("This account needs an extra step that is not built yet.");
+        return;
+      }
+      await finishSignIn();
+    } catch (caught) {
+      const failureName = failureNameOf(caught);
+      console.error(`[login] new password failed: ${failureName}: ${failureMessageOf(caught)}`);
+      if (failureName === "InvalidPasswordException") {
+        setProblemNote(`That password is too weak. ${PASSWORD_RULES}`);
+        return;
+      }
+      // The step only stays open for a few minutes, after that the temporary password is needed again
+      if (failureName === "NotAuthorizedException" || failureName === "SignInException") {
+        backToCredentials("That took too long. Sign in again with the temporary password from your invite.");
+        return;
+      }
+      setProblemNote("Could not save your password. Please try again.");
+    } finally {
+      setInFlight(false);
+    }
+  }
+
+  if (stage === "newPassword") {
+    return (
+      <AuthShell heading="Choose your password" blurb="You signed in with a temporary password. Pick your own to finish.">
+        <form className="authForm" onSubmit={submitNewPassword}>
+          {/* Lets password managers save the new password against the right email */}
+          <input type="email" autoComplete="username" value={emailDraft.trim()} readOnly hidden />
+          <PasswordField
+            fieldId="loginNewPassword"
+            labelText="New password"
+            value={newPasswordDraft}
+            onValueChange={setNewPasswordDraft}
+            autoComplete="new-password"
+            placeholder="Choose a password"
+            minLength={8}
+            hintText={PASSWORD_RULES}
+          />
+          {problemNote && <p className="bannerProblem" role="alert">{problemNote}</p>}
+          <button className="primaryButton" type="submit" disabled={inFlight}>
+            {inFlight ? "Saving" : "Save and sign in"}
+          </button>
+        </form>
+        <p className="footerNote">
+          <button type="button" className="linkButton" onClick={() => backToCredentials(null)} disabled={inFlight}>
+            Back to sign in
+          </button>
+        </p>
+      </AuthShell>
+    );
   }
 
   return (

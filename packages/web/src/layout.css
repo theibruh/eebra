@@ -96,6 +96,18 @@
 .secondaryButton { background: #ffffff; color: var(--teal); }
 .primaryButton:disabled { opacity: 0.6; cursor: default; }
 .footerNote { margin: 0; text-align: center; color: var(--text-secondary); }
+/* A button that looks like a link, for actions such as "Back to sign in" */
+.linkButton {
+  min-height: var(--touch-min);
+  padding: 0 8px;
+  background: none;
+  border: none;
+  color: var(--teal);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+.linkButton:disabled { opacity: 0.6; cursor: default; }
 .bannerProblem,
 .bannerNotice {
   margin: 0;
