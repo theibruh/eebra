@@ -20,7 +20,8 @@ export function SignupPage() {
     try {
       await signUp({
         username: cleanEmail,
-        password: passwordDraft,
+        // Cognito never allows a password to start or end with a space, so trimming only removes copy and paste noise
+        password: passwordDraft.trim(),
         options: { userAttributes: { email: cleanEmail, name: fullNameDraft.trim() } },
       });
       navigate(`/confirm?email=${encodeURIComponent(cleanEmail)}`);
