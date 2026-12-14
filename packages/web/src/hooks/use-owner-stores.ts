@@ -8,6 +8,8 @@ export interface OwnerStoresState {
   failure: string;
   profile: WhoAmIPayload | null;
   isOwner: boolean;
+  // Owners and managers can work on rosters, shifts and staff. Managers only get their own stores.
+  canManage: boolean;
   stores: StoreView[];
   selectedStoreId: string;
   pickStore: (nextStoreId: string) => void;
@@ -30,7 +32,8 @@ export function useOwnerStores(): OwnerStoresState {
       const who = await fetchWhoAmI();
       if (abandoned) return;
       setProfile(who);
-      if (who.role === "owner") {
+      // GET /stores gives owners every store and managers only theirs
+      if (who.role === "owner" || who.role === "manager") {
         const fetchedStores = await fetchStores();
         if (abandoned) return;
         setStores([...fetchedStores].sort((left, right) => left.name.localeCompare(right.name)));
@@ -61,6 +64,7 @@ export function useOwnerStores(): OwnerStoresState {
     failure,
     profile,
     isOwner: profile?.role === "owner",
+    canManage: profile?.role === "owner" || profile?.role === "manager",
     stores,
     selectedStoreId,
     pickStore: setChosenStoreId,

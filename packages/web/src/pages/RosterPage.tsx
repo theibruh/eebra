@@ -201,7 +201,8 @@ function HoursLine({ minutes, maxHours }: { minutes: number; maxHours: number | 
 }
 
 export function RosterPage() {
-  const { phase, failure, profile, isOwner, stores, selectedStoreId, pickStore, retry } = useOwnerStores();
+  const { phase, failure, profile, isOwner, canManage, stores, selectedStoreId, pickStore, retry } =
+    useOwnerStores();
   const chosenStore = stores.find((option) => option.storeId === selectedStoreId);
 
   const [weekOffset, setWeekOffset] = useState(0);
@@ -387,7 +388,7 @@ export function RosterPage() {
 
   // The header line stays quiet while loading, so the page only says "Loading" once, in the body
   let subtitle = "";
-  if (phase === "ready" && !isOwner) {
+  if (phase === "ready" && !canManage) {
     subtitle = "Weekly roster";
   } else if (phase === "ready" && stores.length === 0) {
     subtitle = "No stores yet";
@@ -527,10 +528,17 @@ export function RosterPage() {
         </section>
       )}
 
-      {phase === "ready" && !isOwner && (
+      {phase === "ready" && !canManage && (
         <section className="readCard">
-          <h2 className="cardTitle">Not available here yet</h2>
-          <p>Rosters for manager accounts are coming soon. For now they are available to owners.</p>
+          <h2 className="cardTitle">Not available</h2>
+          <p>Only owners and managers can build rosters.</p>
+        </section>
+      )}
+
+      {phase === "ready" && canManage && !isOwner && stores.length === 0 && (
+        <section className="readCard">
+          <h2 className="cardTitle">No stores yet</h2>
+          <p>The owner hasn't given you any stores to manage. Ask them to add you to a store.</p>
         </section>
       )}
 
@@ -546,7 +554,7 @@ export function RosterPage() {
         </section>
       )}
 
-      {phase === "ready" && isOwner && stores.length > 0 && (
+      {phase === "ready" && canManage && stores.length > 0 && (
         <>
           <StorePicker fieldId="rosterStoreSelect" stores={stores} value={selectedStoreId} onChange={chooseStore} />
 
@@ -627,7 +635,7 @@ export function RosterPage() {
           {ready && hasTeam && !openingHours && (
             <p className="bannerNotice">
               {chosenStore?.name ?? "This store"} has no opening hours yet, so gaps in cover can't be checked.{" "}
-              <Link to="/stores">Set opening hours</Link>
+              {isOwner ? <Link to="/stores">Set opening hours</Link> : "Ask the owner to set opening hours."}
             </p>
           )}
 
