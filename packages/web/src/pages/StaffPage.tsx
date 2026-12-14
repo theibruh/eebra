@@ -135,7 +135,8 @@ function FormField(props: FormFieldProps) {
 }
 
 export function StaffPage() {
-  const { phase, failure, profile, isOwner, stores, selectedStoreId, pickStore, retry } = useOwnerStores();
+  const { phase, failure, profile, isOwner, canManage, stores, selectedStoreId, pickStore, retry } =
+    useOwnerStores();
 
   const [staffPhase, setStaffPhase] = useState<StaffPhase>("idle");
   const [staffFailure, setStaffFailure] = useState("");
@@ -292,7 +293,7 @@ export function StaffPage() {
 
   // The header line stays quiet while loading, so the page only says "Loading" once, in the body
   let subtitle = "";
-  if (phase === "ready" && !isOwner) {
+  if (phase === "ready" && !canManage) {
     subtitle = "Staff management";
   } else if (phase === "ready" && stores.length === 0) {
     subtitle = "No stores yet";
@@ -317,10 +318,17 @@ export function StaffPage() {
         </section>
       )}
 
-      {phase === "ready" && !isOwner && (
+      {phase === "ready" && !canManage && (
         <section className="readCard">
-          <h2 className="cardTitle">Not available here yet</h2>
-          <p>Staff management for manager accounts is coming soon. For now it is available to owners.</p>
+          <h2 className="cardTitle">Not available</h2>
+          <p>Only owners and managers can manage staff.</p>
+        </section>
+      )}
+
+      {phase === "ready" && canManage && !isOwner && stores.length === 0 && (
+        <section className="readCard">
+          <h2 className="cardTitle">No stores yet</h2>
+          <p>The owner hasn't given you any stores to manage. Ask them to add you to a store.</p>
         </section>
       )}
 
@@ -336,7 +344,7 @@ export function StaffPage() {
         </section>
       )}
 
-      {phase === "ready" && isOwner && stores.length > 0 && (
+      {phase === "ready" && canManage && stores.length > 0 && (
         <>
           <StorePicker fieldId="staffStoreSelect" stores={stores} value={selectedStoreId} onChange={chooseStore} />
 

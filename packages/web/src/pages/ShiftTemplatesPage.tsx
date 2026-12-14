@@ -107,7 +107,8 @@ function LabeledInput(props: LabeledInputProps) {
 }
 
 export function ShiftTemplatesPage() {
-  const { phase, failure, profile, isOwner, stores, selectedStoreId, pickStore, retry } = useOwnerStores();
+  const { phase, failure, profile, isOwner, canManage, stores, selectedStoreId, pickStore, retry } =
+    useOwnerStores();
 
   const [templatePhase, setTemplatePhase] = useState<TemplatePhase>("idle");
   const [templateFailure, setTemplateFailure] = useState("");
@@ -258,7 +259,7 @@ export function ShiftTemplatesPage() {
 
   // The header line stays quiet while loading, so the page only says "Loading" once, in the body
   let subtitle = "";
-  if (phase === "ready" && !isOwner) {
+  if (phase === "ready" && !canManage) {
     subtitle = "Shift templates";
   } else if (phase === "ready" && stores.length === 0) {
     subtitle = "No stores yet";
@@ -290,10 +291,17 @@ export function ShiftTemplatesPage() {
         </section>
       )}
 
-      {phase === "ready" && !isOwner && (
+      {phase === "ready" && !canManage && (
         <section className="readCard">
-          <h2 className="cardTitle">Not available here yet</h2>
-          <p>Shift templates for manager accounts are coming soon. For now they are available to owners.</p>
+          <h2 className="cardTitle">Not available</h2>
+          <p>Only owners and managers can manage shift templates.</p>
+        </section>
+      )}
+
+      {phase === "ready" && canManage && !isOwner && stores.length === 0 && (
+        <section className="readCard">
+          <h2 className="cardTitle">No stores yet</h2>
+          <p>The owner hasn't given you any stores to manage. Ask them to add you to a store.</p>
         </section>
       )}
 
@@ -309,7 +317,7 @@ export function ShiftTemplatesPage() {
         </section>
       )}
 
-      {phase === "ready" && isOwner && stores.length > 0 && (
+      {phase === "ready" && canManage && stores.length > 0 && (
         <>
           <p className="shiftIntro">
             Reusable shifts like Open or Close. Pick them on the roster to fill your week.
