@@ -1,0 +1,160 @@
+.managerCount {
+  color: var(--text-muted);
+}
+
+.inviteCard {
+  background: var(--cream-pale);
+  border-color: var(--border);
+}
+
+.managerEmpty {
+  max-width: 640px;
+  padding: var(--pad-card);
+  border: 1px dashed var(--border-input);
+  border-radius: var(--radius-md);
+  background: var(--cream-pale);
+}
+.managerEmpty p {
+  margin: 0 0 12px;
+  color: var(--text-secondary);
+}
+
+/* Store checkboxes, shared by the invite form and Change stores */
+.storeChecks {
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+.storeChecksGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: var(--gap-sm);
+}
+.storeCheck {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: var(--touch-min);
+  padding: 0 12px;
+  border: 1px solid var(--border-cool);
+  border-radius: var(--radius-sm);
+  background: #ffffff;
+  font-size: 14px;
+  cursor: pointer;
+}
+.storeCheck input {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--teal);
+}
+.storeCheck span {
+  overflow-wrap: anywhere;
+}
+.storeCheckOn {
+  border-color: var(--teal);
+  background: #f0f7f6;
+}
+
+.managerCards {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 760px;
+}
+.managerCard {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: var(--pad-card);
+  background: #ffffff;
+  border: 1px solid var(--border-cool);
+  border-radius: var(--radius-md);
+}
+.managerCardTop {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+.managerEmail {
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: 0;
+  overflow-wrap: anywhere;
+}
+.managerMeta {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.managerHint {
+  margin: 0;
+}
+
+.statusPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.statusPill::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.statusPill-active {
+  background: #e6f2ea;
+  color: var(--success);
+}
+.statusPill-invited {
+  background: #ffffff;
+  color: var(--teal);
+  border: 1px solid var(--teal);
+}
+.statusPill-missing {
+  background: #fbe9ec;
+  color: var(--danger-text);
+}
+
+.storeChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.storeChip {
+  padding: 3px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--cream-pale);
+  border: 1px solid var(--border);
+  font-size: 12px;
+}
+.noStoresLine {
+  margin: 0;
+  color: #8a6400;
+  font-weight: 500;
+}
+
+.managerCardActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gap-sm);
+  padding-top: 10px;
+  border-top: 1px solid var(--border-hairline);
+}
+.managerConfirmText {
+  font-weight: 500;
+  color: var(--danger-text);
+}

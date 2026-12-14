@@ -28,6 +28,7 @@ const NAV_ENTRIES: NavEntry[] = [
   { label: "Shifts", to: "/shifts", placement: "quick", glyph: "clock" },
   { label: "Stores", to: "/stores", placement: "more" },
   { label: "Staff", to: "/staff", placement: "more" },
+  { label: "Managers", to: "/managers", placement: "more" },
 ];
 
 const GLYPH_SHAPES: Record<GlyphName, ReactNode> = {

@@ -1,0 +1,474 @@
+import { useEffect, useState, type FormEvent } from "react";
+import { Link } from "react-router-dom";
+import { AppFrame } from "../components/AppFrame";
+import {
+  fetchManagers,
+  fetchStores,
+  fetchWhoAmI,
+  inviteManager,
+  removeManager,
+  updateManagerStores,
+  type ManagerStatus,
+  type ManagerView,
+  type StoreView,
+  type WhoAmIPayload,
+} from "../api-client";
+import "./stores-page.css";
+import "./managers-page.css";
+
+type LoadPhase = "loading" | "ready" | "failed";
+
+// Matches the backend ceilings in routes/managers.ts
+const MANAGER_CEILING = 10;
+const EMAIL_CEILING = 254;
+const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+const STATUS_LABELS: Record<ManagerStatus, string> = {
+  active: "Active",
+  invited: "Invited, not signed in yet",
+  missing: "Account missing",
+};
+
+function describeFailure(caught: unknown): string {
+  return caught instanceof Error ? caught.message : "Something went wrong.";
+}
+
+function sortByEmail(rows: ManagerView[]): ManagerView[] {
+  return [...rows].sort((left, right) => left.email.localeCompare(right.email));
+}
+
+function formatInviteDate(isoStamp: string): string {
+  return new Date(isoStamp).toLocaleDateString("en-AU", { day: "numeric", month: "short", year: "numeric" });
+}
+
+// Adds or drops one store, keeping the list in store order
+function toggleStore(current: string[], storeId: string, stores: StoreView[]): string[] {
+  const next = current.includes(storeId) ? current.filter((id) => id !== storeId) : [...current, storeId];
+  return stores.map((store) => store.storeId).filter((id) => next.includes(id));
+}
+
+interface StoreChecksProps {
+  idPrefix: string;
+  stores: StoreView[];
+  picked: string[];
+  disabled: boolean;
+  onToggle: (storeId: string) => void;
+}
+
+function StoreChecks({ idPrefix, stores, picked, disabled, onToggle }: StoreChecksProps) {
+  return (
+    <fieldset className="storeChecks">
+      <legend className="fieldLabel">Stores they can manage</legend>
+      <div className="storeChecksGrid">
+        {stores.map((store) => {
+          const isPicked = picked.includes(store.storeId);
+          const inputId = `${idPrefix}${store.storeId}`;
+          return (
+            <label key={store.storeId} htmlFor={inputId} className={`storeCheck${isPicked ? " storeCheckOn" : ""}`}>
+              <input
+                id={inputId}
+                type="checkbox"
+                checked={isPicked}
+                disabled={disabled}
+                onChange={() => onToggle(store.storeId)}
+              />
+              <span>{store.name}</span>
+            </label>
+          );
+        })}
+      </div>
+    </fieldset>
+  );
+}
+
+export function ManagersPage() {
+  const [loadPhase, setLoadPhase] = useState<LoadPhase>("loading");
+  const [loadFailure, setLoadFailure] = useState("");
+  const [attemptCount, setAttemptCount] = useState(0);
+  const [profile, setProfile] = useState<WhoAmIPayload | null>(null);
+  const [stores, setStores] = useState<StoreView[]>([]);
+  const [managers, setManagers] = useState<ManagerView[]>([]);
+
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const [emailDraft, setEmailDraft] = useState("");
+  const [inviteStores, setInviteStores] = useState<string[]>([]);
+  const [inviteProblem, setInviteProblem] = useState("");
+  const [inviting, setInviting] = useState(false);
+  const [notice, setNotice] = useState("");
+
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editStores, setEditStores] = useState<string[]>([]);
+  const [savingEdit, setSavingEdit] = useState(false);
+
+  const [pendingRemovalId, setPendingRemovalId] = useState<string | null>(null);
+  const [removingId, setRemovingId] = useState<string | null>(null);
+  const [cardProblem, setCardProblem] = useState<{ userId: string; message: string } | null>(null);
+
+  useEffect(() => {
+    let abandoned = false;
+    setLoadPhase("loading");
+
+    async function loadEverything() {
+      const who = await fetchWhoAmI();
+      if (abandoned) return;
+      setProfile(who);
+      if (who.role === "owner") {
+        const [fetchedStores, fetchedManagers] = await Promise.all([fetchStores(), fetchManagers()]);
+        if (abandoned) return;
+        setStores([...fetchedStores].sort((left, right) => left.name.localeCompare(right.name)));
+        setManagers(sortByEmail(fetchedManagers));
+      }
+      setLoadPhase("ready");
+    }
+
+    loadEverything().catch((caught: unknown) => {
+      if (abandoned) return;
+      setLoadFailure(describeFailure(caught));
+      setLoadPhase("failed");
+    });
+
+    return () => {
+      abandoned = true;
+    };
+  }, [attemptCount]);
+
+  function clearCardState() {
+    setEditingId(null);
+    setPendingRemovalId(null);
+    setCardProblem(null);
+  }
+
+  function openInvite() {
+    clearCardState();
+    setNotice("");
+    setEmailDraft("");
+    setInviteStores([]);
+    setInviteProblem("");
+    setInviteOpen(true);
+  }
+
+  function closeInvite() {
+    setInviteOpen(false);
+    setInviteProblem("");
+  }
+
+  async function handleInvite(event: FormEvent) {
+    event.preventDefault();
+    const cleanEmail = emailDraft.trim().toLowerCase();
+    if (!cleanEmail || cleanEmail.length > EMAIL_CEILING || !EMAIL_SHAPE.test(cleanEmail)) {
+      setInviteProblem("Enter an email address like name@example.com.");
+      return;
+    }
+    if (inviteStores.length === 0) {
+      setInviteProblem("Pick at least one store.");
+      return;
+    }
+
+    setInviting(true);
+    setInviteProblem("");
+    try {
+      const made = await inviteManager(cleanEmail, inviteStores);
+      setManagers((current) => sortByEmail([...current, made]));
+      setInviteOpen(false);
+      setNotice(`Invite sent to ${made.email}. The temporary password in it lasts 7 days.`);
+    } catch (caught) {
+      setInviteProblem(describeFailure(caught));
+    } finally {
+      setInviting(false);
+    }
+  }
+
+  function startEdit(row: ManagerView) {
+    setInviteOpen(false);
+    setNotice("");
+    setPendingRemovalId(null);
+    setCardProblem(null);
+    // Drops any store that no longer exists, so a save can't send a stale id
+    setEditStores(row.storeIds.filter((id) => stores.some((store) => store.storeId === id)));
+    setEditingId(row.userId);
+  }
+
+  async function saveEdit(userId: string) {
+    if (editStores.length === 0) {
+      setCardProblem({ userId, message: "Pick at least one store. To take away all access, remove the manager." });
+      return;
+    }
+    setSavingEdit(true);
+    setCardProblem(null);
+    try {
+      const changed = await updateManagerStores(userId, editStores);
+      setManagers((current) => sortByEmail(current.map((row) => (row.userId === userId ? changed : row))));
+      setEditingId(null);
+      setNotice(`Stores saved for ${changed.email}.`);
+    } catch (caught) {
+      setCardProblem({ userId, message: describeFailure(caught) });
+    } finally {
+      setSavingEdit(false);
+    }
+  }
+
+  function askRemoval(userId: string) {
+    setInviteOpen(false);
+    setNotice("");
+    setEditingId(null);
+    setCardProblem(null);
+    setPendingRemovalId(userId);
+  }
+
+  async function confirmRemoval(row: ManagerView) {
+    setRemovingId(row.userId);
+    setCardProblem(null);
+    try {
+      await removeManager(row.userId);
+      setManagers((current) => current.filter((entry) => entry.userId !== row.userId));
+      setPendingRemovalId(null);
+      setNotice(`Removed ${row.email}. They can't sign in any more.`);
+    } catch (caught) {
+      setCardProblem({ userId: row.userId, message: describeFailure(caught) });
+    } finally {
+      setRemovingId(null);
+    }
+  }
+
+  const isOwner = profile?.role === "owner";
+  const initials = profile ? profile.email.slice(0, 2).toUpperCase() : "";
+  const atCeiling = managers.length >= MANAGER_CEILING;
+  const storeName = (storeId: string) => stores.find((store) => store.storeId === storeId)?.name;
+
+  // The header line stays quiet while loading, so the page only says "Loading" once, in the body
+  let subtitle = "";
+  if (loadPhase === "ready" && isOwner) {
+    subtitle = "People who run the roster for the stores you give them";
+  } else if (loadPhase === "ready") {
+    subtitle = "Manager accounts";
+  }
+
+  return (
+    <AppFrame activeLabel="Managers" title="Managers" subtitle={subtitle} initials={initials}>
+      {loadPhase === "loading" && <p>Loading your managers</p>}
+
+      {loadPhase === "failed" && (
+        <section className="readCard problemCard" role="alert">
+          <h2 className="cardTitle">Could not load your managers</h2>
+          <p>{loadFailure}</p>
+          <button type="button" className="secondaryButton" onClick={() => setAttemptCount((n) => n + 1)}>
+            Try again
+          </button>
+        </section>
+      )}
+
+      {loadPhase === "ready" && !isOwner && (
+        <section className="readCard">
+          <h2 className="cardTitle">Owners only</h2>
+          <p>Only the owner of the organisation can invite or remove managers.</p>
+        </section>
+      )}
+
+      {loadPhase === "ready" && isOwner && stores.length === 0 && managers.length === 0 && (
+        <section className="managerEmpty">
+          <h2 className="cardTitle">Add a store first</h2>
+          <p>Managers look after one or more of your stores, so you need at least one store before inviting anyone.</p>
+          <Link to="/stores" className="primaryButton">
+            Go to stores
+          </Link>
+        </section>
+      )}
+
+      {loadPhase === "ready" && isOwner && (stores.length > 0 || managers.length > 0) && (
+        <>
+          {!inviteOpen && managers.length > 0 && (
+            <div className="storeToolbar">
+              <button
+                type="button"
+                className="primaryButton"
+                onClick={openInvite}
+                disabled={atCeiling || stores.length === 0}
+              >
+                Invite a manager
+              </button>
+              <span className="managerCount">
+                {managers.length} of {MANAGER_CEILING} managers
+              </span>
+            </div>
+          )}
+
+          {inviteOpen && (
+            <form className="storeFormCard inviteCard" onSubmit={(event) => void handleInvite(event)} noValidate>
+              <h2 className="cardTitle">Invite a manager</h2>
+              {inviteProblem && (
+                <p className="bannerProblem" role="alert">
+                  {inviteProblem}
+                </p>
+              )}
+              <div>
+                <label className="fieldLabel" htmlFor="managerEmailInput">
+                  Email
+                </label>
+                <input
+                  id="managerEmailInput"
+                  className="textField"
+                  type="email"
+                  autoComplete="off"
+                  inputMode="email"
+                  value={emailDraft}
+                  maxLength={EMAIL_CEILING}
+                  disabled={inviting}
+                  onChange={(event) => setEmailDraft(event.target.value)}
+                  autoFocus
+                />
+                <p className="fieldHint">They get an email with a temporary password. It lasts 7 days.</p>
+              </div>
+              <StoreChecks
+                idPrefix="invite"
+                stores={stores}
+                picked={inviteStores}
+                disabled={inviting}
+                onToggle={(storeId) => setInviteStores((current) => toggleStore(current, storeId, stores))}
+              />
+              <div className="storeFormActions">
+                <button type="submit" className="primaryButton" disabled={inviting}>
+                  {inviting ? "Sending" : "Send invite"}
+                </button>
+                <button type="button" className="secondaryButton" onClick={closeInvite} disabled={inviting}>
+                  Cancel
+                </button>
+              </div>
+            </form>
+          )}
+
+          {notice && (
+            <p className="bannerNotice" role="status">
+              {notice}
+            </p>
+          )}
+
+          {managers.length === 0 && !inviteOpen && (
+            <section className="managerEmpty">
+              <h2 className="cardTitle">No managers yet</h2>
+              <p>
+                Managers can build rosters, shifts and staff for the stores you give them. They can't add or delete
+                stores.
+              </p>
+              <button type="button" className="primaryButton" onClick={openInvite}>
+                Invite a manager
+              </button>
+            </section>
+          )}
+
+          {managers.length > 0 && (
+            <div className="managerCards">
+              {managers.map((row) => {
+                const isEditing = editingId === row.userId;
+                const isConfirming = pendingRemovalId === row.userId;
+                const isRemoving = removingId === row.userId;
+                const knownStores = row.storeIds
+                  .map((storeId) => ({ storeId, name: storeName(storeId) }))
+                  .filter((entry): entry is { storeId: string; name: string } => entry.name !== undefined);
+                return (
+                  <article key={row.userId} className="managerCard" aria-label={row.email}>
+                    <div className="managerCardTop">
+                      <div>
+                        <h2 className="managerEmail">{row.email}</h2>
+                        <p className="managerMeta">Invited {formatInviteDate(row.invitedAt)}</p>
+                      </div>
+                      <span className={`statusPill statusPill-${row.status}`}>{STATUS_LABELS[row.status]}</span>
+                    </div>
+
+                    {isEditing ? (
+                      <StoreChecks
+                        idPrefix={`edit${row.userId}`}
+                        stores={stores}
+                        picked={editStores}
+                        disabled={savingEdit}
+                        onToggle={(storeId) => setEditStores((current) => toggleStore(current, storeId, stores))}
+                      />
+                    ) : knownStores.length > 0 ? (
+                      <ul className="storeChips" aria-label="Stores">
+                        {knownStores.map((entry) => (
+                          <li key={entry.storeId} className="storeChip">
+                            {entry.name}
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className="noStoresLine">No stores, so they can't see anything yet</p>
+                    )}
+
+                    {row.status === "missing" && (
+                      <p className="fieldHint managerHint">
+                        Their sign in was deleted outside Eebra. Remove them, then invite them again if needed.
+                      </p>
+                    )}
+
+                    {cardProblem?.userId === row.userId && (
+                      <p className="bannerProblem" role="alert">
+                        {cardProblem.message}
+                      </p>
+                    )}
+
+                    <div className="managerCardActions">
+                      {isConfirming ? (
+                        <>
+                          <span className="managerConfirmText">Remove this manager?</span>
+                          <button
+                            type="button"
+                            className="dangerButtonFilled"
+                            disabled={isRemoving}
+                            onClick={() => void confirmRemoval(row)}
+                          >
+                            {isRemoving ? "Removing" : "Yes, remove"}
+                          </button>
+                          <button
+                            type="button"
+                            className="secondaryButton"
+                            disabled={isRemoving}
+                            onClick={() => setPendingRemovalId(null)}
+                          >
+                            Keep
+                          </button>
+                        </>
+                      ) : isEditing ? (
+                        <>
+                          <button
+                            type="button"
+                            className="primaryButton"
+                            disabled={savingEdit}
+                            onClick={() => void saveEdit(row.userId)}
+                          >
+                            {savingEdit ? "Saving" : "Save stores"}
+                          </button>
+                          <button
+                            type="button"
+                            className="secondaryButton"
+                            disabled={savingEdit}
+                            onClick={() => {
+                              setEditingId(null);
+                              setCardProblem(null);
+                            }}
+                          >
+                            Cancel
+                          </button>
+                        </>
+                      ) : (
+                        <>
+                          {stores.length > 0 && (
+                            <button type="button" className="secondaryButton" onClick={() => startEdit(row)}>
+                              Change stores
+                            </button>
+                          )}
+                          <button type="button" className="dangerButton" onClick={() => askRemoval(row.userId)}>
+                            Remove
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </>
+      )}
+    </AppFrame>
+  );
+}

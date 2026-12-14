@@ -162,6 +162,38 @@ export async function removeStore(storeId: string): Promise<void> {
   await callApi<void>(`/stores/${encodeURIComponent(storeId)}`, "DELETE");
 }
 
+// invited until they choose their own password, missing when the Cognito sign in is gone
+export type ManagerStatus = "invited" | "active" | "missing";
+
+export interface ManagerView {
+  userId: string;
+  email: string;
+  storeIds: string[];
+  status: ManagerStatus;
+  invitedAt: string;
+}
+
+export async function fetchManagers(): Promise<ManagerView[]> {
+  const listing = await callApi<{ managers: ManagerView[] }>("/managers");
+  return listing.managers;
+}
+
+export async function inviteManager(email: string, storeIds: string[]): Promise<ManagerView> {
+  const reply = await callApi<{ manager: ManagerView }>("/managers", "POST", { email, storeIds });
+  return reply.manager;
+}
+
+export async function updateManagerStores(userId: string, storeIds: string[]): Promise<ManagerView> {
+  const reply = await callApi<{ manager: ManagerView }>(`/managers/${encodeURIComponent(userId)}`, "PATCH", {
+    storeIds,
+  });
+  return reply.manager;
+}
+
+export async function removeManager(userId: string): Promise<void> {
+  await callApi<void>(`/managers/${encodeURIComponent(userId)}`, "DELETE");
+}
+
 function staffRoute(storeId: string): string {
   return `/stores/${encodeURIComponent(storeId)}/staff`;
 }
