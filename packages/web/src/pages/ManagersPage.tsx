@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
+import { MANAGER_CEILING } from "@eebra/core/constants";
 import { AppFrame } from "../components/AppFrame";
 import {
   fetchManagers,
@@ -18,8 +19,7 @@ import "./managers-page.css";
 
 type LoadPhase = "loading" | "ready" | "failed";
 
-// Matches the backend ceilings in routes/managers.ts
-const MANAGER_CEILING = 10;
+// Matches the backend email ceiling in routes/managers.ts
 const EMAIL_CEILING = 254;
 const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 

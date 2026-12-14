@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { AppFrame } from "../components/AppFrame";
+import { OwnerContact } from "../components/OwnerContact";
 import { StorePicker } from "../components/StorePicker";
 import { useOwnerStores } from "../hooks/use-owner-stores";
 import {
@@ -328,7 +329,10 @@ export function StaffPage() {
       {phase === "ready" && canManage && !isOwner && stores.length === 0 && (
         <section className="readCard">
           <h2 className="cardTitle">No stores yet</h2>
-          <p>The owner hasn't given you any stores to manage. Ask them to add you to a store.</p>
+          <p>
+            The owner hasn't given you any stores to manage.{" "}
+            <OwnerContact ownerEmail={profile?.ownerEmail} task="to add you to a store" />.
+          </p>
         </section>
       )}
 

@@ -1,0 +1,6 @@
+/* Long emails wrap instead of pushing the page sideways on small phones */
+.ownerContactLink {
+  color: var(--teal);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}

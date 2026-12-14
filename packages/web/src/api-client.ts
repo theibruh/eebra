@@ -8,6 +8,8 @@ export interface WhoAmIPayload {
   email: string;
   role: string;
   storeIds: string[];
+  // The org owner's email, so managers know who to ask. Owners get their own
+  ownerEmail: string | null;
 }
 
 export interface StoreDetails {

@@ -5,6 +5,7 @@ import { formatClockTime, formatDuration } from "@eebra/core/shift-math";
 import type { CoverGap } from "@eebra/core/cover-check";
 import { collectAttention, type AttentionItem, type StoreAttention } from "@eebra/core/attention";
 import { AppFrame } from "../components/AppFrame";
+import { OwnerContact } from "../components/OwnerContact";
 import { fetchAttention, fetchWhoAmI, type WhoAmIPayload } from "../api-client";
 import "./dashboard-page.css";
 
@@ -87,7 +88,7 @@ function toLine(storeId: string, item: AttentionItem, isOwner: boolean): Attenti
         dot: "attentionDotSetup",
         text: "Opening hours aren't set, so cover can't be checked",
         // Only owners can edit stores
-        detail: isOwner ? "" : "Ask the owner to set them",
+        detail: isOwner ? "" : "to set them",
         to: isOwner ? "/stores" : null,
         goWords: "Set hours",
       };
@@ -108,9 +109,10 @@ interface AttentionGroupProps {
   storeId: string;
   items: AttentionItem[];
   isOwner: boolean;
+  ownerEmail: string | null;
 }
 
-function AttentionGroup({ title, storeId, items, isOwner }: AttentionGroupProps) {
+function AttentionGroup({ title, storeId, items, isOwner, ownerEmail }: AttentionGroupProps) {
   if (items.length === 0) return null;
   return (
     <>
@@ -123,7 +125,9 @@ function AttentionGroup({ title, storeId, items, isOwner }: AttentionGroupProps)
               <span className={`attentionDot ${line.dot}`} aria-hidden="true" />
               <span className="attentionText">
                 {line.text}
-                {line.detail && <small>{line.detail}</small>}
+                <small>
+                  <OwnerContact ownerEmail={ownerEmail} task={line.detail} />
+                </small>
               </span>
             </div>
           );
@@ -145,7 +149,13 @@ function AttentionGroup({ title, storeId, items, isOwner }: AttentionGroupProps)
   );
 }
 
-function StoreCard({ store, isOwner }: { store: StoreAttention; isOwner: boolean }) {
+interface StoreCardProps {
+  store: StoreAttention;
+  isOwner: boolean;
+  ownerEmail: string | null;
+}
+
+function StoreCard({ store, isOwner, ownerEmail }: StoreCardProps) {
   return (
     <section className="attentionCard" aria-label={store.name}>
       <div className="attentionCardHead">
@@ -163,14 +173,16 @@ function StoreCard({ store, isOwner }: { store: StoreAttention; isOwner: boolean
             storeId={store.storeId}
             items={store.thisWeek}
             isOwner={isOwner}
+            ownerEmail={ownerEmail}
           />
           <AttentionGroup
             title={`Next week, ${weekRange(store.nextWeekStart)}`}
             storeId={store.storeId}
             items={store.nextWeek}
             isOwner={isOwner}
+            ownerEmail={ownerEmail}
           />
-          <AttentionGroup title="Setup" storeId={store.storeId} items={store.setup} isOwner={isOwner} />
+          <AttentionGroup title="Setup" storeId={store.storeId} items={store.setup} isOwner={isOwner} ownerEmail={ownerEmail} />
         </>
       )}
     </section>
@@ -245,7 +257,9 @@ export function DashboardPage() {
           ) : (
             <>
               <h2 className="cardTitle">No stores yet</h2>
-              <p>Ask your owner to give you access to a store.</p>
+              <p>
+                <OwnerContact ownerEmail={profile?.ownerEmail} task="to give you access to a store" />
+              </p>
             </>
           )}
         </section>
@@ -254,7 +268,12 @@ export function DashboardPage() {
       {loadPhase === "ready" && stores.length > 0 && (
         <div className="attentionList">
           {stores.map((store) => (
-            <StoreCard key={store.storeId} store={store} isOwner={profile?.role === "owner"} />
+            <StoreCard
+              key={store.storeId}
+              store={store}
+              isOwner={profile?.role === "owner"}
+              ownerEmail={profile?.ownerEmail ?? null}
+            />
           ))}
         </div>
       )}
