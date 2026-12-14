@@ -50,7 +50,8 @@ interface AttentionLine {
   dot: string;
   text: string;
   detail: string;
-  to: string;
+  // Null means the person can't fix it themselves, so the line is plain text
+  to: string | null;
   goWords: string;
 }
 
@@ -58,7 +59,7 @@ function rosterLink(storeId: string, param: "day" | "week", date: string): strin
   return `/roster?store=${encodeURIComponent(storeId)}&${param}=${date}`;
 }
 
-function toLine(storeId: string, item: AttentionItem): AttentionLine {
+function toLine(storeId: string, item: AttentionItem, isOwner: boolean): AttentionLine {
   switch (item.kind) {
     case "cover":
       return {
@@ -85,8 +86,9 @@ function toLine(storeId: string, item: AttentionItem): AttentionLine {
         key: "hours",
         dot: "attentionDotSetup",
         text: "Opening hours aren't set, so cover can't be checked",
-        detail: "",
-        to: "/stores",
+        // Only owners can edit stores
+        detail: isOwner ? "" : "Ask the owner to set them",
+        to: isOwner ? "/stores" : null,
         goWords: "Set hours",
       };
     case "removedStaffShifts":
@@ -101,13 +103,31 @@ function toLine(storeId: string, item: AttentionItem): AttentionLine {
   }
 }
 
-function AttentionGroup({ title, storeId, items }: { title: string; storeId: string; items: AttentionItem[] }) {
+interface AttentionGroupProps {
+  title: string;
+  storeId: string;
+  items: AttentionItem[];
+  isOwner: boolean;
+}
+
+function AttentionGroup({ title, storeId, items, isOwner }: AttentionGroupProps) {
   if (items.length === 0) return null;
   return (
     <>
       <h3 className="attentionGroup">{title}</h3>
       {items.map((item) => {
-        const line = toLine(storeId, item);
+        const line = toLine(storeId, item, isOwner);
+        if (line.to === null) {
+          return (
+            <div key={line.key} className="attentionRow">
+              <span className={`attentionDot ${line.dot}`} aria-hidden="true" />
+              <span className="attentionText">
+                {line.text}
+                {line.detail && <small>{line.detail}</small>}
+              </span>
+            </div>
+          );
+        }
         return (
           <Link key={line.key} className="attentionRow" to={line.to}>
             <span className={`attentionDot ${line.dot}`} aria-hidden="true" />
@@ -125,7 +145,7 @@ function AttentionGroup({ title, storeId, items }: { title: string; storeId: str
   );
 }
 
-function StoreCard({ store }: { store: StoreAttention }) {
+function StoreCard({ store, isOwner }: { store: StoreAttention; isOwner: boolean }) {
   return (
     <section className="attentionCard" aria-label={store.name}>
       <div className="attentionCardHead">
@@ -138,9 +158,19 @@ function StoreCard({ store }: { store: StoreAttention }) {
         <p className="attentionClearRow">Every open day this week and next has enough people</p>
       ) : (
         <>
-          <AttentionGroup title={`This week, ${weekRange(store.thisWeekStart)}`} storeId={store.storeId} items={store.thisWeek} />
-          <AttentionGroup title={`Next week, ${weekRange(store.nextWeekStart)}`} storeId={store.storeId} items={store.nextWeek} />
-          <AttentionGroup title="Setup" storeId={store.storeId} items={store.setup} />
+          <AttentionGroup
+            title={`This week, ${weekRange(store.thisWeekStart)}`}
+            storeId={store.storeId}
+            items={store.thisWeek}
+            isOwner={isOwner}
+          />
+          <AttentionGroup
+            title={`Next week, ${weekRange(store.nextWeekStart)}`}
+            storeId={store.storeId}
+            items={store.nextWeek}
+            isOwner={isOwner}
+          />
+          <AttentionGroup title="Setup" storeId={store.storeId} items={store.setup} isOwner={isOwner} />
         </>
       )}
     </section>
@@ -224,7 +254,7 @@ export function DashboardPage() {
       {loadPhase === "ready" && stores.length > 0 && (
         <div className="attentionList">
           {stores.map((store) => (
-            <StoreCard key={store.storeId} store={store} />
+            <StoreCard key={store.storeId} store={store} isOwner={profile?.role === "owner"} />
           ))}
         </div>
       )}
