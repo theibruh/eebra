@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { AppFrame } from "../components/AppFrame";
+import { OwnerContact } from "../components/OwnerContact";
 import {
   OpeningHoursFields,
   describeHours,
@@ -90,7 +91,8 @@ export function StoresPage() {
       const who = await fetchWhoAmI();
       if (abandoned) return;
       setProfile(who);
-      if (who.role === "owner") {
+      // Managers get only their own stores back, to view
+      if (who.role === "owner" || who.role === "manager") {
         const fetched = await fetchStores();
         if (abandoned) return;
         setStoreRows(sortByName(fetched));
@@ -206,12 +208,14 @@ export function StoresPage() {
   }
 
   const isOwner = profile?.role === "owner";
+  const isManager = profile?.role === "manager";
   const initials = profile ? profile.email.slice(0, 2).toUpperCase() : "";
 
   // The header line stays quiet while loading, so the page only says "Loading" once, in the body
   let subtitle = "";
-  if (loadPhase === "ready" && isOwner) {
+  if (loadPhase === "ready" && (isOwner || isManager)) {
     subtitle = storeRows.length === 1 ? "1 store" : `${storeRows.length} stores`;
+    if (isManager) subtitle += ", view only";
   } else if (loadPhase === "ready") {
     subtitle = "Store management";
   }
@@ -232,7 +236,24 @@ export function StoresPage() {
         </section>
       )}
 
-      {loadPhase === "ready" && !isOwner && (
+      {loadPhase === "ready" && isManager && storeRows.length === 0 && (
+        <section className="readCard">
+          <h2 className="cardTitle">No stores yet</h2>
+          <p>
+            The owner hasn't given you any stores to manage.{" "}
+            <OwnerContact ownerEmail={profile?.ownerEmail} task="to add you to a store" />.
+          </p>
+        </section>
+      )}
+
+      {loadPhase === "ready" && isManager && storeRows.length > 0 && (
+        <p className="bannerNotice">
+          You can view these stores, but only the owner can change them. Wrong stores, hours or details?{" "}
+          <OwnerContact ownerEmail={profile?.ownerEmail} task="to change them" />.
+        </p>
+      )}
+
+      {loadPhase === "ready" && !isOwner && !isManager && (
         <section className="readCard">
           <h2 className="cardTitle">Owners only</h2>
           <p>Only the owner of the organisation can add, edit or remove stores.</p>
@@ -334,95 +355,101 @@ export function StoresPage() {
               <p>Add your first store to start building rosters.</p>
             </section>
           )}
+        </>
+      )}
 
-          {storeRows.length > 0 && (
-            <div className="storeTableScroller">
-              <table className="storeTable">
-                <thead>
-                  <tr>
-                    <th scope="col">Name</th>
-                    <th scope="col">Opening hours</th>
-                    <th scope="col">Address</th>
-                    <th scope="col">Week starts</th>
-                    <th scope="col">Added</th>
-                    <th scope="col">
-                      <span className="visuallyHidden">Actions</span>
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {storeRows.map((row) => (
-                    <tr key={row.storeId}>
-                      <td className="storeNameCell">{row.name}</td>
-                      <td className="storeHoursCell">
-                        {row.openingHours ? (
-                          describeHours(row.openingHours).map((line) => <div key={line}>{line}</div>)
-                        ) : (
+      {loadPhase === "ready" && (isOwner || isManager) && storeRows.length > 0 && (
+        <div className="storeTableScroller">
+          <table className="storeTable">
+            <thead>
+              <tr>
+                <th scope="col">Name</th>
+                <th scope="col">Opening hours</th>
+                <th scope="col">Address</th>
+                <th scope="col">Week starts</th>
+                <th scope="col">Added</th>
+                {isOwner && (
+                  <th scope="col">
+                    <span className="visuallyHidden">Actions</span>
+                  </th>
+                )}
+              </tr>
+            </thead>
+            <tbody>
+              {storeRows.map((row) => (
+                <tr key={row.storeId}>
+                  <td className="storeNameCell">{row.name}</td>
+                  <td className="storeHoursCell">
+                    {row.openingHours ? (
+                      describeHours(row.openingHours).map((line) => <div key={line}>{line}</div>)
+                    ) : (
+                      <>
+                        <span className="storeMutedCell">Not set</span>
+                        {isOwner && (
+                          <button
+                            type="button"
+                            className="storeSetHoursButton"
+                            onClick={() => openEditForm(row, true)}
+                          >
+                            Set hours
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </td>
+                  <td className={row.address ? undefined : "storeMutedCell"}>
+                    {row.address ?? "No address"}
+                  </td>
+                  <td className="storeDateCell">{weekDayLabel(row.weekStartDay)}</td>
+                  <td className="storeDateCell">{formatAddedDate(row.createdAt)}</td>
+                  {isOwner && (
+                    <td>
+                      <div className="storeRowActions">
+                        {pendingRemovalId === row.storeId ? (
                           <>
-                            <span className="storeMutedCell">Not set</span>
+                            <span>Delete this store?</span>
                             <button
                               type="button"
-                              className="storeSetHoursButton"
-                              onClick={() => openEditForm(row, true)}
+                              className="dangerButtonFilled"
+                              disabled={removingId === row.storeId}
+                              onClick={() => void confirmRemoval(row.storeId)}
                             >
-                              Set hours
+                              {removingId === row.storeId ? "Deleting" : "Yes, delete"}
+                            </button>
+                            <button
+                              type="button"
+                              className="secondaryButton"
+                              disabled={removingId === row.storeId}
+                              onClick={() => setPendingRemovalId(null)}
+                            >
+                              Keep
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <button type="button" className="secondaryButton" onClick={() => openEditForm(row)}>
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              className="dangerButton"
+                              onClick={() => {
+                                setRowProblem("");
+                                setPendingRemovalId(row.storeId);
+                              }}
+                            >
+                              Delete
                             </button>
                           </>
                         )}
-                      </td>
-                      <td className={row.address ? undefined : "storeMutedCell"}>
-                        {row.address ?? "No address"}
-                      </td>
-                      <td className="storeDateCell">{weekDayLabel(row.weekStartDay)}</td>
-                      <td className="storeDateCell">{formatAddedDate(row.createdAt)}</td>
-                      <td>
-                        <div className="storeRowActions">
-                          {pendingRemovalId === row.storeId ? (
-                            <>
-                              <span>Delete this store?</span>
-                              <button
-                                type="button"
-                                className="dangerButtonFilled"
-                                disabled={removingId === row.storeId}
-                                onClick={() => void confirmRemoval(row.storeId)}
-                              >
-                                {removingId === row.storeId ? "Deleting" : "Yes, delete"}
-                              </button>
-                              <button
-                                type="button"
-                                className="secondaryButton"
-                                disabled={removingId === row.storeId}
-                                onClick={() => setPendingRemovalId(null)}
-                              >
-                                Keep
-                              </button>
-                            </>
-                          ) : (
-                            <>
-                              <button type="button" className="secondaryButton" onClick={() => openEditForm(row)}>
-                                Edit
-                              </button>
-                              <button
-                                type="button"
-                                className="dangerButton"
-                                onClick={() => {
-                                  setRowProblem("");
-                                  setPendingRemovalId(row.storeId);
-                                }}
-                              >
-                                Delete
-                              </button>
-                            </>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </>
+                      </div>
+                    </td>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
     </AppFrame>
   );
