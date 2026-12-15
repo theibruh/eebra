@@ -1,9 +1,15 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { AppFrame } from "../components/AppFrame";
 import { OwnerContact } from "../components/OwnerContact";
 import { StorePicker } from "../components/StorePicker";
 import { useOwnerStores } from "../hooks/use-owner-stores";
+import {
+  EMPLOYMENT_TYPES,
+  MAX_CONTRACTED_HOURS,
+  MIN_CONTRACTED_HOURS,
+  type EmploymentType,
+} from "@eebra/core/types";
 import {
   ApiRejection,
   createStaffMember,
@@ -13,6 +19,7 @@ import {
   type StaffDetails,
   type StaffView,
 } from "../api-client";
+import "../components/store-picker.css";
 import "./stores-page.css";
 import "./staff-page.css";
 
@@ -28,6 +35,9 @@ interface StaffFormDraft {
   dateOfBirth: string;
   positionTitle: string;
   maxWeeklyHours: string;
+  // Empty until a type is picked, which also covers people added before types existed
+  employmentType: EmploymentType | "";
+  contractedWeeklyHours: string;
   classificationLevel: string;
   contactEmail: string;
   contactPhone: string;
@@ -35,11 +45,23 @@ interface StaffFormDraft {
 
 type DraftKey = keyof StaffFormDraft;
 
+const EMPLOYMENT_TYPE_LABELS: Record<EmploymentType, string> = {
+  casual: "Casual",
+  partTime: "Part time",
+  fullTime: "Full time",
+};
+
+function isEmploymentType(raw: string): raw is EmploymentType {
+  return (EMPLOYMENT_TYPES as readonly string[]).includes(raw);
+}
+
 const BLANK_DRAFT: StaffFormDraft = {
   fullName: "",
   dateOfBirth: "",
   positionTitle: "",
   maxWeeklyHours: "",
+  employmentType: "",
+  contractedWeeklyHours: "",
   classificationLevel: "",
   contactEmail: "",
   contactPhone: "",
@@ -92,6 +114,8 @@ function draftFromStaff(row: StaffView): StaffFormDraft {
     dateOfBirth: row.dateOfBirth,
     positionTitle: row.positionTitle ?? "",
     maxWeeklyHours: row.maxWeeklyHours === null ? "" : String(row.maxWeeklyHours),
+    employmentType: row.employmentType ?? "",
+    contractedWeeklyHours: row.contractedWeeklyHours === null ? "" : String(row.contractedWeeklyHours),
     classificationLevel: row.classificationLevel ?? "",
     contactEmail: row.contactEmail ?? "",
     contactPhone: row.contactPhone ?? "",
@@ -138,6 +162,16 @@ function FormField(props: FormFieldProps) {
 export function StaffPage() {
   const { phase, failure, profile, isOwner, canManage, stores, selectedStoreId, pickStore, retry } =
     useOwnerStores();
+
+  // Links such as /staff?store=ID open on that store, then the address is cleared so the picker works as normal
+  const [searchParams, setSearchParams] = useSearchParams();
+  useEffect(() => {
+    if (phase !== "ready") return;
+    const linkStoreId = searchParams.get("store");
+    if (!linkStoreId) return;
+    if (stores.some((option) => option.storeId === linkStoreId)) pickStore(linkStoreId);
+    setSearchParams({}, { replace: true });
+  }, [phase, stores, searchParams, pickStore, setSearchParams]);
 
   const [staffPhase, setStaffPhase] = useState<StaffPhase>("idle");
   const [staffFailure, setStaffFailure] = useState("");
@@ -243,11 +277,40 @@ export function StaffPage() {
       }
     }
 
+    if (draft.employmentType === "") {
+      setFormProblem("Choose whether they are casual, part time or full time.");
+      return;
+    }
+
+    // Only part time staff have contracted hours. Switching type clears them.
+    let contractedValue: number | null = null;
+    if (draft.employmentType === "partTime") {
+      const contractedText = draft.contractedWeeklyHours.trim();
+      contractedValue = contractedText === "" ? Number.NaN : Number(contractedText);
+      if (
+        !Number.isFinite(contractedValue) ||
+        contractedValue < MIN_CONTRACTED_HOURS ||
+        contractedValue > MAX_CONTRACTED_HOURS ||
+        !Number.isInteger(contractedValue * 4)
+      ) {
+        setFormProblem(
+          `Contracted weekly hours must be between ${MIN_CONTRACTED_HOURS} and ${MAX_CONTRACTED_HOURS}, in quarter hours.`,
+        );
+        return;
+      }
+      if (hoursValue !== null && contractedValue > hoursValue) {
+        setFormProblem("Contracted weekly hours can't be more than max weekly hours.");
+        return;
+      }
+    }
+
     const details: StaffDetails = {
       fullName: cleanName,
       dateOfBirth: draft.dateOfBirth,
       positionTitle: textOrNull(draft.positionTitle),
       maxWeeklyHours: hoursValue,
+      employmentType: draft.employmentType,
+      contractedWeeklyHours: contractedValue,
       classificationLevel: textOrNull(draft.classificationLevel),
       contactEmail: textOrNull(draft.contactEmail),
       contactPhone: textOrNull(draft.contactPhone),
@@ -401,6 +464,43 @@ export function StaffPage() {
                       hint="Used to work out the correct pay rate."
                       onChange={(next) => setDraftField("dateOfBirth", next)}
                     />
+                    <div>
+                      <label className="fieldLabel" htmlFor="staffEmploymentType">
+                        Employment type
+                      </label>
+                      <select
+                        id="staffEmploymentType"
+                        className="textField storePickerSelect"
+                        value={draft.employmentType}
+                        onChange={(event) => {
+                          const picked = event.target.value;
+                          setDraftField("employmentType", isEmploymentType(picked) ? picked : "");
+                        }}
+                      >
+                        <option value="" disabled>
+                          Choose a type
+                        </option>
+                        {EMPLOYMENT_TYPES.map((typeKey) => (
+                          <option key={typeKey} value={typeKey}>
+                            {EMPLOYMENT_TYPE_LABELS[typeKey]}
+                          </option>
+                        ))}
+                      </select>
+                      <p className="fieldHint">Decides casual loading and penalty rates.</p>
+                    </div>
+                    {draft.employmentType === "partTime" && (
+                      <FormField
+                        fieldId="staffContractedHours"
+                        label="Contracted weekly hours"
+                        inputType="number"
+                        value={draft.contractedWeeklyHours}
+                        min={MIN_CONTRACTED_HOURS}
+                        max={MAX_CONTRACTED_HOURS}
+                        step={0.25}
+                        hint="The hours they are guaranteed each week."
+                        onChange={(next) => setDraftField("contractedWeeklyHours", next)}
+                      />
+                    )}
                     <FormField
                       fieldId="staffPosition"
                       label="Position title (optional)"
@@ -472,6 +572,7 @@ export function StaffPage() {
                     <thead>
                       <tr>
                         <th scope="col">Name</th>
+                        <th scope="col">Type</th>
                         <th scope="col">Position</th>
                         <th scope="col">Level</th>
                         <th scope="col">Age</th>
@@ -486,6 +587,18 @@ export function StaffPage() {
                       {staffRows.map((row) => (
                         <tr key={row.staffId}>
                           <td className="storeNameCell">{row.fullName}</td>
+                          <td className={row.employmentType ? undefined : "storeMutedCell"}>
+                            {row.employmentType === null ? (
+                              "Not set"
+                            ) : (
+                              <div className="staffContactCell">
+                                <span>{EMPLOYMENT_TYPE_LABELS[row.employmentType]}</span>
+                                {row.contractedWeeklyHours !== null && (
+                                  <span className="storeMutedCell">{row.contractedWeeklyHours} hours contracted</span>
+                                )}
+                              </div>
+                            )}
+                          </td>
                           <td className={row.positionTitle ? undefined : "storeMutedCell"}>
                             {row.positionTitle ?? "Not set"}
                           </td>

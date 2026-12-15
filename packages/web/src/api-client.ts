@@ -1,5 +1,5 @@
 import { fetchAuthSession } from "aws-amplify/auth";
-import type { OpeningHours } from "@eebra/core/types";
+import type { EmploymentType, OpeningHours } from "@eebra/core/types";
 import type { AttentionStoreInput } from "@eebra/core/attention";
 
 export interface WhoAmIPayload {
@@ -34,6 +34,9 @@ export interface StaffDetails {
   dateOfBirth: string;
   positionTitle: string | null;
   maxWeeklyHours: number | null;
+  employmentType: EmploymentType;
+  // Only for part time, null otherwise
+  contractedWeeklyHours: number | null;
   classificationLevel: string | null;
   contactEmail: string | null;
   contactPhone: string | null;
@@ -41,7 +44,9 @@ export interface StaffDetails {
 
 export type StaffChanges = Partial<StaffDetails>;
 
-export interface StaffView extends StaffDetails {
+// People added before employment types existed come back with a null type
+export interface StaffView extends Omit<StaffDetails, "employmentType"> {
+  employmentType: EmploymentType | null;
   staffId: string;
   storeId: string;
   createdAt: string;
