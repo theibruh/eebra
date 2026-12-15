@@ -507,6 +507,28 @@
   flex: 0 0 150px;
 }
 
+/* Offer to copy standing shifts into the week, and the result line after a fill */
+.rosterFillBanner {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--gap-sm) var(--gap-md);
+  padding: 10px 12px;
+  background: #ffffff;
+  border: 1px solid var(--border-cool);
+  border-left: var(--strip-width) solid var(--teal);
+  border-radius: 4px;
+}
+
+.rosterFillBanner p {
+  flex: 1 1 240px;
+  margin: 0;
+}
+
+.rosterFillDone {
+  border-left-color: var(--success);
+}
+
 @media (max-width: 640px) {
   .rosterWide {
     display: none;
@@ -519,5 +541,9 @@
   .rosterWeekLabel {
     flex: 1;
     min-width: 0;
+  }
+
+  .rosterFillBanner .primaryButton {
+    width: 100%;
   }
 }

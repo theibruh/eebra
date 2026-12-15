@@ -4,6 +4,7 @@ import { formatClockTime, formatDuration, minuteOfDay } from "@eebra/core/shift-
 import { addDays, isCalendarDate, isoWeekday, weekDates, weekStartFor } from "@eebra/core/roster-week";
 import type { DayOpeningHours, OpeningHours, WeekdayKey } from "@eebra/core/types";
 import { checkDayCover, type CoverGap, type DayCover } from "@eebra/core/cover-check";
+import { fillCellKey, planStandingFill, type FillSkipReason, type SkippedShift } from "@eebra/core/standing-shifts";
 import { AppFrame } from "../components/AppFrame";
 import { OwnerContact } from "../components/OwnerContact";
 import { StorePicker } from "../components/StorePicker";
@@ -12,6 +13,7 @@ import {
   assignRosterShift,
   clearRosterShift,
   fetchRosterWeek,
+  fillRosterWeek,
   fetchShiftTemplates,
   fetchStaff,
   type RosterShiftView,
@@ -56,6 +58,23 @@ function localToday(): string {
   const month = String(now.getMonth() + 1).padStart(2, "0");
   const day = String(now.getDate()).padStart(2, "0");
   return `${now.getFullYear()}-${month}-${day}`;
+}
+
+const SKIP_WORDS: Record<FillSkipReason, string> = {
+  filled: "already filled",
+  closed: "on a closed day",
+  past: "on a day already past",
+  templateRemoved: "use a deleted shift",
+};
+
+// "Added 10 shifts. Skipped 2: 1 already filled, 1 on a closed day."
+function describeFill(addedCount: number, skipped: SkippedShift[]): string {
+  const added = addedCount === 1 ? "Added 1 shift." : `Added ${addedCount} shifts.`;
+  if (skipped.length === 0) return added;
+  const counts = new Map<FillSkipReason, number>();
+  for (const item of skipped) counts.set(item.reason, (counts.get(item.reason) ?? 0) + 1);
+  const parts = [...counts].map(([reason, count]) => `${count} ${SKIP_WORDS[reason]}`);
+  return `${added} Skipped ${skipped.length}: ${parts.join(", ")}.`;
 }
 
 function formatDay(calendarDate: string, options: Intl.DateTimeFormatOptions): string {
@@ -216,6 +235,9 @@ export function RosterPage() {
   const [weekAttempt, setWeekAttempt] = useState(0);
   const [busyCells, setBusyCells] = useState<string[]>([]);
   const [saveProblem, setSaveProblem] = useState("");
+  const [filling, setFilling] = useState(false);
+  // Remembers the week it was for, so the line disappears when the week changes
+  const [fillResult, setFillResult] = useState<{ key: string; text: string } | null>(null);
 
   const today = localToday();
   const weekStartDay = chosenStore?.weekStartDay ?? 1;
@@ -373,6 +395,41 @@ export function RosterPage() {
         {renderSelect(member, date, "storePickerSelect rosterBlockSelect")}
       </div>
     );
+  }
+
+  // What "Fill from standing shifts" would add, worked out with the same rules the server uses
+  const fillPlan = ready
+    ? planStandingFill({
+        days,
+        today,
+        openingHours: chosenStore?.openingHours ?? null,
+        staff: team.staff.map((member) => ({ staffId: member.staffId, standingShifts: member.standingShifts })),
+        templateIds: new Set(team.templates.map((template) => template.templateId)),
+        filledCells: new Set(week.shifts.map((shift) => fillCellKey(shift.date, shift.staffId))),
+      })
+    : { add: [], skipped: [] };
+  const fillPeople = new Set(fillPlan.add.map((planned) => planned.staffId)).size;
+
+  async function fillFromStanding() {
+    const fillingFor = weekKey;
+    setFilling(true);
+    setSaveProblem("");
+    try {
+      const result = await fillRosterWeek(selectedStoreId, weekStart, today);
+      setWeek((current) => {
+        if (current.key !== fillingFor) return current;
+        const addedCells = new Set(result.added.map((shift) => cellKey(shift.staffId, shift.date)));
+        const kept = current.shifts.filter((shift) => !addedCells.has(cellKey(shift.staffId, shift.date)));
+        return { ...current, shifts: [...kept, ...result.added] };
+      });
+      if (shownWeekKey.current === fillingFor) {
+        setFillResult({ key: fillingFor, text: describeFill(result.added.length, result.skipped) });
+      }
+    } catch (caught) {
+      if (shownWeekKey.current === fillingFor) setSaveProblem(describeFailure(caught));
+    } finally {
+      setFilling(false);
+    }
   }
 
   function chooseStore(nextStoreId: string) {
@@ -632,6 +689,27 @@ export function RosterPage() {
             <p className="bannerNotice">
               {orphanCount === 1 ? "1 shift belongs" : `${orphanCount} shifts belong`} to staff who have been removed,
               and {orphanCount === 1 ? "is" : "are"} not shown.
+            </p>
+          )}
+
+          {ready && hasTeam && fillPlan.add.length > 0 && (
+            <div className="rosterFillBanner">
+              <p>
+                Standing shifts can fill{" "}
+                <strong>
+                  {fillPlan.add.length === 1 ? "1 empty cell" : `${fillPlan.add.length} empty cells`}
+                </strong>{" "}
+                this week for {fillPeople === 1 ? "1 person" : `${fillPeople} people`}.
+              </p>
+              <button type="button" className="primaryButton" disabled={filling} onClick={() => void fillFromStanding()}>
+                {filling ? "Filling" : "Fill from standing shifts"}
+              </button>
+            </div>
+          )}
+
+          {fillResult && fillResult.key === weekKey && (
+            <p className="bannerNotice rosterFillDone" role="status">
+              {fillResult.text}
             </p>
           )}
 
