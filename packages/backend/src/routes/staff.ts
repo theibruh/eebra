@@ -9,7 +9,13 @@ import {
   DeleteCommand,
 } from "@aws-sdk/lib-dynamodb";
 import { ulid } from "ulid";
-import type { StaffRecord } from "@eebra/core/types";
+import {
+  EMPLOYMENT_TYPES,
+  MAX_CONTRACTED_HOURS,
+  MIN_CONTRACTED_HOURS,
+  type EmploymentType,
+  type StaffRecord,
+} from "@eebra/core/types";
 import { addDays } from "@eebra/core/roster-week";
 
 const staffDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
@@ -34,6 +40,8 @@ interface ParsedStaffFields {
   dateOfBirth?: string;
   positionTitle?: string | null;
   maxWeeklyHours?: number | null;
+  employmentType?: EmploymentType;
+  contractedWeeklyHours?: number | null;
   classificationLevel?: string | null;
   contactEmail?: string | null;
   contactPhone?: string | null;
@@ -54,6 +62,9 @@ function toStaffView(record: StaffRecord) {
     dateOfBirth: record.dateOfBirth,
     positionTitle: record.positionTitle,
     maxWeeklyHours: record.maxWeeklyHours,
+    // Records made before employment types existed have neither field
+    employmentType: record.employmentType ?? null,
+    contractedWeeklyHours: record.contractedWeeklyHours ?? null,
     classificationLevel: record.classificationLevel,
     contactEmail: record.contactEmail,
     contactPhone: record.contactPhone,
@@ -142,6 +153,33 @@ function readStaffFields(rawBody: unknown): ParseOutcome {
     }
   }
 
+  if ("employmentType" in body) {
+    const rawType = body.employmentType;
+    if (typeof rawType !== "string" || !(EMPLOYMENT_TYPES as readonly string[]).includes(rawType)) {
+      return fail("Employment type must be casual, partTime or fullTime");
+    }
+    fields.employmentType = rawType as EmploymentType;
+  }
+
+  if ("contractedWeeklyHours" in body) {
+    const rawHours = body.contractedWeeklyHours;
+    if (rawHours === null) {
+      fields.contractedWeeklyHours = null;
+    } else if (
+      typeof rawHours !== "number" ||
+      !Number.isFinite(rawHours) ||
+      rawHours < MIN_CONTRACTED_HOURS ||
+      rawHours > MAX_CONTRACTED_HOURS ||
+      !Number.isInteger(rawHours * 4)
+    ) {
+      return fail(
+        `Contracted weekly hours must be ${MIN_CONTRACTED_HOURS} to ${MAX_CONTRACTED_HOURS} in quarter hours`,
+      );
+    } else {
+      fields.contractedWeeklyHours = rawHours;
+    }
+  }
+
   if ("classificationLevel" in body) {
     const reading = readOptionalText(body.classificationLevel, LEVEL_CEILING, "Classification level");
     if ("error" in reading) return fail(reading.error);
@@ -167,6 +205,25 @@ function readStaffFields(rawBody: unknown): ParseOutcome {
   }
 
   return { ok: true, fields };
+}
+
+// Checks the type, contracted hours and max hours together, as they will be saved.
+// A null type is an older record that has not been given one yet.
+function checkEmploymentRules(
+  employmentType: EmploymentType | null,
+  contractedWeeklyHours: number | null,
+  maxWeeklyHours: number | null,
+): string | null {
+  if (employmentType === "partTime" && contractedWeeklyHours === null) {
+    return "Part time staff need contracted weekly hours";
+  }
+  if (employmentType !== "partTime" && contractedWeeklyHours !== null) {
+    return "Contracted weekly hours are only for part time staff";
+  }
+  if (contractedWeeklyHours !== null && maxWeeklyHours !== null && contractedWeeklyHours > maxWeeklyHours) {
+    return "Contracted weekly hours cannot be more than max weekly hours";
+  }
+  return null;
 }
 
 // Runs before every staff route: role check, store scope check, then proof the store is in the caller's org
@@ -276,9 +333,16 @@ staffRouter.post("/", async (req, res) => {
     res.status(400).json({ error: outcome.message });
     return;
   }
-  const { fullName, dateOfBirth } = outcome.fields;
-  if (fullName === undefined || dateOfBirth === undefined) {
-    res.status(400).json({ error: "Full name and date of birth are required" });
+  const { fullName, dateOfBirth, employmentType } = outcome.fields;
+  if (fullName === undefined || dateOfBirth === undefined || employmentType === undefined) {
+    res.status(400).json({ error: "Full name, date of birth and employment type are required" });
+    return;
+  }
+  const contractedWeeklyHours = outcome.fields.contractedWeeklyHours ?? null;
+  const maxWeeklyHours = outcome.fields.maxWeeklyHours ?? null;
+  const ruleProblem = checkEmploymentRules(employmentType, contractedWeeklyHours, maxWeeklyHours);
+  if (ruleProblem) {
+    res.status(400).json({ error: ruleProblem });
     return;
   }
 
@@ -294,7 +358,9 @@ staffRouter.post("/", async (req, res) => {
     fullName,
     dateOfBirth,
     positionTitle: outcome.fields.positionTitle ?? null,
-    maxWeeklyHours: outcome.fields.maxWeeklyHours ?? null,
+    maxWeeklyHours,
+    employmentType,
+    contractedWeeklyHours,
     classificationLevel: outcome.fields.classificationLevel ?? null,
     contactEmail: outcome.fields.contactEmail ?? null,
     contactPhone: outcome.fields.contactPhone ?? null,
@@ -327,6 +393,35 @@ staffRouter.patch("/:staffId", async (req, res) => {
   if (Object.keys(outcome.fields).length === 0) {
     res.status(400).json({ error: "Nothing to update" });
     return;
+  }
+
+  // Type, contracted hours and max hours depend on each other, so check them against the saved record
+  const changes = outcome.fields;
+  if ("employmentType" in changes || "contractedWeeklyHours" in changes || "maxWeeklyHours" in changes) {
+    const savedLookup = await staffDocClient.send(
+      new GetCommand({
+        TableName: staffTableName,
+        Key: { PK: `STORE#${storeIdFrom(res)}`, SK: `STAFF#${staffId}` },
+      }),
+    );
+    const saved = savedLookup.Item as StaffRecord | undefined;
+    if (!saved) {
+      res.status(404).json({ error: "Staff member not found" });
+      return;
+    }
+    // Moving away from part time clears the contracted hours
+    if (changes.employmentType !== undefined && changes.employmentType !== "partTime" && !("contractedWeeklyHours" in changes)) {
+      changes.contractedWeeklyHours = null;
+    }
+    const ruleProblem = checkEmploymentRules(
+      changes.employmentType ?? saved.employmentType ?? null,
+      "contractedWeeklyHours" in changes ? (changes.contractedWeeklyHours ?? null) : (saved.contractedWeeklyHours ?? null),
+      "maxWeeklyHours" in changes ? (changes.maxWeeklyHours ?? null) : saved.maxWeeklyHours,
+    );
+    if (ruleProblem) {
+      res.status(400).json({ error: ruleProblem });
+      return;
+    }
   }
 
   const setClauses = ["updatedAt = :editStamp"];

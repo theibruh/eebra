@@ -74,6 +74,14 @@ export interface StoreDraft {
   openingHours?: OpeningHours | null;
 }
 
+// Decides casual loading and how penalty rates apply once wages exist
+export const EMPLOYMENT_TYPES = ["casual", "partTime", "fullTime"] as const;
+export type EmploymentType = (typeof EMPLOYMENT_TYPES)[number];
+
+// Part time contracted hours sit below a 38 hour full time week, in quarter hours
+export const MIN_CONTRACTED_HOURS = 1;
+export const MAX_CONTRACTED_HOURS = 37.75;
+
 // Stored as PK STORE#<storeId>, SK STAFF#<staffId>
 export interface StaffRecord {
   PK: string;
@@ -86,6 +94,10 @@ export interface StaffRecord {
   dateOfBirth: string;
   positionTitle: string | null;
   maxWeeklyHours: number | null;
+  // Missing on records made before employment types existed, which read as null (not set)
+  employmentType?: EmploymentType | null;
+  // Only for part time, null otherwise
+  contractedWeeklyHours?: number | null;
   classificationLevel: string | null;
   contactEmail: string | null;
   contactPhone: string | null;
@@ -99,6 +111,8 @@ export interface StaffDraft {
   dateOfBirth: string;
   positionTitle: string | null;
   maxWeeklyHours: number | null;
+  employmentType: EmploymentType;
+  contractedWeeklyHours: number | null;
   classificationLevel: string | null;
   contactEmail: string | null;
   contactPhone: string | null;
