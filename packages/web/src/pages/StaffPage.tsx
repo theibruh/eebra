@@ -3,6 +3,8 @@ import { Link, useSearchParams } from "react-router-dom";
 import { AppFrame } from "../components/AppFrame";
 import { OwnerContact } from "../components/OwnerContact";
 import { StorePicker } from "../components/StorePicker";
+import { StandingShiftsGrid } from "../components/StandingShiftsGrid";
+import { EMPLOYMENT_TYPE_LABELS } from "../employment-labels";
 import { useOwnerStores } from "../hooks/use-owner-stores";
 import {
   EMPLOYMENT_TYPES,
@@ -13,9 +15,11 @@ import {
 import {
   ApiRejection,
   createStaffMember,
+  fetchShiftTemplates,
   fetchStaff,
   removeStaffMember,
   updateStaffMember,
+  type ShiftTemplateView,
   type StaffDetails,
   type StaffView,
 } from "../api-client";
@@ -24,6 +28,9 @@ import "./stores-page.css";
 import "./staff-page.css";
 
 type StaffPhase = "idle" | "loading" | "ready" | "failed";
+
+// The Details tab is the staff table and form. Standing shifts is everyone's usual week.
+type StaffViewTab = "details" | "standing";
 
 type FormTarget =
   | { kind: "closed" }
@@ -44,12 +51,6 @@ interface StaffFormDraft {
 }
 
 type DraftKey = keyof StaffFormDraft;
-
-const EMPLOYMENT_TYPE_LABELS: Record<EmploymentType, string> = {
-  casual: "Casual",
-  partTime: "Part time",
-  fullTime: "Full time",
-};
 
 function isEmploymentType(raw: string): raw is EmploymentType {
   return (EMPLOYMENT_TYPES as readonly string[]).includes(raw);
@@ -177,6 +178,8 @@ export function StaffPage() {
   const [staffFailure, setStaffFailure] = useState("");
   const [staffAttempt, setStaffAttempt] = useState(0);
   const [staffRows, setStaffRows] = useState<StaffView[]>([]);
+  const [templates, setTemplates] = useState<ShiftTemplateView[]>([]);
+  const [viewTab, setViewTab] = useState<StaffViewTab>("details");
 
   const [formTarget, setFormTarget] = useState<FormTarget>({ kind: "closed" });
   const [draft, setDraft] = useState<StaffFormDraft>(BLANK_DRAFT);
@@ -202,11 +205,14 @@ export function StaffPage() {
     let abandoned = false;
     setStaffPhase("loading");
     setStaffRows([]);
+    setTemplates([]);
 
-    fetchStaff(selectedStoreId)
-      .then((fetched) => {
+    // Templates are for the Standing shifts tab, loaded together so switching tabs is instant
+    Promise.all([fetchStaff(selectedStoreId), fetchShiftTemplates(selectedStoreId)])
+      .then(([fetched, fetchedTemplates]) => {
         if (abandoned) return;
         setStaffRows(sortByFullName(fetched));
+        setTemplates([...fetchedTemplates].sort((left, right) => left.startTime.localeCompare(right.startTime)));
         setStaffPhase("ready");
       })
       .catch((caught: unknown) => {
@@ -244,6 +250,18 @@ export function StaffPage() {
     setDraft(draftFromStaff(row));
     setFormProblem("");
     setFormTarget({ kind: "editing", staffId: row.staffId });
+  }
+
+  function chooseTab(nextTab: StaffViewTab) {
+    closeForm();
+    setPendingRemovalId(null);
+    setRowProblem("");
+    setViewTab(nextTab);
+  }
+
+  // A standing shift save returns the whole person, so swap them in
+  function replaceStaffRow(saved: StaffView) {
+    setStaffRows((current) => current.map((row) => (row.staffId === saved.staffId ? saved : row)));
   }
 
   function chooseStore(nextStoreId: string) {
@@ -426,7 +444,52 @@ export function StaffPage() {
             </section>
           )}
 
-          {staffPhase === "ready" && (
+          {staffPhase === "ready" && staffRows.length > 0 && (
+            <div className="staffViewTabs" role="group" aria-label="Show">
+              <button
+                type="button"
+                className="staffViewTab"
+                aria-pressed={viewTab === "details"}
+                onClick={() => chooseTab("details")}
+              >
+                Details
+              </button>
+              <button
+                type="button"
+                className="staffViewTab"
+                aria-pressed={viewTab === "standing"}
+                onClick={() => chooseTab("standing")}
+              >
+                Standing shifts
+              </button>
+            </div>
+          )}
+
+          {staffPhase === "ready" && viewTab === "standing" && staffRows.length > 0 && templates.length === 0 && (
+            <section className="readCard">
+              <h2 className="cardTitle">Add shifts first</h2>
+              <p>Standing shifts use this store's shift patterns, so add those first.</p>
+              <p>
+                <Link className="primaryButton" to="/shifts">
+                  Go to shifts
+                </Link>
+              </p>
+            </section>
+          )}
+
+          {staffPhase === "ready" && viewTab === "standing" && staffRows.length > 0 && templates.length > 0 && (
+            <StandingShiftsGrid
+              key={selectedStoreId}
+              storeId={selectedStoreId}
+              weekStartDay={chosenStore?.weekStartDay ?? 1}
+              openingHours={chosenStore?.openingHours}
+              staff={staffRows}
+              templates={templates}
+              onSaved={replaceStaffRow}
+            />
+          )}
+
+          {staffPhase === "ready" && (viewTab === "details" || staffRows.length === 0) && (
             <>
               {!formIsOpen && (
                 <div className="storeToolbar">

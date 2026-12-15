@@ -1,0 +1,254 @@
+import { useRef, useState } from "react";
+import { formatClockTime, formatDuration } from "@eebra/core/shift-math";
+import { WEEKDAY_NAMES } from "@eebra/core/roster-week";
+import type { OpeningHours, WeekdayKey } from "@eebra/core/types";
+import { updateStandingShifts, type ShiftTemplateView, type StaffView } from "../api-client";
+import { EMPLOYMENT_TYPE_LABELS } from "../employment-labels";
+import "../pages/roster-page.css";
+import "./standing-shifts-grid.css";
+
+interface StandingShiftsGridProps {
+  storeId: string;
+  // Columns start on the store's first day of the roster week
+  weekStartDay: number;
+  openingHours: OpeningHours | null | undefined;
+  staff: StaffView[];
+  templates: ShiftTemplateView[];
+  onSaved: (row: StaffView) => void;
+}
+
+// A day pointing at a deleted template gets its own option, so it shows and can be cleared
+const REMOVED = "removed";
+
+function cellKey(staffId: string, dayKey: WeekdayKey): string {
+  return `${staffId}|${dayKey}`;
+}
+
+function describeFailure(caught: unknown): string {
+  return caught instanceof Error ? caught.message : "Something went wrong.";
+}
+
+function orderedDayKeys(weekStartDay: number): WeekdayKey[] {
+  return Array.from({ length: 7 }, (_unused, offset) => String(((weekStartDay - 1 + offset) % 7) + 1) as WeekdayKey);
+}
+
+function dayName(dayKey: WeekdayKey): string {
+  return WEEKDAY_NAMES[Number(dayKey) - 1] ?? "";
+}
+
+// Each person's usual week, a select per day, laid out like the roster grid. Phones show one day at a time.
+// Every pick saves straight away. Saves for the same person run one after another, so none trips the server's change check.
+export function StandingShiftsGrid({ storeId, weekStartDay, openingHours, staff, templates, onSaved }: StandingShiftsGridProps) {
+  const dayKeys = orderedDayKeys(weekStartDay);
+  const [chosenDay, setChosenDay] = useState<WeekdayKey>(dayKeys[0] ?? "1");
+  // Picks still saving, shown straight away so the grid never jumps back
+  const [pending, setPending] = useState<Record<string, string | null>>({});
+  const [problem, setProblem] = useState("");
+  const saveQueues = useRef(new Map<string, Promise<void>>());
+
+  const templateById = new Map(templates.map((template) => [template.templateId, template]));
+
+  function isClosed(dayKey: WeekdayKey): boolean {
+    return !!openingHours && openingHours[dayKey] === null;
+  }
+
+  function valueFor(member: StaffView, dayKey: WeekdayKey): string | null {
+    const key = cellKey(member.staffId, dayKey);
+    return key in pending ? (pending[key] ?? null) : member.standingShifts[dayKey];
+  }
+
+  function pick(member: StaffView, dayKey: WeekdayKey, picked: string) {
+    if (picked === REMOVED) return;
+    const templateId = picked === "" ? null : picked;
+    const key = cellKey(member.staffId, dayKey);
+    setProblem("");
+    setPending((current) => ({ ...current, [key]: templateId }));
+
+    const previous = saveQueues.current.get(member.staffId) ?? Promise.resolve();
+    const next = previous.then(async () => {
+      try {
+        onSaved(await updateStandingShifts(storeId, member.staffId, { [dayKey]: templateId }));
+      } catch (caught) {
+        setProblem(`${member.fullName}, ${dayName(dayKey)}: ${describeFailure(caught)}`);
+      } finally {
+        setPending((current) => {
+          const rest = { ...current };
+          delete rest[key];
+          return rest;
+        });
+      }
+    });
+    saveQueues.current.set(member.staffId, next);
+  }
+
+  function weeklyMinutes(member: StaffView): number {
+    return dayKeys.reduce((total, dayKey) => {
+      const value = valueFor(member, dayKey);
+      return total + (value ? (templateById.get(value)?.paidMinutes ?? 0) : 0);
+    }, 0);
+  }
+
+  function personNote(member: StaffView) {
+    const minutes = weeklyMinutes(member);
+    const contracted = member.contractedWeeklyHours;
+    const differs = contracted !== null && minutes !== Math.round(contracted * 60);
+    const typeLabel = member.employmentType ? `${EMPLOYMENT_TYPE_LABELS[member.employmentType]}, ` : "";
+    return (
+      <span className={`standingNote${differs ? " standingNoteDiffers" : ""}`}>
+        {typeLabel}
+        {formatDuration(minutes)} a week
+        {differs && ` (contract ${contracted}h)`}
+      </span>
+    );
+  }
+
+  function renderSelect(member: StaffView, dayKey: WeekdayKey, className: string) {
+    const value = valueFor(member, dayKey);
+    const removed = value !== null && !templateById.has(value);
+    return (
+      <select
+        className={className}
+        aria-label={`${member.fullName}, ${dayName(dayKey)}`}
+        value={value === null ? "" : removed ? REMOVED : value}
+        onChange={(event) => pick(member, dayKey, event.target.value)}
+      >
+        <option value="">Off</option>
+        {removed && <option value={REMOVED}>Shift removed</option>}
+        {templates.map((template) => (
+          <option key={template.templateId} value={template.templateId}>
+            {template.name}
+          </option>
+        ))}
+      </select>
+    );
+  }
+
+  // Same look as the roster: a tinted block, a dashed Add box, or a warning when the template was deleted
+  function renderBlock(member: StaffView, dayKey: WeekdayKey) {
+    const value = valueFor(member, dayKey);
+    const template = value ? templateById.get(value) : undefined;
+    const busy = cellKey(member.staffId, dayKey) in pending;
+    const tone = template
+      ? template.period === "AM"
+        ? "rosterBlockAm"
+        : "rosterBlockPm"
+      : value
+        ? "standingBlockRemoved"
+        : "rosterBlockAdd";
+    return (
+      <div className={`rosterBlock ${tone}${busy ? " rosterBlockBusy" : ""}`}>
+        {template ? (
+          <>
+            <span className="rosterBlockName">{template.name}</span>
+            <span className="rosterBlockTimes">
+              {formatClockTime(template.startTime)} to {formatClockTime(template.endTime)}
+            </span>
+          </>
+        ) : value ? (
+          <span className="rosterBlockName">Shift removed</span>
+        ) : (
+          <span aria-hidden="true">+ Add</span>
+        )}
+        {renderSelect(member, dayKey, "storePickerSelect rosterBlockSelect")}
+      </div>
+    );
+  }
+
+  const chosenClosed = isClosed(chosenDay);
+  const phoneRows = chosenClosed ? staff.filter((member) => valueFor(member, chosenDay) !== null) : staff;
+
+  return (
+    <>
+      <p className="standingIntro">
+        Pick each person's usual shift for each day. Changes save straight away. On the Roster page, "Fill from
+        standing shifts" copies this into a week's empty cells.
+      </p>
+
+      {problem && (
+        <p className="bannerProblem" role="alert">
+          {problem}
+        </p>
+      )}
+
+      <div className="rosterWide rosterGridScroller">
+        <table className="rosterTable standingTable">
+          <thead>
+            <tr>
+              <th scope="col">Staff</th>
+              {dayKeys.map((dayKey) => (
+                <th key={dayKey} scope="col">
+                  <span className="rosterHeadDate">{dayName(dayKey).slice(0, 3)}</span>
+                  {isClosed(dayKey) && <span className="rosterHeadNote">Closed</span>}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {staff.map((member) => (
+              <tr key={member.staffId}>
+                <th scope="row">
+                  <span className="standingName">{member.fullName}</span>
+                  {personNote(member)}
+                </th>
+                {dayKeys.map((dayKey) => {
+                  const closed = isClosed(dayKey);
+                  // A standing shift saved before the day was marked closed still shows, so it can be cleared
+                  return (
+                    <td key={dayKey} className={closed ? "rosterCellClosed" : undefined}>
+                      {closed && valueFor(member, dayKey) === null ? (
+                        <span className="rosterClosedText">Closed</span>
+                      ) : (
+                        renderBlock(member, dayKey)
+                      )}
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      <div className="rosterNarrow">
+        <div className="rosterDayTabs" role="group" aria-label="Day">
+          {dayKeys.map((dayKey) => (
+            <button
+              key={dayKey}
+              type="button"
+              className="rosterDayTab"
+              aria-pressed={dayKey === chosenDay}
+              onClick={() => setChosenDay(dayKey)}
+            >
+              <span>{dayName(dayKey).slice(0, 3)}</span>
+            </button>
+          ))}
+        </div>
+        <div className="rosterDayHead">
+          <h2>{dayName(chosenDay)}</h2>
+        </div>
+        {chosenClosed && <p className="rosterCoverLine">The store is closed on {dayName(chosenDay)}s</p>}
+        <ul className="rosterDayList">
+          {phoneRows.map((member) => {
+            const value = valueFor(member, chosenDay);
+            const template = value ? templateById.get(value) : undefined;
+            const tint = template ? (template.period === "AM" ? " rosterSelectAm" : " rosterSelectPm") : "";
+            return (
+              <li key={member.staffId}>
+                <div className="rosterPerson">
+                  <span className="rosterPersonName">{member.fullName}</span>
+                  {personNote(member)}
+                </div>
+                <div className="rosterPick">
+                  {renderSelect(member, chosenDay, `textField storePickerSelect rosterSelect${tint}`)}
+                  <span className="rosterTimes">
+                    {template ? `${formatClockTime(template.startTime)} to ${formatClockTime(template.endTime)}` : ""}
+                  </span>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+    </>
+  );
+}

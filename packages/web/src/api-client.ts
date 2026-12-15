@@ -1,5 +1,6 @@
 import { fetchAuthSession } from "aws-amplify/auth";
-import type { EmploymentType, OpeningHours } from "@eebra/core/types";
+import type { EmploymentType, OpeningHours, StandingShifts } from "@eebra/core/types";
+import type { SkippedShift } from "@eebra/core/standing-shifts";
 import type { AttentionStoreInput } from "@eebra/core/attention";
 
 export interface WhoAmIPayload {
@@ -47,6 +48,8 @@ export type StaffChanges = Partial<StaffDetails>;
 // People added before employment types existed come back with a null type
 export interface StaffView extends Omit<StaffDetails, "employmentType"> {
   employmentType: EmploymentType | null;
+  // All seven days, null where they have no standing shift
+  standingShifts: StandingShifts;
   staffId: string;
   storeId: string;
   createdAt: string;
@@ -218,6 +221,17 @@ export function updateStaffMember(storeId: string, staffId: string, changes: Sta
   return callApi<StaffView>(`${staffRoute(storeId)}/${encodeURIComponent(staffId)}`, "PATCH", changes);
 }
 
+// Sends only the days being changed. The server merges them into the saved week.
+export function updateStandingShifts(
+  storeId: string,
+  staffId: string,
+  changedDays: Partial<StandingShifts>,
+): Promise<StaffView> {
+  return callApi<StaffView>(`${staffRoute(storeId)}/${encodeURIComponent(staffId)}`, "PATCH", {
+    standingShifts: changedDays,
+  });
+}
+
 export async function removeStaffMember(storeId: string, staffId: string): Promise<void> {
   await callApi<void>(`${staffRoute(storeId)}/${encodeURIComponent(staffId)}`, "DELETE");
 }
@@ -305,6 +319,16 @@ export async function clearRosterShift(
   staffId: string,
 ): Promise<void> {
   await callApi<void>(rosterShiftRoute(storeId, weekStart, date, staffId), "DELETE");
+}
+
+export interface RosterFillResult {
+  added: RosterShiftView[];
+  skipped: SkippedShift[];
+}
+
+// Copies standing shifts into the week's empty cells. today is the browser's date, so past days are skipped.
+export function fillRosterWeek(storeId: string, weekStart: string, today: string): Promise<RosterFillResult> {
+  return callApi<RosterFillResult>(`${rosterRoute(storeId, weekStart)}/fill`, "POST", { today });
 }
 
 export interface AttentionPayload {

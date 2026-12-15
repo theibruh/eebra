@@ -1,0 +1,76 @@
+/* Standing shifts grid. It reuses the roster grid styles and only changes what differs. */
+
+.standingIntro {
+  margin: 0;
+  font-size: 14px;
+  color: var(--text-secondary);
+}
+
+/* No Total column here, so the last day column is a normal day */
+.standingTable {
+  min-width: 960px;
+}
+
+.standingTable th:first-child {
+  width: 190px;
+}
+
+.standingTable th:last-child,
+.standingTable td:last-child {
+  width: auto;
+  border-right: none;
+}
+
+.standingTable tbody td:last-child {
+  padding-top: 6px;
+}
+
+.standingName {
+  display: block;
+}
+
+.standingNote {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-secondary);
+}
+
+/* Amber text when the week's hours differ from a part timer's contract */
+.standingNoteDiffers {
+  color: #6b4e00;
+}
+
+/* A day pointing at a deleted shift template */
+.standingBlockRemoved {
+  background: #fbf0d6;
+  color: #6b4e00;
+  border: 1px dashed #c7961f;
+}
+
+/* Tab switch between staff details and standing shifts */
+.staffViewTabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap-sm);
+}
+
+.staffViewTab {
+  min-height: var(--touch-min);
+  padding: 0 16px;
+  background: #ffffff;
+  color: var(--text-secondary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.staffViewTab[aria-pressed="true"] {
+  background: var(--teal);
+  color: #ffffff;
+  border-color: var(--teal);
+  font-weight: 500;
+}
