@@ -209,7 +209,6 @@ export function StoresPage() {
 
   const isOwner = profile?.role === "owner";
   const isManager = profile?.role === "manager";
-  const initials = profile ? profile.email.slice(0, 2).toUpperCase() : "";
 
   // The header line stays quiet while loading, so the page only says "Loading" once, in the body
   let subtitle = "";
@@ -223,7 +222,7 @@ export function StoresPage() {
   const formIsOpen = formTarget.kind !== "closed";
 
   return (
-    <AppFrame activeLabel="Stores" title="Stores" subtitle={subtitle} initials={initials}>
+    <AppFrame activeLabel="Stores" title="Stores" subtitle={subtitle} profile={profile}>
       {loadPhase === "loading" && <p>Loading your stores</p>}
 
       {loadPhase === "failed" && (

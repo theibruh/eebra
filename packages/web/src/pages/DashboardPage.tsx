@@ -217,7 +217,6 @@ export function DashboardPage() {
     };
   }, [attemptCount]);
 
-  const initials = profile ? profile.email.slice(0, 2).toUpperCase() : "";
   const total = stores.reduce((sum, store) => sum + store.total, 0);
 
   // The header line stays quiet while loading, so the page only says "Loading" once, in the body
@@ -228,7 +227,7 @@ export function DashboardPage() {
   }
 
   return (
-    <AppFrame activeLabel="Dashboard" title="Needs attention" subtitle={subtitle} initials={initials}>
+    <AppFrame activeLabel="Dashboard" title="Needs attention" subtitle={subtitle} profile={profile}>
       {loadPhase === "loading" && <p>Loading your stores</p>}
 
       {loadPhase === "failed" && (

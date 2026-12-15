@@ -289,7 +289,6 @@ export function StaffPage() {
     }
   }
 
-  const initials = profile ? profile.email.slice(0, 2).toUpperCase() : "";
   const chosenStore = stores.find((option) => option.storeId === selectedStoreId);
 
   // The header line stays quiet while loading, so the page only says "Loading" once, in the body
@@ -306,7 +305,7 @@ export function StaffPage() {
   const todayIso = new Date().toISOString().slice(0, 10);
 
   return (
-    <AppFrame activeLabel="Staff" title="Staff" subtitle={subtitle} initials={initials}>
+    <AppFrame activeLabel="Staff" title="Staff" subtitle={subtitle} profile={profile}>
       {phase === "loading" && <p>Loading your staff</p>}
 
       {phase === "failed" && (

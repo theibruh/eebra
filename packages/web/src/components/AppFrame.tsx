@@ -2,12 +2,14 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { Wordmark } from "./Wordmark";
 import { useSession } from "../session-keeper";
+import type { WhoAmIPayload } from "../api-client";
 
 interface AppFrameProps {
   activeLabel: string;
   title: string;
   subtitle: string;
-  initials: string;
+  // Null while the page is still loading, the account details then stay blank
+  profile: WhoAmIPayload | null;
   children: ReactNode;
 }
 
@@ -82,7 +84,23 @@ function NavGlyph({ name }: { name: GlyphName }) {
   );
 }
 
-export function AppFrame({ activeLabel, title, subtitle, initials, children }: AppFrameProps) {
+const ROLE_LABELS: Record<string, string> = { owner: "Owner", manager: "Manager" };
+
+// Who is signed in: the email and an Owner or Manager label, shown above Sign out
+function AccountIdentity({ profile }: { profile: WhoAmIPayload }) {
+  const roleLabel = ROLE_LABELS[profile.role];
+  return (
+    <div className="accountIdentity">
+      <span className="accountEmail" title={profile.email}>
+        {profile.email}
+      </span>
+      {roleLabel && <span className="accountRole">{roleLabel}</span>}
+    </div>
+  );
+}
+
+export function AppFrame({ activeLabel, title, subtitle, profile, children }: AppFrameProps) {
+  const initials = profile ? profile.email.slice(0, 2).toUpperCase() : "";
   const { leave } = useSession();
   const [panelOpen, setPanelOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -199,6 +217,7 @@ export function AppFrame({ activeLabel, title, subtitle, initials, children }: A
             </button>
             {panelOpen && (
               <div id="accountPanel" className="accountPanel">
+                {profile && <AccountIdentity profile={profile} />}
                 <button
                   type="button"
                   className="accountPanelItem"
@@ -236,6 +255,7 @@ export function AppFrame({ activeLabel, title, subtitle, initials, children }: A
               )}
             </nav>
             <div className="drawerFoot">
+              {profile && <AccountIdentity profile={profile} />}
               <button
                 type="button"
                 className="drawerSignOut"

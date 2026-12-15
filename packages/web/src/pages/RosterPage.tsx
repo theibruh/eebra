@@ -385,7 +385,6 @@ export function RosterPage() {
     setWeekOffset((current) => current + step);
   }
 
-  const initials = profile ? profile.email.slice(0, 2).toUpperCase() : "";
 
   // The header line stays quiet while loading, so the page only says "Loading" once, in the body
   let subtitle = "";
@@ -516,7 +515,7 @@ export function RosterPage() {
   }
 
   return (
-    <AppFrame activeLabel="Roster" title="Roster" subtitle={subtitle} initials={initials}>
+    <AppFrame activeLabel="Roster" title="Roster" subtitle={subtitle} profile={profile}>
       {phase === "loading" && <p>Loading your roster</p>}
 
       {phase === "failed" && (

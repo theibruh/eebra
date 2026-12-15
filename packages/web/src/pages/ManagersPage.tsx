@@ -231,7 +231,6 @@ export function ManagersPage() {
   }
 
   const isOwner = profile?.role === "owner";
-  const initials = profile ? profile.email.slice(0, 2).toUpperCase() : "";
   const atCeiling = managers.length >= MANAGER_CEILING;
   const storeName = (storeId: string) => stores.find((store) => store.storeId === storeId)?.name;
 
@@ -244,7 +243,7 @@ export function ManagersPage() {
   }
 
   return (
-    <AppFrame activeLabel="Managers" title="Managers" subtitle={subtitle} initials={initials}>
+    <AppFrame activeLabel="Managers" title="Managers" subtitle={subtitle} profile={profile}>
       {loadPhase === "loading" && <p>Loading your managers</p>}
 
       {loadPhase === "failed" && (

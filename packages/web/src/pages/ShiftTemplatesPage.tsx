@@ -255,7 +255,6 @@ export function ShiftTemplatesPage() {
     }
   }
 
-  const initials = profile ? profile.email.slice(0, 2).toUpperCase() : "";
   const chosenStore = stores.find((option) => option.storeId === selectedStoreId);
 
   // The header line stays quiet while loading, so the page only says "Loading" once, in the body
@@ -279,7 +278,7 @@ export function ShiftTemplatesPage() {
       : null;
 
   return (
-    <AppFrame activeLabel="Shifts" title="Shift templates" subtitle={subtitle} initials={initials}>
+    <AppFrame activeLabel="Shifts" title="Shift templates" subtitle={subtitle} profile={profile}>
       {phase === "loading" && <p>Loading your shifts</p>}
 
       {phase === "failed" && (
