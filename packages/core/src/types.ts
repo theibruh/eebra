@@ -65,6 +65,9 @@ export type WeekdayKey = (typeof WEEKDAY_KEYS)[number];
 // Every weekday is present, and null means closed that day
 export type OpeningHours = Record<WeekdayKey, DayOpeningHours | null>;
 
+// A shift template id for each weekday, or null for no standing shift that day
+export type StandingShifts = Record<WeekdayKey, string | null>;
+
 // What the client sends when creating or editing a store
 export interface StoreDraft {
   name: string;
@@ -98,6 +101,8 @@ export interface StaffRecord {
   employmentType?: EmploymentType | null;
   // Only for part time, null otherwise
   contractedWeeklyHours?: number | null;
+  // Their usual week, a shift template per weekday. Missing on older records, which means none.
+  standingShifts?: StandingShifts | null;
   classificationLevel: string | null;
   contactEmail: string | null;
   contactPhone: string | null;

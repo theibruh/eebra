@@ -13,9 +13,12 @@ import {
   EMPLOYMENT_TYPES,
   MAX_CONTRACTED_HOURS,
   MIN_CONTRACTED_HOURS,
+  WEEKDAY_KEYS,
   type EmploymentType,
   type StaffRecord,
+  type StandingShifts,
 } from "@eebra/core/types";
+import { normalizeStandingShifts } from "@eebra/core/standing-shifts";
 import { addDays } from "@eebra/core/roster-week";
 
 const staffDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
@@ -42,6 +45,8 @@ interface ParsedStaffFields {
   maxWeeklyHours?: number | null;
   employmentType?: EmploymentType;
   contractedWeeklyHours?: number | null;
+  // Only the days being changed. PATCH merges them into the saved week.
+  standingShifts?: Partial<StandingShifts>;
   classificationLevel?: string | null;
   contactEmail?: string | null;
   contactPhone?: string | null;
@@ -65,6 +70,7 @@ function toStaffView(record: StaffRecord) {
     // Records made before employment types existed have neither field
     employmentType: record.employmentType ?? null,
     contractedWeeklyHours: record.contractedWeeklyHours ?? null,
+    standingShifts: normalizeStandingShifts(record.standingShifts),
     classificationLevel: record.classificationLevel,
     contactEmail: record.contactEmail,
     contactPhone: record.contactPhone,
@@ -180,6 +186,26 @@ function readStaffFields(rawBody: unknown): ParseOutcome {
     }
   }
 
+  if ("standingShifts" in body) {
+    const rawPattern = body.standingShifts;
+    if (typeof rawPattern !== "object" || rawPattern === null || Array.isArray(rawPattern)) {
+      return fail("Standing shifts must be an object keyed 1 (Monday) to 7 (Sunday)");
+    }
+    const entries = Object.entries(rawPattern as Record<string, unknown>);
+    if (entries.length === 0) return fail("Standing shifts must name at least one day");
+    const pattern: Partial<StandingShifts> = {};
+    for (const [dayKey, templateId] of entries) {
+      if (!(WEEKDAY_KEYS as readonly string[]).includes(dayKey)) {
+        return fail("Standing shift days must be 1 (Monday) to 7 (Sunday)");
+      }
+      if (templateId !== null && (typeof templateId !== "string" || !ULID_SHAPE.test(templateId))) {
+        return fail("Each standing shift must be a shift template id or null");
+      }
+      pattern[dayKey as keyof StandingShifts] = templateId;
+    }
+    fields.standingShifts = pattern;
+  }
+
   if ("classificationLevel" in body) {
     const reading = readOptionalText(body.classificationLevel, LEVEL_CEILING, "Classification level");
     if ("error" in reading) return fail(reading.error);
@@ -224,6 +250,26 @@ function checkEmploymentRules(
     return "Contracted weekly hours cannot be more than max weekly hours";
   }
   return null;
+}
+
+// The ids of every shift template in the store, to check a standing shift points at a real one
+async function loadTemplateIds(storeId: string): Promise<Set<string>> {
+  const found = new Set<string>();
+  let resumeKey: Record<string, unknown> | undefined;
+  do {
+    const page = await staffDocClient.send(
+      new QueryCommand({
+        TableName: staffTableName,
+        KeyConditionExpression: "PK = :storePartition AND begins_with(SK, :templatePrefix)",
+        ExpressionAttributeValues: { ":storePartition": `STORE#${storeId}`, ":templatePrefix": "TEMPLATE#" },
+        ProjectionExpression: "templateId",
+        ExclusiveStartKey: resumeKey,
+      }),
+    );
+    for (const item of page.Items ?? []) found.add(item.templateId as string);
+    resumeKey = page.LastEvaluatedKey;
+  } while (resumeKey);
+  return found;
 }
 
 // Runs before every staff route: role check, store scope check, then proof the store is in the caller's org
@@ -333,6 +379,10 @@ staffRouter.post("/", async (req, res) => {
     res.status(400).json({ error: outcome.message });
     return;
   }
+  if (outcome.fields.standingShifts !== undefined) {
+    res.status(400).json({ error: "Add the person first, then set their standing shifts" });
+    return;
+  }
   const { fullName, dateOfBirth, employmentType } = outcome.fields;
   if (fullName === undefined || dateOfBirth === undefined || employmentType === undefined) {
     res.status(400).json({ error: "Full name, date of birth and employment type are required" });
@@ -395,9 +445,16 @@ staffRouter.patch("/:staffId", async (req, res) => {
     return;
   }
 
-  // Type, contracted hours and max hours depend on each other, so check them against the saved record
+  // Type, contracted hours and max hours depend on each other, and standing shifts merge into the saved week,
+  // so these changes read the saved record first and only write if nobody changed it in between
   const changes = outcome.fields;
-  if ("employmentType" in changes || "contractedWeeklyHours" in changes || "maxWeeklyHours" in changes) {
+  let savedStamp: string | null = null;
+  if (
+    "employmentType" in changes ||
+    "contractedWeeklyHours" in changes ||
+    "maxWeeklyHours" in changes ||
+    "standingShifts" in changes
+  ) {
     const savedLookup = await staffDocClient.send(
       new GetCommand({
         TableName: staffTableName,
@@ -422,11 +479,26 @@ staffRouter.patch("/:staffId", async (req, res) => {
       res.status(400).json({ error: ruleProblem });
       return;
     }
+
+    if (changes.standingShifts !== undefined) {
+      // Only the days being set are checked, so a day still pointing at a deleted template can be cleared
+      const newIds = Object.values(changes.standingShifts).filter((id): id is string => typeof id === "string");
+      if (newIds.length > 0) {
+        const templateIds = await loadTemplateIds(storeIdFrom(res));
+        if (newIds.some((id) => !templateIds.has(id))) {
+          res.status(400).json({ error: "That shift template is not in this store" });
+          return;
+        }
+      }
+      changes.standingShifts = { ...normalizeStandingShifts(saved.standingShifts), ...changes.standingShifts };
+    }
+    savedStamp = saved.updatedAt;
   }
 
   const setClauses = ["updatedAt = :editStamp"];
   const aliasMap: Record<string, string> = {};
   const valueMap: Record<string, unknown> = { ":editStamp": new Date().toISOString() };
+  if (savedStamp !== null) valueMap[":savedStamp"] = savedStamp;
 
   Object.entries(outcome.fields).forEach(([fieldName, fieldValue], position) => {
     if (fieldValue === undefined) return;
@@ -443,13 +515,19 @@ staffRouter.patch("/:staffId", async (req, res) => {
         UpdateExpression: `SET ${setClauses.join(", ")}`,
         ExpressionAttributeNames: aliasMap,
         ExpressionAttributeValues: valueMap,
-        ConditionExpression: "attribute_exists(PK)",
+        ConditionExpression:
+          savedStamp === null ? "attribute_exists(PK)" : "attribute_exists(PK) AND updatedAt = :savedStamp",
         ReturnValues: "ALL_NEW",
       }),
     );
     res.json(toStaffView(changed.Attributes as StaffRecord));
   } catch (caught) {
     if (caught instanceof ConditionalCheckFailedException) {
+      // Having just read the record, a failed check means someone changed or deleted it meanwhile
+      if (savedStamp !== null) {
+        res.status(409).json({ error: "This person was just changed somewhere else. Reload and try again" });
+        return;
+      }
       res.status(404).json({ error: "Staff member not found" });
       return;
     }
