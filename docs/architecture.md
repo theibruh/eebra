@@ -93,14 +93,14 @@ flowchart TB
   managers -- "AdminCreateUser, AdminGetUser, AdminDeleteUser" --> pool["Cognito user pool"]
 
   gate --> templates["/stores/:storeId/shift-templates"]
-  gate --> rosters["/stores/:storeId/rosters<br/>load a week, assign and clear a cell"]
+  gate --> rosters["/stores/:storeId/rosters<br/>load a week, assign and clear a cell,<br/>fill empty cells from standing shifts"]
   staffGate --> staff["/stores/:storeId/staff"]
   guard --> stores["/stores<br/>list: owners every store, managers their storeIds<br/>create, edit, delete: owners only<br/>delete blocked while the STORE# partition has items"]
   owners -. "on create, edit, delete" .-> stores
 
-  core["@eebra/core<br/>types, shift-math, roster-week, cover-check, constants"]
+  core["@eebra/core<br/>types, shift-math, roster-week, cover-check,<br/>standing-shifts, constants"]
   templates -. "measureShift" .-> core
-  rosters -. "measureShift, week dates" .-> core
+  rosters -. "measureShift, week dates, planStandingFill" .-> core
   staff -. "types" .-> core
   stores -. "types" .-> core
   attention -. "week dates" .-> core
@@ -187,6 +187,38 @@ Routes, all owner only: `GET /managers` (status invited or active, read from Cog
 
 The API Lambda has one extra IAM permission for this, `AdminCreateUser`, `AdminGetUser` and `AdminDeleteUser` on this user pool only. No new AWS resources.
 
+### Standing shifts
+
+Each staff member can have a usual week: a shift template for each weekday, or none. A roster week is only filled from it when someone presses "Fill from standing shifts". Loading a week never writes anything.
+
+```
+ BROWSER                              AWS ap-southeast-2
++--------------------------+  (1)   +---------------------------+  (2)  +----------------------+
+| Staff page               |------->| EebraApi PATCH staff      |------>| DynamoDB STAFF# item |
+| Standing shifts tab [new]|<-------| [changing]                |       | standingShifts [new] |
++--------------------------+        +---------------------------+       +----------+-----------+
+                                                                                   | (4)
++--------------------------+  (3)   +---------------------------+                  v
+| Roster page              |------->| EebraApi POST .../fill    |------> reads staff, templates,
+| Fill button [new]        |<-------| [new]                     |        the week's shifts, then
++--------------------------+  (6)   +-------------+-------------+        writes the empty cells
+                                                  | (5)
+                                                  v
+                                    +---------------------------+
+                                    | @eebra/core               |
+                                    | planStandingFill [new]    |
+                                    +---------------------------+
+```
+
+1. Picking a cell on the Standing shifts tab sends `PATCH /stores/:storeId/staff/:staffId` with only the changed days, such as `{ standingShifts: { "3": "<templateId>" } }`.
+2. The API checks the template is in the store, merges the days into the saved week and writes it, only if nobody changed the person since it read them (409 otherwise).
+3. The Roster page sends `POST /stores/:storeId/rosters/:weekStart/fill` with the browser's `today`.
+4. The API reads the store's staff, shift templates and the week's existing shifts (three Queries).
+5. `planStandingFill` decides what to add. It skips days before today, closed days, cells that already hold a shift and templates that were deleted.
+6. The API writes each new shift with a check that the cell is still empty, ten at a time, and returns what was added and what was skipped and why.
+
+No new AWS resources. A fill is one Lambda run with at most one write per person per day.
+
 ## Data model
 
 One DynamoDB table, keys `PK` and `SK`, plus index `gsi1` on `GSI1PK` and `GSI1SK`. IDs are ULIDs.
@@ -196,10 +228,10 @@ One DynamoDB table, keys `PK` and `SK`, plus index `gsi1` on `GSI1PK` and `GSI1S
 | Org | `ORG#<orgId>` | `META` | post confirmation Lambda |
 | User | `ORG#<orgId>` | `USER#<userId>` (gsi1 `SUB#<sub>` / `USER`) | post confirmation Lambda (owners), `/managers` (managers) |
 | Store | `ORG#<orgId>` | `STORE#<storeId>` | `/stores`, includes optional `openingHours` |
-| Staff | `STORE#<storeId>` | `STAFF#<staffId>` | `/stores/:storeId/staff` |
+| Staff | `STORE#<storeId>` | `STAFF#<staffId>` | `/stores/:storeId/staff`, includes optional `standingShifts` |
 | Shift template | `STORE#<storeId>` | `TEMPLATE#<templateId>` | `/stores/:storeId/shift-templates` |
 | Roster week | `STORE#<storeId>` | `ROSTER#<weekStart>` | `/stores/:storeId/rosters`, created on the first assign |
-| Roster shift | `STORE#<storeId>` | `ROSTER#<weekStart>#SHIFT#<date>#<staffId>` | `/stores/:storeId/rosters` |
+| Roster shift | `STORE#<storeId>` | `ROSTER#<weekStart>#SHIFT#<date>#<staffId>` | `/stores/:storeId/rosters`, including the fill |
 
 A roster shift keeps a copy of the template's name, times and break taken at assign time, so editing a template never changes an existing roster. Paid hours are calculated with `measureShift` on read. Loading a week is one Query on `begins_with(SK, "ROSTER#<weekStart>")`, which returns the header and every shift. There is one shift per staff member per day.
 

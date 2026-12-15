@@ -1,11 +1,14 @@
 import { Router, type Response } from "express";
-import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
+import { ConditionalCheckFailedException, DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import {
   DynamoDBDocumentClient,
   GetCommand,
+  PutCommand,
   QueryCommand,
   DeleteCommand,
   TransactWriteCommand,
+  UpdateCommand,
+  type QueryCommandInput,
 } from "@aws-sdk/lib-dynamodb";
 import type {
   RosterRecord,
@@ -15,7 +18,9 @@ import type {
 } from "@eebra/core/types";
 import { measureShift } from "@eebra/core/shift-math";
 import { WEEKDAY_NAMES, addDays, isCalendarDate, isWithinWeek, isoWeekday, weekDates } from "@eebra/core/roster-week";
+import { fillCellKey, planStandingFill, type SkippedShift } from "@eebra/core/standing-shifts";
 import { requireStoreAccess, readGatedStore } from "../middleware/store-gate";
+import { readBrowserToday } from "../browser-today";
 
 const rosterDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 const rosterTableName = process.env.EEBRA_TABLE_NAME!;
@@ -31,6 +36,42 @@ function rosterHeaderKey(weekStart: string): string {
 function rosterShiftKey(weekStart: string, date: string, staffId: string): string {
   return `ROSTER#${weekStart}#SHIFT#${date}#${staffId}`;
 }
+
+// Creates the week header on the first shift of a week, and after that only moves its updatedAt
+function headerTouch(storePartition: string, weekStart: string, orgId: string, storeId: string, stamp: string) {
+  return {
+    TableName: rosterTableName,
+    Key: { PK: storePartition, SK: rosterHeaderKey(weekStart) },
+    UpdateExpression:
+      "SET #rosterStatus = if_not_exists(#rosterStatus, :draft), orgId = if_not_exists(orgId, :orgId), " +
+      "storeId = if_not_exists(storeId, :storeId), weekStart = if_not_exists(weekStart, :weekStart), " +
+      "createdAt = if_not_exists(createdAt, :stamp), updatedAt = :stamp",
+    // "status" is a DynamoDB reserved word, so it needs an alias
+    ExpressionAttributeNames: { "#rosterStatus": "status" },
+    ExpressionAttributeValues: {
+      ":draft": "draft",
+      ":orgId": orgId,
+      ":storeId": storeId,
+      ":weekStart": weekStart,
+      ":stamp": stamp,
+    },
+  };
+}
+
+// Follows every page of a Query, so nothing is ever dropped
+async function queryEvery<T>(input: QueryCommandInput): Promise<T[]> {
+  const items: T[] = [];
+  let resumeKey: Record<string, unknown> | undefined;
+  do {
+    const page = await rosterDocClient.send(new QueryCommand({ ...input, ExclusiveStartKey: resumeKey }));
+    items.push(...((page.Items ?? []) as T[]));
+    resumeKey = page.LastEvaluatedKey;
+  } while (resumeKey);
+  return items;
+}
+
+// How many shift writes run at once during a fill
+const FILL_WRITE_BATCH = 10;
 
 function toShiftView(record: RosterShiftRecord) {
   const span = measureShift(record.startTime, record.endTime, record.unpaidBreakMinutes);
@@ -204,30 +245,11 @@ rostersRouter.put("/:weekStart/shifts/:date/:staffId", async (req, res) => {
     updatedAt: stamp,
   };
 
-  // The header is created on the first assign of the week and only has its updatedAt moved after that.
-  // A Put on the shift replaces whatever the cell held before.
+  // A Put on the shift replaces whatever the cell held before
   await rosterDocClient.send(
     new TransactWriteCommand({
       TransactItems: [
-        {
-          Update: {
-            TableName: rosterTableName,
-            Key: { PK: storePartition, SK: rosterHeaderKey(weekStart) },
-            UpdateExpression:
-              "SET #rosterStatus = if_not_exists(#rosterStatus, :draft), orgId = if_not_exists(orgId, :orgId), " +
-              "storeId = if_not_exists(storeId, :storeId), weekStart = if_not_exists(weekStart, :weekStart), " +
-              "createdAt = if_not_exists(createdAt, :stamp), updatedAt = :stamp",
-            // "status" is a DynamoDB reserved word, so it needs an alias
-            ExpressionAttributeNames: { "#rosterStatus": "status" },
-            ExpressionAttributeValues: {
-              ":draft": "draft",
-              ":orgId": req.auth!.orgId,
-              ":storeId": store.storeId,
-              ":weekStart": weekStart,
-              ":stamp": stamp,
-            },
-          },
-        },
+        { Update: headerTouch(storePartition, weekStart, req.auth!.orgId, store.storeId, stamp) },
         { Put: { TableName: rosterTableName, Item: shiftRecord } },
       ],
     }),
@@ -253,4 +275,102 @@ rostersRouter.delete("/:weekStart/shifts/:date/:staffId", async (req, res) => {
     }),
   );
   res.status(204).end();
+});
+
+// Copies each person's standing shifts into the week's empty cells. Shifts already there are never replaced,
+// and closed days, past days and deleted templates are skipped. Returns what was added and what was skipped.
+rostersRouter.post("/:weekStart/fill", async (req, res) => {
+  const weekStart = checkWeekStart(req.params.weekStart, res);
+  if (!weekStart) return;
+
+  const body: unknown = req.body;
+  const rawToday = typeof body === "object" && body !== null ? (body as Record<string, unknown>).today : undefined;
+  const todayReading = readBrowserToday(rawToday);
+  if ("error" in todayReading) {
+    res.status(400).json({ error: todayReading.error });
+    return;
+  }
+
+  const store = readGatedStore(res);
+  const storePartition = `STORE#${store.storeId}`;
+  const [staffItems, templateItems, weekShifts] = await Promise.all([
+    queryEvery<StaffRecord>({
+      TableName: rosterTableName,
+      KeyConditionExpression: "PK = :storePartition AND begins_with(SK, :prefix)",
+      ExpressionAttributeValues: { ":storePartition": storePartition, ":prefix": "STAFF#" },
+    }),
+    queryEvery<ShiftTemplateRecord>({
+      TableName: rosterTableName,
+      KeyConditionExpression: "PK = :storePartition AND begins_with(SK, :prefix)",
+      ExpressionAttributeValues: { ":storePartition": storePartition, ":prefix": "TEMPLATE#" },
+    }),
+    queryEvery<RosterShiftRecord>({
+      TableName: rosterTableName,
+      KeyConditionExpression: "PK = :storePartition AND begins_with(SK, :prefix)",
+      ExpressionAttributeValues: { ":storePartition": storePartition, ":prefix": `${rosterHeaderKey(weekStart)}#SHIFT#` },
+    }),
+  ]);
+
+  const templates = new Map(templateItems.map((template) => [template.templateId, template]));
+  const plan = planStandingFill({
+    days: weekDates(weekStart),
+    today: todayReading.today,
+    openingHours: store.openingHours ?? null,
+    staff: staffItems.map((member) => ({ staffId: member.staffId, standingShifts: member.standingShifts })),
+    templateIds: new Set(templates.keys()),
+    filledCells: new Set(weekShifts.map((shift) => fillCellKey(shift.date, shift.staffId))),
+  });
+
+  const skipped: SkippedShift[] = [...plan.skipped];
+  const added: RosterShiftRecord[] = [];
+  if (plan.add.length > 0) {
+    const stamp = new Date().toISOString();
+    await rosterDocClient.send(
+      new UpdateCommand(headerTouch(storePartition, weekStart, req.auth!.orgId, store.storeId, stamp)),
+    );
+
+    // A few writes at a time. Each only lands if the cell is still empty, so a shift assigned meanwhile is kept.
+    for (let start = 0; start < plan.add.length; start += FILL_WRITE_BATCH) {
+      const batch = plan.add.slice(start, start + FILL_WRITE_BATCH);
+      await Promise.all(
+        batch.map(async (planned) => {
+          const template = templates.get(planned.templateId)!;
+          const shiftRecord: RosterShiftRecord = {
+            PK: storePartition,
+            SK: rosterShiftKey(weekStart, planned.date, planned.staffId),
+            orgId: req.auth!.orgId,
+            storeId: store.storeId,
+            weekStart,
+            date: planned.date,
+            staffId: planned.staffId,
+            templateId: template.templateId,
+            templateName: template.name,
+            startTime: template.startTime,
+            endTime: template.endTime,
+            unpaidBreakMinutes: template.unpaidBreakMinutes,
+            createdAt: stamp,
+            updatedAt: stamp,
+          };
+          try {
+            await rosterDocClient.send(
+              new PutCommand({
+                TableName: rosterTableName,
+                Item: shiftRecord,
+                ConditionExpression: "attribute_not_exists(PK)",
+              }),
+            );
+            added.push(shiftRecord);
+          } catch (caught) {
+            if (caught instanceof ConditionalCheckFailedException) {
+              skipped.push({ ...planned, reason: "filled" });
+              return;
+            }
+            throw caught;
+          }
+        }),
+      );
+    }
+  }
+
+  res.json({ added: added.map(toShiftView), skipped });
 });

@@ -3,7 +3,8 @@ import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient, QueryCommand, type QueryCommandInput } from "@aws-sdk/lib-dynamodb";
 import type { RosterShiftRecord, StaffRecord, StoreRecord } from "@eebra/core/types";
 import type { AttentionShift, AttentionStaff, AttentionStoreInput } from "@eebra/core/attention";
-import { addDays, isCalendarDate, weekStartFor } from "@eebra/core/roster-week";
+import { addDays, weekStartFor } from "@eebra/core/roster-week";
+import { readBrowserToday } from "../browser-today";
 
 const attentionDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 const attentionTableName = process.env.EEBRA_TABLE_NAME!;
@@ -85,17 +86,12 @@ attentionRouter.get("/", async (req, res) => {
     return;
   }
 
-  // The browser sends its own date. Australia is up to a day ahead of the server's UTC date, so allow one day either way.
-  const today = req.query.today;
-  if (typeof today !== "string" || !isCalendarDate(today)) {
-    res.status(400).json({ error: "today must be a date like 2026-12-14" });
+  const todayReading = readBrowserToday(req.query.today);
+  if ("error" in todayReading) {
+    res.status(400).json({ error: todayReading.error });
     return;
   }
-  const serverToday = new Date().toISOString().slice(0, 10);
-  if (today < addDays(serverToday, -1) || today > addDays(serverToday, 1)) {
-    res.status(400).json({ error: "today is too far from the current date" });
-    return;
-  }
+  const { today } = todayReading;
 
   // The org always comes from the token. Managers only see the stores they were given.
   const orgStores = await queryAll<StoreRecord>({
