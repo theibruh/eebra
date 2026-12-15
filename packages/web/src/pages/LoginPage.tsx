@@ -18,17 +18,24 @@ function failureMessageOf(caught: unknown): string {
   return caught instanceof Error ? caught.message : "";
 }
 
+// Carries any typed email over, so it does not need typing twice
+function forgotPasswordLink(emailDraft: string): string {
+  const cleanEmail = emailDraft.trim();
+  return cleanEmail ? `/forgot-password?email=${encodeURIComponent(cleanEmail)}` : "/forgot-password";
+}
+
 export function LoginPage() {
   const navigate = useNavigate();
   const [queryBag] = useSearchParams();
   const { recheck } = useSession();
   const [stage, setStage] = useState<LoginStage>("credentials");
-  const [emailDraft, setEmailDraft] = useState("");
+  const [emailDraft, setEmailDraft] = useState(queryBag.get("email") ?? "");
   const [passwordDraft, setPasswordDraft] = useState("");
   const [newPasswordDraft, setNewPasswordDraft] = useState("");
   const [problemNote, setProblemNote] = useState<string | null>(null);
   const [inFlight, setInFlight] = useState(false);
   const justConfirmed = queryBag.get("confirmed") === "1";
+  const justReset = queryBag.get("reset") === "1";
 
   async function finishSignIn() {
     await recheck();
@@ -157,6 +164,11 @@ export function LoginPage() {
           Email confirmed. Sign in to continue.
         </p>
       )}
+      {justReset && (
+        <p className="bannerNotice" role="status">
+          Password changed. Sign in with your new password.
+        </p>
+      )}
       <form className="authForm" onSubmit={submitLogin}>
         <div>
           <label className="fieldLabel" htmlFor="loginEmail">Email</label>
@@ -184,6 +196,9 @@ export function LoginPage() {
           {inFlight ? "Signing in" : "Sign in"}
         </button>
       </form>
+      <p className="footerNote">
+        <Link to={forgotPasswordLink(emailDraft)}>Forgot password?</Link>
+      </p>
       <p className="footerNote">
         New to eebra? <Link to="/signup">Create an account</Link>
       </p>
