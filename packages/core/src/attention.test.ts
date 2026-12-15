@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { collectAttention, type AttentionShift, type AttentionStoreInput } from "./attention.ts";
+import { collectAttention, type AttentionShift, type AttentionStaff, type AttentionStoreInput } from "./attention.ts";
 import type { DayOpeningHours, OpeningHours } from "./types.ts";
 import { addDays } from "./roster-week.ts";
 
@@ -30,7 +30,7 @@ function store(overrides: Partial<AttentionStoreInput> = {}): AttentionStoreInpu
     name: "Test store",
     weekStartDay: 1,
     openingHours: weekdayHours(),
-    staff: [{ staffId: "A", fullName: "Alex", maxWeeklyHours: null }],
+    staff: [{ staffId: "A", fullName: "Alex", maxWeeklyHours: null, employmentType: "casual" }],
     shifts: dailyShifts("A", TODAY, "2026-12-27"),
     ...overrides,
   };
@@ -73,9 +73,9 @@ test("a day below the minimum is short", () => {
 });
 
 test("weekly hours count past days, and only staff with a limit", () => {
-  const staff = [
-    { staffId: "A", fullName: "Alex", maxWeeklyHours: null },
-    { staffId: "B", fullName: "Bo", maxWeeklyHours: 20 },
+  const staff: AttentionStaff[] = [
+    { staffId: "A", fullName: "Alex", maxWeeklyHours: null, employmentType: "casual" },
+    { staffId: "B", fullName: "Bo", maxWeeklyHours: 20, employmentType: "partTime" },
   ];
   const shifts = [...store().shifts, ...dailyShifts("B", "2026-12-14", "2026-12-16")];
   const result = collectAttention(store({ staff, shifts }), TODAY);
@@ -124,4 +124,20 @@ test("the store's own week start day sets the weeks", () => {
   const result = collectAttention(store({ weekStartDay: 3, openingHours: null }), "2026-12-15");
   assert.equal(result.thisWeekStart, "2026-12-09");
   assert.equal(result.nextWeekStart, "2026-12-16");
+});
+
+test("staff without an employment type are listed once per store, sorted by name", () => {
+  const staff: AttentionStaff[] = [
+    { staffId: "A", fullName: "Alex", maxWeeklyHours: null, employmentType: "casual" },
+    { staffId: "C", fullName: "Cam", maxWeeklyHours: null, employmentType: null },
+    { staffId: "B", fullName: "Bo", maxWeeklyHours: null, employmentType: null },
+  ];
+  const result = collectAttention(store({ staff }), TODAY);
+  assert.deepEqual(result.setup, [{ kind: "noEmploymentType", fullNames: ["Bo", "Cam"] }]);
+  assert.equal(result.total, 1);
+});
+
+test("staff who all have a type add no setup line", () => {
+  const result = collectAttention(store(), TODAY);
+  assert.deepEqual(result.setup, []);
 });

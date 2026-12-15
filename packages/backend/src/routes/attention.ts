@@ -52,6 +52,7 @@ async function loadStore(store: StoreRecord, today: string): Promise<AttentionSt
     staffId: member.staffId,
     fullName: member.fullName,
     maxWeeklyHours: member.maxWeeklyHours,
+    employmentType: member.employmentType ?? null,
   }));
   // Week headers sit in the same range but have no staffId
   const shifts: AttentionShift[] = rosterItems

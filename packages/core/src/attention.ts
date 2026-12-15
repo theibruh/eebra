@@ -1,6 +1,6 @@
 // Turns one store's hours, staff and shifts into the Dashboard's "Needs attention" list.
 // Pure, so it runs in the browser with the browser's own date and is easy to test. Nothing here is stored.
-import type { OpeningHours, WeekdayKey } from "./types.ts";
+import type { EmploymentType, OpeningHours, WeekdayKey } from "./types.ts";
 import { measureShift } from "./shift-math.ts";
 import { addDays, isWithinWeek, isoWeekday, weekDates, weekStartFor } from "./roster-week.ts";
 import { checkDayCover, type CoverGap } from "./cover-check.ts";
@@ -9,6 +9,8 @@ export interface AttentionStaff {
   staffId: string;
   fullName: string;
   maxWeeklyHours: number | null;
+  // Null for people added before employment types existed
+  employmentType: EmploymentType | null;
 }
 
 export interface AttentionShift {
@@ -41,6 +43,8 @@ export type AttentionItem =
       maxWeeklyHours: number;
     }
   | { kind: "noOpeningHours" }
+  // Staff with no employment type yet, sorted by name. Wages can't be worked out for them.
+  | { kind: "noEmploymentType"; fullNames: string[] }
   // Shifts from today on whose staff member no longer exists. The roster grid hides them.
   | { kind: "removedStaffShifts"; weekStart: string; count: number };
 
@@ -120,6 +124,11 @@ export function collectAttention(store: AttentionStoreInput, today: string): Sto
 
   const setup: AttentionItem[] = [];
   if (!store.openingHours) setup.push({ kind: "noOpeningHours" });
+  const untyped = store.staff
+    .filter((member) => member.employmentType === null)
+    .map((member) => member.fullName)
+    .sort((left, right) => left.localeCompare(right));
+  if (untyped.length > 0) setup.push({ kind: "noEmploymentType", fullNames: untyped });
   for (const weekStart of [thisWeekStart, nextWeekStart]) {
     const count = store.shifts.filter(
       (shift) => !staffIds.has(shift.staffId) && shift.date >= today && isWithinWeek(shift.date, weekStart),
