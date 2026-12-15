@@ -46,6 +46,13 @@ function describeGap(gap: CoverGap, minStaff: number): string {
   return gap.level === "none" ? `Nobody on ${span}` : `Only ${gap.fewestOn} on ${span} (need ${minStaff})`;
 }
 
+// Up to three names in full, then a count, so a long list never fills the card
+function describeNames(fullNames: string[]): string {
+  if (fullNames.length > 3) return `${fullNames.length} staff`;
+  if (fullNames.length === 1) return fullNames[0] ?? "";
+  return `${fullNames.slice(0, -1).join(", ")} and ${fullNames[fullNames.length - 1]}`;
+}
+
 interface AttentionLine {
   key: string;
   dot: string;
@@ -91,6 +98,16 @@ function toLine(storeId: string, item: AttentionItem, isOwner: boolean): Attenti
         detail: isOwner ? "" : "to set them",
         to: isOwner ? "/stores" : null,
         goWords: "Set hours",
+      };
+    case "noEmploymentType":
+      return {
+        key: "untyped",
+        dot: "attentionDotSetup",
+        text: `${describeNames(item.fullNames)} ${item.fullNames.length === 1 ? "has" : "have"} no employment type`,
+        detail: "Needed for pay rates",
+        // Owners and managers can both edit staff
+        to: `/staff?store=${encodeURIComponent(storeId)}`,
+        goWords: "Open staff",
       };
     case "removedStaffShifts":
       return {
