@@ -641,6 +641,154 @@ test("Retail: Sunday minimum does not apply (award has no sundayMinimum)", () =>
   assert.ok(!r.flags.some(f => f.kind === "sundayMinimumOvertime"));
 });
 
+// ---------- Part-time past agreed weekly hours (Retail 10.6, Fast Food 20.3) ----------
+
+test("Retail part-time 20h agreed: works 25h = 20 ordinary + 5 OT", () => {
+  // 5 × 5h = 25h. Daily cap 9 not hit. Agreed 20h cap triggers OT on the overflow.
+  const r = costWeek({
+    awardCode: "MA000004",
+    classificationId: "L1",
+    payPeriodStart: "2026-12-14",
+    dateOfBirth: "1995-01-15",
+    startDate: "2024-01-01",
+    employmentType: "partTime",
+    jurisdiction: "NSW",
+    contractedWeeklyHours: 20,
+    shifts: [
+      { shiftDate: "2026-12-14", startTime: "09:00", endTime: "14:00" },
+      { shiftDate: "2026-12-15", startTime: "09:00", endTime: "14:00" },
+      { shiftDate: "2026-12-16", startTime: "09:00", endTime: "14:00" },
+      { shiftDate: "2026-12-17", startTime: "09:00", endTime: "14:00" },
+      { shiftDate: "2026-12-18", startTime: "09:00", endTime: "14:00" },
+    ],
+  });
+  assert.equal(r.ordinaryHoursTotal, 20);
+  assert.equal(r.overtimeHoursTotal, 5);
+  // Ordinary 20 × $27.81. OT 5h at Mon-Sat first-3h 150% + 2h past 3h would need 3h of daily OT to tier up,
+  // but OT here is weekly, carved from the chronological end of the week.
+  // Last 5h = Fri 9-14 entirely becomes OT. That's 5h of OT split across daily tiers.
+  // Daily tiers reset per date. On Fri, OT hours 0-3 at 150%, 3-5 at 200%.
+  assert.equal(r.ordinaryCentsTotal, 20 * 2781);
+  // 3h × 150% × 2781 = 12515, 2h × 200% × 2781 = 11124. Total 23639
+  assert.equal(r.overtimeCentsTotal, Math.round(3 * 1.5 * 2781) + Math.round(2 * 2.0 * 2781));
+  assert.ok(r.flags.some(f => f.kind === "pastAgreedHours"));
+  assert.ok(!r.flags.some(f => f.kind === "pastWeeklyLimit"));
+});
+
+test("Part-time: no contractedWeeklyHours falls back to full-time 38h cap", () => {
+  // 40h with no agreed hours: 2h past weekly cap.
+  const r = costWeek({
+    awardCode: "MA000004",
+    classificationId: "L1",
+    payPeriodStart: "2026-12-14",
+    dateOfBirth: "1995-01-15",
+    startDate: "2024-01-01",
+    employmentType: "partTime",
+    jurisdiction: "NSW",
+    shifts: [
+      { shiftDate: "2026-12-14", startTime: "09:00", endTime: "17:00" },
+      { shiftDate: "2026-12-15", startTime: "09:00", endTime: "17:00" },
+      { shiftDate: "2026-12-16", startTime: "09:00", endTime: "17:00" },
+      { shiftDate: "2026-12-17", startTime: "09:00", endTime: "17:00" },
+      { shiftDate: "2026-12-18", startTime: "09:00", endTime: "17:00" },
+    ],
+  });
+  assert.equal(r.ordinaryHoursTotal, 38);
+  assert.equal(r.overtimeHoursTotal, 2);
+  assert.ok(r.flags.some(f => f.kind === "pastWeeklyLimit"));
+  assert.ok(!r.flags.some(f => f.kind === "pastAgreedHours"));
+});
+
+test("Part-time working exactly their agreed hours is all ordinary", () => {
+  const r = costWeek({
+    awardCode: "MA000004",
+    classificationId: "L1",
+    payPeriodStart: "2026-12-14",
+    dateOfBirth: "1995-01-15",
+    startDate: "2024-01-01",
+    employmentType: "partTime",
+    jurisdiction: "NSW",
+    contractedWeeklyHours: 20,
+    shifts: [
+      { shiftDate: "2026-12-14", startTime: "09:00", endTime: "14:00" },
+      { shiftDate: "2026-12-15", startTime: "09:00", endTime: "14:00" },
+      { shiftDate: "2026-12-16", startTime: "09:00", endTime: "14:00" },
+      { shiftDate: "2026-12-17", startTime: "09:00", endTime: "14:00" },
+    ], // 4 × 5h = 20h
+  });
+  assert.equal(r.ordinaryHoursTotal, 20);
+  assert.equal(r.overtimeHoursTotal, 0);
+  assert.ok(!r.flags.some(f => f.kind === "pastAgreedHours"));
+});
+
+test("contractedWeeklyHours is ignored for full time staff", () => {
+  const r = costWeek({
+    awardCode: "MA000004",
+    classificationId: "L1",
+    payPeriodStart: "2026-12-14",
+    dateOfBirth: "1995-01-15",
+    startDate: "2024-01-01",
+    employmentType: "fullTime",
+    jurisdiction: "NSW",
+    contractedWeeklyHours: 20, // Would be invalid for full time, but we don't honour it
+    shifts: [
+      { shiftDate: "2026-12-14", startTime: "09:00", endTime: "14:00" },
+      { shiftDate: "2026-12-15", startTime: "09:00", endTime: "14:00" },
+      { shiftDate: "2026-12-16", startTime: "09:00", endTime: "14:00" },
+      { shiftDate: "2026-12-17", startTime: "09:00", endTime: "14:00" },
+      { shiftDate: "2026-12-18", startTime: "09:00", endTime: "14:00" },
+    ], // 25h, all ordinary under full time 38h cap
+  });
+  assert.equal(r.ordinaryHoursTotal, 25);
+  assert.equal(r.overtimeHoursTotal, 0);
+  assert.ok(!r.flags.some(f => f.kind === "pastAgreedHours"));
+});
+
+test("contractedWeeklyHours capped at award full-time weekly hours (38)", () => {
+  // Someone passes 50 by mistake. Engine caps at 38. A 40h week = 38 ord + 2 OT.
+  const r = costWeek({
+    awardCode: "MA000004",
+    classificationId: "L1",
+    payPeriodStart: "2026-12-14",
+    dateOfBirth: "1995-01-15",
+    startDate: "2024-01-01",
+    employmentType: "partTime",
+    jurisdiction: "NSW",
+    contractedWeeklyHours: 50, // Over-cap
+    shifts: [
+      { shiftDate: "2026-12-14", startTime: "09:00", endTime: "17:00" },
+      { shiftDate: "2026-12-15", startTime: "09:00", endTime: "17:00" },
+      { shiftDate: "2026-12-16", startTime: "09:00", endTime: "17:00" },
+      { shiftDate: "2026-12-17", startTime: "09:00", endTime: "17:00" },
+      { shiftDate: "2026-12-18", startTime: "09:00", endTime: "17:00" }, // 40h
+    ],
+  });
+  assert.equal(r.ordinaryHoursTotal, 38);
+  assert.equal(r.overtimeHoursTotal, 2);
+});
+
+test("Fast Food part-time 15h agreed: 20h shift week = 15 ord + 5 OT", () => {
+  const r = costWeek({
+    awardCode: "MA000003",
+    classificationId: "L1",
+    payPeriodStart: "2026-12-14",
+    dateOfBirth: "1995-01-15",
+    startDate: "2024-01-01",
+    employmentType: "partTime",
+    jurisdiction: "NSW",
+    contractedWeeklyHours: 15,
+    shifts: [
+      { shiftDate: "2026-12-14", startTime: "09:00", endTime: "14:00" },
+      { shiftDate: "2026-12-15", startTime: "09:00", endTime: "14:00" },
+      { shiftDate: "2026-12-16", startTime: "09:00", endTime: "14:00" },
+      { shiftDate: "2026-12-17", startTime: "09:00", endTime: "14:00" }, // 20h total
+    ],
+  });
+  assert.equal(r.ordinaryHoursTotal, 15);
+  assert.equal(r.overtimeHoursTotal, 5);
+  assert.ok(r.flags.some(f => f.kind === "pastAgreedHours"));
+});
+
 test("Retail long day does not raise the weekly cap", () => {
   // 11h Monday as long day + 9h Tue-Fri = 11 + 36 = 47h. Weekly cap 38.
   // So 38 ordinary, 9 overtime. Monday eats 11h of the ordinary pool.

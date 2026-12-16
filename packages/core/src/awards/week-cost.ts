@@ -10,12 +10,16 @@
 //   - more than 5 days a week for Fast Food full time and part time
 //     (clause 20.1(a)(d) with the 20.2(b) 6-days-if-next-week-smaller
 //     exemption; pass nextWeekWorkedDays on the input to use it)
+//   - Fast Food Sunday overtime 4 hour minimum (clause 20.5): when a
+//     Sunday has any overtime, the engine tops it up to 4 hours at the
+//     Sunday overtime rate
+//   - part time past their agreed weekly hours (clause 10.6 Retail,
+//     clause 10/20.3 Fast Food) via contractedWeeklyHours on the input
 //
 // Not covered yet (noted for push 3):
 //   - outside the span of ordinary hours (Retail only; needs a store span setting)
 //   - part time past agreed daily hours (needs a per shift agreed hours field)
 //   - before rostered start or after rostered finish (Eebra has no partial roster)
-//   - Fast Food Sunday overtime 4 hour minimum when not adjacent to ordinary
 //
 // Super is added as a separate line, 12 percent of ordinary time earnings
 // (base plus loadings plus penalties, NOT overtime). Per Ticket 7 scope.
@@ -69,6 +73,12 @@ export interface WeekCostInput {
   // sixDaysIfNextWeekAtMost value. Default: undefined (no exemption, the 6th
   // day is overtime).
   nextWeekWorkedDays?: number;
+  // Part-time only. Hours agreed with the employee as their weekly minimum,
+  // per Retail clause 10.6 and Fast Food clause 10. Any time past this is
+  // overtime (the pastAgreedHours trigger). Ignored outside partTime and
+  // when the award has no pastAgreedHours trigger for part time. Must not
+  // exceed the award's full-time weekly hours.
+  contractedWeeklyHours?: number | null;
 }
 
 export interface WeekShiftCost {
@@ -105,7 +115,8 @@ export interface WeekFlag {
     | "longDayCandidate"
     | "longDayUsed"
     | "sundayMinimumOvertime"
-    | "pastDaysPerWeek";
+    | "pastDaysPerWeek"
+    | "pastAgreedHours";
   date?: CalendarDate;
   detail: string;
 }
@@ -244,9 +255,20 @@ function applyOvertimeToShift(
 export function costWeek(input: WeekCostInput): WeekCostResult {
   const award = awardByCode(input.awardCode);
   const regions = input.includeRegions ?? new Set<string>();
-  const weeklyLimit = award.ordinaryHours.fullTimeWeeklyHours;
+  const fullTimeWeekly = award.ordinaryHours.fullTimeWeeklyHours;
   const baseDailyLimit = award.ordinaryHours.maxDailyHours;
   const longDayRule = award.ordinaryHours.longDay;
+
+  // Part-time weekly cap override: when the person has agreed weekly hours and
+  // the award's part-time triggers include pastAgreedHours, cap ordinary at
+  // those hours instead of the full-time 38. Guard: never above the full-time
+  // weekly hours, never below 0.
+  const partTimeAgreedTrigger = input.employmentType === "partTime"
+    && input.contractedWeeklyHours != null
+    && award.overtime.triggers.partTime.triggers.some(t => t.kind === "pastAgreedHours");
+  const weeklyLimit = partTimeAgreedTrigger
+    ? Math.max(0, Math.min(input.contractedWeeklyHours!, fullTimeWeekly))
+    : fullTimeWeekly;
 
   const sorted = [...input.shifts].sort(compareShifts);
 
@@ -480,8 +502,10 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
   }
   if (weeklyOrdinary + [...dailyOvertime.values()].reduce((a, b) => a + b, 0) > weeklyLimit) {
     flags.push({
-      kind: "pastWeeklyLimit",
-      detail: `Past ${weeklyLimit}h of ordinary this week`,
+      kind: partTimeAgreedTrigger ? "pastAgreedHours" : "pastWeeklyLimit",
+      detail: partTimeAgreedTrigger
+        ? `Past ${weeklyLimit}h of agreed hours for this part-time employee`
+        : `Past ${weeklyLimit}h of ordinary this week`,
     });
   }
   // Fast Food: flag each date that was treated as all overtime because it was
