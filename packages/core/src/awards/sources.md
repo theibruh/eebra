@@ -866,6 +866,16 @@ The dollar amounts in the pay guide, the percentages in the award text, and the 
 
 ---
 
+## Interpretations checked against Fair Work sources (17 Dec 2026)
+
+Where the award text alone left a question, a research agent fetched official Fair Work sources. A second agent checked the same questions on its own.
+
+- **Retail casual paid during a rest breach (clause 16.6(b)): 225%.** That is 200% of the minimum hourly rate plus the 25% casual loading. FWO news, 23 May 2024: "All hours worked without this necessary break are paid at 200% of their minimum hourly rate until they get the minimum break of 12 hours (or 10 by agreement) ... Casuals also get their casual loading, calculated on their minimum hourly rate." https://www.fairwork.gov.au/newsroom/news/changes-breaks-between-work-periods-retail-award . Public holiday hours keep the Table 12 rate (note under 16.6(b)).
+- **Retail shift starting the day before a public holiday: holiday rate for the hours on the holiday.** The hours before midnight are paid at the shiftwork rate. FWO K600427: "employees only get public holiday rates for the time worked on the public holiday." https://library.fairwork.gov.au/viewer/?krn=K600427 . A shift that begins on a holiday is paid at the holiday rate for all its hours (25.3(b)). Confidence is medium, because no source covers this exact Retail case.
+- **Retail baking production employees on weekends and public holidays get the shiftworker rates.** Saturday 150% (casual 175%), Sunday 175% (casual 200%), public holiday 225% (casual 250%). The 112.5% and 130% baking rates are Monday to Friday only. Schedule B.1.2 and B.2.2 head those columns "All shiftworkers", for both OBPE and BPE. FWO K600196: "Baking production employees get the same penalties as other shiftworkers for working on: Saturdays, Sundays, public holidays." https://library.fairwork.gov.au/viewer/?krn=K600196 . The pay guide's Level 1 "Saturday - shiftworkers" figure is $41.72 (150%).
+
+---
+
 ## Next
 
 Push 2 step 1: turn everything above into typed data files in `packages/core/src/awards/`. One JSON file per award covering rates and rules with effective dates, one for public holidays per jurisdiction per year. All money in integer cents. All dates as ISO strings. One file per schedule phase so the engine can look up the right numbers for any shift date.
