@@ -404,6 +404,132 @@ test("Fast Food: allowLongDay is ignored (award has no long day rule)", () => {
   assert.ok(!withFlag.flags.some(f => f.kind === "longDayUsed"));
 });
 
+// ---------- Fast Food: more than 5 days a week (clause 20.1(a)(d)) ----------
+
+test("Fast Food full time: day 6 of the week is all overtime", () => {
+  // 6 × 7h = 42h paid. Days 1-5 = 35h ordinary (within 38 cap). Day 6 = all OT.
+  const r = costWeek({
+    awardCode: "MA000003",
+    classificationId: "L1",
+    payPeriodStart: "2026-12-14",
+    dateOfBirth: "1995-01-15",
+    startDate: "2024-01-01",
+    employmentType: "fullTime",
+    jurisdiction: "NSW",
+    shifts: [
+      { shiftDate: "2026-12-14", startTime: "09:00", endTime: "16:00" }, // Mon
+      { shiftDate: "2026-12-15", startTime: "09:00", endTime: "16:00" }, // Tue
+      { shiftDate: "2026-12-16", startTime: "09:00", endTime: "16:00" }, // Wed
+      { shiftDate: "2026-12-17", startTime: "09:00", endTime: "16:00" }, // Thu
+      { shiftDate: "2026-12-18", startTime: "09:00", endTime: "16:00" }, // Fri
+      { shiftDate: "2026-12-19", startTime: "09:00", endTime: "16:00" }, // Sat day 6
+    ],
+  });
+  assert.equal(r.ordinaryHoursTotal, 35);
+  assert.equal(r.overtimeHoursTotal, 7);
+  assert.ok(r.flags.some(f => f.kind === "pastDaysPerWeek" && f.date === "2026-12-19"));
+});
+
+test("Fast Food full time: day 6 drops back to ordinary when next week has 4 days", () => {
+  const r = costWeek({
+    awardCode: "MA000003",
+    classificationId: "L1",
+    payPeriodStart: "2026-12-14",
+    dateOfBirth: "1995-01-15",
+    startDate: "2024-01-01",
+    employmentType: "fullTime",
+    jurisdiction: "NSW",
+    nextWeekWorkedDays: 4,
+    shifts: [
+      { shiftDate: "2026-12-14", startTime: "09:00", endTime: "16:00" },
+      { shiftDate: "2026-12-15", startTime: "09:00", endTime: "16:00" },
+      { shiftDate: "2026-12-16", startTime: "09:00", endTime: "16:00" },
+      { shiftDate: "2026-12-17", startTime: "09:00", endTime: "16:00" },
+      { shiftDate: "2026-12-18", startTime: "09:00", endTime: "16:00" },
+      { shiftDate: "2026-12-19", startTime: "09:00", endTime: "16:00" }, // Sat day 6
+    ],
+  });
+  // 42h paid. Weekly cap 38 still applies. 38 ordinary, 4 OT.
+  assert.equal(r.ordinaryHoursTotal, 38);
+  assert.equal(r.overtimeHoursTotal, 4);
+  assert.ok(!r.flags.some(f => f.kind === "pastDaysPerWeek"));
+});
+
+test("Fast Food full time: day 7 is always overtime even with the exemption", () => {
+  const r = costWeek({
+    awardCode: "MA000003",
+    classificationId: "L1",
+    payPeriodStart: "2026-12-14",
+    dateOfBirth: "1995-01-15",
+    startDate: "2024-01-01",
+    employmentType: "fullTime",
+    jurisdiction: "NSW",
+    nextWeekWorkedDays: 2,
+    shifts: [
+      { shiftDate: "2026-12-14", startTime: "09:00", endTime: "15:00" }, // Mon 6h
+      { shiftDate: "2026-12-15", startTime: "09:00", endTime: "15:00" }, // Tue 6h
+      { shiftDate: "2026-12-16", startTime: "09:00", endTime: "15:00" }, // Wed 6h
+      { shiftDate: "2026-12-17", startTime: "09:00", endTime: "15:00" }, // Thu 6h
+      { shiftDate: "2026-12-18", startTime: "09:00", endTime: "15:00" }, // Fri 6h
+      { shiftDate: "2026-12-19", startTime: "09:00", endTime: "15:00" }, // Sat 6h (day 6, exempt)
+      { shiftDate: "2026-12-20", startTime: "09:00", endTime: "15:00" }, // Sun 6h (day 7)
+    ],
+  });
+  // Days 1-6: 36h ordinary. Day 7 (Sunday): 6h all OT at Sunday OT rate 200%.
+  assert.equal(r.ordinaryHoursTotal, 36);
+  assert.equal(r.overtimeHoursTotal, 6);
+  assert.ok(r.flags.some(f => f.kind === "pastDaysPerWeek" && f.date === "2026-12-20"));
+  assert.ok(!r.flags.some(f => f.kind === "pastDaysPerWeek" && f.date === "2026-12-19"));
+});
+
+test("Fast Food casual: day 6 stays ordinary (no pastDaysPerWeek trigger for casual)", () => {
+  const r = costWeek({
+    awardCode: "MA000003",
+    classificationId: "L1",
+    payPeriodStart: "2026-12-14",
+    dateOfBirth: "1995-01-15",
+    startDate: "2024-01-01",
+    employmentType: "casual",
+    jurisdiction: "NSW",
+    shifts: [
+      { shiftDate: "2026-12-14", startTime: "09:00", endTime: "16:00" },
+      { shiftDate: "2026-12-15", startTime: "09:00", endTime: "16:00" },
+      { shiftDate: "2026-12-16", startTime: "09:00", endTime: "16:00" },
+      { shiftDate: "2026-12-17", startTime: "09:00", endTime: "16:00" },
+      { shiftDate: "2026-12-18", startTime: "09:00", endTime: "16:00" },
+      { shiftDate: "2026-12-19", startTime: "09:00", endTime: "16:00" }, // Sat day 6
+    ],
+  });
+  // Casual full 42h. Weekly cap 38 trigger applies (pastWeeklyHours). So 38 ord + 4 OT.
+  assert.equal(r.ordinaryHoursTotal, 38);
+  assert.equal(r.overtimeHoursTotal, 4);
+  assert.ok(!r.flags.some(f => f.kind === "pastDaysPerWeek"));
+});
+
+test("Retail: day 6 is ordinary (no pastDaysPerWeek trigger in Retail)", () => {
+  // Retail full time's triggers are pastOrdinaryHours and outsideSpan, not days-per-week.
+  const r = costWeek({
+    awardCode: "MA000004",
+    classificationId: "L1",
+    payPeriodStart: "2026-12-14",
+    dateOfBirth: "1995-01-15",
+    startDate: "2024-01-01",
+    employmentType: "fullTime",
+    jurisdiction: "NSW",
+    shifts: [
+      { shiftDate: "2026-12-14", startTime: "09:00", endTime: "16:00" },
+      { shiftDate: "2026-12-15", startTime: "09:00", endTime: "16:00" },
+      { shiftDate: "2026-12-16", startTime: "09:00", endTime: "16:00" },
+      { shiftDate: "2026-12-17", startTime: "09:00", endTime: "16:00" },
+      { shiftDate: "2026-12-18", startTime: "09:00", endTime: "16:00" },
+      { shiftDate: "2026-12-19", startTime: "09:00", endTime: "16:00" }, // Sat day 6
+    ],
+  });
+  assert.equal(r.ordinaryHoursTotal, 38);
+  assert.equal(r.overtimeHoursTotal, 4);
+  assert.ok(!r.flags.some(f => f.kind === "pastDaysPerWeek"));
+});
+
 test("Retail long day does not raise the weekly cap", () => {
   // 11h Monday as long day + 9h Tue-Fri = 11 + 36 = 47h. Weekly cap 38.
   // So 38 ordinary, 9 overtime. Monday eats 11h of the ordinary pool.

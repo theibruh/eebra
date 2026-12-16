@@ -7,12 +7,14 @@
 //   - daily ordinary cap (Retail 9, Fast Food 11)
 //   - Retail long day up to 11 ordinary hours on one agreed day per week
 //     (enabled with allowLongDay on the input)
+//   - more than 5 days a week for Fast Food full time and part time
+//     (clause 20.1(a)(d) with the 20.2(b) 6-days-if-next-week-smaller
+//     exemption; pass nextWeekWorkedDays on the input to use it)
 //
 // Not covered yet (noted for push 3):
 //   - outside the span of ordinary hours (Retail only; needs a store span setting)
 //   - part time past agreed daily hours (needs a per shift agreed hours field)
 //   - before rostered start or after rostered finish (Eebra has no partial roster)
-//   - more than 5 days a week (Fast Food) and 6 consecutive days (Retail)
 //   - Fast Food Sunday overtime 4 hour minimum when not adjacent to ordinary
 //
 // Super is added as a separate line, 12 percent of ordinary time earnings
@@ -61,6 +63,12 @@ export interface WeekCostInput {
   // to 11 ordinary hours instead of 9. When true, the engine picks the day
   // with the most paid hours as the long day. Ignored on awards with no longDay.
   allowLongDay?: boolean;
+  // Fast Food clause 20.2(b) exemption. If the next week is rostered for
+  // this many days or fewer, a 6th day in the current week is ordinary rather
+  // than overtime. Only considered when the award has pastDaysPerWeek with a
+  // sixDaysIfNextWeekAtMost value. Default: undefined (no exemption, the 6th
+  // day is overtime).
+  nextWeekWorkedDays?: number;
 }
 
 export interface WeekShiftCost {
@@ -96,7 +104,8 @@ export interface WeekFlag {
     | "pastWeeklyLimit"
     | "longDayCandidate"
     | "longDayUsed"
-    | "sundayMinimumOvertime";
+    | "sundayMinimumOvertime"
+    | "pastDaysPerWeek";
   date?: CalendarDate;
   detail: string;
 }
@@ -287,6 +296,33 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
     return baseDailyLimit;
   }
 
+  // Build the 1-indexed ordinal of each worked date. Used by the Fast Food
+  // "more than 5 days a week" trigger.
+  const distinctDates = [...dailyTotalPaid.keys()].sort(compareDates);
+  const dayOrdinalByDate = new Map<CalendarDate, number>();
+  distinctDates.forEach((d, idx) => dayOrdinalByDate.set(d, idx + 1));
+
+  // The pastDaysPerWeek trigger for this award + employment type, if any.
+  const daysPerWeekTrigger = award.overtime.triggers[input.employmentType]
+    .triggers.find(t => t.kind === "pastDaysPerWeek");
+
+  // Returns true when a shift on this date falls entirely into overtime because
+  // the employee has worked more days in the week than the award allows.
+  function isAllOvertimeDay(date: CalendarDate): boolean {
+    if (daysPerWeekTrigger == null) return false;
+    const ordinal = dayOrdinalByDate.get(date);
+    if (ordinal == null) return false;
+    const limit = daysPerWeekTrigger.days;
+    if (ordinal <= limit) return false;
+    // 6th day only: the exemption from clause 20.2(b) may drop it back to
+    // ordinary when next week has a short roster.
+    if (ordinal === limit + 1 && daysPerWeekTrigger.sixDaysIfNextWeekAtMost != null) {
+      const next = input.nextWeekWorkedDays;
+      if (next != null && next <= daysPerWeekTrigger.sixDaysIfNextWeekAtMost) return false;
+    }
+    return true;
+  }
+
   let weeklyOrdinary = 0;
   const dailyOrdinary = new Map<string, number>();
   const dailyOvertime = new Map<string, number>();
@@ -299,14 +335,22 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
     const shiftResult = shiftResults[i]!;
 
     const paidHours = shiftResult.paidHours;
-    const dayCap = dailyLimitFor(shift.shiftDate);
-    const dayUsed = dailyOrdinary.get(shift.shiftDate) ?? 0;
-    const dayRemaining = Math.max(0, dayCap - dayUsed);
-    const weekRemaining = Math.max(0, weeklyLimit - weeklyOrdinary);
-    const ordinaryHours = Math.min(paidHours, dayRemaining, weekRemaining);
+    const allOvertime = isAllOvertimeDay(shift.shiftDate);
+    let ordinaryHours: number;
+    if (allOvertime) {
+      // Every hour of this shift is overtime: the employee is past the award's
+      // weekly days limit (Fast Food clause 20.1(a)(d)).
+      ordinaryHours = 0;
+    } else {
+      const dayCap = dailyLimitFor(shift.shiftDate);
+      const dayUsed = dailyOrdinary.get(shift.shiftDate) ?? 0;
+      const dayRemaining = Math.max(0, dayCap - dayUsed);
+      const weekRemaining = Math.max(0, weeklyLimit - weeklyOrdinary);
+      ordinaryHours = Math.min(paidHours, dayRemaining, weekRemaining);
+    }
     const overtimeHours = paidHours - ordinaryHours;
 
-    dailyOrdinary.set(shift.shiftDate, dayUsed + ordinaryHours);
+    dailyOrdinary.set(shift.shiftDate, (dailyOrdinary.get(shift.shiftDate) ?? 0) + ordinaryHours);
     weeklyOrdinary += ordinaryHours;
 
     let segments = shiftResult.segments;
@@ -384,6 +428,19 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
       kind: "pastWeeklyLimit",
       detail: `Past ${weeklyLimit}h of ordinary this week`,
     });
+  }
+  // Fast Food: flag each date that was treated as all overtime because it was
+  // past the days-per-week cap.
+  if (daysPerWeekTrigger != null) {
+    for (const date of distinctDates) {
+      if (isAllOvertimeDay(date)) {
+        flags.push({
+          kind: "pastDaysPerWeek",
+          date,
+          detail: `${date} is day ${dayOrdinalByDate.get(date)} of the week, past ${daysPerWeekTrigger.days} days`,
+        });
+      }
+    }
   }
 
   const ordinaryCentsTotal = results.reduce((sum, r) => sum + r.ordinaryCents - r.breakDeductionCents, 0);
