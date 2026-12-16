@@ -1,0 +1,198 @@
+// Resolves a staff member's base hourly rate in cents on a given shift date.
+// This is the fundamental figure wages are built from. Penalty rates, overtime,
+// shiftwork, allowances and public holidays are layered on top in later files.
+//
+// Pay period rule (agreed 16 Dec 2026): modern awards say a rate change takes
+// effect at the first full pay period starting on or after the change date, not
+// on the change date itself. The roster week is treated as the pay period, so
+// the dated tables (base rates, junior phases, allowances) are picked by the
+// roster week's start date, not by the individual shift date.
+
+import type { EmploymentType } from "../types.ts";
+import type {
+  AwardCode,
+  AwardData,
+  CalendarDate,
+  Cents,
+  Classification,
+  ClassificationRate,
+  Dated,
+  JuniorPercent,
+  JuniorService,
+} from "./award-types.ts";
+import { FAST_FOOD_AWARD } from "./ma000003-fast-food.ts";
+import { RETAIL_AWARD } from "./ma000004-retail.ts";
+
+export const AWARDS: readonly AwardData[] = [RETAIL_AWARD, FAST_FOOD_AWARD];
+
+export function awardByCode(code: AwardCode): AwardData {
+  const award = AWARDS.find(a => a.code === code);
+  if (!award) throw new Error(`Unknown award code: ${code}`);
+  return award;
+}
+
+export interface BaseRateInput {
+  awardCode: AwardCode;
+  classificationId: string;
+  // The roster week's start date. Rate tables are picked by this date.
+  payPeriodStart: CalendarDate;
+  // The day the shift is worked. Age is calculated on this date, and junior
+  // service time is measured up to this date.
+  shiftDate: CalendarDate;
+  // ISO date of birth. Null means we have no record, treated as adult.
+  dateOfBirth: CalendarDate | null;
+  // When this person started with the employer. Needed to decide junior service
+  // for ages 18, 19 and 20. Null means we assume short service (lower rate) and
+  // flag the result so the UI can ask for a start date.
+  startDate: CalendarDate | null;
+  employmentType: EmploymentType;
+}
+
+export interface BaseRateResult {
+  // The hourly rate including casual loading if casual
+  hourlyCents: Cents;
+  // What a permanent would earn at this rate, for comparison
+  permanentHourlyCents: Cents;
+  // Which schedule was used
+  rateType: "adult" | "junior";
+  // The percentage applied if junior, otherwise null
+  juniorPercent: number | null;
+  // The age used, on the shift date
+  age: number | null;
+  // True when startDate was null and we had to assume short service
+  assumedShortService: boolean;
+  // The classification and base rate entry the figure came from, for display
+  classification: Classification;
+  effectiveFrom: CalendarDate;
+}
+
+// Round half to even is Fair Work's convention. Every figure is far from a half cent
+// so Math.round matches, but we keep a dedicated helper so anyone reading the engine
+// sees the rounding step clearly.
+function roundCents(value: number): Cents {
+  return Math.round(value);
+}
+
+function parseDate(date: CalendarDate): Date {
+  return new Date(`${date}T00:00:00Z`);
+}
+
+// Age in whole years on a given date, counting a birthday today as reached
+export function ageOn(dateOfBirth: CalendarDate, onDate: CalendarDate): number {
+  const birth = parseDate(dateOfBirth);
+  const on = parseDate(onDate);
+  let age = on.getUTCFullYear() - birth.getUTCFullYear();
+  const birthMonth = birth.getUTCMonth();
+  const birthDay = birth.getUTCDate();
+  const onMonth = on.getUTCMonth();
+  const onDay = on.getUTCDate();
+  if (onMonth < birthMonth || (onMonth === birthMonth && onDay < birthDay)) age--;
+  return age;
+}
+
+// True if strictly more than 6 calendar months have passed between start and shift.
+// Example: start 2026-01-15, shift 2026-07-15 is exactly 6 months, so false.
+// Shift 2026-07-16 is more than 6 months, so true.
+export function moreThanSixMonths(startDate: CalendarDate, shiftDate: CalendarDate): boolean {
+  const start = parseDate(startDate);
+  const shift = parseDate(shiftDate);
+  const sixMonthsLater = new Date(start);
+  sixMonthsLater.setUTCMonth(sixMonthsLater.getUTCMonth() + 6);
+  return shift.getTime() > sixMonthsLater.getTime();
+}
+
+// Pick the latest dated entry whose effectiveFrom is on or before the pay period start.
+// Entries are not required to be sorted.
+export function selectDated<T>(entries: Dated<T>[], payPeriodStart: CalendarDate): Dated<T> | null {
+  let best: Dated<T> | null = null;
+  for (const entry of entries) {
+    if (entry.effectiveFrom > payPeriodStart) continue;
+    if (!best || entry.effectiveFrom > best.effectiveFrom) best = entry;
+  }
+  return best;
+}
+
+function findClassification(award: AwardData, id: string): Classification {
+  const found = award.classifications.find(c => c.id === id);
+  if (!found) throw new Error(`Unknown classification: ${id} in ${award.code}`);
+  return found;
+}
+
+function findClassificationRate(entry: Dated<{ classifications: ClassificationRate[] }>, id: string): ClassificationRate {
+  const row = entry.value.classifications.find(c => c.classificationId === id);
+  if (!row) throw new Error(`No rate for ${id} in base rates effective ${entry.effectiveFrom}`);
+  return row;
+}
+
+function pickJuniorPercent(phase: JuniorPercent[], age: number, service: JuniorService): JuniorPercent {
+  const key = age < 16 ? "under16" : age;
+  const exact = phase.find(p => p.age === key && p.service === service);
+  if (exact) return exact;
+  // Ages that don't split by service fall back to "any"
+  const anyService = phase.find(p => p.age === key && p.service === "any");
+  if (anyService) return anyService;
+  throw new Error(`No junior row for age ${age} service ${service}`);
+}
+
+// Resolves the base hourly rate for one shift. Does not apply penalty rates, overtime,
+// shiftwork or allowances: those sit on top of this figure.
+export function resolveBaseRate(input: BaseRateInput): BaseRateResult {
+  const award = awardByCode(input.awardCode);
+  const classification = findClassification(award, input.classificationId);
+
+  const baseEntry = selectDated(award.baseRates, input.payPeriodStart);
+  if (!baseEntry) {
+    throw new Error(`No base rates effective on or before ${input.payPeriodStart} for ${award.code}`);
+  }
+  const adultRate = findClassificationRate(baseEntry, input.classificationId);
+
+  const age = input.dateOfBirth != null ? ageOn(input.dateOfBirth, input.shiftDate) : null;
+  const isAdult =
+    age == null ||
+    age >= award.junior.adultAge ||
+    !classification.juniorRatesApply;
+
+  let permanentHourlyCents: Cents;
+  let rateType: "adult" | "junior" = "adult";
+  let juniorPercent: number | null = null;
+  let assumedShortService = false;
+
+  if (isAdult) {
+    permanentHourlyCents = adultRate.hourlyCents;
+  } else {
+    const phase = selectDated(award.junior.phases, input.payPeriodStart);
+    if (!phase) {
+      throw new Error(`No junior phase effective on or before ${input.payPeriodStart} for ${award.code}`);
+    }
+    // Service only matters for ages 18, 19, 20
+    let service: JuniorService = "any";
+    if (age != null && age >= 18 && age <= 20) {
+      if (input.startDate == null) {
+        service = "sixMonthsOrLess";
+        assumedShortService = true;
+      } else {
+        service = moreThanSixMonths(input.startDate, input.shiftDate) ? "moreThanSixMonths" : "sixMonthsOrLess";
+      }
+    }
+    const row = pickJuniorPercent(phase.value, age!, service);
+    const juniorWeekly = roundCents(adultRate.weeklyCents * row.percent / 100);
+    permanentHourlyCents = roundCents(juniorWeekly / 38);
+    rateType = "junior";
+    juniorPercent = row.percent;
+  }
+
+  const casualMultiplier = 1 + award.casualLoading.percent / 100;
+  const hourlyCents =
+    input.employmentType === "casual" ? roundCents(permanentHourlyCents * casualMultiplier) : permanentHourlyCents;
+
+  return {
+    hourlyCents,
+    permanentHourlyCents,
+    rateType,
+    juniorPercent,
+    age,
+    assumedShortService,
+    classification,
+    effectiveFrom: baseEntry.effectiveFrom,
+  };
+}
