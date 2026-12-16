@@ -4,8 +4,9 @@
 //
 // Overtime triggers covered here:
 //   - weekly ordinary cap (38 hours by default, both awards)
-//   - daily ordinary cap (Retail 9, Fast Food 11). The long day exemption is
-//     flagged for manual review (see flags below), not auto applied.
+//   - daily ordinary cap (Retail 9, Fast Food 11)
+//   - Retail long day up to 11 ordinary hours on one agreed day per week
+//     (enabled with allowLongDay on the input)
 //
 // Not covered yet (noted for push 3):
 //   - outside the span of ordinary hours (Retail only; needs a store span setting)
@@ -13,7 +14,6 @@
 //   - before rostered start or after rostered finish (Eebra has no partial roster)
 //   - more than 5 days a week (Fast Food) and 6 consecutive days (Retail)
 //   - Fast Food Sunday overtime 4 hour minimum when not adjacent to ordinary
-//   - Retail long day up to 11 ordinary hours on one day per week
 //
 // Super is added as a separate line, 12 percent of ordinary time earnings
 // (base plus loadings plus penalties, NOT overtime). Per Ticket 7 scope.
@@ -57,6 +57,10 @@ export interface WeekCostInput {
   jurisdiction: Jurisdiction;
   includeRegions?: ReadonlySet<string>;
   shifts: WeekShiftInput[];
+  // Retail only, clause 15.5. By workplace agreement, one day a week may run up
+  // to 11 ordinary hours instead of 9. When true, the engine picks the day
+  // with the most paid hours as the long day. Ignored on awards with no longDay.
+  allowLongDay?: boolean;
 }
 
 export interface WeekShiftCost {
@@ -87,7 +91,12 @@ export interface WeekCostResult {
 }
 
 export interface WeekFlag {
-  kind: "pastDailyLimit" | "pastWeeklyLimit" | "longDayCandidate" | "sundayMinimumOvertime";
+  kind:
+    | "pastDailyLimit"
+    | "pastWeeklyLimit"
+    | "longDayCandidate"
+    | "longDayUsed"
+    | "sundayMinimumOvertime";
   date?: CalendarDate;
   detail: string;
 }
@@ -227,19 +236,14 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
   const award = awardByCode(input.awardCode);
   const regions = input.includeRegions ?? new Set<string>();
   const weeklyLimit = award.ordinaryHours.fullTimeWeeklyHours;
-  const dailyLimit = award.ordinaryHours.maxDailyHours;
+  const baseDailyLimit = award.ordinaryHours.maxDailyHours;
+  const longDayRule = award.ordinaryHours.longDay;
 
   const sorted = [...input.shifts].sort(compareShifts);
 
-  let weeklyOrdinary = 0;
-  const dailyOrdinary = new Map<string, number>();
-  const dailyOvertime = new Map<string, number>();
-  const dailyTotalPaid = new Map<string, number>();
-  const flags: WeekFlag[] = [];
-
-  const results: WeekShiftCost[] = [];
-
-  for (const shift of sorted) {
+  // Pre-cost every shift so we know paid hours per date before picking the
+  // long day and running overtime maths.
+  const shiftResults = sorted.map(shift => {
     const costInput: ShiftCostInput = {
       awardCode: input.awardCode,
       classificationId: input.classificationId,
@@ -254,19 +258,56 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
       jurisdiction: input.jurisdiction,
       includeRegions: regions,
     };
-    const shiftResult = costShift(costInput);
+    return costShift(costInput);
+  });
+
+  const dailyTotalPaid = new Map<string, number>();
+  for (let i = 0; i < sorted.length; i++) {
+    const shift = sorted[i]!;
+    const prev = dailyTotalPaid.get(shift.shiftDate) ?? 0;
+    dailyTotalPaid.set(shift.shiftDate, prev + shiftResults[i]!.paidHours);
+  }
+
+  // Pick the long day: the date with the most paid hours above the base daily
+  // limit. Only one per week, as allowed by the award.
+  let longDayDate: CalendarDate | null = null;
+  if (input.allowLongDay === true && longDayRule != null) {
+    for (const [date, hours] of dailyTotalPaid.entries()) {
+      if (hours > baseDailyLimit) {
+        const current = longDayDate == null ? -1 : (dailyTotalPaid.get(longDayDate) ?? 0);
+        if (hours > current) longDayDate = date;
+      }
+    }
+  }
+
+  function dailyLimitFor(date: CalendarDate): number {
+    if (longDayDate != null && date === longDayDate && longDayRule != null) {
+      return longDayRule.hours;
+    }
+    return baseDailyLimit;
+  }
+
+  let weeklyOrdinary = 0;
+  const dailyOrdinary = new Map<string, number>();
+  const dailyOvertime = new Map<string, number>();
+  const flags: WeekFlag[] = [];
+
+  const results: WeekShiftCost[] = [];
+
+  for (let i = 0; i < sorted.length; i++) {
+    const shift = sorted[i]!;
+    const shiftResult = shiftResults[i]!;
 
     const paidHours = shiftResult.paidHours;
+    const dayCap = dailyLimitFor(shift.shiftDate);
     const dayUsed = dailyOrdinary.get(shift.shiftDate) ?? 0;
-    const dayRemaining = Math.max(0, dailyLimit - dayUsed);
+    const dayRemaining = Math.max(0, dayCap - dayUsed);
     const weekRemaining = Math.max(0, weeklyLimit - weeklyOrdinary);
     const ordinaryHours = Math.min(paidHours, dayRemaining, weekRemaining);
     const overtimeHours = paidHours - ordinaryHours;
 
     dailyOrdinary.set(shift.shiftDate, dayUsed + ordinaryHours);
     weeklyOrdinary += ordinaryHours;
-    const dayTotalPaid = (dailyTotalPaid.get(shift.shiftDate) ?? 0) + paidHours;
-    dailyTotalPaid.set(shift.shiftDate, dayTotalPaid);
 
     let segments = shiftResult.segments;
     let ordinaryCents = segments.reduce((sum, s) => sum + s.cents, 0);
@@ -306,25 +347,36 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
     });
   }
 
-  // Flags: day past the daily limit, week past the weekly limit, long day
-  // candidate (one day with 9 < hours <= 11 may be swapped to long day).
+  // Flags: day past the applicable daily limit, long day used, long day
+  // candidate (another day over the base limit that didn't get the long day),
+  // week past the weekly limit.
+  if (longDayDate != null && longDayRule != null) {
+    flags.push({
+      kind: "longDayUsed",
+      date: longDayDate,
+      detail: `${longDayDate} treated as the long day up to ${longDayRule.hours}h`,
+    });
+  }
   for (const [date, hours] of dailyTotalPaid.entries()) {
-    if (hours > dailyLimit) {
+    const cap = dailyLimitFor(date);
+    if (hours > cap) {
       flags.push({
         kind: "pastDailyLimit",
         date,
-        detail: `${hours.toFixed(2)}h on ${date}, limit ${dailyLimit}h`,
+        detail: `${hours.toFixed(2)}h on ${date}, limit ${cap}h`,
       });
-      if (
-        award.ordinaryHours.longDay != null &&
-        hours <= award.ordinaryHours.longDay.hours
-      ) {
-        flags.push({
-          kind: "longDayCandidate",
-          date,
-          detail: `${date} could use the long day exemption up to ${award.ordinaryHours.longDay.hours}h`,
-        });
-      }
+    }
+    if (
+      longDayRule != null &&
+      date !== longDayDate &&
+      hours > baseDailyLimit &&
+      hours <= longDayRule.hours
+    ) {
+      flags.push({
+        kind: "longDayCandidate",
+        date,
+        detail: `${date} could use the long day exemption up to ${longDayRule.hours}h`,
+      });
     }
   }
   if (weeklyOrdinary + [...dailyOvertime.values()].reduce((a, b) => a + b, 0) > weeklyLimit) {

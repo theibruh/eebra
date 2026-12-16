@@ -288,3 +288,142 @@ test("two shifts on the same day combine for the daily cap", () => {
   assert.equal(r.ordinaryHoursTotal, 9);
   assert.equal(r.overtimeHoursTotal, 1);
 });
+
+// ---------- Retail long day exemption (clause 15.5) ----------
+
+test("Retail long day: 10h Monday with allowLongDay is all ordinary", () => {
+  // 7am-5pm = 10h straight ordinary (no evening band in this window).
+  const r = costWeek({
+    awardCode: "MA000004",
+    classificationId: "L1",
+    payPeriodStart: "2026-12-14",
+    dateOfBirth: "1995-01-15",
+    startDate: "2024-01-01",
+    employmentType: "fullTime",
+    jurisdiction: "NSW",
+    allowLongDay: true,
+    shifts: [{ shiftDate: "2026-12-14", startTime: "07:00", endTime: "17:00" }],
+  });
+  assert.equal(r.ordinaryHoursTotal, 10);
+  assert.equal(r.overtimeHoursTotal, 0);
+  // 10 × $27.81 = $278.10
+  assert.equal(r.ordinaryCentsTotal, 27810);
+  assert.equal(r.overtimeCentsTotal, 0);
+  assert.ok(r.flags.some(f => f.kind === "longDayUsed" && f.date === "2026-12-14"));
+  // No daily limit flag because the 11h long day cap applies
+  assert.ok(!r.flags.some(f => f.kind === "pastDailyLimit"));
+});
+
+test("Retail long day: 12h Monday with allowLongDay = 11 ordinary + 1 OT", () => {
+  const r = costWeek({
+    awardCode: "MA000004",
+    classificationId: "L1",
+    payPeriodStart: "2026-12-14",
+    dateOfBirth: "1995-01-15",
+    startDate: "2024-01-01",
+    employmentType: "fullTime",
+    jurisdiction: "NSW",
+    allowLongDay: true,
+    shifts: [{ shiftDate: "2026-12-14", startTime: "07:00", endTime: "19:00" }],
+  });
+  assert.equal(r.ordinaryHoursTotal, 11);
+  assert.equal(r.overtimeHoursTotal, 1);
+  // 12h shift 7am-7pm. Ordinary bands: 7am-6pm (11h @ 100%), 6pm-7pm (1h @ 125% evening).
+  // With long-day, the 12th hour is OT. That takes the 125% segment (1h evening) and
+  // turns it into 150% OT. So ordinary = 11h at 100%.
+  assert.equal(r.ordinaryCentsTotal, 11 * 2781);
+  assert.equal(r.overtimeCentsTotal, Math.round(1 * 1.50 * 2781));
+  // Daily limit flag still fires because 12 > 11
+  assert.ok(r.flags.some(f => f.kind === "pastDailyLimit"));
+});
+
+test("Retail long day: without allowLongDay, 10h Monday pays daily OT and flags a candidate", () => {
+  const r = costWeek({
+    awardCode: "MA000004",
+    classificationId: "L1",
+    payPeriodStart: "2026-12-14",
+    dateOfBirth: "1995-01-15",
+    startDate: "2024-01-01",
+    employmentType: "fullTime",
+    jurisdiction: "NSW",
+    shifts: [{ shiftDate: "2026-12-14", startTime: "07:00", endTime: "17:00" }],
+  });
+  assert.equal(r.ordinaryHoursTotal, 9);
+  assert.equal(r.overtimeHoursTotal, 1);
+  assert.ok(r.flags.some(f => f.kind === "longDayCandidate" && f.date === "2026-12-14"));
+  assert.ok(!r.flags.some(f => f.kind === "longDayUsed"));
+});
+
+test("Retail long day: picks the day with the most hours when two are over 9h", () => {
+  const r = costWeek({
+    awardCode: "MA000004",
+    classificationId: "L1",
+    payPeriodStart: "2026-12-14",
+    dateOfBirth: "1995-01-15",
+    startDate: "2024-01-01",
+    employmentType: "fullTime",
+    jurisdiction: "NSW",
+    allowLongDay: true,
+    shifts: [
+      { shiftDate: "2026-12-14", startTime: "07:00", endTime: "17:00" }, // Mon 10h
+      { shiftDate: "2026-12-15", startTime: "07:00", endTime: "18:00" }, // Tue 11h (longer)
+    ],
+  });
+  // Tue gets the long day (11h ordinary).
+  // Mon still at 9h cap -> 9 ordinary + 1 OT.
+  // Weekly cap 38, not reached (20 ordinary).
+  assert.equal(r.ordinaryHoursTotal, 20);
+  assert.equal(r.overtimeHoursTotal, 1);
+  assert.ok(r.flags.some(f => f.kind === "longDayUsed" && f.date === "2026-12-15"));
+  assert.ok(r.flags.some(f => f.kind === "longDayCandidate" && f.date === "2026-12-14"));
+});
+
+test("Fast Food: allowLongDay is ignored (award has no long day rule)", () => {
+  const withFlag = costWeek({
+    awardCode: "MA000003",
+    classificationId: "L1",
+    payPeriodStart: "2026-12-14",
+    dateOfBirth: "1995-01-15",
+    startDate: "2024-01-01",
+    employmentType: "fullTime",
+    jurisdiction: "NSW",
+    allowLongDay: true,
+    shifts: [{ shiftDate: "2026-12-14", startTime: "07:00", endTime: "19:00" }],
+  });
+  const withoutFlag = costWeek({
+    awardCode: "MA000003",
+    classificationId: "L1",
+    payPeriodStart: "2026-12-14",
+    dateOfBirth: "1995-01-15",
+    startDate: "2024-01-01",
+    employmentType: "fullTime",
+    jurisdiction: "NSW",
+    shifts: [{ shiftDate: "2026-12-14", startTime: "07:00", endTime: "19:00" }],
+  });
+  assert.equal(withFlag.grandTotalCents, withoutFlag.grandTotalCents);
+  assert.ok(!withFlag.flags.some(f => f.kind === "longDayUsed"));
+});
+
+test("Retail long day does not raise the weekly cap", () => {
+  // 11h Monday as long day + 9h Tue-Fri = 11 + 36 = 47h. Weekly cap 38.
+  // So 38 ordinary, 9 overtime. Monday eats 11h of the ordinary pool.
+  const r = costWeek({
+    awardCode: "MA000004",
+    classificationId: "L1",
+    payPeriodStart: "2026-12-14",
+    dateOfBirth: "1995-01-15",
+    startDate: "2024-01-01",
+    employmentType: "fullTime",
+    jurisdiction: "NSW",
+    allowLongDay: true,
+    shifts: [
+      { shiftDate: "2026-12-14", startTime: "07:00", endTime: "18:00" }, // Mon 11h
+      { shiftDate: "2026-12-15", startTime: "07:00", endTime: "16:00" }, // Tue 9h
+      { shiftDate: "2026-12-16", startTime: "07:00", endTime: "16:00" }, // Wed 9h
+      { shiftDate: "2026-12-17", startTime: "07:00", endTime: "16:00" }, // Thu 9h
+      { shiftDate: "2026-12-18", startTime: "07:00", endTime: "16:00" }, // Fri 9h
+    ],
+  });
+  assert.equal(r.ordinaryHoursTotal, 38);
+  assert.equal(r.overtimeHoursTotal, 9);
+});
