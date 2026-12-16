@@ -102,6 +102,20 @@ function utcToClockTime(d: Date): ClockTime {
   return d.toISOString().slice(11, 16);
 }
 
+// A segment ending exactly at midnight is shown as 24:00 on the day it ran,
+// so toDate and toTime read back to the same moment.
+function endsAtMidnight(d: Date): boolean {
+  return d.getUTCHours() === 0 && d.getUTCMinutes() === 0;
+}
+
+function segmentEndDate(to: Date): CalendarDate {
+  return endsAtMidnight(to) ? utcToCalendarDate(new Date(to.getTime() - 1)) : utcToCalendarDate(to);
+}
+
+function segmentEndTime(to: Date): ClockTime {
+  return endsAtMidnight(to) ? "24:00" : utcToClockTime(to);
+}
+
 function startOfUtcDay(d: Date): Date {
   const copy = new Date(d.getTime());
   copy.setUTCHours(0, 0, 0, 0);
@@ -279,22 +293,17 @@ export function costShift(input: ShiftCostInput): ShiftCostResult {
     if (prev != null && prev.bandId === (match?.band.id ?? null) && prev.percent === percent) {
       const nextHours = prev.hours + hours;
       // Recompute from scratch to avoid cumulative rounding drift
-      const newFrom = utcFromDateTime(prev.fromDate, prev.fromTime);
       const newCents = roundCents(base.permanentHourlyCents * percent * nextHours / 100);
-      prev.toDate = utcToCalendarDate(to);
-      prev.toTime = to.getUTCHours() === 0 && to.getUTCMinutes() === 0 && utcToCalendarDate(to) !== utcToCalendarDate(newFrom)
-        ? "24:00"
-        : utcToClockTime(to);
+      prev.toDate = segmentEndDate(to);
+      prev.toTime = segmentEndTime(to);
       prev.hours = nextHours;
       prev.cents = newCents;
     } else {
       segments.push({
         fromDate: utcToCalendarDate(from),
         fromTime: utcToClockTime(from),
-        toDate: utcToCalendarDate(to),
-        toTime: to.getUTCHours() === 0 && to.getUTCMinutes() === 0 && utcToCalendarDate(to) !== utcToCalendarDate(from)
-          ? "24:00"
-          : utcToClockTime(to),
+        toDate: segmentEndDate(to),
+        toTime: segmentEndTime(to),
         hours,
         bandId: match?.band.id ?? null,
         bandLabel: match?.band.label ?? "Ordinary",

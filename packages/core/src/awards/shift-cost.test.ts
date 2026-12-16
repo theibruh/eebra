@@ -369,3 +369,16 @@ test("shift that begins on a holiday but ends after midnight splits cleanly", ()
   // Both days are public holidays in NSW
   assert.ok(r.segments.every(s => s.percent === 225));
 });
+
+test("A segment ending at midnight is labelled 24:00 on the day it ran", () => {
+  // Mon 2026-12-14 10pm to Tue 2am. The evening piece ends at midnight and
+  // should read as Monday 24:00, not Tuesday 24:00 (which is a day later).
+  const r = cost({ shiftDate: "2026-12-14", startTime: "22:00", endTime: "02:00" });
+  const first = r.segments[0]!;
+  assert.equal(first.fromDate, "2026-12-14");
+  assert.equal(first.toDate, "2026-12-14");
+  assert.equal(first.toTime, "24:00");
+  const last = r.segments[r.segments.length - 1]!;
+  assert.equal(last.toDate, "2026-12-15");
+  assert.equal(last.toTime, "02:00");
+});
