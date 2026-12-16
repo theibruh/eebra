@@ -33,13 +33,14 @@
 // Super is added as a separate line, 12 percent of ordinary time earnings
 // (base plus loadings plus penalties, NOT overtime). Per Ticket 7 scope.
 
-import type { EmploymentType } from "../types.ts";
+import type { EmploymentType, WeekdayKey } from "../types.ts";
 import type {
   AwardCode,
   AwardData,
   CalendarDate,
   ClockTime,
   OvertimeTier,
+  SpanExceptionId,
 } from "./award-types.ts";
 import { awardByCode, resolveBaseRate } from "./base-rate.ts";
 import type { BaseRateResult } from "./base-rate.ts";
@@ -97,6 +98,10 @@ export interface WeekCostInput {
   // agreement with the employee. Pass true to use the agreedMinHours instead
   // of minHours for the rest-between-shifts check. Default: false.
   useAgreedRestMinimum?: boolean;
+  // Retail clause 15.2: the span of hours can be widened for newsagency,
+  // video shop, and late-trading stores. Pass the exception ids that apply
+  // to this store. Fast Food has no span, so this is ignored there.
+  storeSpanExceptions?: SpanExceptionId[];
 }
 
 export interface WeekShiftCost {
@@ -137,7 +142,8 @@ export interface WeekFlag {
     | "pastAgreedHours"
     | "restBetweenShiftsBreach"
     | "noMealBreakTaken"
-    | "shortMealBreak";
+    | "shortMealBreak"
+    | "outsideSpan";
   date?: CalendarDate;
   detail: string;
 }
@@ -212,6 +218,47 @@ function shiftEndUtc(shift: WeekShiftInput): Date {
   // endTime at or before startTime means the shift crosses midnight
   if (end.getTime() <= start.getTime()) end.setUTCDate(end.getUTCDate() + 1);
   return end;
+}
+
+function weekdayKeyFor(date: CalendarDate): WeekdayKey {
+  const jsDay = new Date(`${date}T00:00:00Z`).getUTCDay();
+  return (jsDay === 0 ? "7" : String(jsDay)) as WeekdayKey;
+}
+
+// Hours of this shift outside the award's span of hours. Fast Food has no
+// span, so returns 0 there. Exceptions widen the span. The tradingPast rule
+// of the lateTrading exception needs opening hours and is applied here only
+// when the store opts in by passing lateTrading in storeSpanExceptions.
+function outsideSpanHoursFor(
+  shift: WeekShiftInput,
+  award: AwardData,
+  exceptions: SpanExceptionId[],
+  grossBreakHours: number,
+): number {
+  if (award.spanOfHours == null) return 0;
+  const weekdayKey = weekdayKeyFor(shift.shiftDate);
+  const spanBase = award.spanOfHours.days[weekdayKey];
+  let spanStart = spanBase.from;
+  let spanEnd = spanBase.to;
+  for (const excId of exceptions) {
+    const exc = award.spanOfHours.exceptions.find(e => e.id === excId);
+    if (exc == null) continue;
+    if (exc.earliestStart != null && exc.earliestStart < spanStart) spanStart = exc.earliestStart;
+    if (exc.latestFinish != null && exc.latestFinish > spanEnd) spanEnd = exc.latestFinish;
+  }
+  const startMs = shiftStartUtc(shift).getTime();
+  const endMs = shiftEndUtc(shift).getTime();
+  const spanStartMs = utcFromDateTime(shift.shiftDate, spanStart).getTime();
+  const spanEndMs = utcFromDateTime(shift.shiftDate, spanEnd).getTime();
+  const outsideAtStartMs = Math.max(0, Math.min(endMs, spanStartMs) - startMs);
+  const outsideAtEndMs = Math.max(0, endMs - Math.max(startMs, spanEndMs));
+  const outsideHours = (outsideAtStartMs + outsideAtEndMs) / MS_PER_HOUR;
+  // Break is assumed to be inside span (the usual retail case). The outside-span
+  // figure is taken off gross shift time, so subtracting break hours here would
+  // double-count; instead cap at paidHours - insideSpan, which we check on return
+  // via the caller.
+  void grossBreakHours;
+  return outsideHours;
 }
 
 // Walks segments from the start, bumping each affected segment's percent to
@@ -445,6 +492,18 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
 
     const paidHours = shiftResult.paidHours;
     const allOvertime = isAllOvertimeDay(shift.shiftDate);
+    // Outside-span hours become overtime regardless of caps. Taken off paid
+    // hours before the ordinary classification runs. Bounded by paid hours so
+    // the inside-span pool never goes negative when the shift is entirely
+    // outside the span.
+    const rawOutsideSpan = outsideSpanHoursFor(
+      shift,
+      award,
+      input.storeSpanExceptions ?? [],
+      (shift.unpaidBreakMinutes ?? 0) / 60,
+    );
+    const outsideSpanHours = Math.min(rawOutsideSpan, paidHours);
+    const insideSpanPaidHours = paidHours - outsideSpanHours;
     let ordinaryHours: number;
     if (allOvertime) {
       // Every hour of this shift is overtime: the employee is past the award's
@@ -460,9 +519,17 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
       const shiftAgreedCap = input.employmentType === "partTime" && shift.agreedShiftHours != null
         ? shift.agreedShiftHours
         : Infinity;
-      ordinaryHours = Math.min(paidHours, dayRemaining, weekRemaining, shiftAgreedCap);
+      ordinaryHours = Math.min(insideSpanPaidHours, dayRemaining, weekRemaining, shiftAgreedCap);
     }
     const overtimeHours = paidHours - ordinaryHours;
+
+    if (outsideSpanHours > 1e-9) {
+      flags.push({
+        kind: "outsideSpan",
+        date: shift.shiftDate,
+        detail: `${outsideSpanHours.toFixed(2)}h of this shift falls outside the span of hours`,
+      });
+    }
 
     // Flag the shift agreed-hours breach specifically, so UI can call it out
     // on this shift without searching the triggers list.

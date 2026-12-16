@@ -895,11 +895,118 @@ test("Per-shift and weekly agreed hours both apply (whichever hits first)", () =
   assert.ok(r.flags.some(f => f.kind === "pastAgreedHours"));
 });
 
+// ---------- Outside span of hours (Retail clause 15.1) ----------
+
+test("Retail: Monday 5am-10am gets 2h outside span as OT", () => {
+  // Monday span 7am-9pm. 5am-7am = 2h outside. 7am-10am = 3h ordinary.
+  const r = week({
+    shifts: [{ shiftDate: "2026-12-14", startTime: "05:00", endTime: "10:00" }],
+  });
+  assert.equal(r.ordinaryHoursTotal, 3);
+  assert.equal(r.overtimeHoursTotal, 2);
+  // Ordinary 3h × 100% × $27.81 = 8343. OT 2h × 150% × $27.81 = 8343.
+  assert.equal(r.ordinaryCentsTotal, 3 * 2781);
+  assert.equal(r.overtimeCentsTotal, Math.round(2 * 1.5 * 2781));
+  assert.ok(r.flags.some(f => f.kind === "outsideSpan" && f.date === "2026-12-14"));
+});
+
+test("Retail: Monday 9am-11pm gets 2h outside span at the end as OT", () => {
+  // Monday span 7am-9pm. 9pm-11pm = 2h outside at end. 9am-9pm = 12h gross:
+  // 9h ordinary (within daily cap) + 3h evening at 125% (OT past 9h cap). Actually
+  // insideSpan = 14 - 2 = 12. So ordinary = min(12, 9) = 9h.
+  // overtime = 14 - 9 = 5h. 5h at Mon-Sat tier: first 3h at 150%, past at 200%.
+  const r = week({
+    shifts: [{ shiftDate: "2026-12-14", startTime: "09:00", endTime: "23:00", unpaidBreakMinutes: 60 }],
+  });
+  assert.equal(r.ordinaryHoursTotal, 9);
+  assert.equal(r.overtimeHoursTotal, 4); // 14h gross - 1h break = 13h paid. 9 ord + 4 OT.
+  assert.ok(r.flags.some(f => f.kind === "outsideSpan"));
+});
+
+test("Retail: span exception newsagency widens span to 5am start", () => {
+  // Monday 5am-10am with newsagency exception: all 5h inside span, no OT.
+  const r = costWeek({
+    awardCode: "MA000004",
+    classificationId: "L1",
+    payPeriodStart: "2026-12-14",
+    dateOfBirth: "1995-01-15",
+    startDate: "2024-01-01",
+    employmentType: "fullTime",
+    jurisdiction: "NSW",
+    storeSpanExceptions: ["newsagency"],
+    shifts: [{ shiftDate: "2026-12-14", startTime: "05:00", endTime: "10:00" }],
+  });
+  assert.equal(r.ordinaryHoursTotal, 5);
+  assert.equal(r.overtimeHoursTotal, 0);
+  assert.ok(!r.flags.some(f => f.kind === "outsideSpan"));
+});
+
+test("Retail: span exception videoShop widens end to midnight", () => {
+  // 9am-11pm with videoShop: all 14h inside (span now 7am-midnight). Daily cap 9h still applies.
+  const r = costWeek({
+    awardCode: "MA000004",
+    classificationId: "L1",
+    payPeriodStart: "2026-12-14",
+    dateOfBirth: "1995-01-15",
+    startDate: "2024-01-01",
+    employmentType: "fullTime",
+    jurisdiction: "NSW",
+    storeSpanExceptions: ["videoShop"],
+    shifts: [{ shiftDate: "2026-12-14", startTime: "09:00", endTime: "23:00", unpaidBreakMinutes: 60 }],
+  });
+  // 14h gross - 1h break = 13h paid. All inside span. Daily cap 9h. 4h OT.
+  assert.equal(r.ordinaryHoursTotal, 9);
+  assert.equal(r.overtimeHoursTotal, 4);
+  assert.ok(!r.flags.some(f => f.kind === "outsideSpan"));
+});
+
+test("Fast Food: outside-span rule does not apply (no span in FF)", () => {
+  // Fast Food has no span. A 5am start is fine (no outside-span OT).
+  const r = costWeek({
+    awardCode: "MA000003",
+    classificationId: "L1",
+    payPeriodStart: "2026-12-14",
+    dateOfBirth: "1995-01-15",
+    startDate: "2024-01-01",
+    employmentType: "fullTime",
+    jurisdiction: "NSW",
+    shifts: [{ shiftDate: "2026-12-14", startTime: "05:00", endTime: "10:00" }],
+  });
+  // 5h paid. 5am-6am is weekday early morning penalty (FF 20.1). 6am-10am ordinary.
+  // Outside-span flag absent.
+  assert.equal(r.overtimeHoursTotal, 0);
+  assert.ok(!r.flags.some(f => f.kind === "outsideSpan"));
+});
+
+test("Retail: shift entirely before span is all overtime", () => {
+  // 3am-6am Monday, span 7am-9pm. All 3h outside span → all OT at 150%.
+  const r = week({
+    shifts: [{ shiftDate: "2026-12-14", startTime: "03:00", endTime: "06:00" }],
+  });
+  assert.equal(r.ordinaryHoursTotal, 0);
+  assert.equal(r.overtimeHoursTotal, 3);
+  assert.equal(r.overtimeCentsTotal, Math.round(3 * 1.5 * 2781));
+});
+
+test("Retail Sunday: span is 9am-6pm, 7am-11am = 2h outside at start", () => {
+  // Sun 7am-11am = 4h. 7am-9am outside span (2h). 9am-11am ordinary.
+  // Ordinary Sunday is 150% (penalty). OT Sunday is flat 200%.
+  const r = week({
+    shifts: [{ shiftDate: "2026-12-20", startTime: "07:00", endTime: "11:00" }],
+  });
+  assert.equal(r.ordinaryHoursTotal, 2);
+  assert.equal(r.overtimeHoursTotal, 2);
+  assert.equal(r.ordinaryCentsTotal, Math.round(2 * 1.5 * 2781));
+  assert.equal(r.overtimeCentsTotal, Math.round(2 * 2.0 * 2781));
+});
+
 // ---------- Rest between shifts breach (Retail clause 16.6) ----------
 
 test("Retail: 8h rest between shifts triggers 4h breach pay at 200%", () => {
   // Mon ends 10pm, Tue starts 6am = 8h rest. Minimum is 12h, breach of 4h.
-  // Tue shift 6am-2pm (8h). First 4h at 200%, remaining 4h at normal.
+  // Tue shift 6am-2pm (8h). 6am-7am is outside Retail span (7am-9pm) so is OT.
+  // Breach: first 4h of shift at 200%. 6am-7am (outside span) is also in that
+  // window; the higher of 150% (OT) and 200% (breach) wins, so 200%.
   const r = costWeek({
     awardCode: "MA000004",
     classificationId: "L1",
@@ -914,14 +1021,11 @@ test("Retail: 8h rest between shifts triggers 4h breach pay at 200%", () => {
     ],
   });
   assert.ok(r.flags.some(f => f.kind === "restBetweenShiftsBreach" && f.date === "2026-12-15"));
-  // Tue hours: 6-7am at 115%? No wait that's Fast Food. Retail Monday-Friday ordinary 100% all day in span.
-  // Actually 7am span starts. 6-7am is outside span — but we don't enforce that yet. Count as 100%.
-  // So Tue 6am-2pm = 8h at 100% normally. With breach: first 4h at 200%, next 4h at 100%.
-  // Shift-cost output: one segment at 100% for 8h, 22248 cents gross.
-  // After breach: 4h at 200% = 22248, 4h at 100% = 11124. Total 33372.
-  // Minus break 30m at 100% = 1391. Net 31981.
+  assert.ok(r.flags.some(f => f.kind === "outsideSpan" && f.date === "2026-12-15"));
+  // Gross segs: 4h@200% breach (22248) + 3h@100% (8343) + 1h@150% OT (4172) = 34763.
+  // Break 30m@100% = 1391. Net 34763 - 1391 = 33372.
   const tueResult = r.shifts[1]!;
-  assert.equal(tueResult.totalCents, 33372 - 1391);
+  assert.equal(tueResult.totalCents, 33372);
 });
 
 test("Retail: 12h rest (exact minimum) is not a breach", () => {
@@ -979,8 +1083,8 @@ test("Fast Food: no restBetweenShifts rule, no breach ever", () => {
 
 test("Retail: breach rate does not drop a higher Sunday or PH rate", () => {
   // Sat ends 10pm. Sun starts 6am = 8h rest, breach 4h.
-  // Sun ordinary is 150% permanent. Breach is 200%, which wins.
-  // But if it were say Christmas (225%), breach 200% would lose and PH rate stays.
+  // Christmas day is PH 225% ordinary. Breach 200% is lower, so PH rate wins.
+  // 6am-7am is outside Retail span, so it becomes 1h OT at the PH OT tier 250%.
   const r = costWeek({
     awardCode: "MA000004",
     classificationId: "L1",
@@ -994,12 +1098,14 @@ test("Retail: breach rate does not drop a higher Sunday or PH rate", () => {
       { shiftDate: "2026-12-25", startTime: "06:00", endTime: "14:00", unpaidBreakMinutes: 30 }, // Christmas 6am-2pm (PH)
     ],
   });
-  // Christmas day is 225% ordinary. Breach 200% is lower, so PH rate wins.
-  // So total on Fri shift = 8h at 225% minus 30m break at 225%.
-  // 8h × 225% × 2781 = 50058, break 0.5h × 225% × 2781 = 3129. Net 46929.
+  // Gross: 7h at 225% ord + 1h at 250% OT. Break 30m at 225% (lowest rate).
+  // 7 × 2.25 × 2781 = 43801 (round from 43800.75). 1 × 2.5 × 2781 = 6953.
+  // Break: 0.5 × 2.25 × 2781 = 3129 (round from 3128.625).
+  // Net: 43801 + 6953 - 3129 = 47625.
   const phResult = r.shifts[1]!;
-  assert.equal(phResult.totalCents, Math.round(8 * 2.25 * 2781) - Math.round(0.5 * 2.25 * 2781));
+  assert.equal(phResult.totalCents, 47625);
   assert.ok(r.flags.some(f => f.kind === "restBetweenShiftsBreach"));
+  assert.ok(r.flags.some(f => f.kind === "outsideSpan"));
 });
 
 // ---------- Break compliance flags ----------
