@@ -1032,25 +1032,90 @@ test("Retail: overtime meal allowance fires when overtime is more than 1h", () =
   assert.equal(firstMeal.cents, 2456);
 });
 
-test("Retail: Broken Hill allowance paid weekly", () => {
-  const r = costWeek({
-    awardCode: "MA000004",
+function allowanceWeek(award: AwardCode, extra: Partial<Parameters<typeof costWeek>[0]>, shifts: WeekShiftInput[]) {
+  return costWeek({
+    awardCode: award,
     classificationId: "L1",
     payPeriodStart: "2026-12-14",
     dateOfBirth: "1995-01-15",
     startDate: "2024-01-01",
     employmentType: "fullTime",
     jurisdiction: "NSW",
-    personAllowances: { inBrokenHillRegion: true },
-    shifts: [{ shiftDate: "2026-12-14", startTime: "09:00", endTime: "17:00", unpaidBreakMinutes: 30 }],
+    shifts,
+    ...extra,
   });
-  // Retail Broken Hill: per hour $1.26. Weekly allowance type would be different.
-  // Actually Retail BH is listed as perHour. The data file may be inconsistent; the engine
-  // only pays "perWeek" allowances through addWeekly. If BH is perHour it won't fire here.
-  // Let me just assert the engine doesn't crash and that it may or may not have a BH line.
-  // The specific contract: only pay what the award data defines.
-  // Safer assert: no crash, grand total >= base.
-  assert.ok(r.grandTotalCents >= r.ordinaryCentsTotal);
+}
+
+test("Retail: Broken Hill is paid per paid hour ($1.26/h)", () => {
+  const r = allowanceWeek("MA000004", { personAllowances: { inBrokenHillRegion: true } }, [
+    { shiftDate: "2026-12-14", startTime: "09:00", endTime: "17:00", unpaidBreakMinutes: 30 }, // 7.5h
+    { shiftDate: "2026-12-15", startTime: "09:00", endTime: "13:00" }, // 4h
+  ]);
+  // 126 × 7.5 = 945, 126 × 4 = 504
+  assert.deepEqual(r.allowances.map(a => a.cents), [945, 504]);
+  assert.equal(r.allowanceCentsTotal, 1449);
+});
+
+test("Fast Food: Broken Hill is paid once per week ($47.90)", () => {
+  const r = allowanceWeek("MA000003", { personAllowances: { inBrokenHillRegion: true } }, [
+    { shiftDate: "2026-12-14", startTime: "09:00", endTime: "17:00", unpaidBreakMinutes: 30 },
+    { shiftDate: "2026-12-15", startTime: "09:00", endTime: "13:00" },
+  ]);
+  assert.equal(r.allowanceCentsTotal, 4790);
+  assert.equal(r.allowances.length, 1);
+});
+
+test("Fast Food: first aid and liquor licence are not in the award, so pay nothing", () => {
+  const r = allowanceWeek("MA000003", { personAllowances: { hasFirstAid: true, hasLiquorLicence: true } }, [
+    { shiftDate: "2026-12-14", startTime: "09:00", endTime: "13:00" },
+  ]);
+  assert.equal(r.allowanceCentsTotal, 0);
+});
+
+test("Retail: liquor licence $34.69 a week", () => {
+  const r = allowanceWeek("MA000004", { personAllowances: { hasLiquorLicence: true } }, [
+    { shiftDate: "2026-12-14", startTime: "09:00", endTime: "13:00" },
+  ]);
+  assert.equal(r.allowanceCentsTotal, 3469);
+});
+
+test("Weekly person allowances are not paid in a week with no shifts", () => {
+  const r = allowanceWeek("MA000004", { personAllowances: { hasFirstAid: true, launders: true } }, []);
+  assert.equal(r.allowanceCentsTotal, 0);
+});
+
+test("Fast Food: delivery km at 53c, other own car km at $1.00", () => {
+  const r = allowanceWeek("MA000003", {}, [
+    { shiftDate: "2026-12-14", startTime: "17:00", endTime: "21:00", kilometresDelivery: 40, kilometresDriven: 10 },
+  ]);
+  const delivery = r.allowances.find(a => a.id === "motorVehicleDelivery")!;
+  const other = r.allowances.find(a => a.id === "motorVehicle")!;
+  assert.equal(delivery.cents, 40 * 53);
+  assert.equal(other.cents, 10 * 100);
+});
+
+test("Retail: delivery km fall back to the own car rate (no delivery rate in Retail)", () => {
+  const r = allowanceWeek("MA000004", {}, [
+    { shiftDate: "2026-12-14", startTime: "09:00", endTime: "13:00", kilometresDelivery: 25 },
+  ]);
+  assert.equal(r.allowanceCentsTotal, 2500);
+});
+
+test("Retail: overtime meal plus second meal when overtime is past 4h", () => {
+  // 9am-11pm with 1h break = 13h paid. 2h outside span (9pm-11pm) and 9h ordinary cap:
+  // OT = 13 - 9 = 4h... need more than 4. Use 8am-11pm, 1h break = 14h paid, OT 5h.
+  const r = allowanceWeek("MA000004", {}, [
+    { shiftDate: "2026-12-14", startTime: "08:00", endTime: "23:00", unpaidBreakMinutes: 60, overtimeMealEligible: true },
+  ]);
+  assert.equal(r.shifts[0]!.overtimeHours, 5);
+  assert.deepEqual(r.allowances.map(a => [a.id, a.cents]), [["overtimeMeal", 2456], ["overtimeMealExtra", 2227]]);
+});
+
+test("Overtime meal never pays unless the manager marks the shift eligible", () => {
+  const r = allowanceWeek("MA000004", {}, [
+    { shiftDate: "2026-12-14", startTime: "08:00", endTime: "23:00", unpaidBreakMinutes: 60 },
+  ]);
+  assert.equal(r.allowanceCentsTotal, 0);
 });
 
 test("Allowances empty when no triggers set", () => {

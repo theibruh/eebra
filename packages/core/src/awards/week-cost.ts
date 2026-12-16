@@ -73,24 +73,29 @@ export interface WeekShiftInput {
   // All optional; absence means the allowance doesn't apply on this shift.
   isColdWork?: boolean;
   isColdWorkBelowZero?: boolean;
+  // Km in the employee's own car at the employer's request (any use)
   kilometresDriven?: number;
+  // Km delivering to customers in their own car. Fast Food clause 17.8(a)
+  // pays these at the lower delivery rate; awards with no delivery rate pay
+  // them at the ordinary own car rate.
+  kilometresDelivery?: number;
   // Manager asserts the three overtime meal conditions were met (overtime more
   // than 1h past the usual finish, under 24h notice, and the employee could not
   // get home for a meal). The engine does not try to infer these.
   overtimeMealEligible?: boolean;
 }
 
+// Each flag pays only if the store's award defines that allowance. Amounts,
+// units and clauses come from the award data file.
 export interface PersonAllowanceInput {
-  // Retail clause 19.3(a) / Fast Food clause 17.9: holds and uses a first aid
-  // certificate at the employer's request. Weekly amount.
+  // First aid certificate held at the employer's request (Retail only)
   hasFirstAid?: boolean;
-  // Retail clause 19.3(c) / Fast Food clause 17.7: launders employer-required
-  // clothing. Weekly amount for full time; per shift for part time and casual.
+  // Launders employer-required clothing (both awards). Weekly for full time,
+  // per shift for part time and casual.
   launders?: boolean;
-  // Retail clause 19.3(e): holds a liquor licence the employer requires.
-  // Weekly amount.
+  // Holds a liquor licence the employer requires (Retail only)
   hasLiquorLicence?: boolean;
-  // Retail clause 19.1 / Fast Food clause 17.2: the store is in Broken Hill.
+  // Works in Broken Hill (both awards). Retail pays per hour, Fast Food per week.
   inBrokenHillRegion?: boolean;
 }
 
@@ -453,69 +458,61 @@ function computeAllowances(
   const type = input.employmentType;
   const person = input.personAllowances ?? {};
 
-  function addWeekly(id: string) {
+  function payable(id: string): (Allowance & { amountCents: Cents }) | null {
     const a = findAllowance(table, id);
-    if (a == null || a.amountCents == null) return;
-    if (!employmentTypeAllowed(a, type)) return;
-    if (a.unit !== "perWeek") return;
-    lines.push({ id: a.id, label: a.label, cents: a.amountCents });
+    if (a == null || a.amountCents == null) return null;
+    if (!employmentTypeAllowed(a, type)) return null;
+    return a as Allowance & { amountCents: Cents };
   }
 
-  function addPerShift(id: string, shift: WeekShiftInput) {
-    const a = findAllowance(table, id);
-    if (a == null || a.amountCents == null) return;
-    if (!employmentTypeAllowed(a, type)) return;
-    if (a.unit !== "perShift") return;
-    lines.push({ id: a.id, label: a.label, cents: a.amountCents, date: shift.shiftDate });
+  // Shift-scoped amount: per shift pays once, per hour times paid hours, per
+  // km times km. Weekly and per event are handled elsewhere.
+  function addForShift(id: string, shiftIdx: number, km = 0) {
+    const a = payable(id);
+    if (a == null) return;
+    const shift = sortedShifts[shiftIdx]!;
+    let cents = 0;
+    if (a.unit === "perShift") cents = a.amountCents;
+    else if (a.unit === "perHour") cents = roundCents(a.amountCents * shiftResults[shiftIdx]!.paidHours);
+    else if (a.unit === "perKm") cents = roundCents(a.amountCents * km);
+    else return;
+    if (cents > 0) lines.push({ id: a.id, label: a.label, cents, date: shift.shiftDate });
   }
 
-  // Weekly, person-tied
-  if (person.hasFirstAid === true) addWeekly("firstAid");
-  if (person.hasLiquorLicence === true) addWeekly("liquorLicence");
-  if (person.inBrokenHillRegion === true) addWeekly("brokenHill");
-  // Laundry is weekly for full time, per shift for part time and casual.
-  if (person.launders === true) {
-    if (type === "fullTime") addWeekly("laundryFullTime");
-    else {
-      for (const shift of sortedShifts) addPerShift("laundryPartTimeCasual", shift);
+  // Person-scoped amount: weekly pays once, anything else pays per shift by
+  // its own unit. Only paid in a week with at least one shift.
+  function addForPerson(id: string) {
+    if (sortedShifts.length === 0) return;
+    const a = payable(id);
+    if (a == null) return;
+    if (a.unit === "perWeek") {
+      lines.push({ id: a.id, label: a.label, cents: a.amountCents });
+      return;
     }
+    for (let i = 0; i < sortedShifts.length; i++) addForShift(id, i);
   }
 
-  // Shift-tied allowances.
+  if (person.hasFirstAid === true) addForPerson("firstAid");
+  if (person.hasLiquorLicence === true) addForPerson("liquorLicence");
+  if (person.inBrokenHillRegion === true) addForPerson("brokenHill");
+  if (person.launders === true) {
+    addForPerson(type === "fullTime" ? "laundryFullTime" : "laundryPartTimeCasual");
+  }
+
   for (let i = 0; i < sortedShifts.length; i++) {
     const shift = sortedShifts[i]!;
-    const result = shiftResults[i]!;
-    const paidHours = result.paidHours;
-    // Cold work: per paid hour, whole shift. (Partial-shift cold work would
-    // need a separate input; keep simple for now.)
+    // Cold work is paid on every paid hour of the shift (partial-shift cold
+    // work would need its own hours input).
     if (shift.isColdWork === true) {
-      const a = findAllowance(table, "coldWork");
-      if (a != null && a.amountCents != null && employmentTypeAllowed(a, type)) {
-        const cents = roundCents(a.amountCents * paidHours);
-        if (cents > 0) lines.push({ id: a.id, label: a.label, cents, date: shift.shiftDate });
-      }
-      if (shift.isColdWorkBelowZero === true) {
-        const a2 = findAllowance(table, "coldWorkBelowZero");
-        if (a2 != null && a2.amountCents != null && employmentTypeAllowed(a2, type)) {
-          const cents = roundCents(a2.amountCents * paidHours);
-          if (cents > 0) lines.push({ id: a2.id, label: a2.label, cents, date: shift.shiftDate });
-        }
-      }
+      addForShift("coldWork", i);
+      if (shift.isColdWorkBelowZero === true) addForShift("coldWorkBelowZero", i);
     }
-    // Motor vehicle / motor delivery: per km driven. Retail "motorVehicle".
-    // Fast Food uses "motorVehicleDelivery" (per delivery km) and
-    // "motorVehicleOther" (per other km); the engine supports both if present.
     if (shift.kilometresDriven != null && shift.kilometresDriven > 0) {
-      const km = shift.kilometresDriven;
-      const motorIds = ["motorVehicle", "motorVehicleOther"];
-      for (const id of motorIds) {
-        const a = findAllowance(table, id);
-        if (a != null && a.amountCents != null && employmentTypeAllowed(a, type)) {
-          const cents = roundCents(a.amountCents * km);
-          if (cents > 0) lines.push({ id: a.id, label: a.label, cents, date: shift.shiftDate });
-          break;
-        }
-      }
+      addForShift("motorVehicle", i, shift.kilometresDriven);
+    }
+    if (shift.kilometresDelivery != null && shift.kilometresDelivery > 0) {
+      const deliveryId = findAllowance(table, "motorVehicleDelivery") != null ? "motorVehicleDelivery" : "motorVehicle";
+      addForShift(deliveryId, i, shift.kilometresDelivery);
     }
   }
 
