@@ -35,14 +35,17 @@
 
 import type { EmploymentType, WeekdayKey } from "../types.ts";
 import type {
+  Allowance,
+  AllowanceTable,
   AwardCode,
   AwardData,
   CalendarDate,
+  Cents,
   ClockTime,
   OvertimeTier,
   SpanExceptionId,
 } from "./award-types.ts";
-import { awardByCode, resolveBaseRate } from "./base-rate.ts";
+import { awardByCode, resolveBaseRate, selectDated } from "./base-rate.ts";
 import type { BaseRateResult } from "./base-rate.ts";
 import type { Jurisdiction } from "./public-holidays.ts";
 import { holidaysOn } from "./public-holidays.ts";
@@ -66,6 +69,29 @@ export interface WeekShiftInput {
   // Ignored outside partTime employment. Null or missing means no per-shift
   // cap for this shift.
   agreedShiftHours?: number;
+  // Allowance triggers for this shift (Retail clause 19, Fast Food clause 17).
+  // All optional; absence means the allowance doesn't apply on this shift.
+  isColdWork?: boolean;
+  isColdWorkBelowZero?: boolean;
+  kilometresDriven?: number;
+  // Manager asserts the three overtime meal conditions were met (overtime more
+  // than 1h past the usual finish, under 24h notice, and the employee could not
+  // get home for a meal). The engine does not try to infer these.
+  overtimeMealEligible?: boolean;
+}
+
+export interface PersonAllowanceInput {
+  // Retail clause 19.3(a) / Fast Food clause 17.9: holds and uses a first aid
+  // certificate at the employer's request. Weekly amount.
+  hasFirstAid?: boolean;
+  // Retail clause 19.3(c) / Fast Food clause 17.7: launders employer-required
+  // clothing. Weekly amount for full time; per shift for part time and casual.
+  launders?: boolean;
+  // Retail clause 19.3(e): holds a liquor licence the employer requires.
+  // Weekly amount.
+  hasLiquorLicence?: boolean;
+  // Retail clause 19.1 / Fast Food clause 17.2: the store is in Broken Hill.
+  inBrokenHillRegion?: boolean;
 }
 
 export interface WeekCostInput {
@@ -102,6 +128,9 @@ export interface WeekCostInput {
   // video shop, and late-trading stores. Pass the exception ids that apply
   // to this store. Fast Food has no span, so this is ignored there.
   storeSpanExceptions?: SpanExceptionId[];
+  // Allowances tied to the person rather than the shift. The engine pays the
+  // applicable amounts once per week.
+  personAllowances?: PersonAllowanceInput;
 }
 
 export interface WeekShiftCost {
@@ -125,10 +154,23 @@ export interface WeekCostResult {
   // Totals before super
   ordinaryCentsTotal: number;
   overtimeCentsTotal: number;
+  // Shift-tied and person-tied allowances applied for the week
+  allowanceCentsTotal: number;
+  allowances: AllowanceLine[];
+  // Grand total includes ordinary + overtime + allowances
   grandTotalCents: number;
-  // Super at SUPER_PERCENT of ordinary earnings
+  // Super at SUPER_PERCENT of ordinary earnings (not on overtime, not on
+  // allowances that are reimbursements or expense-of-employment).
   superCents: number;
   flags: WeekFlag[];
+}
+
+export interface AllowanceLine {
+  id: string;
+  label: string;
+  cents: Cents;
+  // The shift this allowance is attached to; undefined for weekly allowances.
+  date?: CalendarDate;
 }
 
 export interface WeekFlag {
@@ -383,6 +425,133 @@ function applyOvertimeToShift(
   }
   return { segments: newSegs, ordinaryCents, overtimeCents };
 }
+
+// Finds the award allowance definition by id. Returns null if the award
+// doesn't define this allowance (both awards cover different sets).
+function findAllowance(table: AllowanceTable, id: string): Allowance | null {
+  return table.allowances.find(a => a.id === id) ?? null;
+}
+
+function employmentTypeAllowed(allowance: Allowance, type: EmploymentType): boolean {
+  if (allowance.employmentTypes == null) return true;
+  return allowance.employmentTypes.includes(type);
+}
+
+// Computes every shift-tied and person-tied allowance that fires for this
+// week. Reimbursement allowances (amountCents null) are skipped: Eebra does
+// not know their amount.
+function computeAllowances(
+  input: WeekCostInput,
+  sortedShifts: WeekShiftInput[],
+  shiftResults: ShiftCostResultLike[],
+): AllowanceLine[] {
+  const award = awardByCode(input.awardCode);
+  const dated = selectDated(award.allowances, input.payPeriodStart);
+  if (dated == null) return [];
+  const table = dated.value;
+  const lines: AllowanceLine[] = [];
+  const type = input.employmentType;
+  const person = input.personAllowances ?? {};
+
+  function addWeekly(id: string) {
+    const a = findAllowance(table, id);
+    if (a == null || a.amountCents == null) return;
+    if (!employmentTypeAllowed(a, type)) return;
+    if (a.unit !== "perWeek") return;
+    lines.push({ id: a.id, label: a.label, cents: a.amountCents });
+  }
+
+  function addPerShift(id: string, shift: WeekShiftInput) {
+    const a = findAllowance(table, id);
+    if (a == null || a.amountCents == null) return;
+    if (!employmentTypeAllowed(a, type)) return;
+    if (a.unit !== "perShift") return;
+    lines.push({ id: a.id, label: a.label, cents: a.amountCents, date: shift.shiftDate });
+  }
+
+  // Weekly, person-tied
+  if (person.hasFirstAid === true) addWeekly("firstAid");
+  if (person.hasLiquorLicence === true) addWeekly("liquorLicence");
+  if (person.inBrokenHillRegion === true) addWeekly("brokenHill");
+  // Laundry is weekly for full time, per shift for part time and casual.
+  if (person.launders === true) {
+    if (type === "fullTime") addWeekly("laundryFullTime");
+    else {
+      for (const shift of sortedShifts) addPerShift("laundryPartTimeCasual", shift);
+    }
+  }
+
+  // Shift-tied allowances.
+  for (let i = 0; i < sortedShifts.length; i++) {
+    const shift = sortedShifts[i]!;
+    const result = shiftResults[i]!;
+    const paidHours = result.paidHours;
+    // Cold work: per paid hour, whole shift. (Partial-shift cold work would
+    // need a separate input; keep simple for now.)
+    if (shift.isColdWork === true) {
+      const a = findAllowance(table, "coldWork");
+      if (a != null && a.amountCents != null && employmentTypeAllowed(a, type)) {
+        const cents = roundCents(a.amountCents * paidHours);
+        if (cents > 0) lines.push({ id: a.id, label: a.label, cents, date: shift.shiftDate });
+      }
+      if (shift.isColdWorkBelowZero === true) {
+        const a2 = findAllowance(table, "coldWorkBelowZero");
+        if (a2 != null && a2.amountCents != null && employmentTypeAllowed(a2, type)) {
+          const cents = roundCents(a2.amountCents * paidHours);
+          if (cents > 0) lines.push({ id: a2.id, label: a2.label, cents, date: shift.shiftDate });
+        }
+      }
+    }
+    // Motor vehicle / motor delivery: per km driven. Retail "motorVehicle".
+    // Fast Food uses "motorVehicleDelivery" (per delivery km) and
+    // "motorVehicleOther" (per other km); the engine supports both if present.
+    if (shift.kilometresDriven != null && shift.kilometresDriven > 0) {
+      const km = shift.kilometresDriven;
+      const motorIds = ["motorVehicle", "motorVehicleOther"];
+      for (const id of motorIds) {
+        const a = findAllowance(table, id);
+        if (a != null && a.amountCents != null && employmentTypeAllowed(a, type)) {
+          const cents = roundCents(a.amountCents * km);
+          if (cents > 0) lines.push({ id: a.id, label: a.label, cents, date: shift.shiftDate });
+          break;
+        }
+      }
+    }
+  }
+
+  return lines;
+}
+
+// Overtime meal lines based on each shift's overtime hours. Called after
+// overtime has been assigned. Uses award.allowances.overtimeMeal rules.
+function computeOvertimeMealLines(
+  input: WeekCostInput,
+  award: AwardData,
+  table: AllowanceTable,
+  results: WeekShiftCost[],
+): AllowanceLine[] {
+  const lines: AllowanceLine[] = [];
+  const rules = table.overtimeMeal;
+  if (rules == null) return lines;
+  const first = findAllowance(table, rules.allowanceId);
+  const extra = findAllowance(table, rules.extraAllowanceId);
+  for (const r of results) {
+    if (r.shift.overtimeMealEligible !== true) continue;
+    if (r.overtimeHours <= rules.overtimeMoreThanHours + 1e-9) continue;
+    if (first != null && first.amountCents != null && employmentTypeAllowed(first, input.employmentType)) {
+      lines.push({ id: first.id, label: first.label, cents: first.amountCents, date: r.shift.shiftDate });
+    }
+    if (r.overtimeHours > rules.extraWhenOvertimeMoreThanHours + 1e-9
+      && extra != null && extra.amountCents != null
+      && employmentTypeAllowed(extra, input.employmentType)) {
+      lines.push({ id: extra.id, label: extra.label, cents: extra.amountCents, date: r.shift.shiftDate });
+    }
+  }
+  return lines;
+}
+
+// Narrow shape we need from ShiftCostResult for the allowances pass.
+type ShiftCostResultLike = { paidHours: number };
 
 // Rolls up a week of shifts into one person's cost. Shifts may arrive in any
 // order; the engine sorts them before running overtime maths.
@@ -760,7 +929,17 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
 
   const ordinaryCentsTotal = results.reduce((sum, r) => sum + r.ordinaryCents - r.breakDeductionCents, 0);
   const overtimeCentsTotal = results.reduce((sum, r) => sum + r.overtimeCents, 0);
-  const grandTotalCents = results.reduce((sum, r) => sum + r.totalCents, 0);
+
+  // Allowances. Shift and person-tied allowances from inputs, plus overtime
+  // meal allowances which depend on the overtime hours this engine assigned.
+  const baseAllowanceLines = computeAllowances(input, sorted, shiftResults);
+  const datedAllowanceTable = selectDated(award.allowances, input.payPeriodStart);
+  const mealAllowanceLines = datedAllowanceTable != null
+    ? computeOvertimeMealLines(input, award, datedAllowanceTable.value, results)
+    : [];
+  const allowances = [...baseAllowanceLines, ...mealAllowanceLines];
+  const allowanceCentsTotal = allowances.reduce((sum, a) => sum + a.cents, 0);
+  const grandTotalCents = results.reduce((sum, r) => sum + r.totalCents, 0) + allowanceCentsTotal;
 
   const superCents = roundCents(ordinaryCentsTotal * SUPER_PERCENT / 100);
 
@@ -770,6 +949,8 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
     overtimeHoursTotal: results.reduce((sum, r) => sum + r.overtimeHours, 0),
     ordinaryCentsTotal,
     overtimeCentsTotal,
+    allowanceCentsTotal,
+    allowances,
     grandTotalCents,
     superCents,
     flags,
