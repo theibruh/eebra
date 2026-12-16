@@ -17,13 +17,17 @@
 //     clause 10/20.3 Fast Food) via contractedWeeklyHours on the input
 //   - part time past their agreed hours for a specific shift
 //     via agreedShiftHours on the shift input
-//   - rest-between-shifts breach pay (Retail clause 16.6): if the gap
-//     between two shifts is below the award minimum, the breach hours
-//     of the next shift are paid at breachPercent (200% for Retail).
+//   - rest-between-shifts breach pay (Retail clause 16.6): starting work
+//     on a new day with less than the minimum break pays every hour at
+//     breachPercent (200%, casuals 225%) until a full minimum break.
 //     Fast Food does not set a minimum so no breach applies.
 //
 // Not covered (Eebra has no planned vs actual yet; waits for Ticket 8 kiosk):
 //   - before rostered start or after rostered finish
+//   - a short rest from last week's final shift into this week's first
+//     (only this week's shifts are passed in)
+//   - Fast Food 38 ordinary hours averaged over up to 4 weeks (clause 13.1);
+//     each week is capped at 38 on its own, which can overstate overtime
 // Late or missed meal break penalty: neither award sets one, so nothing to do.
 //
 // Flags only (no pay impact): noMealBreakTaken when a shift past
@@ -275,7 +279,6 @@ function outsideSpanHoursFor(
   shift: WeekShiftInput,
   award: AwardData,
   exceptions: SpanExceptionId[],
-  grossBreakHours: number,
 ): number {
   if (award.spanOfHours == null) return 0;
   const weekdayKey = weekdayKeyFor(shift.shiftDate);
@@ -295,57 +298,40 @@ function outsideSpanHoursFor(
   const outsideAtStartMs = Math.max(0, Math.min(endMs, spanStartMs) - startMs);
   const outsideAtEndMs = Math.max(0, endMs - Math.max(startMs, spanEndMs));
   const outsideHours = (outsideAtStartMs + outsideAtEndMs) / MS_PER_HOUR;
-  // Break is assumed to be inside span (the usual retail case). The outside-span
-  // figure is taken off gross shift time, so subtracting break hours here would
-  // double-count; instead cap at paidHours - insideSpan, which we check on return
-  // via the caller.
-  void grossBreakHours;
+  // The unpaid break is assumed to sit inside the span (the usual retail
+  // case), so it is not taken off here. The caller caps the result at paid hours.
   return outsideHours;
 }
 
-// Walks segments from the start, bumping each affected segment's percent to
-// breachPercent when it is higher than the segment's own rate. Splits a
-// segment if the breach window ends part way through it.
-function applyBreachToSegments(
+// Retail clause 16.6(b): every hour of a shift started without the minimum
+// rest is paid at breachPercent, unless the segment's own rate is higher
+// (public holiday). The unpaid break is then taken off at the lowest rate left
+// in the shift, so no part of it ends up paid.
+function applyBreachToShift(
   segments: ShiftSegment[],
-  breachHoursDue: number,
   breachPercent: number,
+  breakHours: number,
   base: BaseRateResult,
-): { segments: ShiftSegment[]; ordinaryCents: number; overtimeCents: number } {
-  const out: ShiftSegment[] = [];
-  let remaining = breachHoursDue;
-  for (const seg of segments) {
-    if (remaining <= 1e-9) {
-      out.push(seg);
-      continue;
-    }
-    const inBreach = Math.min(seg.hours, remaining);
-    const outsideBreach = seg.hours - inBreach;
-    const breachSegPercent = Math.max(breachPercent, seg.percent);
-    const breachCents = roundCents(base.permanentHourlyCents * breachSegPercent * inBreach / 100);
-    out.push({
+): { segments: ShiftSegment[]; ordinaryCents: number; overtimeCents: number; breakDeductionCents: number } {
+  const out = segments.map(seg => {
+    const percent = Math.max(breachPercent, seg.percent);
+    if (percent === seg.percent) return seg;
+    return {
       ...seg,
-      hours: inBreach,
-      percent: breachSegPercent,
-      cents: breachCents,
+      percent,
+      cents: roundCents(base.permanentHourlyCents * percent * seg.hours / 100),
       bandLabel: `${seg.bandLabel} (rest breach)`,
-    });
-    if (outsideBreach > 1e-9) {
-      out.push({
-        ...seg,
-        hours: outsideBreach,
-        cents: roundCents(base.permanentHourlyCents * seg.percent * outsideBreach / 100),
-      });
-    }
-    remaining -= inBreach;
-  }
+    };
+  });
   let ordinaryCents = 0;
   let overtimeCents = 0;
   for (const seg of out) {
     if (seg.bandId != null && seg.bandId.startsWith("overtime-")) overtimeCents += seg.cents;
     else ordinaryCents += seg.cents;
   }
-  return { segments: out, ordinaryCents, overtimeCents };
+  const lowestPercent = out.length === 0 ? 0 : Math.min(...out.map(s => s.percent));
+  const breakDeductionCents = roundCents(base.permanentHourlyCents * lowestPercent * breakHours / 100);
+  return { segments: out, ordinaryCents, overtimeCents, breakDeductionCents };
 }
 
 function compareShifts(a: WeekShiftInput, b: WeekShiftInput): number {
@@ -663,7 +649,6 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
       shift,
       award,
       input.storeSpanExceptions ?? [],
-      (shift.unpaidBreakMinutes ?? 0) / 60,
     );
     const outsideSpanHours = Math.min(rawOutsideSpan, paidHours);
     const insideSpanPaidHours = paidHours - outsideSpanHours;
@@ -750,42 +735,55 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
     });
   }
 
-  // Rest between shifts breach (Retail clause 16.6). When the gap between
-  // two shifts is below the award minimum, breach hours of the next shift are
-  // paid at breachPercent of the base rate (unless the segment's own rate is
-  // higher, which keeps the higher rate).
+  // Rest between shifts (Retail clause 16.6). Starting work on a new day
+  // without the minimum break since the last finish puts the employee in
+  // breach, and every hour is paid at breachPercent until they get a full
+  // minimum break. A second shift the same day keeps the breach going.
+  // Casuals get the casual loading on top (clause 11.1, each hour worked).
+  // Only shifts in this week are seen, so a short break from last week's
+  // final shift is not detected.
   const restRule = award.restBetweenShifts;
   if (restRule != null) {
     const minHours = input.useAgreedRestMinimum === true && restRule.agreedMinHours != null
       ? restRule.agreedMinHours
       : restRule.minHours;
-    for (let i = 1; i < sorted.length; i++) {
-      const prev = sorted[i - 1]!;
+    const breachPercent = input.employmentType === "casual"
+      ? restRule.breachPercent + award.casualLoading.percent
+      : restRule.breachPercent;
+    let latestEndMs = -Infinity;
+    let inBreach = false;
+    for (let i = 0; i < sorted.length; i++) {
       const curr = sorted[i]!;
-      const prevEnd = shiftEndUtc(prev);
-      const currStart = shiftStartUtc(curr);
-      const gapHours = (currStart.getTime() - prevEnd.getTime()) / MS_PER_HOUR;
-      if (gapHours <= 1e-9 || gapHours >= minHours) continue;
-      const breachHoursDue = minHours - gapHours;
-      const target = results[i]!;
-      const breached = applyBreachToSegments(
-        target.segments,
-        breachHoursDue,
-        restRule.breachPercent,
-        target.base,
-      );
-      results[i] = {
-        ...target,
-        segments: breached.segments,
-        ordinaryCents: breached.ordinaryCents,
-        overtimeCents: breached.overtimeCents,
-        totalCents: breached.ordinaryCents + breached.overtimeCents - target.breakDeductionCents,
-      };
-      flags.push({
-        kind: "restBetweenShiftsBreach",
-        date: curr.shiftDate,
-        detail: `Only ${gapHours.toFixed(2)}h rest before ${curr.shiftDate} shift (minimum ${minHours}h). First ${Math.min(breachHoursDue, target.ordinaryHours + target.overtimeHours).toFixed(2)}h paid at ${restRule.breachPercent}%.`,
-      });
+      const startMs = shiftStartUtc(curr).getTime();
+      if (i > 0) {
+        const gapHours = (startMs - latestEndMs) / MS_PER_HOUR;
+        const newDay = curr.shiftDate !== sorted[i - 1]!.shiftDate;
+        if (gapHours >= minHours) inBreach = false;
+        else if (newDay) inBreach = true;
+        if (inBreach) {
+          const target = results[i]!;
+          const breached = applyBreachToShift(
+            target.segments,
+            breachPercent,
+            (curr.unpaidBreakMinutes ?? 0) / 60,
+            target.base,
+          );
+          results[i] = {
+            ...target,
+            segments: breached.segments,
+            ordinaryCents: breached.ordinaryCents,
+            overtimeCents: breached.overtimeCents,
+            breakDeductionCents: breached.breakDeductionCents,
+            totalCents: breached.ordinaryCents + breached.overtimeCents - breached.breakDeductionCents,
+          };
+          flags.push({
+            kind: "restBetweenShiftsBreach",
+            date: curr.shiftDate,
+            detail: `Started ${curr.shiftDate} ${curr.startTime} with only ${Math.max(0, gapHours).toFixed(2)}h off (minimum ${minHours}h). Whole shift paid at ${breachPercent}% or the higher rate already due.`,
+          });
+        }
+      }
+      latestEndMs = Math.max(latestEndMs, shiftEndUtc(curr).getTime());
     }
   }
 

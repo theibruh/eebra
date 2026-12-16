@@ -1247,11 +1247,11 @@ test("Retail Sunday: span is 9am-6pm, 7am-11am = 2h outside at start", () => {
 
 // ---------- Rest between shifts breach (Retail clause 16.6) ----------
 
-test("Retail: 8h rest between shifts triggers 4h breach pay at 200%", () => {
-  // Mon ends 10pm, Tue starts 6am = 8h rest. Minimum is 12h, breach of 4h.
-  // Tue shift 6am-2pm (8h). 6am-7am is outside Retail span (7am-9pm) so is OT.
-  // Breach: first 4h of shift at 200%. 6am-7am (outside span) is also in that
-  // window; the higher of 150% (OT) and 200% (breach) wins, so 200%.
+test("Retail: 8h rest between shifts pays the whole next shift at 200%", () => {
+  // Mon ends 10pm, Tue starts 6am = 8h rest. Minimum is 12h.
+  // Clause 16.6(b): each hour worked is paid at 200% until a 12h break, so
+  // the whole Tue shift (6am-2pm) is at 200%. 6am-7am is outside span (OT at
+  // 150%), and 200% is higher, so it is 200% too.
   const r = costWeek({
     awardCode: "MA000004",
     classificationId: "L1",
@@ -1267,10 +1267,58 @@ test("Retail: 8h rest between shifts triggers 4h breach pay at 200%", () => {
   });
   assert.ok(r.flags.some(f => f.kind === "restBetweenShiftsBreach" && f.date === "2026-12-15"));
   assert.ok(r.flags.some(f => f.kind === "outsideSpan" && f.date === "2026-12-15"));
-  // Gross segs: 4h@200% breach (22248) + 3h@100% (8343) + 1h@150% OT (4172) = 34763.
-  // Break 30m@100% = 1391. Net 34763 - 1391 = 33372.
+  // Gross 8h at 200% = 8 x 2 x 2781 = 44496. Break 30m at the lowest rate
+  // left in the shift (200%) = 2781. Net 44496 - 2781 = 41715.
   const tueResult = r.shifts[1]!;
-  assert.equal(tueResult.totalCents, 33372);
+  assert.equal(tueResult.totalCents, 41715);
+  assert.equal(tueResult.breakDeductionCents, 2781);
+});
+
+test("Retail: casual rest breach is 200% plus the 25% casual loading", () => {
+  // Same shifts as above for a casual. 225% for every hour.
+  // Gross 8 x 2.25 x 2781 = 50058. Break 0.5 x 2.25 x 2781 = 3128.625, so 3129.
+  // Net 50058 - 3129 = 46929.
+  const r = week({
+    type: "casual",
+    shifts: [
+      { shiftDate: "2026-12-14", startTime: "14:00", endTime: "22:00", unpaidBreakMinutes: 30 },
+      { shiftDate: "2026-12-15", startTime: "06:00", endTime: "14:00", unpaidBreakMinutes: 30 },
+    ],
+  });
+  assert.equal(r.shifts[1]!.totalCents, 46929);
+  assert.ok(r.flags.some(f => f.kind === "restBetweenShiftsBreach" && f.date === "2026-12-15"));
+});
+
+test("Retail: breach carries into a second shift the same day until 12h off", () => {
+  // Mon 2pm-10pm, Tue 6am-10am (8h rest, breach), Tue 12pm-4pm (still no 12h
+  // break, so also 200%), Wed 6am-10am (14h off, back to normal rates).
+  const r = week({
+    shifts: [
+      { shiftDate: "2026-12-14", startTime: "14:00", endTime: "22:00", unpaidBreakMinutes: 30 },
+      { shiftDate: "2026-12-15", startTime: "06:00", endTime: "10:00" },
+      { shiftDate: "2026-12-15", startTime: "12:00", endTime: "16:00" },
+      { shiftDate: "2026-12-16", startTime: "07:00", endTime: "11:00" },
+    ],
+  });
+  // 4h at 200% = 4 x 2 x 2781 = 22248 for each Tue shift.
+  assert.equal(r.shifts[1]!.totalCents, 22248);
+  assert.equal(r.shifts[2]!.totalCents, 22248);
+  // Wed 7am-11am ordinary at 100% = 11124.
+  assert.equal(r.shifts[3]!.totalCents, 11124);
+  const breachDates = r.flags.filter(f => f.kind === "restBetweenShiftsBreach").map(f => f.date);
+  assert.deepEqual(breachDates, ["2026-12-15", "2026-12-15"]);
+});
+
+test("Retail: two shifts on the same day are not a rest breach", () => {
+  // Clause 16.6(a) is about finishing one day and starting the next.
+  const r = week({
+    shifts: [
+      { shiftDate: "2026-12-14", startTime: "07:00", endTime: "11:00" },
+      { shiftDate: "2026-12-14", startTime: "14:00", endTime: "18:00" },
+    ],
+  });
+  assert.ok(!r.flags.some(f => f.kind === "restBetweenShiftsBreach"));
+  assert.equal(r.shifts[1]!.totalCents, 11124);
 });
 
 test("Retail: 12h rest (exact minimum) is not a breach", () => {
@@ -1327,8 +1375,8 @@ test("Fast Food: no restBetweenShifts rule, no breach ever", () => {
 });
 
 test("Retail: breach rate does not drop a higher Sunday or PH rate", () => {
-  // Sat ends 10pm. Sun starts 6am = 8h rest, breach 4h.
-  // Christmas day is PH 225% ordinary. Breach 200% is lower, so PH rate wins.
+  // Thu ends 10pm. Christmas starts 6am = 8h rest, so the whole shift is in
+  // breach. Christmas day is PH 225% ordinary. Breach 200% is lower, so PH wins.
   // 6am-7am is outside Retail span, so it becomes 1h OT at the PH OT tier 250%.
   const r = costWeek({
     awardCode: "MA000004",
