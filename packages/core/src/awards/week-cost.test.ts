@@ -1,0 +1,290 @@
+// Tests for costWeek. Checks overtime triggers, overtime tiered rates, super,
+// and the weekly roll up. Figures come from hand working each scenario against
+// the award.
+
+import { strict as assert } from "node:assert";
+import { test } from "node:test";
+
+import type { EmploymentType } from "../types.ts";
+import type { AwardCode } from "./award-types.ts";
+import type { Jurisdiction } from "./public-holidays.ts";
+import { SUPER_PERCENT, costWeek, type WeekShiftInput } from "./week-cost.ts";
+
+function week(args: {
+  award?: AwardCode;
+  classification?: string;
+  type?: EmploymentType;
+  dob?: string | null;
+  startDate?: string | null;
+  jurisdiction?: Jurisdiction;
+  payPeriodStart?: string;
+  shifts: WeekShiftInput[];
+}) {
+  return costWeek({
+    awardCode: args.award ?? "MA000004",
+    classificationId: args.classification ?? "L1",
+    payPeriodStart: args.payPeriodStart ?? "2026-12-14", // Monday
+    dateOfBirth: args.dob === undefined ? "1995-01-15" : args.dob,
+    startDate: args.startDate === undefined ? "2024-01-01" : args.startDate,
+    employmentType: args.type ?? "fullTime",
+    jurisdiction: args.jurisdiction ?? "NSW",
+    shifts: args.shifts,
+  });
+}
+
+// ---------- Ordinary only, no overtime ----------
+
+test("38 hours Mon-Fri 8h/day except one 6h day is all ordinary", () => {
+  const r = week({
+    shifts: [
+      { shiftDate: "2026-12-14", startTime: "09:00", endTime: "17:00" }, // Mon 8h
+      { shiftDate: "2026-12-15", startTime: "09:00", endTime: "17:00" }, // Tue 8h
+      { shiftDate: "2026-12-16", startTime: "09:00", endTime: "17:00" }, // Wed 8h
+      { shiftDate: "2026-12-17", startTime: "09:00", endTime: "17:00" }, // Thu 8h
+      { shiftDate: "2026-12-18", startTime: "09:00", endTime: "15:00" }, // Fri 6h
+    ],
+  });
+  assert.equal(r.ordinaryHoursTotal, 38);
+  assert.equal(r.overtimeHoursTotal, 0);
+  // 38h × $27.81 = $1,056.78
+  assert.equal(r.ordinaryCentsTotal, 105678);
+  assert.equal(r.flags.length, 0);
+});
+
+// ---------- Weekly overtime trigger ----------
+
+test("Retail: 40h week (8h x 5 days) triggers 2h weekly overtime on Friday", () => {
+  const r = week({
+    shifts: [
+      { shiftDate: "2026-12-14", startTime: "09:00", endTime: "17:00" },
+      { shiftDate: "2026-12-15", startTime: "09:00", endTime: "17:00" },
+      { shiftDate: "2026-12-16", startTime: "09:00", endTime: "17:00" },
+      { shiftDate: "2026-12-17", startTime: "09:00", endTime: "17:00" },
+      { shiftDate: "2026-12-18", startTime: "09:00", endTime: "17:00" }, // 2h OT comes out of this one
+    ],
+  });
+  assert.equal(r.ordinaryHoursTotal, 38);
+  assert.equal(r.overtimeHoursTotal, 2);
+  // First 3h of OT on that day at 150%. Only 2h OT, so all at 150%.
+  // The OT is the LAST 2h of Friday (3pm-5pm), carved out. The 3pm-5pm was ordinary 100%, now OT 150%.
+  // 38h × $27.81 ordinary + 2h × 1.50 × $27.81 OT = $1,056.78 + $83.43 = $1,140.21
+  assert.equal(r.ordinaryCentsTotal, 105678);
+  assert.equal(r.overtimeCentsTotal, 8343);
+  assert.equal(r.grandTotalCents, 114021);
+  assert.ok(r.flags.some(f => f.kind === "pastWeeklyLimit"));
+});
+
+// ---------- Daily overtime trigger ----------
+
+test("Retail: 10h Monday shift triggers 1h daily overtime", () => {
+  const r = week({
+    shifts: [
+      { shiftDate: "2026-12-14", startTime: "09:00", endTime: "19:00" }, // 10h
+    ],
+  });
+  assert.equal(r.ordinaryHoursTotal, 9);
+  assert.equal(r.overtimeHoursTotal, 1);
+  // Ordinary: 9am-6pm (9h). Of that, 9am-6pm covers the weekday evening band from 6pm-6pm so none at 125%
+  //   ... wait the 6pm boundary. 9am-6pm. Exactly up to 6pm. No evening. 9h × 100% × $27.81
+  // Overtime: 6pm-7pm (1h). This was weekday evening at 125%, now OT at 150%.
+  // 9 × $27.81 + 1 × 1.50 × $27.81 = $250.29 + $41.72 = $292.01 (rounded)
+  // 9 × 2781 = 25029. 1h × 150% × 2781 = roundCents(2781 * 150 * 1 / 100) = 4172
+  assert.equal(r.ordinaryCentsTotal, 25029);
+  assert.equal(r.overtimeCentsTotal, 4172);
+  assert.equal(r.grandTotalCents, 29201);
+  assert.ok(r.flags.some(f => f.kind === "pastDailyLimit" && f.date === "2026-12-14"));
+  assert.ok(r.flags.some(f => f.kind === "longDayCandidate"));
+});
+
+test("Retail: 13h Monday triggers daily overtime past 9h with tier split", () => {
+  // 9am-10pm = 13h. Ordinary 9h, OT 4h. First 3h OT at 150%, last 1h at 200%.
+  // Note the OT happens 6pm-10pm; the segment was 125% (evening), now split into
+  //   6pm-9pm at 150% (first 3h OT), 9pm-10pm at 200%.
+  const r = week({
+    shifts: [
+      { shiftDate: "2026-12-14", startTime: "09:00", endTime: "22:00" },
+    ],
+  });
+  assert.equal(r.ordinaryHoursTotal, 9);
+  assert.equal(r.overtimeHoursTotal, 4);
+  // 9 × $27.81 + 3 × 1.50 × $27.81 + 1 × 2.00 × $27.81
+  // = 25029 + 12515 + 5562 = 43106
+  assert.equal(r.ordinaryCentsTotal, 25029);
+  assert.equal(r.overtimeCentsTotal, 12515 + 5562);
+});
+
+// ---------- Overtime on Sunday is flat 200% ----------
+
+test("Retail: 10h Sunday shift = 9h ordinary 150% + 1h overtime 200%", () => {
+  // 2026-12-20 is Sunday
+  const r = week({
+    shifts: [{ shiftDate: "2026-12-20", startTime: "09:00", endTime: "19:00" }],
+  });
+  assert.equal(r.ordinaryHoursTotal, 9);
+  assert.equal(r.overtimeHoursTotal, 1);
+  // 9 × 1.50 × $27.81 (ordinary at Sunday rate) + 1 × 2.00 × $27.81 (OT at Sunday OT rate)
+  // = 9 × 1.5 × 2781 = 37544 (rounded from 37543.5) → 37544
+  // 1 × 2.00 × 2781 = 5562
+  assert.equal(r.ordinaryCentsTotal, Math.round(9 * 1.5 * 2781));
+  assert.equal(r.overtimeCentsTotal, 5562);
+});
+
+// ---------- Overtime on public holiday is flat 250% ----------
+
+test("Retail: 10h Christmas Day shift = 9h ord 225% + 1h OT 250%", () => {
+  // 2026-12-25 Christmas Day NSW
+  const r = week({
+    shifts: [{ shiftDate: "2026-12-25", startTime: "09:00", endTime: "19:00" }],
+  });
+  assert.equal(r.ordinaryHoursTotal, 9);
+  assert.equal(r.overtimeHoursTotal, 1);
+  assert.equal(r.ordinaryCentsTotal, Math.round(9 * 2.25 * 2781));
+  assert.equal(r.overtimeCentsTotal, Math.round(1 * 2.50 * 2781));
+});
+
+// ---------- Casual overtime ----------
+
+test("Casual Retail: 10h Monday shift gets 175% for first OT hour", () => {
+  const r = week({
+    type: "casual",
+    shifts: [{ shiftDate: "2026-12-14", startTime: "09:00", endTime: "19:00" }],
+  });
+  assert.equal(r.ordinaryHoursTotal, 9);
+  assert.equal(r.overtimeHoursTotal, 1);
+  // Ordinary 9h × 1.25 (casual) × $27.81, OT 1h × 1.75 × $27.81
+  assert.equal(r.ordinaryCentsTotal, Math.round(9 * 1.25 * 2781));
+  assert.equal(r.overtimeCentsTotal, Math.round(1 * 1.75 * 2781));
+});
+
+// ---------- Fast Food overtime past 2h tier ----------
+
+test("Fast Food: 14h Monday = 11h ordinary + 3h OT (2h@150, 1h@200)", () => {
+  const r = week({
+    award: "MA000003",
+    classification: "L1",
+    shifts: [{ shiftDate: "2026-12-14", startTime: "08:00", endTime: "22:00" }],
+  });
+  assert.equal(r.ordinaryHoursTotal, 11);
+  assert.equal(r.overtimeHoursTotal, 3);
+  // Fast Food first 2h OT at 150%, after at 200%
+  // Ordinary: 11h at Fast Food hourly. 11 × $27.81 = $305.91
+  // But wait, Fast Food has late evening 10pm-midnight at 110%. The shift ends 10pm so doesn't trigger.
+  // Actually 8am-22:00 = 8am-10pm. Ordinary 8am-7pm (11h), OT 7pm-10pm (3h).
+  // Of the 3h OT: 2h at 150%, then 1h at 200%. But does the 10pm-11pm band matter? Shift ends at 10pm.
+  // So OT: 7pm-9pm at 150%, 9pm-10pm at 200%.
+  assert.equal(r.ordinaryCentsTotal, Math.round(11 * 2781));
+  assert.equal(r.overtimeCentsTotal, Math.round(2 * 1.50 * 2781) + Math.round(1 * 2.00 * 2781));
+});
+
+// ---------- Super ----------
+
+test("super is 12 percent of ordinary earnings only, not overtime", () => {
+  const r = week({
+    shifts: [
+      { shiftDate: "2026-12-14", startTime: "09:00", endTime: "17:00" },
+      { shiftDate: "2026-12-15", startTime: "09:00", endTime: "17:00" },
+      { shiftDate: "2026-12-16", startTime: "09:00", endTime: "17:00" },
+      { shiftDate: "2026-12-17", startTime: "09:00", endTime: "17:00" },
+      { shiftDate: "2026-12-18", startTime: "09:00", endTime: "17:00" }, // 2h OT
+    ],
+  });
+  // Ordinary: 38h × $27.81 = $1,056.78. Super: 12% of that = $126.81
+  assert.equal(r.ordinaryCentsTotal, 105678);
+  assert.equal(r.superCents, Math.round(105678 * SUPER_PERCENT / 100));
+  // Super ignores the overtime
+  assert.notEqual(r.superCents, Math.round(r.grandTotalCents * SUPER_PERCENT / 100));
+});
+
+// ---------- Break deduction stays correct ----------
+
+test("unpaid break during ordinary time pushes overtime out", () => {
+  // A 10h shift with a 30 minute break has 9.5h paid: 9h ordinary + 0.5h OT.
+  // Without the break: 9h ordinary + 1h OT. So the break both deducts pay and
+  // shifts 0.5h of the shift from overtime to ordinary at the evening band.
+  const withBreak = week({
+    shifts: [{ shiftDate: "2026-12-14", startTime: "09:00", endTime: "19:00", unpaidBreakMinutes: 30 }],
+  });
+  const noBreak = week({
+    shifts: [{ shiftDate: "2026-12-14", startTime: "09:00", endTime: "19:00" }],
+  });
+  // withBreak: 9h × $27.81 + 0.5h × 125% × $27.81 + 0.5h × 150% × $27.81 - 0.5h × 100% × $27.81 break
+  //          = 25029 + 1738 + 2086 - 1391 = 27462
+  assert.equal(withBreak.grandTotalCents, 27462);
+  // noBreak: 9h × $27.81 + 1h × 150% × $27.81 = 25029 + 4172 = 29201
+  assert.equal(noBreak.grandTotalCents, 29201);
+});
+
+// ---------- Invariants ----------
+
+test("casual never below permanent across a whole week", () => {
+  const shifts: WeekShiftInput[] = [
+    { shiftDate: "2026-12-14", startTime: "09:00", endTime: "17:00" },
+    { shiftDate: "2026-12-15", startTime: "09:00", endTime: "17:00" },
+    { shiftDate: "2026-12-19", startTime: "09:00", endTime: "17:00" }, // Sat
+  ];
+  const perm = week({ type: "fullTime", shifts });
+  const cas = week({ type: "casual", shifts });
+  assert.ok(cas.grandTotalCents > perm.grandTotalCents);
+});
+
+test("adding one more hour never lowers total", () => {
+  const short = week({
+    shifts: [{ shiftDate: "2026-12-14", startTime: "09:00", endTime: "17:00" }],
+  });
+  const long = week({
+    shifts: [{ shiftDate: "2026-12-14", startTime: "09:00", endTime: "18:00" }],
+  });
+  assert.ok(long.grandTotalCents >= short.grandTotalCents);
+});
+
+test("shift order doesn't change the total", () => {
+  const shifts: WeekShiftInput[] = [
+    { shiftDate: "2026-12-14", startTime: "09:00", endTime: "17:00" },
+    { shiftDate: "2026-12-15", startTime: "09:00", endTime: "17:00" },
+    { shiftDate: "2026-12-16", startTime: "09:00", endTime: "17:00" },
+    { shiftDate: "2026-12-17", startTime: "09:00", endTime: "17:00" },
+    { shiftDate: "2026-12-18", startTime: "09:00", endTime: "17:00" },
+  ];
+  const forward = week({ shifts });
+  const reversed = week({ shifts: [...shifts].reverse() });
+  assert.equal(forward.grandTotalCents, reversed.grandTotalCents);
+});
+
+test("empty week gives zero everywhere", () => {
+  const r = week({ shifts: [] });
+  assert.equal(r.grandTotalCents, 0);
+  assert.equal(r.superCents, 0);
+  assert.equal(r.shifts.length, 0);
+  assert.equal(r.flags.length, 0);
+});
+
+// ---------- Daily OT crosses with weekly ----------
+
+test("daily OT past 9h on Monday also counts against weekly 38h cap", () => {
+  const r = week({
+    shifts: [
+      { shiftDate: "2026-12-14", startTime: "09:00", endTime: "19:00" }, // 10h: 9 ord + 1 OT
+      { shiftDate: "2026-12-15", startTime: "09:00", endTime: "19:00" }, // 10h: 9 ord + 1 OT
+      { shiftDate: "2026-12-16", startTime: "09:00", endTime: "19:00" }, // 10h: 9 ord + 1 OT
+      { shiftDate: "2026-12-17", startTime: "09:00", endTime: "19:00" }, // 10h: 9 ord + 1 OT
+      { shiftDate: "2026-12-18", startTime: "09:00", endTime: "15:00" }, // 6h: 2 ord + 4 OT (weekly past 38)
+    ],
+  });
+  // 9+9+9+9+2 = 38 ordinary. Total hours 46. Overtime 8.
+  assert.equal(r.ordinaryHoursTotal, 38);
+  assert.equal(r.overtimeHoursTotal, 8);
+});
+
+// ---------- Multiple shifts same day ----------
+
+test("two shifts on the same day combine for the daily cap", () => {
+  const r = week({
+    shifts: [
+      { shiftDate: "2026-12-14", startTime: "09:00", endTime: "13:00" }, // 4h
+      { shiftDate: "2026-12-14", startTime: "14:00", endTime: "20:00" }, // 6h = 10h total on Mon
+    ],
+  });
+  // 9h ordinary + 1h OT, OT comes from the end of the second shift (7pm-8pm)
+  assert.equal(r.ordinaryHoursTotal, 9);
+  assert.equal(r.overtimeHoursTotal, 1);
+});
