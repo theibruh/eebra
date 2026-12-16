@@ -15,15 +15,16 @@
 //     Sunday overtime rate
 //   - part time past their agreed weekly hours (clause 10.6 Retail,
 //     clause 10/20.3 Fast Food) via contractedWeeklyHours on the input
+//   - part time past their agreed hours for a specific shift
+//     via agreedShiftHours on the shift input
 //   - rest-between-shifts breach pay (Retail clause 16.6): if the gap
 //     between two shifts is below the award minimum, the breach hours
 //     of the next shift are paid at breachPercent (200% for Retail).
 //     Fast Food does not set a minimum so no breach applies.
 //
-// Not covered yet (noted for push 3):
-//   - outside the span of ordinary hours (Retail only; needs a store span setting)
-//   - part time past agreed daily hours (needs a per shift agreed hours field)
-//   - before rostered start or after rostered finish (Eebra has no partial roster)
+// Not covered (Eebra has no planned vs actual yet; waits for Ticket 8 kiosk):
+//   - before rostered start or after rostered finish
+// Late or missed meal break penalty: neither award sets one, so nothing to do.
 //
 // Flags only (no pay impact): noMealBreakTaken when a shift past
 // maxHoursWithoutMealBreak has no unpaid break, shortMealBreak when a break
@@ -59,6 +60,11 @@ export interface WeekShiftInput {
   startTime: ClockTime;
   endTime: ClockTime;
   unpaidBreakMinutes?: number;
+  // Part-time only: the hours agreed with the employee for this specific shift
+  // (Retail 10.6 / Fast Food 10). Paid hours past this become overtime.
+  // Ignored outside partTime employment. Null or missing means no per-shift
+  // cap for this shift.
+  agreedShiftHours?: number;
 }
 
 export interface WeekCostInput {
@@ -449,9 +455,29 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
       const dayUsed = dailyOrdinary.get(shift.shiftDate) ?? 0;
       const dayRemaining = Math.max(0, dayCap - dayUsed);
       const weekRemaining = Math.max(0, weeklyLimit - weeklyOrdinary);
-      ordinaryHours = Math.min(paidHours, dayRemaining, weekRemaining);
+      // Part-time per-shift cap: hours past the agreed figure for this shift
+      // are overtime. Honoured only for partTime; other types ignore it.
+      const shiftAgreedCap = input.employmentType === "partTime" && shift.agreedShiftHours != null
+        ? shift.agreedShiftHours
+        : Infinity;
+      ordinaryHours = Math.min(paidHours, dayRemaining, weekRemaining, shiftAgreedCap);
     }
     const overtimeHours = paidHours - ordinaryHours;
+
+    // Flag the shift agreed-hours breach specifically, so UI can call it out
+    // on this shift without searching the triggers list.
+    if (
+      input.employmentType === "partTime"
+      && shift.agreedShiftHours != null
+      && paidHours > shift.agreedShiftHours + 1e-9
+      && !allOvertime
+    ) {
+      flags.push({
+        kind: "pastAgreedHours",
+        date: shift.shiftDate,
+        detail: `${paidHours.toFixed(2)}h paid on ${shift.shiftDate} past agreed ${shift.agreedShiftHours}h for this shift`,
+      });
+    }
 
     dailyOrdinary.set(shift.shiftDate, (dailyOrdinary.get(shift.shiftDate) ?? 0) + ordinaryHours);
     weeklyOrdinary += ordinaryHours;

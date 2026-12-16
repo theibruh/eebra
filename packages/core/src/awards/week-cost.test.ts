@@ -793,6 +793,108 @@ test("Fast Food part-time 15h agreed: 20h shift week = 15 ord + 5 OT", () => {
   assert.ok(r.flags.some(f => f.kind === "pastAgreedHours"));
 });
 
+// ---------- Part-time past agreed shift hours ----------
+
+test("Part-time Retail: 4h agreed shift worked for 6h = 4 ord + 2 OT", () => {
+  const r = costWeek({
+    awardCode: "MA000004",
+    classificationId: "L1",
+    payPeriodStart: "2026-12-14",
+    dateOfBirth: "1995-01-15",
+    startDate: "2024-01-01",
+    employmentType: "partTime",
+    jurisdiction: "NSW",
+    shifts: [
+      { shiftDate: "2026-12-14", startTime: "09:00", endTime: "15:00", agreedShiftHours: 4 },
+    ],
+  });
+  assert.equal(r.ordinaryHoursTotal, 4);
+  assert.equal(r.overtimeHoursTotal, 2);
+  assert.ok(r.flags.some(f => f.kind === "pastAgreedHours" && f.date === "2026-12-14"));
+  // Ordinary 4 × 2781 = 11124. OT: 2h at Mon-Sat first-3h 150% = 2 × 1.5 × 2781 = 8343.
+  assert.equal(r.ordinaryCentsTotal, 4 * 2781);
+  assert.equal(r.overtimeCentsTotal, Math.round(2 * 1.5 * 2781));
+});
+
+test("Part-time: working exactly agreed hours is all ordinary, no flag", () => {
+  const r = costWeek({
+    awardCode: "MA000004",
+    classificationId: "L1",
+    payPeriodStart: "2026-12-14",
+    dateOfBirth: "1995-01-15",
+    startDate: "2024-01-01",
+    employmentType: "partTime",
+    jurisdiction: "NSW",
+    shifts: [
+      { shiftDate: "2026-12-14", startTime: "09:00", endTime: "13:00", agreedShiftHours: 4 },
+    ],
+  });
+  assert.equal(r.ordinaryHoursTotal, 4);
+  assert.equal(r.overtimeHoursTotal, 0);
+  assert.ok(!r.flags.some(f => f.kind === "pastAgreedHours"));
+});
+
+test("Full-time ignores agreedShiftHours", () => {
+  const r = costWeek({
+    awardCode: "MA000004",
+    classificationId: "L1",
+    payPeriodStart: "2026-12-14",
+    dateOfBirth: "1995-01-15",
+    startDate: "2024-01-01",
+    employmentType: "fullTime",
+    jurisdiction: "NSW",
+    shifts: [
+      { shiftDate: "2026-12-14", startTime: "09:00", endTime: "15:00", agreedShiftHours: 4 },
+    ],
+  });
+  assert.equal(r.ordinaryHoursTotal, 6);
+  assert.equal(r.overtimeHoursTotal, 0);
+  assert.ok(!r.flags.some(f => f.kind === "pastAgreedHours"));
+});
+
+test("Casual ignores agreedShiftHours (no agreement with casuals)", () => {
+  const r = costWeek({
+    awardCode: "MA000004",
+    classificationId: "L1",
+    payPeriodStart: "2026-12-14",
+    dateOfBirth: "1995-01-15",
+    startDate: "2024-01-01",
+    employmentType: "casual",
+    jurisdiction: "NSW",
+    shifts: [
+      { shiftDate: "2026-12-14", startTime: "09:00", endTime: "15:00", agreedShiftHours: 4 },
+    ],
+  });
+  assert.equal(r.ordinaryHoursTotal, 6);
+  assert.equal(r.overtimeHoursTotal, 0);
+  assert.ok(!r.flags.some(f => f.kind === "pastAgreedHours"));
+});
+
+test("Per-shift and weekly agreed hours both apply (whichever hits first)", () => {
+  // Part-time, 10h weekly, two shifts: 3h agreed + 8h agreed. First is fine, second breaches both.
+  const r = costWeek({
+    awardCode: "MA000004",
+    classificationId: "L1",
+    payPeriodStart: "2026-12-14",
+    dateOfBirth: "1995-01-15",
+    startDate: "2024-01-01",
+    employmentType: "partTime",
+    jurisdiction: "NSW",
+    contractedWeeklyHours: 10,
+    shifts: [
+      { shiftDate: "2026-12-14", startTime: "09:00", endTime: "12:00", agreedShiftHours: 3 }, // 3h, exact
+      { shiftDate: "2026-12-15", startTime: "09:00", endTime: "17:00", agreedShiftHours: 8 }, // 8h, exact
+    ],
+  });
+  // 3 + 8 = 11h. Weekly cap 10 hit on Tue. Per-shift agreed caps are also 3 and 8 = 11 total.
+  // Monday: 3h ordinary (meets both per-shift and weekly cap 7 remaining).
+  // Tuesday: 8h paid, cap by weekly cap (10-3 = 7h left), so 7 ord + 1 OT.
+  // Shift agreed 8h not breached. Weekly 10h breached.
+  assert.equal(r.ordinaryHoursTotal, 10);
+  assert.equal(r.overtimeHoursTotal, 1);
+  assert.ok(r.flags.some(f => f.kind === "pastAgreedHours"));
+});
+
 // ---------- Rest between shifts breach (Retail clause 16.6) ----------
 
 test("Retail: 8h rest between shifts triggers 4h breach pay at 200%", () => {
