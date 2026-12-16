@@ -80,47 +80,58 @@ test("Retail: 40h week (8h x 5 days) triggers 2h weekly overtime on Friday", () 
 
 // ---------- Daily overtime trigger ----------
 
-test("Retail: 10h Monday shift triggers 1h daily overtime", () => {
+test("Retail: a single 10h Monday is the long day, all ordinary (clause 15.5)", () => {
   const r = week({
     shifts: [
       { shiftDate: "2026-12-14", startTime: "09:00", endTime: "19:00" }, // 10h
     ],
   });
-  assert.equal(r.ordinaryHoursTotal, 9);
-  assert.equal(r.overtimeHoursTotal, 1);
-  // Ordinary: 9am-6pm (9h). Of that, 9am-6pm covers the weekday evening band from 6pm-6pm so none at 125%
-  //   ... wait the 6pm boundary. 9am-6pm. Exactly up to 6pm. No evening. 9h × 100% × $27.81
-  // Overtime: 6pm-7pm (1h). This was weekday evening at 125%, now OT at 150%.
-  // 9 × $27.81 + 1 × 1.50 × $27.81 = $250.29 + $41.72 = $292.01 (rounded)
-  // 9 × 2781 = 25029. 1h × 150% × 2781 = roundCents(2781 * 150 * 1 / 100) = 4172
-  assert.equal(r.ordinaryCentsTotal, 25029);
-  assert.equal(r.overtimeCentsTotal, 4172);
-  assert.equal(r.grandTotalCents, 29201);
-  assert.ok(r.flags.some(f => f.kind === "pastDailyLimit" && f.date === "2026-12-14"));
-  assert.ok(r.flags.some(f => f.kind === "longDayCandidate"));
+  assert.equal(r.ordinaryHoursTotal, 10);
+  assert.equal(r.overtimeHoursTotal, 0);
+  // 9am-6pm 9h × 100% = 25029. 6pm-7pm 1h weekday evening 125% = round(3476.25) = 3476.
+  assert.equal(r.ordinaryCentsTotal, 25029 + 3476);
+  assert.ok(r.flags.some(f => f.kind === "longDayUsed" && f.date === "2026-12-14"));
+  assert.ok(!r.flags.some(f => f.kind === "pastDailyLimit"));
 });
 
-test("Retail: 13h Monday triggers daily overtime past 9h with tier split", () => {
-  // 9am-10pm = 13h. Ordinary 9h, OT 4h. First 3h OT at 150%, last 1h at 200%.
-  // Note the OT happens 6pm-10pm; the segment was 125% (evening), now split into
-  //   6pm-9pm at 150% (first 3h OT), 9pm-10pm at 200%.
+test("Retail: a second 10h day in the week pays 1h daily overtime", () => {
+  // Monday takes the long day (earliest of equal days). Tuesday is capped at 9h.
   const r = week({
     shifts: [
-      { shiftDate: "2026-12-14", startTime: "09:00", endTime: "22:00" },
+      { shiftDate: "2026-12-14", startTime: "09:00", endTime: "19:00" }, // Mon 10h
+      { shiftDate: "2026-12-15", startTime: "09:00", endTime: "19:00" }, // Tue 10h
     ],
   });
-  assert.equal(r.ordinaryHoursTotal, 9);
-  assert.equal(r.overtimeHoursTotal, 4);
-  // 9 × $27.81 + 3 × 1.50 × $27.81 + 1 × 2.00 × $27.81
-  // = 25029 + 12515 + 5562 = 43106
-  assert.equal(r.ordinaryCentsTotal, 25029);
-  assert.equal(r.overtimeCentsTotal, 12515 + 5562);
+  assert.equal(r.ordinaryHoursTotal, 19);
+  assert.equal(r.overtimeHoursTotal, 1);
+  // Mon 28505. Tue 9h × 100% = 25029, and 6pm-7pm (was evening 125%) becomes OT 150% = 4172.
+  assert.equal(r.ordinaryCentsTotal, 28505 + 25029);
+  assert.equal(r.overtimeCentsTotal, 4172);
+  assert.ok(r.flags.some(f => f.kind === "pastDailyLimit" && f.date === "2026-12-15"));
+  assert.ok(r.flags.some(f => f.kind === "longDayUsed" && f.date === "2026-12-14"));
+});
+
+test("Retail: 16h Monday = 11h long day + 5h OT split 3h@150% and 2h@200%", () => {
+  // 7am-11pm. 9pm-11pm is outside the span, so OT either way. 14h inside span,
+  // capped at 11. OT = 16 - 11 = 5h, carved from the end: 6pm-11pm (evening 125%).
+  const r = week({
+    shifts: [
+      { shiftDate: "2026-12-14", startTime: "07:00", endTime: "23:00" },
+    ],
+  });
+  assert.equal(r.ordinaryHoursTotal, 11);
+  assert.equal(r.overtimeHoursTotal, 5);
+  // Ordinary 7am-6pm 11h × 100% = 30591.
+  // OT 3h × 150% = round(12514.5) = 12515, then 2h × 200% = 11124.
+  assert.equal(r.ordinaryCentsTotal, 30591);
+  assert.equal(r.overtimeCentsTotal, 12515 + 11124);
 });
 
 // ---------- Overtime on Sunday is flat 200% ----------
 
 test("Retail: 10h Sunday shift = 9h ordinary 150% + 1h overtime 200%", () => {
-  // 2026-12-20 is Sunday
+  // 2026-12-20 is Sunday. Sunday's span is 9am-6pm, so 6pm-7pm is outside the
+  // span and is overtime even though the 10h day is within the long day cap.
   const r = week({
     shifts: [{ shiftDate: "2026-12-20", startTime: "09:00", endTime: "19:00" }],
   });
@@ -135,29 +146,31 @@ test("Retail: 10h Sunday shift = 9h ordinary 150% + 1h overtime 200%", () => {
 
 // ---------- Overtime on public holiday is flat 250% ----------
 
-test("Retail: 10h Christmas Day shift = 9h ord 225% + 1h OT 250%", () => {
-  // 2026-12-25 Christmas Day NSW
+test("Retail: 12h Christmas Day shift = 11h ord 225% + 1h OT 250%", () => {
+  // 2026-12-25 Christmas Day NSW (a Friday). 7am-7pm sits inside the span.
   const r = week({
-    shifts: [{ shiftDate: "2026-12-25", startTime: "09:00", endTime: "19:00" }],
+    shifts: [{ shiftDate: "2026-12-25", startTime: "07:00", endTime: "19:00" }],
   });
-  assert.equal(r.ordinaryHoursTotal, 9);
+  assert.equal(r.ordinaryHoursTotal, 11);
   assert.equal(r.overtimeHoursTotal, 1);
-  assert.equal(r.ordinaryCentsTotal, Math.round(9 * 2.25 * 2781));
-  assert.equal(r.overtimeCentsTotal, Math.round(1 * 2.50 * 2781));
+  // 11 × 2.25 × 2781 = 68829.75 → 68830. 1 × 2.50 × 2781 = 6952.5 → 6953.
+  assert.equal(r.ordinaryCentsTotal, 68830);
+  assert.equal(r.overtimeCentsTotal, 6953);
 });
 
 // ---------- Casual overtime ----------
 
-test("Casual Retail: 10h Monday shift gets 175% for first OT hour", () => {
+test("Casual Retail: 12h Monday gets 175% for the first OT hour", () => {
+  // Table 10 gives casuals 11h on one day of the week too.
   const r = week({
     type: "casual",
-    shifts: [{ shiftDate: "2026-12-14", startTime: "09:00", endTime: "19:00" }],
+    shifts: [{ shiftDate: "2026-12-14", startTime: "07:00", endTime: "19:00" }],
   });
-  assert.equal(r.ordinaryHoursTotal, 9);
+  assert.equal(r.ordinaryHoursTotal, 11);
   assert.equal(r.overtimeHoursTotal, 1);
-  // Ordinary 9h × 1.25 (casual) × $27.81, OT 1h × 1.75 × $27.81
-  assert.equal(r.ordinaryCentsTotal, Math.round(9 * 1.25 * 2781));
-  assert.equal(r.overtimeCentsTotal, Math.round(1 * 1.75 * 2781));
+  // Ordinary 7am-6pm 11h × 125% casual = 38238.75 → 38239. OT 6pm-7pm 175% = 4866.75 → 4867.
+  assert.equal(r.ordinaryCentsTotal, 38239);
+  assert.equal(r.overtimeCentsTotal, 4867);
 });
 
 // ---------- Fast Food overtime past 2h tier ----------
@@ -202,20 +215,21 @@ test("super is 12 percent of ordinary earnings only, not overtime", () => {
 // ---------- Break deduction stays correct ----------
 
 test("unpaid break during ordinary time pushes overtime out", () => {
-  // A 10h shift with a 30 minute break has 9.5h paid: 9h ordinary + 0.5h OT.
-  // Without the break: 9h ordinary + 1h OT. So the break both deducts pay and
-  // shifts 0.5h of the shift from overtime to ordinary at the evening band.
+  // 7am-7pm is 12h. With a 30 minute break, 11.5h paid: 11h ordinary + 0.5h OT.
+  // Without the break: 11h ordinary + 1h OT. So the break both deducts pay and
+  // shifts 0.5h from overtime back to ordinary at the evening band.
   const withBreak = week({
-    shifts: [{ shiftDate: "2026-12-14", startTime: "09:00", endTime: "19:00", unpaidBreakMinutes: 30 }],
+    shifts: [{ shiftDate: "2026-12-14", startTime: "07:00", endTime: "19:00", unpaidBreakMinutes: 30 }],
   });
   const noBreak = week({
-    shifts: [{ shiftDate: "2026-12-14", startTime: "09:00", endTime: "19:00" }],
+    shifts: [{ shiftDate: "2026-12-14", startTime: "07:00", endTime: "19:00" }],
   });
-  // withBreak: 9h × $27.81 + 0.5h × 125% × $27.81 + 0.5h × 150% × $27.81 - 0.5h × 100% × $27.81 break
-  //          = 25029 + 1738 + 2086 - 1391 = 27462
-  assert.equal(withBreak.grandTotalCents, 27462);
-  // noBreak: 9h × $27.81 + 1h × 150% × $27.81 = 25029 + 4172 = 29201
-  assert.equal(noBreak.grandTotalCents, 29201);
+  // withBreak: 11h × 100% = 30591, 0.5h evening 125% = round(1738.125) = 1738,
+  // 0.5h OT 150% = round(2085.75) = 2086, break 0.5h at 100% = round(1390.5) = 1391.
+  // 30591 + 1738 + 2086 - 1391 = 33024
+  assert.equal(withBreak.grandTotalCents, 33024);
+  // noBreak: 30591 + 1h OT 150% (4172) = 34763
+  assert.equal(noBreak.grandTotalCents, 34763);
 });
 
 // ---------- Invariants ----------
@@ -284,18 +298,20 @@ test("daily OT past 9h on Monday also counts against weekly 38h cap", () => {
 test("two shifts on the same day combine for the daily cap", () => {
   const r = week({
     shifts: [
-      { shiftDate: "2026-12-14", startTime: "09:00", endTime: "13:00" }, // 4h
-      { shiftDate: "2026-12-14", startTime: "14:00", endTime: "20:00" }, // 6h = 10h total on Mon
+      { shiftDate: "2026-12-14", startTime: "07:00", endTime: "13:00" }, // 6h
+      { shiftDate: "2026-12-14", startTime: "14:00", endTime: "20:00" }, // 6h = 12h total on Mon
     ],
   });
-  // 9h ordinary + 1h OT, OT comes from the end of the second shift (7pm-8pm)
-  assert.equal(r.ordinaryHoursTotal, 9);
+  // Long day cap 11h: 11h ordinary + 1h OT, OT comes from the end of the second shift (7pm-8pm)
+  assert.equal(r.ordinaryHoursTotal, 11);
   assert.equal(r.overtimeHoursTotal, 1);
+  assert.equal(r.shifts[0]!.overtimeHours, 0);
+  assert.equal(r.shifts[1]!.overtimeHours, 1);
 });
 
-// ---------- Retail long day exemption (clause 15.5) ----------
+// ---------- Retail long day (clause 15.5) ----------
 
-test("Retail long day: 10h Monday with allowLongDay is all ordinary", () => {
+test("Retail long day: 10h Monday is all ordinary", () => {
   // 7am-5pm = 10h straight ordinary (no evening band in this window).
   const r = costWeek({
     awardCode: "MA000004",
@@ -305,7 +321,6 @@ test("Retail long day: 10h Monday with allowLongDay is all ordinary", () => {
     startDate: "2024-01-01",
     employmentType: "fullTime",
     jurisdiction: "NSW",
-    allowLongDay: true,
     shifts: [{ shiftDate: "2026-12-14", startTime: "07:00", endTime: "17:00" }],
   });
   assert.equal(r.ordinaryHoursTotal, 10);
@@ -318,7 +333,7 @@ test("Retail long day: 10h Monday with allowLongDay is all ordinary", () => {
   assert.ok(!r.flags.some(f => f.kind === "pastDailyLimit"));
 });
 
-test("Retail long day: 12h Monday with allowLongDay = 11 ordinary + 1 OT", () => {
+test("Retail long day: 12h Monday = 11 ordinary + 1 OT", () => {
   const r = costWeek({
     awardCode: "MA000004",
     classificationId: "L1",
@@ -327,7 +342,6 @@ test("Retail long day: 12h Monday with allowLongDay = 11 ordinary + 1 OT", () =>
     startDate: "2024-01-01",
     employmentType: "fullTime",
     jurisdiction: "NSW",
-    allowLongDay: true,
     shifts: [{ shiftDate: "2026-12-14", startTime: "07:00", endTime: "19:00" }],
   });
   assert.equal(r.ordinaryHoursTotal, 11);
@@ -341,21 +355,22 @@ test("Retail long day: 12h Monday with allowLongDay = 11 ordinary + 1 OT", () =>
   assert.ok(r.flags.some(f => f.kind === "pastDailyLimit"));
 });
 
-test("Retail long day: without allowLongDay, 10h Monday pays daily OT and flags a candidate", () => {
-  const r = costWeek({
-    awardCode: "MA000004",
-    classificationId: "L1",
-    payPeriodStart: "2026-12-14",
-    dateOfBirth: "1995-01-15",
-    startDate: "2024-01-01",
-    employmentType: "fullTime",
-    jurisdiction: "NSW",
-    shifts: [{ shiftDate: "2026-12-14", startTime: "07:00", endTime: "17:00" }],
-  });
-  assert.equal(r.ordinaryHoursTotal, 9);
-  assert.equal(r.overtimeHoursTotal, 1);
-  assert.ok(r.flags.some(f => f.kind === "longDayCandidate" && f.date === "2026-12-14"));
-  assert.ok(!r.flags.some(f => f.kind === "longDayUsed"));
+test("Retail long day applies to casuals and part time too (Table 10, clause 15.5)", () => {
+  for (const employmentType of ["casual", "partTime"] as const) {
+    const r = costWeek({
+      awardCode: "MA000004",
+      classificationId: "L1",
+      payPeriodStart: "2026-12-14",
+      dateOfBirth: "1995-01-15",
+      startDate: "2024-01-01",
+      employmentType,
+      jurisdiction: "NSW",
+      shifts: [{ shiftDate: "2026-12-14", startTime: "07:00", endTime: "17:00" }],
+    });
+    assert.equal(r.ordinaryHoursTotal, 10, employmentType);
+    assert.equal(r.overtimeHoursTotal, 0, employmentType);
+    assert.ok(r.flags.some(f => f.kind === "longDayUsed"), employmentType);
+  }
 });
 
 test("Retail long day: picks the day with the most hours when two are over 9h", () => {
@@ -367,7 +382,6 @@ test("Retail long day: picks the day with the most hours when two are over 9h", 
     startDate: "2024-01-01",
     employmentType: "fullTime",
     jurisdiction: "NSW",
-    allowLongDay: true,
     shifts: [
       { shiftDate: "2026-12-14", startTime: "07:00", endTime: "17:00" }, // Mon 10h
       { shiftDate: "2026-12-15", startTime: "07:00", endTime: "18:00" }, // Tue 11h (longer)
@@ -379,22 +393,11 @@ test("Retail long day: picks the day with the most hours when two are over 9h", 
   assert.equal(r.ordinaryHoursTotal, 20);
   assert.equal(r.overtimeHoursTotal, 1);
   assert.ok(r.flags.some(f => f.kind === "longDayUsed" && f.date === "2026-12-15"));
-  assert.ok(r.flags.some(f => f.kind === "longDayCandidate" && f.date === "2026-12-14"));
+  assert.ok(r.flags.some(f => f.kind === "pastDailyLimit" && f.date === "2026-12-14"));
 });
 
-test("Fast Food: allowLongDay is ignored (award has no long day rule)", () => {
-  const withFlag = costWeek({
-    awardCode: "MA000003",
-    classificationId: "L1",
-    payPeriodStart: "2026-12-14",
-    dateOfBirth: "1995-01-15",
-    startDate: "2024-01-01",
-    employmentType: "fullTime",
-    jurisdiction: "NSW",
-    allowLongDay: true,
-    shifts: [{ shiftDate: "2026-12-14", startTime: "07:00", endTime: "19:00" }],
-  });
-  const withoutFlag = costWeek({
+test("Fast Food: no long day, 12h Monday = 11h ordinary + 1h OT at 150%", () => {
+  const r = costWeek({
     awardCode: "MA000003",
     classificationId: "L1",
     payPeriodStart: "2026-12-14",
@@ -404,8 +407,11 @@ test("Fast Food: allowLongDay is ignored (award has no long day rule)", () => {
     jurisdiction: "NSW",
     shifts: [{ shiftDate: "2026-12-14", startTime: "07:00", endTime: "19:00" }],
   });
-  assert.equal(withFlag.grandTotalCents, withoutFlag.grandTotalCents);
-  assert.ok(!withFlag.flags.some(f => f.kind === "longDayUsed"));
+  assert.equal(r.ordinaryHoursTotal, 11);
+  assert.equal(r.overtimeHoursTotal, 1);
+  assert.equal(r.ordinaryCentsTotal, 30591);
+  assert.equal(r.overtimeCentsTotal, 4172);
+  assert.ok(!r.flags.some(f => f.kind === "longDayUsed"));
 });
 
 // ---------- Fast Food: more than 5 days a week (clause 20.1(a)(d)) ----------
@@ -1000,13 +1006,12 @@ test("Retail: overtime meal allowance when overtime past 1h and manager asserts 
     employmentType: "fullTime",
     jurisdiction: "NSW",
     shifts: [
-      // 11h shift, 2h overtime past the 9h daily cap. Eligible for OT meal.
-      { shiftDate: "2026-12-14", startTime: "09:00", endTime: "20:00", unpaidBreakMinutes: 60, overtimeMealEligible: true },
+      // 7am-8pm, 1h break = 12h paid. Long day cap 11h, so exactly 1h OT.
+      { shiftDate: "2026-12-14", startTime: "07:00", endTime: "20:00", unpaidBreakMinutes: 60, overtimeMealEligible: true },
     ],
   });
-  // OT meal: $24.56. Overtime hours = 10 paid - 9 ord = 1h... hmm, 11h gross - 1h break = 10h paid. OT = 10-9 = 1h.
-  // Rule: overtime > 1h. 1h is not strictly > 1h. So no allowance should fire.
-  // Let me verify: overtimeMoreThanHours is 1. r.overtimeHours is 1. 1 <= 1 so no.
+  // The award pays the meal only for overtime of MORE than 1h. Exactly 1h does not qualify.
+  assert.equal(r.shifts[0]!.overtimeHours, 1);
   assert.ok(!r.allowances.some(a => a.id === "overtimeMeal"));
 });
 
@@ -1020,10 +1025,11 @@ test("Retail: overtime meal allowance fires when overtime is more than 1h", () =
     employmentType: "fullTime",
     jurisdiction: "NSW",
     shifts: [
-      // 12h gross, 1h break -> 11h paid. OT = 11 - 9 = 2h. > 1h, fires meal.
-      { shiftDate: "2026-12-14", startTime: "09:00", endTime: "21:00", unpaidBreakMinutes: 60, overtimeMealEligible: true },
+      // 7am-9pm, 1h break = 13h paid, all inside the span. OT = 13 - 11 = 2h, fires the meal.
+      { shiftDate: "2026-12-14", startTime: "07:00", endTime: "21:00", unpaidBreakMinutes: 60, overtimeMealEligible: true },
     ],
   });
+  assert.equal(r.shifts[0]!.overtimeHours, 2);
   assert.ok(r.allowances.some(a => a.id === "overtimeMeal"));
   // 2h OT is not more than 4h, so no second meal.
   assert.ok(!r.allowances.some(a => a.id === "overtimeMealExtra"));
@@ -1102,10 +1108,10 @@ test("Retail: delivery km fall back to the own car rate (no delivery rate in Ret
 });
 
 test("Retail: overtime meal plus second meal when overtime is past 4h", () => {
-  // 9am-11pm with 1h break = 13h paid. 2h outside span (9pm-11pm) and 9h ordinary cap:
-  // OT = 13 - 9 = 4h... need more than 4. Use 8am-11pm, 1h break = 14h paid, OT 5h.
+  // 6am-11pm, 1h break = 16h paid. 3h outside span (6am-7am, 9pm-11pm), 13h inside
+  // capped at 11. OT = 16 - 11 = 5h, more than 4h, so both meals pay.
   const r = allowanceWeek("MA000004", {}, [
-    { shiftDate: "2026-12-14", startTime: "08:00", endTime: "23:00", unpaidBreakMinutes: 60, overtimeMealEligible: true },
+    { shiftDate: "2026-12-14", startTime: "06:00", endTime: "23:00", unpaidBreakMinutes: 60, overtimeMealEligible: true },
   ]);
   assert.equal(r.shifts[0]!.overtimeHours, 5);
   assert.deepEqual(r.allowances.map(a => [a.id, a.cents]), [["overtimeMeal", 2456], ["overtimeMealExtra", 2227]]);
@@ -1148,16 +1154,17 @@ test("Retail: Monday 5am-10am gets 2h outside span as OT", () => {
   assert.ok(r.flags.some(f => f.kind === "outsideSpan" && f.date === "2026-12-14"));
 });
 
-test("Retail: Monday 9am-11pm gets 2h outside span at the end as OT", () => {
-  // Monday span 7am-9pm. 9pm-11pm = 2h outside at end. 9am-9pm = 12h gross:
-  // 9h ordinary (within daily cap) + 3h evening at 125% (OT past 9h cap). Actually
-  // insideSpan = 14 - 2 = 12. So ordinary = min(12, 9) = 9h.
-  // overtime = 14 - 9 = 5h. 5h at Mon-Sat tier: first 3h at 150%, past at 200%.
+test("Retail: Monday 1pm-11pm gets 2h outside span at the end as OT", () => {
+  // Monday span 7am-9pm. 9pm-11pm = 2h outside. 1pm-9pm = 8h inside, under every cap.
   const r = week({
-    shifts: [{ shiftDate: "2026-12-14", startTime: "09:00", endTime: "23:00", unpaidBreakMinutes: 60 }],
+    shifts: [{ shiftDate: "2026-12-14", startTime: "13:00", endTime: "23:00" }],
   });
-  assert.equal(r.ordinaryHoursTotal, 9);
-  assert.equal(r.overtimeHoursTotal, 4); // 14h gross - 1h break = 13h paid. 9 ord + 4 OT.
+  assert.equal(r.ordinaryHoursTotal, 8);
+  assert.equal(r.overtimeHoursTotal, 2);
+  // Ordinary: 1pm-6pm 5h × 100% = 13905, 6pm-9pm 3h evening 125% = round(10428.75) = 10429.
+  // OT 2h × 150% = 8343.
+  assert.equal(r.ordinaryCentsTotal, 13905 + 10429);
+  assert.equal(r.overtimeCentsTotal, 8343);
   assert.ok(r.flags.some(f => f.kind === "outsideSpan"));
 });
 
@@ -1180,7 +1187,8 @@ test("Retail: span exception newsagency widens span to 5am start", () => {
 });
 
 test("Retail: span exception videoShop widens end to midnight", () => {
-  // 9am-11pm with videoShop: all 14h inside (span now 7am-midnight). Daily cap 9h still applies.
+  // Same 1pm-11pm shift as above, but the video shop span runs to midnight,
+  // so all 10h are inside the span and ordinary (the long day allows 10h).
   const r = costWeek({
     awardCode: "MA000004",
     classificationId: "L1",
@@ -1190,11 +1198,10 @@ test("Retail: span exception videoShop widens end to midnight", () => {
     employmentType: "fullTime",
     jurisdiction: "NSW",
     storeSpanExceptions: ["videoShop"],
-    shifts: [{ shiftDate: "2026-12-14", startTime: "09:00", endTime: "23:00", unpaidBreakMinutes: 60 }],
+    shifts: [{ shiftDate: "2026-12-14", startTime: "13:00", endTime: "23:00" }],
   });
-  // 14h gross - 1h break = 13h paid. All inside span. Daily cap 9h. 4h OT.
-  assert.equal(r.ordinaryHoursTotal, 9);
-  assert.equal(r.overtimeHoursTotal, 4);
+  assert.equal(r.ordinaryHoursTotal, 10);
+  assert.equal(r.overtimeHoursTotal, 0);
   assert.ok(!r.flags.some(f => f.kind === "outsideSpan"));
 });
 
@@ -1388,7 +1395,6 @@ test("Retail long day does not raise the weekly cap", () => {
     startDate: "2024-01-01",
     employmentType: "fullTime",
     jurisdiction: "NSW",
-    allowLongDay: true,
     shifts: [
       { shiftDate: "2026-12-14", startTime: "07:00", endTime: "18:00" }, // Mon 11h
       { shiftDate: "2026-12-15", startTime: "07:00", endTime: "16:00" }, // Tue 9h

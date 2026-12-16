@@ -5,8 +5,8 @@
 // Overtime triggers covered here:
 //   - weekly ordinary cap (38 hours by default, both awards)
 //   - daily ordinary cap (Retail 9, Fast Food 11)
-//   - Retail long day up to 11 ordinary hours on one agreed day per week
-//     (enabled with allowLongDay on the input)
+//   - Retail long day: up to 11 ordinary hours on one day per week, which
+//     the employer may roster without agreement (clause 15.5)
 //   - more than 5 days a week for Fast Food full time and part time
 //     (clause 20.1(a)(d) with the 20.2(b) 6-days-if-next-week-smaller
 //     exemption; pass nextWeekWorkedDays on the input to use it)
@@ -109,10 +109,6 @@ export interface WeekCostInput {
   jurisdiction: Jurisdiction;
   includeRegions?: ReadonlySet<string>;
   shifts: WeekShiftInput[];
-  // Retail only, clause 15.5. By workplace agreement, one day a week may run up
-  // to 11 ordinary hours instead of 9. When true, the engine picks the day
-  // with the most paid hours as the long day. Ignored on awards with no longDay.
-  allowLongDay?: boolean;
   // Fast Food clause 20.2(b) exemption. If the next week is rostered for
   // this many days or fewer, a 6th day in the current week is ordinary rather
   // than overtime. Only considered when the award has pastDaysPerWeek with a
@@ -182,7 +178,6 @@ export interface WeekFlag {
   kind:
     | "pastDailyLimit"
     | "pastWeeklyLimit"
-    | "longDayCandidate"
     | "longDayUsed"
     | "sundayMinimumOvertime"
     | "pastDaysPerWeek"
@@ -599,10 +594,12 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
     dailyTotalPaid.set(shift.shiftDate, prev + shiftResults[i]!.paidHours);
   }
 
-  // Pick the long day: the date with the most paid hours above the base daily
-  // limit. Only one per week, as allowed by the award.
+  // Retail clause 15.5: the employer may roster up to 11 ordinary hours on one
+  // day a week, no agreement needed (Table 10 gives casuals the same). The day
+  // with the most paid hours above the base limit is that day; ties go to the
+  // earliest date.
   let longDayDate: CalendarDate | null = null;
-  if (input.allowLongDay === true && longDayRule != null) {
+  if (longDayRule != null) {
     for (const [date, hours] of dailyTotalPaid.entries()) {
       if (hours > baseDailyLimit) {
         const current = longDayDate == null ? -1 : (dailyTotalPaid.get(longDayDate) ?? 0);
@@ -870,9 +867,7 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
     }
   }
 
-  // Flags: day past the applicable daily limit, long day used, long day
-  // candidate (another day over the base limit that didn't get the long day),
-  // week past the weekly limit.
+  // Flags: long day used, day past its daily limit, week past the weekly limit.
   if (longDayDate != null && longDayRule != null) {
     flags.push({
       kind: "longDayUsed",
@@ -887,18 +882,6 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
         kind: "pastDailyLimit",
         date,
         detail: `${hours.toFixed(2)}h on ${date}, limit ${cap}h`,
-      });
-    }
-    if (
-      longDayRule != null &&
-      date !== longDayDate &&
-      hours > baseDailyLimit &&
-      hours <= longDayRule.hours
-    ) {
-      flags.push({
-        kind: "longDayCandidate",
-        date,
-        detail: `${date} could use the long day exemption up to ${longDayRule.hours}h`,
       });
     }
   }
