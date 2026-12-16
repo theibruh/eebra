@@ -8,7 +8,7 @@ import { test } from "node:test";
 import type { EmploymentType } from "../types.ts";
 import type { AwardCode } from "./award-types.ts";
 import type { Jurisdiction } from "./public-holidays.ts";
-import { SUPER_PERCENT, costWeek, type WeekShiftInput } from "./week-cost.ts";
+import { SUPER_PERCENT, costWeek, type WeekCostInput, type WeekShiftInput } from "./week-cost.ts";
 
 function week(args: {
   award?: AwardCode;
@@ -1496,4 +1496,188 @@ test("Retail long day does not raise the weekly cap", () => {
   });
   assert.equal(r.ordinaryHoursTotal, 38);
   assert.equal(r.overtimeHoursTotal, 9);
+});
+
+// ---------- Retail shiftwork (Part 6, clauses 23 to 27) ----------
+
+function shiftworkWeek(extra: Partial<WeekCostInput>, shifts: WeekShiftInput[]) {
+  return costWeek({
+    awardCode: "MA000004",
+    classificationId: "L1",
+    payPeriodStart: "2026-12-14",
+    dateOfBirth: "1995-01-15",
+    startDate: "2024-01-01",
+    employmentType: "fullTime",
+    jurisdiction: "NSW",
+    isShiftworker: true,
+    ...extra,
+    shifts,
+  });
+}
+
+test("Shiftwork: Mon 10pm to Tue 6am is 130% for every hour, break paid", () => {
+  // Clause 25.1(a): 130% midnight Sunday to midnight Friday. Clause 26: breaks
+  // are paid, so the 30m break is not taken off. No outside span overtime.
+  // Mon 2h: 2 x 1.30 x 2781 = 7230.6, so 7231. Tue 6h: 21691.8, so 21692.
+  const r = shiftworkWeek({}, [
+    { shiftDate: "2026-12-14", startTime: "22:00", endTime: "06:00", unpaidBreakMinutes: 30 },
+  ]);
+  const s = r.shifts[0]!;
+  assert.equal(s.shiftworkKind, "standard");
+  assert.equal(s.ordinaryHours, 8);
+  assert.equal(s.overtimeHours, 0);
+  assert.equal(s.breakDeductionCents, 0);
+  assert.equal(s.totalCents, 7231 + 21692);
+  assert.ok(!r.flags.some(f => f.kind === "outsideSpan"));
+});
+
+test("Shiftwork: Saturday hours 150%, Sunday hours 175%", () => {
+  // Sat 10pm to Sun 6am. Sat 2h x 1.50 x 2781 = 8343. Sun 6h x 1.75 x 2781 =
+  // 29200.5, so 29201.
+  const r = shiftworkWeek({}, [
+    { shiftDate: "2026-12-19", startTime: "22:00", endTime: "06:00" },
+  ]);
+  assert.equal(r.shifts[0]!.totalCents, 8343 + 29201);
+});
+
+test("Shiftwork: casual Mon to Fri rate is 155% with the loading included", () => {
+  // Mon 10pm to Tue 2am. Each 2h piece: 2 x 1.55 x 2781 = 8621.1, so 8621.
+  const r = shiftworkWeek({ employmentType: "casual" }, [
+    { shiftDate: "2026-12-14", startTime: "22:00", endTime: "02:00" },
+  ]);
+  assert.equal(r.shifts[0]!.totalCents, 8621 * 2);
+});
+
+test("Shiftwork: a 6pm to 9pm shift inside the span is not shiftwork", () => {
+  // Clause 24.3. Paid as a normal Monday evening at 125%: 3 x 1.25 x 2781 =
+  // 10428.75, so 10429.
+  const r = shiftworkWeek({}, [
+    { shiftDate: "2026-12-14", startTime: "18:00", endTime: "21:00" },
+  ]);
+  assert.equal(r.shifts[0]!.shiftworkKind, null);
+  assert.equal(r.shifts[0]!.totalCents, 10429);
+});
+
+test("Shiftwork: a shift starting at 4am is shiftwork, one starting at 5am is not", () => {
+  // Clause 24.1: starts before 5am. Tue 4am to 12pm all at 130%:
+  // 8 x 1.30 x 2781 = 28922.4, so 28922.
+  const early = shiftworkWeek({}, [
+    { shiftDate: "2026-12-15", startTime: "04:00", endTime: "12:00" },
+  ]);
+  assert.equal(early.shifts[0]!.shiftworkKind, "standard");
+  assert.equal(early.shifts[0]!.totalCents, 28922);
+  const five = shiftworkWeek({}, [
+    { shiftDate: "2026-12-15", startTime: "05:00", endTime: "13:00" },
+  ]);
+  assert.equal(five.shifts[0]!.shiftworkKind, null);
+  assert.ok(five.flags.some(f => f.kind === "outsideSpan"));
+});
+
+test("Shiftwork: a shift starting on a public holiday is 225% for all hours", () => {
+  // Australia Day 2027 is Tuesday 26 January. Tue 10pm to Wed 6am began on
+  // the holiday, so clause 25.3(b) makes every hour 225%.
+  // Tue 2h: 2 x 2.25 x 2781 = 12514.5, so 12515. Wed 6h: 37543.5, so 37544.
+  const r = shiftworkWeek({ payPeriodStart: "2027-01-25" }, [
+    { shiftDate: "2027-01-26", startTime: "22:00", endTime: "06:00" },
+  ]);
+  assert.equal(r.shifts[0]!.totalCents, 12515 + 37544);
+  assert.ok(!r.flags.some(f => f.kind === "shiftworkHolidayHours"));
+});
+
+test("Shiftwork: hours that run into a public holiday get 225% and a check flag", () => {
+  // Mon 25 Jan 2027 10pm to Tue 6am. Mon 2h at 130% = 7231. Tue is Australia
+  // Day, so 6h at 225% = 37544.
+  const r = shiftworkWeek({ payPeriodStart: "2027-01-25" }, [
+    { shiftDate: "2027-01-25", startTime: "22:00", endTime: "06:00" },
+  ]);
+  assert.equal(r.shifts[0]!.totalCents, 7231 + 37544);
+  assert.ok(r.flags.some(f => f.kind === "shiftworkHolidayHours" && f.date === "2027-01-25"));
+});
+
+test("Shiftwork: weekly overtime on Sunday hours keeps the higher 175% rate", () => {
+  // Mon to Thu 9am to 5pm, not shiftwork (paid breaks, 32h). Sat 10pm to Sun
+  // 6am is shiftwork: 6h ordinary (38 reached) then 2h overtime. The overtime
+  // tier for a Saturday start is 150%, but those hours fall on Sunday where
+  // the shiftwork rate is 175%, so 175% is paid.
+  // Sat 2h x 1.50 = 8343. Sun 4h x 1.75 = 19467. Sun 2h x 1.75 = 9733.5, so 9734.
+  const r = shiftworkWeek({}, [
+    { shiftDate: "2026-12-14", startTime: "09:00", endTime: "17:00" },
+    { shiftDate: "2026-12-15", startTime: "09:00", endTime: "17:00" },
+    { shiftDate: "2026-12-16", startTime: "09:00", endTime: "17:00" },
+    { shiftDate: "2026-12-17", startTime: "09:00", endTime: "17:00" },
+    { shiftDate: "2026-12-19", startTime: "22:00", endTime: "06:00" },
+  ]);
+  const sat = r.shifts[4]!;
+  assert.equal(sat.ordinaryHours, 6);
+  assert.equal(sat.overtimeHours, 2);
+  assert.equal(sat.ordinaryCents, 8343 + 19467);
+  assert.equal(sat.overtimeCents, 9734);
+  assert.ok(r.flags.some(f => f.kind === "shiftworkMixedWeek"));
+});
+
+test("Shiftwork: breaks are paid on a shiftworker's normal shifts too", () => {
+  // Clause 26 covers all breaks taken by shiftworkers. Mon 9am to 5pm with a
+  // 30m break is 8h paid at 100% = 22248.
+  const r = shiftworkWeek({}, [
+    { shiftDate: "2026-12-14", startTime: "09:00", endTime: "17:00", unpaidBreakMinutes: 30 },
+  ]);
+  assert.equal(r.shifts[0]!.totalCents, 22248);
+  assert.ok(!r.flags.some(f => f.kind === "shiftworkMixedWeek"));
+});
+
+test("Baking: a 3am start is the 112.5% early morning rate with no overtime", () => {
+  // Clause 25.2(a). Mon 3am to 11am: 8 x 1.125 x 2781 = 25029. The hours
+  // before 7am are not outside span overtime.
+  const r = shiftworkWeek({ isBakingProduction: true }, [
+    { shiftDate: "2026-12-14", startTime: "03:00", endTime: "11:00" },
+  ]);
+  const s = r.shifts[0]!;
+  assert.equal(s.shiftworkKind, "baking");
+  assert.equal(s.overtimeHours, 0);
+  assert.equal(s.totalCents, 25029);
+});
+
+test("Baking: a 1am start is 130%, past 9 hours is normal overtime", () => {
+  // Clause 25.2(b) and (c). Mon 1am to 11am is 10h. 9h x 1.30 x 2781 =
+  // 32537.7, so 32538. The 10th hour is Monday overtime at 150% = 4171.5, so 4172.
+  const r = shiftworkWeek({ isBakingProduction: true }, [
+    { shiftDate: "2026-12-14", startTime: "01:00", endTime: "11:00" },
+  ]);
+  const s = r.shifts[0]!;
+  assert.equal(s.ordinaryHours, 9);
+  assert.equal(s.overtimeHours, 1);
+  assert.equal(s.ordinaryCents, 32538);
+  assert.equal(s.overtimeCents, 4172);
+  // The 11 hour long day does not apply to a baking day.
+  assert.ok(!r.flags.some(f => f.kind === "longDayUsed"));
+  assert.ok(r.flags.some(f => f.kind === "pastDailyLimit" && f.date === "2026-12-14"));
+});
+
+test("Baking: a Saturday shift pays the higher Saturday rate and is flagged", () => {
+  // Saturday is 125% for a normal shift, above the 112.5% baking rate.
+  // 8 x 1.25 x 2781 = 27810.
+  const r = shiftworkWeek({ isBakingProduction: true }, [
+    { shiftDate: "2026-12-19", startTime: "03:00", endTime: "11:00" },
+  ]);
+  assert.equal(r.shifts[0]!.totalCents, 27810);
+  assert.ok(r.flags.some(f => f.kind === "bakingPenaltyCheck"));
+});
+
+test("Baking: a baker's 10pm start is not shiftwork", () => {
+  // Clause 24.1 excludes baking production employees, and 24.2 only covers
+  // midnight to 6am starts.
+  const r = shiftworkWeek({ isBakingProduction: true }, [
+    { shiftDate: "2026-12-14", startTime: "22:00", endTime: "02:00" },
+  ]);
+  assert.equal(r.shifts[0]!.shiftworkKind, null);
+});
+
+test("Shiftwork flag is ignored on Fast Food, which has no shiftwork rules", () => {
+  const shifts: WeekShiftInput[] = [
+    { shiftDate: "2026-12-14", startTime: "22:00", endTime: "06:00", unpaidBreakMinutes: 30 },
+  ];
+  const withFlag = shiftworkWeek({ awardCode: "MA000003" }, shifts);
+  const without = shiftworkWeek({ awardCode: "MA000003", isShiftworker: false }, shifts);
+  assert.equal(withFlag.grandTotalCents, without.grandTotalCents);
+  assert.equal(withFlag.shifts[0]!.shiftworkKind, null);
 });

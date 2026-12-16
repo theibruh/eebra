@@ -10,9 +10,9 @@
 //   - more than 5 days a week for Fast Food full time and part time
 //     (clause 20.1(a)(d) with the 20.2(b) 6-days-if-next-week-smaller
 //     exemption; pass nextWeekWorkedDays on the input to use it)
-//   - Fast Food Sunday overtime 4 hour minimum (clause 20.5): when a
-//     Sunday has any overtime, the engine tops it up to 4 hours at the
-//     Sunday overtime rate
+//   - Fast Food Sunday overtime 4 hour minimum (clause 20.5): a Sunday
+//     shift that is all overtime and does not touch ordinary hours is
+//     topped up to 4 hours at the Sunday overtime rate
 //   - part time past their agreed weekly hours (clause 10.6 Retail,
 //     clause 10/20.3 Fast Food) via contractedWeeklyHours on the input
 //   - part time past their agreed hours for a specific shift
@@ -21,6 +21,11 @@
 //     on a new day with less than the minimum break pays every hour at
 //     breachPercent (200%, casuals 225%) until a full minimum break.
 //     Fast Food does not set a minimum so no breach applies.
+//
+// Retail shiftwork (Part 6), only for people flagged isShiftworker: shifts
+// starting 6pm to before 5am (bakers midnight to before 6am) are paid at the
+// shiftwork or baking rates instead of penalties and outside span overtime,
+// every break is paid, and daily and weekly overtime still applies.
 //
 // Not covered (Eebra has no planned vs actual yet; waits for Ticket 8 kiosk):
 //   - before rostered start or after rostered finish
@@ -47,6 +52,7 @@ import type {
   Cents,
   ClockTime,
   OvertimeTier,
+  ShiftworkRules,
   SpanExceptionId,
 } from "./award-types.ts";
 import { awardByCode, resolveBaseRate, selectDated } from "./base-rate.ts";
@@ -136,7 +142,16 @@ export interface WeekCostInput {
   // Allowances tied to the person rather than the shift. The engine pays the
   // applicable amounts once per week.
   personAllowances?: PersonAllowanceInput;
+  // Retail Part 6 (clause 23.1): the person is employed to do shiftwork.
+  // Their breaks are paid (clause 26) and shifts that count as shiftwork are
+  // paid at the shiftwork rates. Ignored for awards without shiftwork rules.
+  isShiftworker?: boolean;
+  // Retail clause 24.2: the shiftworker is a baking production employee.
+  // Only read when isShiftworker is true.
+  isBakingProduction?: boolean;
 }
+
+export type ShiftworkKind = "standard" | "baking";
 
 export interface WeekShiftCost {
   shift: WeekShiftInput;
@@ -150,6 +165,8 @@ export interface WeekShiftCost {
   // Shift total after unpaid break deduction
   totalCents: number;
   breakDeductionCents: number;
+  // Which shiftwork rule paid this shift, or null for a normal shift
+  shiftworkKind: ShiftworkKind | null;
 }
 
 export interface WeekCostResult {
@@ -189,7 +206,10 @@ export interface WeekFlag {
     | "restBetweenShiftsBreach"
     | "noMealBreakTaken"
     | "shortMealBreak"
-    | "outsideSpan";
+    | "outsideSpan"
+    | "shiftworkHolidayHours"
+    | "bakingPenaltyCheck"
+    | "shiftworkMixedWeek";
   date?: CalendarDate;
   detail: string;
 }
@@ -275,22 +295,35 @@ function weekdayKeyFor(date: CalendarDate): WeekdayKey {
 // span, so returns 0 there. Exceptions widen the span. The tradingPast rule
 // of the lateTrading exception needs opening hours and is applied here only
 // when the store opts in by passing lateTrading in storeSpanExceptions.
+// The span of hours on a date, widened by the store's exceptions. Null when
+// the award has no span (Fast Food).
+function spanFor(
+  date: CalendarDate,
+  award: AwardData,
+  exceptions: SpanExceptionId[],
+): { from: ClockTime; to: ClockTime } | null {
+  if (award.spanOfHours == null) return null;
+  const spanBase = award.spanOfHours.days[weekdayKeyFor(date)];
+  let from = spanBase.from;
+  let to = spanBase.to;
+  for (const excId of exceptions) {
+    const exc = award.spanOfHours.exceptions.find(e => e.id === excId);
+    if (exc == null) continue;
+    if (exc.earliestStart != null && exc.earliestStart < from) from = exc.earliestStart;
+    if (exc.latestFinish != null && exc.latestFinish > to) to = exc.latestFinish;
+  }
+  return { from, to };
+}
+
 function outsideSpanHoursFor(
   shift: WeekShiftInput,
   award: AwardData,
   exceptions: SpanExceptionId[],
 ): number {
-  if (award.spanOfHours == null) return 0;
-  const weekdayKey = weekdayKeyFor(shift.shiftDate);
-  const spanBase = award.spanOfHours.days[weekdayKey];
-  let spanStart = spanBase.from;
-  let spanEnd = spanBase.to;
-  for (const excId of exceptions) {
-    const exc = award.spanOfHours.exceptions.find(e => e.id === excId);
-    if (exc == null) continue;
-    if (exc.earliestStart != null && exc.earliestStart < spanStart) spanStart = exc.earliestStart;
-    if (exc.latestFinish != null && exc.latestFinish > spanEnd) spanEnd = exc.latestFinish;
-  }
+  const span = spanFor(shift.shiftDate, award, exceptions);
+  if (span == null) return 0;
+  const spanStart = span.from;
+  const spanEnd = span.to;
   const startMs = shiftStartUtc(shift).getTime();
   const endMs = shiftEndUtc(shift).getTime();
   const spanStartMs = utcFromDateTime(shift.shiftDate, spanStart).getTime();
@@ -301,6 +334,161 @@ function outsideSpanHoursFor(
   // The unpaid break is assumed to sit inside the span (the usual retail
   // case), so it is not taken off here. The caller caps the result at paid hours.
   return outsideHours;
+}
+
+// Retail clause 24: which kind of shiftwork a shift is, or null. A baking
+// production employee's shift is shiftwork when it starts from midnight to
+// before 6am (24.2); anyone else's when it starts from 6pm to before 5am the
+// next morning (24.1). A shift that starts and finishes on one day inside the
+// span of hours is never shiftwork (24.3).
+function shiftworkKindFor(
+  shift: WeekShiftInput,
+  input: WeekCostInput,
+  award: AwardData,
+): ShiftworkKind | null {
+  const rules = award.shiftwork;
+  if (rules == null || input.isShiftworker !== true) return null;
+  const start = shift.startTime;
+  let kind: ShiftworkKind | null = null;
+  if (input.isBakingProduction === true) {
+    if (start >= rules.bakingShift.startFrom && start < rules.bakingShift.startBefore) kind = "baking";
+  } else if (start >= rules.standardShift.startFrom || start < rules.standardShift.startBeforeNextDay) {
+    kind = "standard";
+  }
+  if (kind == null) return null;
+  if (rules.sameDayInsideSpanExcluded) {
+    const span = spanFor(shift.shiftDate, award, input.storeSpanExceptions ?? []);
+    if (span != null) {
+      const startMs = shiftStartUtc(shift).getTime();
+      const endMs = shiftEndUtc(shift).getTime();
+      const sameDay = endMs <= utcFromDateTime(shift.shiftDate, "24:00").getTime();
+      const insideSpan = startMs >= utcFromDateTime(shift.shiftDate, span.from).getTime()
+        && endMs <= utcFromDateTime(shift.shiftDate, span.to).getTime();
+      if (sameDay && insideSpan) return null;
+    }
+  }
+  return kind;
+}
+
+function isPublicHolidayAt(ms: number, jurisdiction: Jurisdiction, regions: ReadonlySet<string>): boolean {
+  const date = new Date(ms).toISOString().slice(0, 10);
+  for (const h of holidaysOn(date, jurisdiction, regions)) {
+    if (h.partDay === undefined) return true;
+    const from = utcFromDateTime(date, h.partDay.from).getTime();
+    const to = utcFromDateTime(date, h.partDay.to).getTime();
+    if (ms >= from && ms < to) return true;
+  }
+  return false;
+}
+
+function segmentStartMs(seg: ShiftSegment): number {
+  return utcFromDateTime(seg.fromDate, seg.fromTime).getTime();
+}
+
+// Measured from the start and the hours, which are always exact.
+function segmentEndMs(seg: ShiftSegment): number {
+  return segmentStartMs(seg) + Math.round(seg.hours * MS_PER_HOUR);
+}
+
+function clockOf(ms: number, dayStartMs: number): ClockTime {
+  if (ms === dayStartMs + 24 * MS_PER_HOUR) return "24:00";
+  return new Date(ms).toISOString().slice(11, 16);
+}
+
+// Cuts segments at every midnight, so each piece sits on one calendar day.
+function splitAtMidnights(segments: ShiftSegment[], base: BaseRateResult): ShiftSegment[] {
+  const out: ShiftSegment[] = [];
+  for (const seg of segments) {
+    const fromMs = segmentStartMs(seg);
+    const toMs = segmentEndMs(seg);
+    let cursor = fromMs;
+    while (cursor < toMs) {
+      const dayStart = utcFromDateTime(new Date(cursor).toISOString().slice(0, 10), "00:00").getTime();
+      const nextMidnight = dayStart + 24 * MS_PER_HOUR;
+      const pieceEnd = Math.min(toMs, nextMidnight);
+      const hours = (pieceEnd - cursor) / MS_PER_HOUR;
+      const date = new Date(dayStart).toISOString().slice(0, 10);
+      out.push({
+        ...seg,
+        fromDate: date,
+        fromTime: clockOf(cursor, dayStart),
+        toDate: date,
+        toTime: clockOf(pieceEnd, dayStart),
+        hours,
+        cents: roundCents(base.permanentHourlyCents * seg.percent * hours / 100),
+      });
+      cursor = pieceEnd;
+    }
+  }
+  return out;
+}
+
+// Retail clause 25.1 and 25.3: each hour of a standard shiftwork shift is paid
+// by the calendar day it falls on (Monday to Friday, Saturday, Sunday). A shift
+// that begins on a public holiday is paid at the public holiday rate for all
+// its hours (25.3(b)); hours of any other shift that fall on a public holiday
+// also get that rate (Table 12 covers all work on a public holiday). The
+// normal rate is kept when it is higher.
+function applyShiftworkRates(
+  segments: ShiftSegment[],
+  rules: ShiftworkRules,
+  employmentType: EmploymentType,
+  base: BaseRateResult,
+  beganOnHoliday: boolean,
+  jurisdiction: Jurisdiction,
+  regions: ReadonlySet<string>,
+): { segments: ShiftSegment[]; holidayHoursNotByStart: number } {
+  let holidayHoursNotByStart = 0;
+  const out = splitAtMidnights(segments, base).map(seg => {
+    const midMs = (segmentStartMs(seg) + segmentEndMs(seg)) / 2;
+    const onHoliday = isPublicHolidayAt(midMs, jurisdiction, regions);
+    if (onHoliday && !beganOnHoliday) holidayHoursNotByStart += seg.hours;
+    const js = new Date(midMs).getUTCDay();
+    const on = beganOnHoliday || onHoliday ? "publicHoliday"
+      : js === 6 ? "saturday"
+      : js === 0 ? "sunday"
+      : "mondayToFriday";
+    const rate = rules.rates.find(r => r.on === on)!;
+    const ratePercent = employmentType === "casual" ? rate.casualPercent : rate.permanentPercent;
+    const percent = Math.max(ratePercent, seg.percent);
+    return {
+      ...seg,
+      bandId: `shiftwork-${on}`,
+      bandLabel: `Shiftwork, ${on}`,
+      percent,
+      cents: roundCents(base.permanentHourlyCents * percent * seg.hours / 100),
+    };
+  });
+  return { segments: out, holidayHoursNotByStart };
+}
+
+// Retail clause 25.2: a baking production shift is paid at one rate set by
+// its start time, instead of shiftwork and overtime rates (up to the hours in
+// 25.2(c), which the caller enforces). The award does not say how weekend or
+// public holiday penalties meet the baking rate, so the higher of the two is
+// paid and the shift is flagged for a manual check.
+function applyBakingRates(
+  segments: ShiftSegment[],
+  rules: ShiftworkRules,
+  startTime: ClockTime,
+  employmentType: EmploymentType,
+  base: BaseRateResult,
+): { segments: ShiftSegment[]; normalRateWasHigher: boolean } {
+  const rate = rules.bakingRates.find(r => startTime >= r.startFrom && startTime < r.startBefore)!;
+  const ratePercent = employmentType === "casual" ? rate.casualPercent : rate.permanentPercent;
+  let normalRateWasHigher = false;
+  const out = segments.map(seg => {
+    if (seg.percent > ratePercent) normalRateWasHigher = true;
+    const percent = Math.max(ratePercent, seg.percent);
+    return {
+      ...seg,
+      bandId: `baking-${rate.id}`,
+      bandLabel: `Baking, ${rate.id}`,
+      percent,
+      cents: roundCents(base.permanentHourlyCents * percent * seg.hours / 100),
+    };
+  });
+  return { segments: out, normalRateWasHigher };
 }
 
 // Retail clause 16.6(b): every hour of a shift started without the minimum
@@ -351,7 +539,13 @@ function applyOvertimeToShift(
   dayType: DayType,
   overtimeHoursBefore: number,
   base: BaseRateResult,
+  keepHigherRate = false,
 ): { segments: ShiftSegment[]; ordinaryCents: number; overtimeCents: number } {
+  // For shiftwork the hour's own rate can be above the overtime tier (for
+  // example a Sunday hour of a shift that started on Saturday), so the higher
+  // one is paid. Normal shifts keep the tier rate as before.
+  const otPercent = (tierPercent: number, seg: ShiftSegment) =>
+    keepHigherRate ? Math.max(tierPercent, seg.percent) : tierPercent;
   const newSegs: ShiftSegment[] = segments.map(s => ({ ...s }));
   let remaining = overtimeHours;
   let soFar = overtimeHoursBefore;
@@ -370,8 +564,8 @@ function applyOvertimeToShift(
         hours: s.hours,
         bandId: `overtime-${s.tierLabel.replace(/\s/g, "-")}-${idx}`,
         bandLabel: `Overtime, ${s.tierLabel}`,
-        percent: s.percent,
-        cents: roundCents(base.permanentHourlyCents * s.percent * s.hours / 100),
+        percent: otPercent(s.percent, seg),
+        cents: roundCents(base.permanentHourlyCents * otPercent(s.percent, seg) * s.hours / 100),
       }));
       newSegs.splice(i, 1, ...replacements);
       remaining -= seg.hours;
@@ -392,8 +586,8 @@ function applyOvertimeToShift(
         hours: s.hours,
         bandId: `overtime-${s.tierLabel.replace(/\s/g, "-")}-${idx}`,
         bandLabel: `Overtime, ${s.tierLabel}`,
-        percent: s.percent,
-        cents: roundCents(base.permanentHourlyCents * s.percent * s.hours / 100),
+        percent: otPercent(s.percent, seg),
+        cents: roundCents(base.permanentHourlyCents * otPercent(s.percent, seg) * s.hours / 100),
       }));
       newSegs.splice(i, 1, ordinaryPart, ...otSegs);
       soFar += remaining;
@@ -552,10 +746,18 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
     : fullTimeWeekly;
 
   const sorted = [...input.shifts].sort(compareShifts);
+  const flags: WeekFlag[] = [];
+
+  // Retail Part 6. Shiftworkers' breaks are paid (clause 26), so no break is
+  // taken off any of their shifts.
+  const shiftworkRules = input.isShiftworker === true ? award.shiftwork : null;
+  const breaksPaid = shiftworkRules != null && shiftworkRules.breaksArePaid;
+  const kinds = sorted.map(shift => shiftworkKindFor(shift, input, award));
+  const effectiveBreakMinutes = (shift: WeekShiftInput) => breaksPaid ? 0 : (shift.unpaidBreakMinutes ?? 0);
 
   // Pre-cost every shift so we know paid hours per date before picking the
   // long day and running overtime maths.
-  const shiftResults = sorted.map(shift => {
+  const shiftResults = sorted.map((shift, idx) => {
     const costInput: ShiftCostInput = {
       awardCode: input.awardCode,
       classificationId: input.classificationId,
@@ -563,15 +765,60 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
       shiftDate: shift.shiftDate,
       startTime: shift.startTime,
       endTime: shift.endTime,
-      unpaidBreakMinutes: shift.unpaidBreakMinutes ?? 0,
+      unpaidBreakMinutes: effectiveBreakMinutes(shift),
       dateOfBirth: input.dateOfBirth,
       startDate: input.startDate,
       employmentType: input.employmentType,
       jurisdiction: input.jurisdiction,
       includeRegions: regions,
     };
-    return costShift(costInput);
+    const costed = costShift(costInput);
+    const kind = kinds[idx] ?? null;
+    if (kind == null || shiftworkRules == null) return costed;
+    let segments: ShiftSegment[];
+    if (kind === "standard") {
+      const beganOnHoliday = shiftworkRules.publicHolidayByStartDay
+        && isPublicHolidayAt(shiftStartUtc(shift).getTime(), input.jurisdiction, regions);
+      const applied = applyShiftworkRates(
+        costed.segments, shiftworkRules, input.employmentType, costed.base,
+        beganOnHoliday, input.jurisdiction, regions,
+      );
+      segments = applied.segments;
+      if (applied.holidayHoursNotByStart > 1e-9) {
+        flags.push({
+          kind: "shiftworkHolidayHours",
+          date: shift.shiftDate,
+          detail: `${applied.holidayHoursNotByStart.toFixed(2)}h of this shift fall on a public holiday it did not start on, paid at the public holiday rate. Check this one`,
+        });
+      }
+    } else {
+      const applied = applyBakingRates(
+        costed.segments, shiftworkRules, shift.startTime, input.employmentType, costed.base,
+      );
+      segments = applied.segments;
+      if (applied.normalRateWasHigher) {
+        flags.push({
+          kind: "bakingPenaltyCheck",
+          date: shift.shiftDate,
+          detail: "Baking shift on a weekend or public holiday, paid at the higher normal penalty rate. Check this one",
+        });
+      }
+    }
+    const grossCents = segments.reduce((sum, seg) => sum + seg.cents, 0);
+    return {
+      ...costed,
+      segments,
+      totalCents: grossCents - costed.breakDeductionCents,
+    };
   });
+
+  // Clause 27.2: a shiftworker's week is all shiftwork or none of it.
+  if (shiftworkRules != null && kinds.some(k => k != null) && kinds.some(k => k == null)) {
+    flags.push({
+      kind: "shiftworkMixedWeek",
+      detail: "This week mixes shiftwork and normal shifts, which clause 27.2 does not allow for a shiftworker",
+    });
+  }
 
   const dailyTotalPaid = new Map<string, number>();
   for (let i = 0; i < sorted.length; i++) {
@@ -584,9 +831,13 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
   // day a week, no agreement needed (Table 10 gives casuals the same). The day
   // with the most paid hours above the base limit is that day; ties go to the
   // earliest date.
+  // A day with a baking shift keeps the 9 hour cover of clause 25.2(c), so
+  // it is never picked as the long day.
+  const bakingDates = new Set(sorted.filter((_, i) => kinds[i] === "baking").map(s => s.shiftDate));
   let longDayDate: CalendarDate | null = null;
   if (longDayRule != null) {
     for (const [date, hours] of dailyTotalPaid.entries()) {
+      if (bakingDates.has(date)) continue;
       if (hours > baseDailyLimit) {
         const current = longDayDate == null ? -1 : (dailyTotalPaid.get(longDayDate) ?? 0);
         if (hours > current) longDayDate = date;
@@ -631,13 +882,13 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
   let weeklyOrdinary = 0;
   const dailyOrdinary = new Map<string, number>();
   const dailyOvertime = new Map<string, number>();
-  const flags: WeekFlag[] = [];
 
   const results: WeekShiftCost[] = [];
 
   for (let i = 0; i < sorted.length; i++) {
     const shift = sorted[i]!;
     const shiftResult = shiftResults[i]!;
+    const kind = kinds[i] ?? null;
 
     const paidHours = shiftResult.paidHours;
     const allOvertime = isAllOvertimeDay(shift.shiftDate);
@@ -645,7 +896,8 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
     // hours before the ordinary classification runs. Bounded by paid hours so
     // the inside-span pool never goes negative when the shift is entirely
     // outside the span.
-    const rawOutsideSpan = outsideSpanHoursFor(
+    // Shiftwork is never outside-span overtime (Table 10 excludes it).
+    const rawOutsideSpan = kind != null ? 0 : outsideSpanHoursFor(
       shift,
       award,
       input.storeSpanExceptions ?? [],
@@ -657,6 +909,16 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
       // Every hour of this shift is overtime: the employee is past the award's
       // weekly days limit (Fast Food clause 20.1(a)(d)).
       ordinaryHours = 0;
+    } else if (kind === "baking" && shiftworkRules != null) {
+      // Clause 25.2(c): the baking rate covers every hour up to 9 a day and 38
+      // a week, whatever the other caps say. Past that is normal overtime.
+      const cover = shiftworkRules.bakingCoversUpTo;
+      const dayUsed = dailyOrdinary.get(shift.shiftDate) ?? 0;
+      ordinaryHours = Math.min(
+        paidHours,
+        Math.max(0, cover.dailyHours - dayUsed),
+        Math.max(0, cover.weeklyHours - weeklyOrdinary),
+      );
     } else {
       const dayCap = dailyLimitFor(shift.shiftDate);
       const dayUsed = dailyOrdinary.get(shift.shiftDate) ?? 0;
@@ -712,6 +974,7 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
         dayType,
         overtimeBefore,
         shiftResult.base,
+        kind != null,
       );
       segments = applied.segments;
       ordinaryCents = applied.ordinaryCents;
@@ -732,6 +995,7 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
       overtimeCents,
       totalCents,
       breakDeductionCents: shiftResult.breakDeductionCents,
+      shiftworkKind: kind,
     });
   }
 
@@ -765,7 +1029,7 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
           const breached = applyBreachToShift(
             target.segments,
             breachPercent,
-            (curr.unpaidBreakMinutes ?? 0) / 60,
+            effectiveBreakMinutes(curr) / 60,
             target.base,
           );
           results[i] = {

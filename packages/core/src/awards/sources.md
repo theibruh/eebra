@@ -254,7 +254,7 @@ Rules (clause 16.5): no break in the first or last hour of work; rest and meal b
 Only applies to employees specifically employed as shiftworkers.
 
 What counts as a shift (clause 24):
-- Non-baking: a shift starting at or after 6pm and ending before 5am the next day.
+- Non-baking: a shift starting at or after 6pm on one day and before 5am on the following day (clause 24.1). The start time decides it, not the finish.
 - Baking production: a shift starting at or after midnight and before 6am.
 
 Shiftwork rates (clause 25.1):
