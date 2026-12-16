@@ -1,0 +1,379 @@
+// Shapes for modern award data. Every figure lives in a data file, never in engine code.
+// Each award file is checked against its official Fair Work Commission PDF and pay guide,
+// see sources.md for the URLs and the cross check record.
+
+import type { EmploymentType, WeekdayKey } from "../types.ts";
+
+export type AwardCode = "MA000004" | "MA000003";
+
+// YYYY-MM-DD
+export type CalendarDate = string;
+
+// HH:MM on a 24 hour clock. "24:00" is allowed as the end of a band.
+export type ClockTime = string;
+
+// A percentage exactly as the award prints it, so 112.5 means 112.5 percent.
+// Kept as written so every figure can be checked by eye against the award.
+export type AwardPercent = number;
+
+// Whole cents, never fractions of a dollar
+export type Cents = number;
+
+// Where a figure comes from: the clause, plus the variation that last set it when known
+export interface ClauseRef {
+  clause: string;
+  variation?: string;
+}
+
+// A value that applies from a date onwards, until the next entry in the same list.
+// Fair Work says a change applies from the first full pay period starting on or after
+// effectiveFrom, so the engine picks an entry by the pay period start, not the shift date.
+export interface Dated<T> {
+  effectiveFrom: CalendarDate;
+  // The variation order that made the change, for example PR813655
+  variation: string;
+  value: T;
+}
+
+// Rates are reviewed by Fair Work each year from 1 July. Dates on or after this are
+// costed with the latest known rates and flagged as an estimate until new rates are loaded.
+export interface BaseRateTable {
+  classifications: ClassificationRate[];
+  nextReviewDate: CalendarDate;
+}
+
+export interface Classification {
+  id: string;
+  // Short label for pick lists, sentence case
+  label: string;
+  // What the level covers, in plain words from the award
+  description: string;
+  // True if junior percentages apply to this level
+  juniorRatesApply: boolean;
+}
+
+export interface ClassificationRate {
+  classificationId: string;
+  // Full time weekly rate. Hourly is weekly divided by 38, rounded to the cent.
+  weeklyCents: Cents;
+  hourlyCents: Cents;
+}
+
+// "under16" covers every age below 16. Age 21 and over is adult.
+export type JuniorAge = "under16" | 16 | 17 | 18 | 19 | 20;
+
+// Service with this employer, only split for ages 18 to 20
+export type JuniorService = "any" | "sixMonthsOrLess" | "moreThanSixMonths";
+
+export interface JuniorPercent {
+  age: JuniorAge;
+  service: JuniorService;
+  percent: AwardPercent;
+}
+
+export interface JuniorRules {
+  ref: ClauseRef;
+  adultAge: number;
+  // One entry per phase. The award publishes several future phases at once.
+  phases: Dated<JuniorPercent[]>[];
+}
+
+// Apprentice rates are a percentage of the standard weekly rate
+export interface ApprenticeScheme {
+  id: string;
+  label: string;
+  lengthYears: 3 | 4;
+  // "before" means the apprenticeship began before 1 January 2014
+  started: "before2014" | "from2014";
+  // Null when the award does not split by year 12
+  completedYear12: boolean | null;
+  // Index 0 is the first year
+  percentByYear: AwardPercent[];
+  ref: ClauseRef;
+}
+
+export interface AdultApprenticeRules {
+  ref: ClauseRef;
+  // First year adult apprentice: at least this percent of the standard weekly rate
+  firstYearMinPercentOfStandard: AwardPercent;
+  // Second year onwards: at least the lowest adult rate in the minimum rates table
+  laterYearsMinIsLowestAdultRate: boolean;
+  // A person already employed this long before starting keeps their old rate
+  keepsPriorRateAfterMonths: Record<EmploymentType, number>;
+}
+
+export interface ApprenticeRules {
+  // Apprentice rates are based on this classification's weekly rate
+  standardClassificationId: string;
+  schemes: ApprenticeScheme[];
+  adult: AdultApprenticeRules;
+}
+
+// Days a rule covers. Public holidays are separate because they beat every weekday rule.
+export type DaySelector =
+  | { kind: "weekdays"; days: WeekdayKey[] }
+  | { kind: "publicHoliday" };
+
+// A penalty on ordinary hours worked inside a time band.
+// The engine applies the public holiday band on a holiday, otherwise the highest
+// matching weekday band, otherwise 100 percent (125 percent for casuals).
+export interface PenaltyBand {
+  id: string;
+  label: string;
+  on: DaySelector;
+  from: ClockTime;
+  to: ClockTime;
+  permanentPercent: AwardPercent;
+  // Casual figures already include the casual loading, as printed in the award
+  casualPercent: AwardPercent;
+  // Null means every classification
+  classificationIds: string[] | null;
+  ref: ClauseRef;
+}
+
+export type OvertimeTrigger =
+  // Past the full time ordinary hours set out in ordinaryHours
+  | { kind: "pastOrdinaryHours" }
+  | { kind: "pastWeeklyHours"; hours: number; averaged: "rosterCycle" | "fourWeeks" | null }
+  // longDayHours applies on up to longDaysPerWeek days, dailyHours on every other day
+  | { kind: "pastDailyHours"; dailyHours: number; longDayHours: number | null; longDaysPerWeek: number | null }
+  | { kind: "pastDaysPerWeek"; days: number; sixDaysIfNextWeekAtMost: number | null }
+  | { kind: "pastAgreedHours" }
+  | { kind: "outsideSpan" }
+  | { kind: "outsideRosterConditions" }
+  | { kind: "beforeRosteredStart" }
+  | { kind: "afterRosteredFinish" }
+  | { kind: "outsideOrdinaryHours" };
+
+export interface OvertimeTier {
+  on: "mondayToSaturday" | "sunday" | "publicHoliday";
+  // Hours of overtime into the day this tier covers. toHour null means no end.
+  fromHour: number;
+  toHour: number | null;
+  permanentPercent: AwardPercent;
+  casualPercent: AwardPercent;
+}
+
+export interface OvertimeRules {
+  ref: ClauseRef;
+  triggers: Record<EmploymentType, { triggers: OvertimeTrigger[]; ref: ClauseRef }>;
+  // Each day's overtime is counted on its own
+  calculatedDaily: boolean;
+  tiers: OvertimeTier[];
+  // Sunday overtime not next to ordinary hours is paid for at least this many hours
+  sundayMinimum: { hours: number; ref: ClauseRef } | null;
+}
+
+export interface OrdinaryHoursRules {
+  ref: ClauseRef;
+  fullTimeWeeklyHours: number;
+  maxDailyHours: number;
+  // A longer day allowed this many times a week, or null
+  longDay: { hours: number; perWeek: number; ref: ClauseRef } | null;
+  maxDaysPerWeek: { days: number; sixDaysIfOtherWeekAtMost: number | null; ref: ClauseRef } | null;
+  maxConsecutiveDays: { days: number; ref: ClauseRef } | null;
+  consecutiveDaysOff: { perWeek: number; perTwoWeeks: number; ref: ClauseRef } | null;
+  maxRosterCycleWeeks: number;
+  continuousExceptBreaks: boolean;
+}
+
+export interface SpanOfHours {
+  from: ClockTime;
+  to: ClockTime;
+}
+
+export type SpanExceptionId = "newsagency" | "videoShop" | "lateTrading";
+
+export interface SpanException {
+  id: SpanExceptionId;
+  label: string;
+  // Replaces the start of the span on every day
+  earliestStart: ClockTime | null;
+  // Replaces the end of the span on every day
+  latestFinish: ClockTime | null;
+  // For lateTrading: applies when the store trades past these times. Engine reads opening hours.
+  tradingPast: { mondayToFriday: ClockTime; saturdayAndSunday: ClockTime } | null;
+  ref: ClauseRef;
+}
+
+export interface SpanRules {
+  ref: ClauseRef;
+  days: Record<WeekdayKey, SpanOfHours>;
+  exceptions: SpanException[];
+}
+
+export interface MinimumEngagement {
+  hours: number;
+  consecutive: boolean;
+  ref: ClauseRef;
+}
+
+export interface SchoolStudentMinimum {
+  hours: number;
+  // Engaged only within this window on a school day
+  window: SpanOfHours;
+  requiresParentApproval: boolean;
+  requiresLongerShiftNotPossible: boolean;
+  ref: ClauseRef;
+}
+
+export interface MinimumEngagementRules {
+  byType: Record<EmploymentType, MinimumEngagement | null>;
+  // Casual full time secondary school students only
+  schoolStudent: SchoolStudentMinimum | null;
+}
+
+// One row of a break table. Bounds say whether the edge hour is included, because
+// the two awards draw the lines differently (Retail: 4 or more but no more than 5).
+export interface BreakBand {
+  minHours: number;
+  minInclusive: boolean;
+  maxHours: number | null;
+  maxInclusive: boolean;
+  paidRestBreaks: number;
+  unpaidMealBreaks: number;
+  // Fast Food 9 hours or more depends on how many meal breaks are given
+  onlyIfMealBreaksGiven: number | null;
+}
+
+export interface BreakRules {
+  ref: ClauseRef;
+  restBreakMinutes: number;
+  mealBreakMinMinutes: number;
+  mealBreakMaxMinutes: number;
+  bands: BreakBand[];
+  noBreakInFirstOrLastHour: boolean;
+  maxHoursWithoutMealBreak: number;
+  // Neither award states a penalty for a late or missed meal break
+  lateMealBreakPenalty: null;
+}
+
+export interface RestBetweenShifts {
+  ref: ClauseRef;
+  minHours: number;
+  // By agreement the minimum can be this instead
+  agreedMinHours: number | null;
+  // Hours worked before the break is complete are paid at this percent of the minimum hourly rate
+  breachPercent: AwardPercent;
+}
+
+export interface ShiftworkRate {
+  // mondayToFriday runs from midnight Sunday to midnight Friday
+  on: "mondayToFriday" | "saturday" | "sunday" | "publicHoliday";
+  permanentPercent: AwardPercent;
+  casualPercent: AwardPercent;
+}
+
+export interface BakingRate {
+  id: string;
+  // The rate depends on when the shift begins
+  startFrom: ClockTime;
+  startBefore: ClockTime;
+  permanentPercent: AwardPercent;
+  casualPercent: AwardPercent;
+}
+
+// Only for people employed as shiftworkers, flagged on the staff record
+export interface ShiftworkRules {
+  ref: ClauseRef;
+  // A shift starting at or after startFrom and before startBefore the next day
+  standardShift: { startFrom: ClockTime; startBeforeNextDay: ClockTime };
+  bakingShift: { startFrom: ClockTime; startBefore: ClockTime };
+  // A shift that starts and finishes on one day inside the span is not shiftwork
+  sameDayInsideSpanExcluded: boolean;
+  rates: ShiftworkRate[];
+  ratesRef: ClauseRef;
+  bakingRates: BakingRate[];
+  // Baking rates replace shiftwork and overtime rates up to these hours
+  bakingCoversUpTo: { weeklyHours: number; dailyHours: number };
+  bakingRef: ClauseRef;
+  // A shift that begins on a public holiday is a public holiday shift for all its hours
+  publicHolidayByStartDay: boolean;
+  publicHolidayRef: ClauseRef;
+  breaksArePaid: boolean;
+  breaksRef: ClauseRef;
+}
+
+export type AllowanceUnit = "perWeek" | "perShift" | "perHour" | "perKm" | "perEvent" | "reimbursement";
+
+// shift: tied to what happens on a shift. person: tied to who the person is or where they work.
+export type AllowanceKind = "shift" | "person";
+
+export interface Allowance {
+  id: string;
+  label: string;
+  kind: AllowanceKind;
+  unit: AllowanceUnit;
+  // Null for reimbursements, which Eebra cannot know
+  amountCents: Cents | null;
+  // Null means every employment type
+  employmentTypes: EmploymentType[] | null;
+  // When it is payable, in plain words close to the award
+  when: string;
+  ref: ClauseRef;
+}
+
+// The overtime meal triggers are structured so the engine can apply them
+export interface OvertimeMealRules {
+  allowanceId: string;
+  extraAllowanceId: string;
+  // Overtime past the usual finish must be more than this many hours
+  overtimeMoreThanHours: number;
+  // Paid only when notice of the overtime was less than this
+  noticeLessThanHours: number;
+  // Second amount when the overtime is more than this many hours
+  extraWhenOvertimeMoreThanHours: number;
+  ref: ClauseRef;
+}
+
+export interface AllowanceTable {
+  allowances: Allowance[];
+  overtimeMeal: OvertimeMealRules;
+}
+
+export interface HigherDutiesRules {
+  ref: ClauseRef;
+  // More than this many hours of higher duties pays the higher rate for the whole day or shift
+  wholeShiftAfterHours: number;
+}
+
+export interface RecallRules {
+  ref: ClauseRef;
+  // Paid the greater of home to home time or this many hours
+  minimumHours: number;
+}
+
+export interface AwardSource {
+  awardTextUrl: string;
+  awardPdfUrl: string;
+  payGuideUrl: string;
+  // As printed on the consolidated award
+  amendmentsUpTo: CalendarDate;
+  latestVariation: string;
+  payGuidePublished: CalendarDate;
+}
+
+export interface AwardData {
+  code: AwardCode;
+  name: string;
+  source: AwardSource;
+  classifications: Classification[];
+  // The classification whose hourly rate is the award's "standard rate"
+  standardRateClassificationId: string;
+  baseRates: Dated<BaseRateTable>[];
+  casualLoading: { percent: AwardPercent; ref: ClauseRef };
+  junior: JuniorRules;
+  apprentices: ApprenticeRules | null;
+  ordinaryHours: OrdinaryHoursRules;
+  spanOfHours: SpanRules | null;
+  penalties: PenaltyBand[];
+  overtime: OvertimeRules;
+  minimumEngagement: MinimumEngagementRules;
+  breaks: BreakRules;
+  restBetweenShifts: RestBetweenShifts | null;
+  shiftwork: ShiftworkRules | null;
+  allowances: Dated<AllowanceTable>[];
+  higherDuties: HigherDutiesRules | null;
+  recall: RecallRules | null;
+  publicHolidaysRef: ClauseRef;
+}

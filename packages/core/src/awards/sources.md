@@ -364,7 +364,18 @@ From 01 Dec 2026 to 30 Jun 2027:
 | 20, 6 months or less | 90% |
 | 20, more than 6 months | 95% |
 
-Percentages for 18+/19+/20+ with more than 6 months tenure phase up each 01 Jul and 01 Dec through to 01 Jul 2029. **Fast Food 20-year-olds with more than 6 months service only reach 95%**, not 100% — unlike Retail. Store this phase schedule as data.
+Percentages for 18+/19+/20+ with more than 6 months tenure phase up each 01 Jul and 01 Dec through to 01 Jul 2029. Corrected 16 Dec 2026 from the award PDF (Table 4, PR813654): Fast Food 20-year-olds with more than 6 months service are 95% until 30 Jun 2027, then 100% from 01 Jul 2027. An earlier note here said they "only reach 95%", which was wrong. Store this phase schedule as data.
+
+Full phase schedule (Table 4), both awards share the 18 to 20 rows:
+
+| Age / service | 01 Dec 26 | 01 Jul 27 | 01 Dec 27 | 01 Jul 28 | 01 Dec 28 | 01 Jul 29 |
+|---|---|---|---|---|---|---|
+| 18, more than 6 months | 75 | 80 | 85 | 90 | 95 | 100 |
+| 19, more than 6 months | 85 | 90 | 95 | 100 | 100 | 100 |
+| 20, more than 6 months (Fast Food) | 95 | 100 | 100 | 100 | 100 | 100 |
+| 20, more than 6 months (Retail) | 100 | 100 | 100 | 100 | 100 | 100 |
+
+Other rows do not change across the phases. Note 2 of both tables: each percentage takes effect from the employee's first full pay period starting on or after the date.
 
 ### Junior rates, full-time and part-time (dollar amounts for the 01 Dec 2026 bracket)
 
