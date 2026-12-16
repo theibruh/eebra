@@ -530,6 +530,117 @@ test("Retail: day 6 is ordinary (no pastDaysPerWeek trigger in Retail)", () => {
   assert.ok(!r.flags.some(f => f.kind === "pastDaysPerWeek"));
 });
 
+// ---------- Fast Food Sunday minimum overtime (clause 20.5) ----------
+
+test("Fast Food: 2h Sunday overtime is topped up to 4h at 200%", () => {
+  // Mon-Thu 8h + Fri 6h = 38h ordinary exactly. Then 2h Sunday = past weekly cap, all OT.
+  // Top up from 2h to the Sunday minimum of 4h: add 2h at Sunday OT 200%.
+  const r = costWeek({
+    awardCode: "MA000003",
+    classificationId: "L1",
+    payPeriodStart: "2026-12-14",
+    dateOfBirth: "1995-01-15",
+    startDate: "2024-01-01",
+    employmentType: "fullTime",
+    jurisdiction: "NSW",
+    shifts: [
+      { shiftDate: "2026-12-14", startTime: "09:00", endTime: "17:00" }, // Mon 8h
+      { shiftDate: "2026-12-15", startTime: "09:00", endTime: "17:00" }, // Tue 8h
+      { shiftDate: "2026-12-16", startTime: "09:00", endTime: "17:00" }, // Wed 8h
+      { shiftDate: "2026-12-17", startTime: "09:00", endTime: "17:00" }, // Thu 8h
+      { shiftDate: "2026-12-18", startTime: "09:00", endTime: "15:00" }, // Fri 6h
+      { shiftDate: "2026-12-20", startTime: "09:00", endTime: "11:00" }, // Sun 2h
+    ],
+  });
+  assert.equal(r.ordinaryHoursTotal, 38);
+  assert.equal(r.overtimeHoursTotal, 4); // 2 actual + 2 shortfall
+  // Ordinary 38 × $27.81 = 105678
+  assert.equal(r.ordinaryCentsTotal, 105678);
+  // OT 4h × 200% × $27.81 = 22248
+  assert.equal(r.overtimeCentsTotal, Math.round(4 * 2.00 * 2781));
+  assert.ok(r.flags.some(f => f.kind === "sundayMinimumOvertime" && f.date === "2026-12-20"));
+});
+
+test("Fast Food: 5h Sunday overtime is not topped up (already past 4h)", () => {
+  const r = costWeek({
+    awardCode: "MA000003",
+    classificationId: "L1",
+    payPeriodStart: "2026-12-14",
+    dateOfBirth: "1995-01-15",
+    startDate: "2024-01-01",
+    employmentType: "fullTime",
+    jurisdiction: "NSW",
+    shifts: [
+      { shiftDate: "2026-12-14", startTime: "09:00", endTime: "17:00" },
+      { shiftDate: "2026-12-15", startTime: "09:00", endTime: "17:00" },
+      { shiftDate: "2026-12-16", startTime: "09:00", endTime: "17:00" },
+      { shiftDate: "2026-12-17", startTime: "09:00", endTime: "17:00" },
+      { shiftDate: "2026-12-18", startTime: "09:00", endTime: "17:00" }, // 40h by here = 38 ord + 2 OT
+      { shiftDate: "2026-12-20", startTime: "09:00", endTime: "14:00" }, // Sun 5h
+    ],
+  });
+  assert.equal(r.ordinaryHoursTotal, 38);
+  // Fri has 2h OT, Sunday has 5h OT = 7h total
+  assert.equal(r.overtimeHoursTotal, 7);
+  assert.ok(!r.flags.some(f => f.kind === "sundayMinimumOvertime"));
+});
+
+test("Fast Food casual: 1h Sunday overtime tops up to 4h at 225%", () => {
+  const r = costWeek({
+    awardCode: "MA000003",
+    classificationId: "L1",
+    payPeriodStart: "2026-12-14",
+    dateOfBirth: "1995-01-15",
+    startDate: "2024-01-01",
+    employmentType: "casual",
+    jurisdiction: "NSW",
+    shifts: [
+      // Load up weekly cap to 38 exactly, no Fri OT.
+      { shiftDate: "2026-12-14", startTime: "09:00", endTime: "17:00" },
+      { shiftDate: "2026-12-15", startTime: "09:00", endTime: "17:00" },
+      { shiftDate: "2026-12-16", startTime: "09:00", endTime: "17:00" },
+      { shiftDate: "2026-12-17", startTime: "09:00", endTime: "17:00" },
+      { shiftDate: "2026-12-18", startTime: "09:00", endTime: "15:00" }, // Fri 6h = 38h
+      { shiftDate: "2026-12-20", startTime: "09:00", endTime: "10:00" }, // Sun 1h -> top up to 4h
+    ],
+  });
+  assert.equal(r.ordinaryHoursTotal, 38);
+  // Sun (1h actual + 3h shortfall) = 4h at Sunday casual OT 225%
+  assert.equal(r.overtimeHoursTotal, 4);
+  // Shortfall uses the permanent hourly × casualPercent, same as the actual OT
+  assert.equal(r.overtimeCentsTotal, Math.round(4 * 2.25 * 2781));
+  assert.ok(r.flags.some(f => f.kind === "sundayMinimumOvertime"));
+});
+
+test("Fast Food: no OT on Sunday means no top-up", () => {
+  // Only 2h on Sunday for the whole week. No weekly cap hit, no OT at all.
+  const r = costWeek({
+    awardCode: "MA000003",
+    classificationId: "L1",
+    payPeriodStart: "2026-12-14",
+    dateOfBirth: "1995-01-15",
+    startDate: "2024-01-01",
+    employmentType: "fullTime",
+    jurisdiction: "NSW",
+    shifts: [
+      { shiftDate: "2026-12-20", startTime: "09:00", endTime: "11:00" }, // Sun 2h ordinary
+    ],
+  });
+  assert.equal(r.ordinaryHoursTotal, 2);
+  assert.equal(r.overtimeHoursTotal, 0);
+  assert.ok(!r.flags.some(f => f.kind === "sundayMinimumOvertime"));
+});
+
+test("Retail: Sunday minimum does not apply (award has no sundayMinimum)", () => {
+  // Retail: 10h Sunday = 9 ord + 1 OT. No top-up.
+  const r = week({
+    shifts: [{ shiftDate: "2026-12-20", startTime: "09:00", endTime: "19:00" }],
+  });
+  assert.equal(r.ordinaryHoursTotal, 9);
+  assert.equal(r.overtimeHoursTotal, 1);
+  assert.ok(!r.flags.some(f => f.kind === "sundayMinimumOvertime"));
+});
+
 test("Retail long day does not raise the weekly cap", () => {
   // 11h Monday as long day + 9h Tue-Fri = 11 + 36 = 47h. Weekly cap 38.
   // So 38 ordinary, 9 overtime. Monday eats 11h of the ordinary pool.

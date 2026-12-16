@@ -391,6 +391,61 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
     });
   }
 
+  // Fast Food Sunday minimum overtime (clause 20.5): if a Sunday has any
+  // overtime hours, the employee is paid for at least sundayMinimum.hours of
+  // Sunday overtime. Any shortfall is added to the last shift that day as a
+  // synthetic overtime segment at the Sunday overtime rate.
+  const sundayMinimum = award.overtime.sundayMinimum;
+  if (sundayMinimum != null) {
+    const sundayOTTier = award.overtime.tiers.find(t => t.on === "sunday");
+    if (sundayOTTier != null) {
+      const sundayPercent = input.employmentType === "casual"
+        ? sundayOTTier.casualPercent
+        : sundayOTTier.permanentPercent;
+      // Map the daily OT sums by date, keeping just Sundays
+      for (const [date, otHours] of dailyOvertime.entries()) {
+        if (otHours <= 1e-9 || otHours >= sundayMinimum.hours) continue;
+        const jsDay = new Date(`${date}T00:00:00Z`).getUTCDay();
+        if (jsDay !== 0) continue;
+        const shortfall = sundayMinimum.hours - otHours;
+        // Find the last shift on this date to attach the shortfall to
+        let lastIdx = -1;
+        for (let i = results.length - 1; i >= 0; i--) {
+          if (results[i]!.shift.shiftDate === date) { lastIdx = i; break; }
+        }
+        if (lastIdx === -1) continue;
+        const target = results[lastIdx]!;
+        const shortfallCents = roundCents(
+          target.base.permanentHourlyCents * sundayPercent * shortfall / 100
+        );
+        const syntheticSegment: ShiftSegment = {
+          fromDate: date,
+          fromTime: "24:00",
+          toDate: date,
+          toTime: "24:00",
+          hours: shortfall,
+          bandId: "overtime-sunday-minimum",
+          bandLabel: `Sunday minimum overtime top-up to ${sundayMinimum.hours}h`,
+          percent: sundayPercent,
+          cents: shortfallCents,
+        };
+        results[lastIdx] = {
+          ...target,
+          segments: [...target.segments, syntheticSegment],
+          overtimeHours: target.overtimeHours + shortfall,
+          overtimeCents: target.overtimeCents + shortfallCents,
+          totalCents: target.totalCents + shortfallCents,
+        };
+        dailyOvertime.set(date, otHours + shortfall);
+        flags.push({
+          kind: "sundayMinimumOvertime",
+          date,
+          detail: `Sunday overtime topped up from ${otHours.toFixed(2)}h to ${sundayMinimum.hours}h`,
+        });
+      }
+    }
+  }
+
   // Flags: day past the applicable daily limit, long day used, long day
   // candidate (another day over the base limit that didn't get the long day),
   // week past the weekly limit.
