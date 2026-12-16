@@ -571,6 +571,49 @@ test("Fast Food: 2h Sunday overtime is topped up to 4h at 200%", () => {
   assert.ok(r.flags.some(f => f.kind === "sundayMinimumOvertime" && f.date === "2026-12-20"));
 });
 
+test("Fast Food: Sunday overtime right after ordinary hours is not topped up", () => {
+  // Clause 20.5 note: no minimum when overtime is immediately after ordinary
+  // hours. Mon-Thu 8h = 32h. Sun 9am-4pm = 6h ordinary (38 reached) then 1h OT.
+  const r = week({
+    award: "MA000003",
+    shifts: [
+      { shiftDate: "2026-12-14", startTime: "09:00", endTime: "17:00" },
+      { shiftDate: "2026-12-15", startTime: "09:00", endTime: "17:00" },
+      { shiftDate: "2026-12-16", startTime: "09:00", endTime: "17:00" },
+      { shiftDate: "2026-12-17", startTime: "09:00", endTime: "17:00" },
+      { shiftDate: "2026-12-20", startTime: "09:00", endTime: "16:00" },
+    ],
+  });
+  assert.equal(r.ordinaryHoursTotal, 38);
+  assert.equal(r.overtimeHoursTotal, 1);
+  assert.equal(r.overtimeCentsTotal, 2 * 2781); // 1h at Sunday OT 200%
+  assert.ok(!r.flags.some(f => f.kind === "sundayMinimumOvertime"));
+});
+
+test("Fast Food: Sunday OT shift touching an ordinary shift gets no top-up, a separate one does", () => {
+  // Mon-Thu 8h = 32h. Sun 9am-3pm 6h ordinary (38 reached). Sun 3pm-4pm is
+  // 1h OT starting right as the ordinary shift ends: no minimum. Sun 6pm-7pm
+  // is 1h OT on its own: topped up by 3h. OT 1 + 1 + 3 = 5h at 200%.
+  const r = week({
+    award: "MA000003",
+    shifts: [
+      { shiftDate: "2026-12-14", startTime: "09:00", endTime: "17:00" },
+      { shiftDate: "2026-12-15", startTime: "09:00", endTime: "17:00" },
+      { shiftDate: "2026-12-16", startTime: "09:00", endTime: "17:00" },
+      { shiftDate: "2026-12-17", startTime: "09:00", endTime: "17:00" },
+      { shiftDate: "2026-12-20", startTime: "09:00", endTime: "15:00" },
+      { shiftDate: "2026-12-20", startTime: "15:00", endTime: "16:00" },
+      { shiftDate: "2026-12-20", startTime: "18:00", endTime: "19:00" },
+    ],
+  });
+  assert.equal(r.ordinaryHoursTotal, 38);
+  assert.equal(r.overtimeHoursTotal, 5);
+  assert.equal(r.overtimeCentsTotal, 5 * 2 * 2781);
+  assert.equal(r.shifts[5]!.overtimeHours, 1);
+  assert.equal(r.shifts[6]!.overtimeHours, 4);
+  assert.equal(r.flags.filter(f => f.kind === "sundayMinimumOvertime").length, 1);
+});
+
 test("Fast Food: 5h Sunday overtime is not topped up (already past 4h)", () => {
   const r = costWeek({
     awardCode: "MA000003",

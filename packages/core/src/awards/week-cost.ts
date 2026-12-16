@@ -810,10 +810,12 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
     }
   }
 
-  // Fast Food Sunday minimum overtime (clause 20.5): if a Sunday has any
-  // overtime hours, the employee is paid for at least sundayMinimum.hours of
-  // Sunday overtime. Any shortfall is added to the last shift that day as a
-  // synthetic overtime segment at the Sunday overtime rate.
+  // Fast Food Sunday minimum overtime (clause 20.5): overtime on a Sunday
+  // that is not immediately before or after ordinary hours is paid for at
+  // least sundayMinimum.hours. Checked per shift: a Sunday shift with no
+  // ordinary hours that does not touch another shift holding ordinary hours.
+  // Overtime inside a shift that also has ordinary hours always sits right
+  // after them, so it never gets the top-up.
   const sundayMinimum = award.overtime.sundayMinimum;
   if (sundayMinimum != null) {
     const sundayOTTier = award.overtime.tiers.find(t => t.on === "sunday");
@@ -821,19 +823,21 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
       const sundayPercent = input.employmentType === "casual"
         ? sundayOTTier.casualPercent
         : sundayOTTier.permanentPercent;
-      // Map the daily OT sums by date, keeping just Sundays
-      for (const [date, otHours] of dailyOvertime.entries()) {
+      for (let i = 0; i < results.length; i++) {
+        const target = results[i]!;
+        const date = target.shift.shiftDate;
+        if (new Date(`${date}T00:00:00Z`).getUTCDay() !== 0) continue;
+        const otHours = target.overtimeHours;
         if (otHours <= 1e-9 || otHours >= sundayMinimum.hours) continue;
-        const jsDay = new Date(`${date}T00:00:00Z`).getUTCDay();
-        if (jsDay !== 0) continue;
+        if (target.ordinaryHours > 1e-9) continue;
+        const startMs = shiftStartUtc(target.shift).getTime();
+        const endMs = shiftEndUtc(target.shift).getTime();
+        const touchesOrdinary = results.some((other, j) => j !== i
+          && other.ordinaryHours > 1e-9
+          && (shiftEndUtc(other.shift).getTime() === startMs
+            || shiftStartUtc(other.shift).getTime() === endMs));
+        if (touchesOrdinary) continue;
         const shortfall = sundayMinimum.hours - otHours;
-        // Find the last shift on this date to attach the shortfall to
-        let lastIdx = -1;
-        for (let i = results.length - 1; i >= 0; i--) {
-          if (results[i]!.shift.shiftDate === date) { lastIdx = i; break; }
-        }
-        if (lastIdx === -1) continue;
-        const target = results[lastIdx]!;
         const shortfallCents = roundCents(
           target.base.permanentHourlyCents * sundayPercent * shortfall / 100
         );
@@ -848,18 +852,18 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
           percent: sundayPercent,
           cents: shortfallCents,
         };
-        results[lastIdx] = {
+        results[i] = {
           ...target,
           segments: [...target.segments, syntheticSegment],
           overtimeHours: target.overtimeHours + shortfall,
           overtimeCents: target.overtimeCents + shortfallCents,
           totalCents: target.totalCents + shortfallCents,
         };
-        dailyOvertime.set(date, otHours + shortfall);
+        dailyOvertime.set(date, (dailyOvertime.get(date) ?? 0) + shortfall);
         flags.push({
           kind: "sundayMinimumOvertime",
           date,
-          detail: `Sunday overtime topped up from ${otHours.toFixed(2)}h to ${sundayMinimum.hours}h`,
+          detail: `Sunday overtime topped up from ${otHours.toFixed(2)}h to ${sundayMinimum.hours}h (clause 20.5)`,
         });
       }
     }
