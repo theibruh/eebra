@@ -89,6 +89,54 @@ export interface RosterCost {
   uncostedCount: number;
 }
 
+// Which tick boxes a roster shift offers. A box already ticked always shows, so it can be unticked.
+export interface ShiftTickOffers {
+  // Part time, longer than this day's agreed shift: the minutes agreed that day and paid on this shift
+  extraHours: { agreedMinutes: number; paidMinutes: number } | null;
+  // Retail casual school student, a short shift inside the after school window on a school day,
+  // costed with the shorter school day minimum
+  schoolDay: { schoolMinimumHours: number; usualMinimumHours: number } | null;
+}
+
+export function shiftTickOffers(
+  store: RosterCostStore,
+  person: RosterCostPerson,
+  shift: RosterCostShift,
+  templatePaidMinutes: ReadonlyMap<string, number>,
+): ShiftTickOffers {
+  const offers: ShiftTickOffers = { extraHours: null, schoolDay: null };
+  const span = measureShift(shift.startTime, shift.endTime, shift.unpaidBreakMinutes);
+
+  if (person.employmentType === "partTime") {
+    const templateId = person.standingShifts[String(isoWeekday(shift.date)) as WeekdayKey];
+    const agreedMinutes = templateId ? (templatePaidMinutes.get(templateId) ?? 0) : 0;
+    if (span.paidMinutes > agreedMinutes || shift.extraHoursAgreed) {
+      offers.extraHours = { agreedMinutes, paidMinutes: span.paidMinutes };
+    }
+  }
+
+  const award = AWARDS.find((candidate) => candidate.code === store.awardCode);
+  const school = award?.minimumEngagement.schoolStudent;
+  const usual = award?.minimumEngagement.byType.casual;
+  if (
+    school &&
+    usual &&
+    store.jurisdiction !== null &&
+    person.employmentType === "casual" &&
+    person.isFullTimeSchoolStudent &&
+    !span.crossesMidnight &&
+    shift.startTime >= school.window.from &&
+    shift.endTime <= school.window.to &&
+    span.paidMinutes < usual.hours * 60
+  ) {
+    const regions = includeRegionsFor(store.jurisdiction, store.holidayRegion);
+    if (shift.noSchoolToday || isSchoolDay(shift.date, store.jurisdiction, regions) === true) {
+      offers.schoolDay = { schoolMinimumHours: school.hours, usualMinimumHours: usual.hours };
+    }
+  }
+  return offers;
+}
+
 export function shiftKey(date: CalendarDate, staffId: string): string {
   return `${date}|${staffId}`;
 }
