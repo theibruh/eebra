@@ -37,6 +37,11 @@
 // overtime past a daily or weekly cap is taken from the end of the shift.
 // Late or missed meal break penalty: neither award sets one, so nothing to do.
 //
+// Higher duties (Retail 17.5): more than 2 hours of a higher classification's
+// duties on a day pays that classification's rate for every shift that day;
+// 2 hours or less pays it only for the time spent. Every percent (penalty,
+// overtime, breach) applies to the higher rate. Fast Food has no such clause.
+//
 // Minimum engagement (Retail 10.9, 11.2 and 11.3, Fast Food 10.2 and 11.3):
 // a part time or casual shift paid for less than the minimum is topped up to
 // it. Each shift is topped up on its own. The missing time is paid as if the
@@ -115,6 +120,9 @@ export interface WeekShiftInput {
   // Retail school student minimum (clause 11.3). Missing means not known, and
   // the normal 3 hour minimum is used so the cost is never understated.
   onSchoolDay?: boolean;
+  // Retail 17.5: duties of a higher classification done on this shift. Leave
+  // out the times when the whole shift was at the higher level.
+  higherDuties?: { classificationId: string; startTime?: ClockTime; endTime?: ClockTime };
 }
 
 // Each flag pays only if the store's award defines that allowance. Amounts,
@@ -213,6 +221,8 @@ export interface WeekShiftCost {
   // of ordinaryHours or overtimeHours. Their pay is inside ordinaryCents, or
   // overtimeCents when the shift ended in overtime.
   minimumEngagementHours: number;
+  // Extra pay for higher duties, already inside ordinaryCents and overtimeCents
+  higherDutiesCents: number;
 }
 
 export interface WeekCostResult {
@@ -258,7 +268,8 @@ export interface WeekFlag {
     | "shiftworkHolidayHours"
     | "shiftworkMixedWeek"
     | "minimumEngagementTopUp"
-    | "splitShiftDay";
+    | "splitShiftDay"
+    | "higherDuties";
   date?: CalendarDate;
   detail: string;
 }
@@ -1168,6 +1179,7 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
       breakDeductionCents: shiftResult.breakDeductionCents,
       shiftworkKind: kind,
       minimumEngagementHours: 0,
+      higherDutiesCents: 0,
     });
   }
 
@@ -1377,7 +1389,7 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
     const fromMs = shiftEndUtc(shift).getTime();
     const toMs = fromMs + minutes * 60_000;
     const hourly = target.base.permanentHourlyCents;
-    const piece = (a: number, b: number, percent: number, label: string): ShiftSegment => {
+    const piece = (a: number, b: number, percent: number, label: string, overtime = false): ShiftSegment => {
       const toDay = new Date(b - 1).toISOString().slice(0, 10);
       return {
         fromDate: new Date(a).toISOString().slice(0, 10),
@@ -1385,7 +1397,7 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
         toDate: toDay,
         toTime: clockOf(b, utcFromDateTime(toDay, "00:00").getTime()),
         hours: (b - a) / MS_PER_HOUR,
-        bandId: "minimum-engagement",
+        bandId: overtime ? "minimum-engagement-overtime" : "minimum-engagement",
         bandLabel: `Minimum engagement top up, ${label}`,
         percent,
         cents: roundCents(hourly * percent * ((b - a) / MS_PER_HOUR) / 100),
@@ -1401,7 +1413,7 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
       let cursor = fromMs;
       for (const slice of slices) {
         const end = cursor + Math.round(slice.hours * MS_PER_HOUR);
-        segments.push(piece(cursor, end, Math.max(slice.percent, last.percent), `overtime ${slice.tierLabel}`));
+        segments.push(piece(cursor, end, Math.max(slice.percent, last.percent), `overtime ${slice.tierLabel}`, true));
         cursor = end;
       }
       return { segments, continuesOvertime };
@@ -1427,6 +1439,99 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
       return piece(a, a + Math.round(seg.hours * MS_PER_HOUR), Math.max(seg.percent, last.percent), seg.bandLabel.toLowerCase());
     });
     return { segments, continuesOvertime };
+  }
+
+  // Higher duties (Retail 17.5). Runs after every other rule so the extra is
+  // worked out on each piece's final percent.
+  const higherRules = award.higherDuties;
+  if (higherRules != null && sorted.some(s => s.higherDuties != null)) {
+    const isOvertimePiece = (seg: ShiftSegment) => seg.bandId != null
+      && (seg.bandId.startsWith("overtime-") || seg.bandId === "minimum-engagement-overtime");
+    // Hours of higher duties per day, and the highest paying classification
+    const dayHours = new Map<CalendarDate, number>();
+    const dayClass = new Map<CalendarDate, { id: string; hourly: number }>();
+    const higherHourly = (classificationId: string, shiftDate: CalendarDate) => resolveBaseRate({
+      awardCode: input.awardCode,
+      classificationId,
+      payPeriodStart: input.payPeriodStart,
+      shiftDate,
+      dateOfBirth: input.dateOfBirth,
+      startDate: input.startDate,
+      employmentType: input.employmentType,
+    }).permanentHourlyCents;
+    const dutyWindow = (shift: WeekShiftInput): MsWindow => {
+      const duty = shift.higherDuties!;
+      const startMs = shiftStartUtc(shift).getTime();
+      const endMs = shiftEndUtc(shift).getTime();
+      if (duty.startTime == null || duty.endTime == null) return { from: startMs, to: endMs };
+      let from = utcFromDateTime(shift.shiftDate, duty.startTime).getTime();
+      if (from < startMs) from += 24 * MS_PER_HOUR;
+      let to = utcFromDateTime(shift.shiftDate, duty.endTime).getTime();
+      while (to <= from) to += 24 * MS_PER_HOUR;
+      return { from: Math.max(from, startMs), to: Math.min(to, endMs) };
+    };
+    for (const r of results) {
+      if (r.shift.higherDuties == null) continue;
+      const w = dutyWindow(r.shift);
+      const date = r.shift.shiftDate;
+      dayHours.set(date, (dayHours.get(date) ?? 0) + Math.max(0, w.to - w.from) / MS_PER_HOUR);
+      const hourly = higherHourly(r.shift.higherDuties.classificationId, date);
+      const current = dayClass.get(date);
+      if (current == null || hourly > current.hourly) {
+        dayClass.set(date, { id: r.shift.higherDuties.classificationId, hourly });
+      }
+    }
+    for (let i = 0; i < results.length; i++) {
+      const target = results[i]!;
+      const date = target.shift.shiftDate;
+      const hoursOnDay = dayHours.get(date) ?? 0;
+      if (hoursOnDay <= 0) continue;
+      const wholeDay = hoursOnDay > higherRules.wholeShiftAfterHours + 1e-9;
+      if (!wholeDay && target.shift.higherDuties == null) continue;
+      const classId = wholeDay ? dayClass.get(date)!.id : target.shift.higherDuties!.classificationId;
+      const diff = higherHourly(classId, date) - target.base.permanentHourlyCents;
+      if (diff <= 0) continue;
+      const window = wholeDay ? null : dutyWindow(target.shift);
+      let ordinaryExtra = 0;
+      let overtimeExtra = 0;
+      for (const seg of target.segments) {
+        let hours = seg.hours;
+        if (window != null) {
+          // Only worked pieces count when part of the shift was higher duties
+          if (seg.bandId === "minimum-engagement" || seg.bandId === "minimum-engagement-overtime"
+            || seg.bandId === "overtime-sunday-minimum") continue;
+          const a = segmentStartMs(seg);
+          const b = segmentEndMs(seg);
+          hours = Math.max(0, Math.min(b, window.to) - Math.max(a, window.from)) / MS_PER_HOUR;
+        }
+        if (hours <= 0) continue;
+        const extra = roundCents(diff * seg.percent * hours / 100);
+        if (isOvertimePiece(seg)) overtimeExtra += extra;
+        else ordinaryExtra += extra;
+      }
+      // The unpaid break comes off at the higher rate when the whole shift is
+      // at the higher rate, at its lowest percent as before
+      if (wholeDay && target.breakDeductionCents > 0) {
+        const breakHours = (target.shift.unpaidBreakMinutes ?? 0) / 60;
+        const lowest = Math.min(...target.segments.map(s => s.percent));
+        ordinaryExtra -= roundCents(diff * lowest * breakHours / 100);
+      }
+      const extra = ordinaryExtra + overtimeExtra;
+      results[i] = {
+        ...target,
+        ordinaryCents: target.ordinaryCents + ordinaryExtra,
+        overtimeCents: target.overtimeCents + overtimeExtra,
+        totalCents: target.totalCents + extra,
+        higherDutiesCents: extra,
+      };
+      flags.push({
+        kind: "higherDuties",
+        date,
+        detail: wholeDay
+          ? `More than ${higherRules.wholeShiftAfterHours}h of higher duties on ${date}, whole shift paid at ${classId} (clause ${higherRules.ref.clause})`
+          : `Higher duties at ${classId} paid for the time spent on ${date} (clause ${higherRules.ref.clause})`,
+      });
+    }
   }
 
   // Flags: long day used, day past its daily limit, week past the weekly limit.

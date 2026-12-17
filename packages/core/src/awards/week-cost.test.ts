@@ -2105,3 +2105,111 @@ test("Minimum: top up running past midnight into Christmas Day pays the holiday 
   // public holiday at 250% = 69.525 -> 6953.
   assert.equal(r.grandTotalCents, 5632 + 1877 + 6953);
 });
+
+// ---------- Higher duties (Retail 17.5) ----------
+// Level 1 $27.81, Level 2 $28.45, Level 3 $28.89, Level 4 $29.45 an hour.
+
+test("Higher duties: more than 2h at Level 4 pays the whole shift at Level 4", () => {
+  const r = minWeek({
+    employmentType: "fullTime",
+    shifts: [{
+      shiftDate: "2026-12-14", startTime: "09:00", endTime: "17:30", unpaidBreakMinutes: 30,
+      higherDuties: { classificationId: "L4", startTime: "10:00", endTime: "13:00" },
+    }],
+  });
+  // 8 paid hours x 29.45 = 235.60
+  assert.equal(r.grandTotalCents, 23560);
+  assert.equal(r.shifts[0]!.higherDutiesCents, 23560 - 22248);
+  assert.ok(r.flags.some(f => f.kind === "higherDuties" && f.detail.includes("whole shift")));
+});
+
+test("Higher duties: exactly 2h pays the higher rate for those 2h only", () => {
+  const r = minWeek({
+    employmentType: "fullTime",
+    shifts: [{
+      shiftDate: "2026-12-14", startTime: "09:00", endTime: "17:30", unpaidBreakMinutes: 30,
+      higherDuties: { classificationId: "L4", startTime: "10:00", endTime: "12:00" },
+    }],
+  });
+  // 8h at Level 1 = 222.48, plus 2h x (29.45 - 27.81) = 3.28
+  assert.equal(r.grandTotalCents, 22248 + 328);
+});
+
+test("Higher duties: casual Saturday at Level 3 for the whole shift", () => {
+  const r = minWeek({
+    shifts: [{ shiftDate: "2026-12-19", startTime: "08:00", endTime: "12:00", higherDuties: { classificationId: "L3" } }],
+  });
+  // 4h x 28.89 x 150% = 173.34
+  assert.equal(r.grandTotalCents, 17334);
+});
+
+test("Higher duties: part of the shift across the 6pm band", () => {
+  const r = minWeek({
+    shifts: [{
+      shiftDate: "2026-12-14", startTime: "16:00", endTime: "20:00",
+      higherDuties: { classificationId: "L4", startTime: "17:00", endTime: "19:00" },
+    }],
+  });
+  // 4pm to 5pm L1 125% 34.7625, 5pm to 6pm L4 125% 36.8125,
+  // 6pm to 7pm L4 150% 44.175, 7pm to 8pm L1 150% 41.715 = 157.465
+  assert.equal(r.grandTotalCents, 15747);
+});
+
+test("Higher duties: 2.5h across two shifts in a day lifts both whole shifts", () => {
+  const r = minWeek({
+    employmentType: "fullTime",
+    shifts: [
+      { shiftDate: "2026-12-14", startTime: "10:00", endTime: "11:30", higherDuties: { classificationId: "L4" } },
+      { shiftDate: "2026-12-14", startTime: "14:00", endTime: "15:30", higherDuties: { classificationId: "L4", startTime: "14:00", endTime: "15:00" } },
+    ],
+  });
+  // 3h at Level 4 = 88.35. Engine rounds each shift: (41.72 + 2.46) x 2 = 88.36
+  assert.equal(r.grandTotalCents, 8836);
+});
+
+test("Higher duties: overtime hours get the higher rate too", () => {
+  const r = minWeek({
+    employmentType: "fullTime",
+    shifts: [
+      { shiftDate: "2026-12-14", startTime: "07:00", endTime: "18:00" },
+      { shiftDate: "2026-12-15", startTime: "07:00", endTime: "17:00", higherDuties: { classificationId: "L4" } },
+    ],
+  });
+  // Tuesday: 9 ordinary + 1 overtime (Monday took the 11 hour long day).
+  // Overtime 1h x 29.45 x 150% = 44.175: Level 1 piece 41.72 plus 2.46 extra
+  const tue = r.shifts[1]!;
+  assert.equal(tue.overtimeHours, 1);
+  assert.equal(tue.overtimeCents, 4172 + 246);
+  assert.equal(tue.ordinaryCents, 25029 + 1476);
+});
+
+test("Higher duties: a junior is paid the junior rate of the higher level", () => {
+  const r = minWeek({
+    dateOfBirth: "2009-06-01",
+    shifts: [{ shiftDate: "2026-12-14", startTime: "10:00", endTime: "13:00", higherDuties: { classificationId: "L2" } }],
+  });
+  const own = r.shifts[0]!.base.permanentHourlyCents;
+  const pct = r.shifts[0]!.base.juniorPercent!;
+  const l2 = Math.round(Math.round(108100 * pct / 100) / 38);
+  assert.ok(l2 > own);
+  assert.equal(r.grandTotalCents, Math.round(own * 1.25 * 3) + Math.round((l2 - own) * 125 * 3 / 100));
+});
+
+test("Higher duties: a lower or equal classification changes nothing", () => {
+  const r = minWeek({
+    classificationId: "L4",
+    employmentType: "fullTime",
+    shifts: [{ shiftDate: "2026-12-14", startTime: "10:00", endTime: "13:00", higherDuties: { classificationId: "L2" } }],
+  });
+  assert.equal(r.grandTotalCents, 2945 * 3);
+  assert.ok(!r.flags.some(f => f.kind === "higherDuties"));
+});
+
+test("Higher duties: Fast Food has no higher duties clause", () => {
+  const r = minWeek({
+    awardCode: "MA000003",
+    employmentType: "fullTime",
+    shifts: [{ shiftDate: "2026-12-14", startTime: "10:00", endTime: "13:00", higherDuties: { classificationId: "L2" } }],
+  });
+  assert.equal(r.grandTotalCents, 2781 * 3);
+});
