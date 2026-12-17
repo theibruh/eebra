@@ -11,8 +11,6 @@ import {
 import { ulid } from "ulid";
 import {
   EMPLOYMENT_TYPES,
-  MAX_CONTRACTED_HOURS,
-  MIN_CONTRACTED_HOURS,
   WEEKDAY_KEYS,
   type EmploymentType,
   type StaffRecord,
@@ -61,7 +59,6 @@ interface ParsedStaffFields extends StaffWageExtrasPatch {
   positionTitle?: string | null;
   maxWeeklyHours?: number | null;
   employmentType?: EmploymentType;
-  contractedWeeklyHours?: number | null;
   // Only the days being changed. PATCH merges them into the saved week.
   standingShifts?: Partial<StandingShifts>;
   classificationLevel?: string | null;
@@ -87,9 +84,8 @@ function toStaffView(record: StaffRecord, storeAwardCode: AwardCode | null) {
     dateOfBirth: record.dateOfBirth,
     positionTitle: record.positionTitle,
     maxWeeklyHours: record.maxWeeklyHours,
-    // Records made before employment types existed have neither field
+    // Records made before employment types existed have none
     employmentType: record.employmentType ?? null,
-    contractedWeeklyHours: record.contractedWeeklyHours ?? null,
     standingShifts: normalizeStandingShifts(record.standingShifts),
     classificationLevel: record.classificationLevel,
     classification: classificationForStore(record.classification, storeAwardCode),
@@ -191,23 +187,10 @@ function readStaffFields(rawBody: unknown): ParseOutcome {
     fields.employmentType = rawType as EmploymentType;
   }
 
+  // A part timer's agreed hours are their standing shifts added up, so a typed figure
+  // is refused rather than quietly dropped
   if ("contractedWeeklyHours" in body) {
-    const rawHours = body.contractedWeeklyHours;
-    if (rawHours === null) {
-      fields.contractedWeeklyHours = null;
-    } else if (
-      typeof rawHours !== "number" ||
-      !Number.isFinite(rawHours) ||
-      rawHours < MIN_CONTRACTED_HOURS ||
-      rawHours > MAX_CONTRACTED_HOURS ||
-      !Number.isInteger(rawHours * 4)
-    ) {
-      return fail(
-        `Contracted weekly hours must be ${MIN_CONTRACTED_HOURS} to ${MAX_CONTRACTED_HOURS} in quarter hours`,
-      );
-    } else {
-      fields.contractedWeeklyHours = rawHours;
-    }
+    return fail("Agreed hours now come from standing shifts. Set them on the Standing shifts tab");
   }
 
   if ("standingShifts" in body) {
@@ -271,25 +254,6 @@ function readStaffFields(rawBody: unknown): ParseOutcome {
   }
 
   return { ok: true, fields };
-}
-
-// Checks the type, contracted hours and max hours together, as they will be saved.
-// A null type is an older record that has not been given one yet.
-function checkEmploymentRules(
-  employmentType: EmploymentType | null,
-  contractedWeeklyHours: number | null,
-  maxWeeklyHours: number | null,
-): string | null {
-  if (employmentType === "partTime" && contractedWeeklyHours === null) {
-    return "Part time staff need contracted weekly hours";
-  }
-  if (employmentType !== "partTime" && contractedWeeklyHours !== null) {
-    return "Contracted weekly hours are only for part time staff";
-  }
-  if (contractedWeeklyHours !== null && maxWeeklyHours !== null && contractedWeeklyHours > maxWeeklyHours) {
-    return "Contracted weekly hours cannot be more than max weekly hours";
-  }
-  return null;
 }
 
 // A level can only be picked from the award the store pays under. Both answers are 409
@@ -461,13 +425,6 @@ staffRouter.post("/", async (req, res) => {
     res.status(400).json({ error: "Full name, date of birth and employment type are required" });
     return;
   }
-  const contractedWeeklyHours = outcome.fields.contractedWeeklyHours ?? null;
-  const maxWeeklyHours = outcome.fields.maxWeeklyHours ?? null;
-  const ruleProblem = checkEmploymentRules(employmentType, contractedWeeklyHours, maxWeeklyHours);
-  if (ruleProblem) {
-    res.status(400).json({ error: ruleProblem });
-    return;
-  }
   const startDate = outcome.fields.startDate ?? null;
   const startProblem = checkStartAfterBirth(startDate, dateOfBirth);
   if (startProblem) {
@@ -503,9 +460,8 @@ staffRouter.post("/", async (req, res) => {
     fullName,
     dateOfBirth,
     positionTitle: outcome.fields.positionTitle ?? null,
-    maxWeeklyHours,
+    maxWeeklyHours: outcome.fields.maxWeeklyHours ?? null,
     employmentType,
-    contractedWeeklyHours,
     classificationLevel: outcome.fields.classificationLevel ?? null,
     classification,
     startDate,
@@ -550,14 +506,12 @@ staffRouter.patch("/:staffId", async (req, res) => {
     return;
   }
 
-  // Type, contracted hours and max hours depend on each other, start date and date of birth too,
+  // The wage extras depend on the type, the start date and date of birth on each other,
   // and standing shifts merge into the saved week, so these changes read the saved record first
   // and only write if nobody changed it in between
   let savedStamp: string | null = null;
   if (
     "employmentType" in changes ||
-    "contractedWeeklyHours" in changes ||
-    "maxWeeklyHours" in changes ||
     "standingShifts" in changes ||
     "startDate" in changes ||
     "dateOfBirth" in changes ||
@@ -572,19 +526,6 @@ staffRouter.patch("/:staffId", async (req, res) => {
     const saved = savedLookup.Item as StaffRecord | undefined;
     if (!saved) {
       res.status(404).json({ error: "Staff member not found" });
-      return;
-    }
-    // Moving away from part time clears the contracted hours
-    if (changes.employmentType !== undefined && changes.employmentType !== "partTime" && !("contractedWeeklyHours" in changes)) {
-      changes.contractedWeeklyHours = null;
-    }
-    const ruleProblem = checkEmploymentRules(
-      changes.employmentType ?? saved.employmentType ?? null,
-      "contractedWeeklyHours" in changes ? (changes.contractedWeeklyHours ?? null) : (saved.contractedWeeklyHours ?? null),
-      "maxWeeklyHours" in changes ? (changes.maxWeeklyHours ?? null) : saved.maxWeeklyHours,
-    );
-    if (ruleProblem) {
-      res.status(400).json({ error: ruleProblem });
       return;
     }
     const startProblem = checkStartAfterBirth(
@@ -641,7 +582,8 @@ staffRouter.patch("/:staffId", async (req, res) => {
       new UpdateCommand({
         TableName: staffTableName,
         Key: { PK: `STORE#${storeIdFrom(res)}`, SK: `STAFF#${staffId}` },
-        UpdateExpression: `SET ${setClauses.join(", ")}`,
+        // Older records may still hold typed contract hours, which nothing reads now, so any edit tidies them away
+        UpdateExpression: `SET ${setClauses.join(", ")} REMOVE contractedWeeklyHours`,
         ExpressionAttributeNames: aliasMap,
         ExpressionAttributeValues: valueMap,
         ConditionExpression:

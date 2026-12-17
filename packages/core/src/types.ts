@@ -100,10 +100,6 @@ export interface StoreDraft {
 export const EMPLOYMENT_TYPES = ["casual", "partTime", "fullTime"] as const;
 export type EmploymentType = (typeof EMPLOYMENT_TYPES)[number];
 
-// Part time contracted hours sit below a 38 hour full time week, in quarter hours
-export const MIN_CONTRACTED_HOURS = 1;
-export const MAX_CONTRACTED_HOURS = 37.75;
-
 // Stored as PK STORE#<storeId>, SK STAFF#<staffId>. The wage extras (shiftworker,
 // apprentice, allowances, roster cycle and so on) are missing on older records,
 // which read as off or not set through staffWageExtrasOf.
@@ -120,8 +116,8 @@ export interface StaffRecord extends Partial<StaffWageExtras> {
   maxWeeklyHours: number | null;
   // Missing on records made before employment types existed, which read as null (not set)
   employmentType?: EmploymentType | null;
-  // Only for part time, null otherwise
-  contractedWeeklyHours?: number | null;
+  // A part timer's agreed hours are not stored: they are the paid hours of their standing shifts.
+  // Older records may still hold a typed contractedWeeklyHours, which nothing reads and any edit removes.
   // Their usual week, a shift template per weekday. Missing on older records, which means none.
   standingShifts?: StandingShifts | null;
   // Old free text, kept until the Staff form moves to the pick list. The wage engine never reads it.
@@ -143,7 +139,6 @@ export interface StaffDraft {
   positionTitle: string | null;
   maxWeeklyHours: number | null;
   employmentType: EmploymentType;
-  contractedWeeklyHours: number | null;
   classificationLevel: string | null;
   contactEmail: string | null;
   contactPhone: string | null;
