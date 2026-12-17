@@ -37,6 +37,11 @@
 // overtime past a daily or weekly cap is taken from the end of the shift.
 // Late or missed meal break penalty: neither award sets one, so nothing to do.
 //
+// Recall (Retail 19.11): a person recalled to work after finishing their
+// roster for the day, or on a day they did not work, is paid for at least 3
+// hours or the time from leaving home to getting back, whichever is greater.
+// Any employment type. It uses the same top up as minimum engagement.
+//
 // Higher duties (Retail 17.5): more than 2 hours of a higher classification's
 // duties on a day pays that classification's rate for every shift that day;
 // 2 hours or less pays it only for the time spent. Every percent (penalty,
@@ -123,6 +128,10 @@ export interface WeekShiftInput {
   // Retail 17.5: duties of a higher classification done on this shift. Leave
   // out the times when the whole shift was at the higher level.
   higherDuties?: { classificationId: string; startTime?: ClockTime; endTime?: ClockTime };
+  // Retail 19.11: the person was recalled to work after completing their
+  // roster that day, or on a day they did not work. homeToHomeMinutes is the
+  // time from leaving home until getting back, when known.
+  recall?: { homeToHomeMinutes?: number };
 }
 
 // Each flag pays only if the store's award defines that allowance. Amounts,
@@ -217,7 +226,8 @@ export interface WeekShiftCost {
   breakDeductionCents: number;
   // Which shiftwork rule paid this shift, or null for a normal shift
   shiftworkKind: ShiftworkKind | null;
-  // Paid but unworked hours added to reach the minimum engagement. Not part
+  // Paid but unworked hours added to reach the minimum engagement or the
+  // recall minimum. Not part
   // of ordinaryHours or overtimeHours. Their pay is inside ordinaryCents, or
   // overtimeCents when the shift ended in overtime.
   minimumEngagementHours: number;
@@ -269,7 +279,8 @@ export interface WeekFlag {
     | "shiftworkMixedWeek"
     | "minimumEngagementTopUp"
     | "splitShiftDay"
-    | "higherDuties";
+    | "higherDuties"
+    | "recallMinimum";
   date?: CalendarDate;
   detail: string;
 }
@@ -1326,14 +1337,15 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
   // Minimum engagement. Runs last so it sees each shift's final paid hours and
   // rates (after overtime, rest breach and the Sunday minimum).
   const minimumRule = award.minimumEngagement.byType[input.employmentType];
-  if (minimumRule != null) {
+  const recallRule = award.recall;
+  if (minimumRule != null || (recallRule != null && sorted.some(s => s.recall != null))) {
     const school = award.minimumEngagement.schoolStudent;
     const shiftsPerDate = new Map<CalendarDate, number>();
     for (const r of results) {
       shiftsPerDate.set(r.shift.shiftDate, (shiftsPerDate.get(r.shift.shiftDate) ?? 0) + 1);
     }
     for (const [date, count] of shiftsPerDate) {
-      if (count < 2) continue;
+      if (count < 2 || minimumRule == null) continue;
       flags.push({
         kind: "splitShiftDay",
         date,
@@ -1343,14 +1355,24 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
     for (let i = 0; i < results.length; i++) {
       const target = results[i]!;
       const shift = target.shift;
-      const schoolApplies = school != null
+      const schoolApplies = minimumRule != null && school != null
         && input.employmentType === "casual"
         && input.isFullTimeSchoolStudent === true
         && shift.onSchoolDay === true
         && shiftStartUtc(shift).getTime() >= utcFromDateTime(shift.shiftDate, school.window.from).getTime()
         && shiftEndUtc(shift).getTime() <= utcFromDateTime(shift.shiftDate, school.window.to).getTime();
-      const minimumHours = schoolApplies ? school.hours : minimumRule.hours;
-      const clause = schoolApplies ? school.ref.clause : minimumRule.ref.clause;
+      let minimumHours = minimumRule == null ? 0 : schoolApplies ? school!.hours : minimumRule.hours;
+      let clause = minimumRule == null ? "" : schoolApplies ? school!.ref.clause : minimumRule.ref.clause;
+      let isRecall = false;
+      if (recallRule != null && shift.recall != null) {
+        const recallHours = Math.max(recallRule.minimumHours, (shift.recall.homeToHomeMinutes ?? 0) / 60);
+        if (recallHours > minimumHours) {
+          minimumHours = recallHours;
+          clause = recallRule.ref.clause;
+          isRecall = true;
+        }
+      }
+      if (minimumHours <= 0) continue;
       const paidHours = target.ordinaryHours + target.overtimeHours;
       if (paidHours <= 1e-9) continue;
       const shortfallMinutes = Math.round((minimumHours - paidHours) * 60);
@@ -1367,9 +1389,11 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
         minimumEngagementHours: shortfallMinutes / 60,
       };
       flags.push({
-        kind: "minimumEngagementTopUp",
+        kind: isRecall ? "recallMinimum" : "minimumEngagementTopUp",
         date: shift.shiftDate,
-        detail: `Shift on ${shift.shiftDate} paid for ${paidHours.toFixed(2)}h, topped up to the ${minimumHours}h minimum engagement (clause ${clause})`,
+        detail: isRecall
+          ? `Recall on ${shift.shiftDate} paid for ${paidHours.toFixed(2)}h, topped up to ${minimumHours.toFixed(2)}h (clause ${clause})`
+          : `Shift on ${shift.shiftDate} paid for ${paidHours.toFixed(2)}h, topped up to the ${minimumHours}h minimum engagement (clause ${clause})`,
       });
     }
   }

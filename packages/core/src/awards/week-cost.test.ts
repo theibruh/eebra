@@ -2213,3 +2213,50 @@ test("Higher duties: Fast Food has no higher duties clause", () => {
   });
   assert.equal(r.grandTotalCents, 2781 * 3);
 });
+
+// ---------- Recall (Retail 19.11) ----------
+
+test("Recall: full time recalled for 1h in the evening is paid 3h", () => {
+  const r = minWeek({
+    employmentType: "fullTime",
+    shifts: [
+      { shiftDate: "2026-12-14", startTime: "09:00", endTime: "17:30", unpaidBreakMinutes: 30 },
+      { shiftDate: "2026-12-14", startTime: "20:00", endTime: "21:00", recall: {} },
+    ],
+  });
+  // Recall 8pm to 9pm at 125% = 34.7625 -> 3476, top up 9pm to 11pm at 125% = 69.525 -> 6953
+  const recall = r.shifts[1]!;
+  assert.equal(recall.totalCents, 3476 + 6953);
+  assert.equal(recall.minimumEngagementHours, 2);
+  assert.ok(r.flags.some(f => f.kind === "recallMinimum" && f.detail.includes("19.11")));
+  // Full time has no minimum engagement, so no split day flag either
+  assert.ok(!r.flags.some(f => f.kind === "splitShiftDay"));
+});
+
+test("Recall: home to home time longer than 3h sets the minimum", () => {
+  const r = minWeek({
+    shifts: [{ shiftDate: "2026-12-19", startTime: "10:00", endTime: "11:00", recall: { homeToHomeMinutes: 240 } }],
+  });
+  // Casual Saturday 150%: 1h = 41.715 -> 4172, top up 3h = 125.145 -> 12515
+  assert.equal(r.grandTotalCents, 4172 + 12515);
+  assert.equal(r.minimumEngagementHoursTotal, 3);
+});
+
+test("Recall: a recall of 3h or more is not topped up", () => {
+  const r = minWeek({
+    employmentType: "fullTime",
+    shifts: [{ shiftDate: "2026-12-15", startTime: "10:00", endTime: "13:30", recall: { homeToHomeMinutes: 200 } }],
+  });
+  assert.equal(r.minimumEngagementHoursTotal, 0);
+  assert.equal(r.grandTotalCents, Math.round(2781 * 3.5));
+});
+
+test("Recall: Fast Food has no recall clause", () => {
+  const r = minWeek({
+    awardCode: "MA000003",
+    employmentType: "fullTime",
+    shifts: [{ shiftDate: "2026-12-15", startTime: "10:00", endTime: "11:00", recall: {} }],
+  });
+  assert.equal(r.grandTotalCents, 2781);
+  assert.equal(r.minimumEngagementHoursTotal, 0);
+});
