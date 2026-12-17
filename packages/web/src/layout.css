@@ -340,10 +340,17 @@
 }
 
 .appBand {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--gap-sm) var(--gap-md);
   background: var(--cream-pale);
   border-bottom: 1px solid var(--border);
   padding: 20px var(--pad-page);
 }
+.appBandHeading { min-width: 0; }
+.appBandAside { display: flex; flex-wrap: wrap; align-items: stretch; gap: var(--gap-sm); min-width: 0; }
 .appBandTitle { font-size: 24px; line-height: 1.2; }
 .appBandSub { margin: 4px 0 0; color: var(--text-secondary); }
 .appMain { padding: var(--pad-page); display: flex; flex-direction: column; gap: var(--gap-lg); }

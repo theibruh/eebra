@@ -10,6 +10,8 @@ interface AppFrameProps {
   subtitle: string;
   // Null while the page is still loading, the account details then stay blank
   profile: WhoAmIPayload | null;
+  // Optional content on the right of the cream band, such as the roster's wage cost card
+  bandAside?: ReactNode;
   children: ReactNode;
 }
 
@@ -99,7 +101,7 @@ function AccountIdentity({ profile }: { profile: WhoAmIPayload }) {
   );
 }
 
-export function AppFrame({ activeLabel, title, subtitle, profile, children }: AppFrameProps) {
+export function AppFrame({ activeLabel, title, subtitle, profile, bandAside, children }: AppFrameProps) {
   const initials = profile ? profile.email.slice(0, 2).toUpperCase() : "";
   const { leave } = useSession();
   const [panelOpen, setPanelOpen] = useState(false);
@@ -270,8 +272,11 @@ export function AppFrame({ activeLabel, title, subtitle, profile, children }: Ap
       )}
 
       <div className="appBand">
-        <h1 className="appBandTitle">{title}</h1>
-        {subtitle && <p className="appBandSub">{subtitle}</p>}
+        <div className="appBandHeading">
+          <h1 className="appBandTitle">{title}</h1>
+          {subtitle && <p className="appBandSub">{subtitle}</p>}
+        </div>
+        {bandAside && <div className="appBandAside">{bandAside}</div>}
       </div>
       <main className="appMain">
         {children}

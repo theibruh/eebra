@@ -287,7 +287,21 @@ export interface RosterShiftView {
   paidMinutes: number;
   crossesMidnight: boolean;
   period: ShiftPeriod;
+  // Wage estimate ticks, false when never set
+  extraHoursAgreed: boolean;
+  noSchoolToday: boolean;
   updatedAt: string;
+}
+
+// A shift outside the week on screen, with only what the wage estimate needs
+export interface NearbyShiftView {
+  staffId: string;
+  date: string;
+  startTime: string;
+  endTime: string;
+  unpaidBreakMinutes: number;
+  extraHoursAgreed: boolean;
+  noSchoolToday: boolean;
 }
 
 export interface RosterWeekView {
@@ -298,6 +312,8 @@ export interface RosterWeekView {
   shifts: RosterShiftView[];
   // Shifts from the day before the week that run past midnight, used only for cover
   previousOvernight: RosterShiftView[];
+  // Every shift from three weeks before this week to the end of the week after
+  nearbyShifts: NearbyShiftView[];
 }
 
 function rosterRoute(storeId: string, weekStart: string): string {
@@ -320,6 +336,23 @@ export function assignRosterShift(
   templateId: string,
 ): Promise<RosterShiftView> {
   return callApi<RosterShiftView>(rosterShiftRoute(storeId, weekStart, date, staffId), "PUT", { templateId });
+}
+
+export interface ShiftTickChange {
+  extraHoursAgreed?: boolean;
+  noSchoolToday?: boolean;
+}
+
+// Saves a wage estimate tick. updatedAt is the shift as last seen, so a shift changed meanwhile gets a 409.
+export function tickRosterShift(
+  storeId: string,
+  weekStart: string,
+  date: string,
+  staffId: string,
+  updatedAt: string,
+  ticks: ShiftTickChange,
+): Promise<RosterShiftView> {
+  return callApi<RosterShiftView>(rosterShiftRoute(storeId, weekStart, date, staffId), "PATCH", { updatedAt, ...ticks });
 }
 
 export async function clearRosterShift(

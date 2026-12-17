@@ -1,23 +1,36 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { formatClockTime, formatDuration, minuteOfDay } from "@eebra/core/shift-math";
 import { addDays, isCalendarDate, isoWeekday, weekDates, weekStartFor } from "@eebra/core/roster-week";
 import type { DayOpeningHours, OpeningHours, WeekdayKey } from "@eebra/core/types";
 import { checkDayCover, type CoverGap, type DayCover } from "@eebra/core/cover-check";
 import { fillCellKey, planStandingFill, type FillSkipReason, type SkippedShift } from "@eebra/core/standing-shifts";
+import {
+  costRosterWeek,
+  shiftKey,
+  shiftTickOffers,
+  type PersonCost,
+  type RosterCost,
+  type ShiftCost,
+  type ShiftTickOffers,
+} from "@eebra/core/roster-cost";
 import { AppFrame } from "../components/AppFrame";
 import { OwnerContact } from "../components/OwnerContact";
 import { StorePicker } from "../components/StorePicker";
 import { useOwnerStores } from "../hooks/use-owner-stores";
 import {
+  ApiRejection,
   assignRosterShift,
   clearRosterShift,
+  tickRosterShift,
   fetchRosterWeek,
   fillRosterWeek,
   fetchShiftTemplates,
   fetchStaff,
+  type NearbyShiftView,
   type RosterShiftView,
   type ShiftTemplateView,
+  type ShiftTickChange,
   type StaffView,
 } from "../api-client";
 import "./stores-page.css";
@@ -40,10 +53,12 @@ interface WeekData {
   failure: string;
   shifts: RosterShiftView[];
   previousOvernight: RosterShiftView[];
+  // Shifts from three weeks before to the week after, for the wage estimate only
+  nearbyShifts: NearbyShiftView[];
 }
 
 const NO_TEAM: TeamData = { storeId: "", phase: "loading", failure: "", staff: [], templates: [] };
-const NO_WEEK: WeekData = { key: "", phase: "loading", failure: "", shifts: [], previousOvernight: [] };
+const NO_WEEK: WeekData = { key: "", phase: "loading", failure: "", shifts: [], previousOvernight: [], nearbyShifts: [] };
 
 // The cell's copy of a shift no longer matches any template, so it needs its own option in the list
 const SAVED_COPY = "saved";
@@ -170,6 +185,34 @@ function isClosedDay(hours: OpeningHours | null | undefined, calendarDate: strin
   return hours[String(isoWeekday(calendarDate)) as WeekdayKey] === null;
 }
 
+const MONEY = new Intl.NumberFormat("en-AU", { style: "currency", currency: "AUD" });
+
+// Money is kept in whole cents and shown with two decimals, like $1,128.70
+function formatCents(cents: number): string {
+  return MONEY.format(cents / 100);
+}
+
+// Engine hours such as 1.5 shown the same way as rostered hours, like 1h 30m
+function formatEngineHours(hours: number): string {
+  return formatDuration(Math.round(hours * 60));
+}
+
+// "classification level", or "employment type and classification level"
+function joinWithAnd(parts: string[]): string {
+  if (parts.length <= 1) return parts.join("");
+  return `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
+}
+
+// Why a person with shifts this week has no cost, in a short line
+function notCostedReason(name: string, entry: PersonCost): string {
+  if (entry.status === "missing") return `${name} has no ${joinWithAnd(entry.missing)}`;
+  if (entry.status === "failed") return `${name}: ${entry.message}`;
+  return name;
+}
+
+// Shown under the grid on a wide screen, so the people beyond the first few stay one tap away
+const NOT_COSTED_SHOWN = 3;
+
 interface ShiftSelectProps {
   className: string;
   label: string;
@@ -238,6 +281,8 @@ export function RosterPage() {
   const [filling, setFilling] = useState(false);
   // Remembers the week it was for, so the line disappears when the week changes
   const [fillResult, setFillResult] = useState<{ key: string; text: string } | null>(null);
+  // The shift whose tick box is open under the desktop grid, remembered with its week so it closes on a week change
+  const [openTick, setOpenTick] = useState<{ key: string; cell: string } | null>(null);
 
   const today = localToday();
   const weekStartDay = chosenStore?.weekStartDay ?? 1;
@@ -313,6 +358,7 @@ export function RosterPage() {
           failure: "",
           shifts: fetched.shifts,
           previousOvernight: fetched.previousOvernight,
+          nearbyShifts: fetched.nearbyShifts,
         });
       })
       .catch((caught: unknown) => {
@@ -338,6 +384,46 @@ export function RosterPage() {
   const overnightBefore = ready ? week.previousOvernight.filter((shift) => staffIds.has(shift.staffId)) : [];
   const coverShifts = [...overnightBefore, ...shifts];
 
+  // The wage estimate, worked out in the browser on every change. Nothing about money is stored.
+  const templatePaidMinutes = useMemo(
+    () => new Map(team.templates.map((template) => [template.templateId, template.paidMinutes])),
+    [team.templates],
+  );
+  const rosterCost: RosterCost | null = useMemo(() => {
+    if (!ready || !chosenStore) return null;
+    return costRosterWeek({
+      store: chosenStore,
+      weekStart,
+      people: team.staff,
+      shifts: [...week.shifts, ...week.nearbyShifts],
+      templatePaidMinutes,
+    });
+  }, [ready, chosenStore, weekStart, team.staff, week.shifts, week.nearbyShifts, templatePaidMinutes]);
+  const storeCostable = !!chosenStore && chosenStore.awardCode !== null && chosenStore.jurisdiction !== null;
+  const personCostById = new Map((rosterCost?.people ?? []).map((entry) => [entry.staffId, entry]));
+  const notCosted = storeCostable
+    ? team.staff.flatMap((member) => {
+        const entry = personCostById.get(member.staffId);
+        const rostered = shifts.some((shift) => shift.staffId === member.staffId);
+        return entry && entry.status !== "costed" && rostered ? [notCostedReason(member.fullName, entry)] : [];
+      })
+    : [];
+
+  function shiftCostOf(shift: RosterShiftView): ShiftCost | undefined {
+    return rosterCost?.shifts.get(shiftKey(shift.date, shift.staffId));
+  }
+
+  // Tick boxes only show for people who can be costed, since the box explains a cost
+  function offersFor(member: StaffView, shift: RosterShiftView): ShiftTickOffers | null {
+    if (!chosenStore || personCostById.get(member.staffId)?.status !== "costed") return null;
+    const offers = shiftTickOffers(chosenStore, member, shift, templatePaidMinutes);
+    return offers.extraHours || offers.schoolDay ? offers : null;
+  }
+
+  function dayCents(date: string): number {
+    return rosterCost?.dayCents.get(date) ?? 0;
+  }
+
   async function pickShift(staffId: string, date: string, templateId: string) {
     if (templateId === SAVED_COPY) return;
     const key = cellKey(staffId, date);
@@ -360,6 +446,183 @@ export function RosterPage() {
     } finally {
       setBusyCells((current) => current.filter((id) => id !== busyId));
     }
+  }
+
+  async function saveTick(shift: RosterShiftView, change: ShiftTickChange) {
+    const key = cellKey(shift.staffId, shift.date);
+    const savingFor = weekKey;
+    const savingWeek = weekStart;
+    const busyId = `${savingFor}|tick|${key}`;
+    setBusyCells((current) => [...current, busyId]);
+    setSaveProblem("");
+
+    try {
+      const saved = await tickRosterShift(selectedStoreId, savingWeek, shift.date, shift.staffId, shift.updatedAt, change);
+      setWeek((current) => {
+        if (current.key !== savingFor) return current;
+        const others = current.shifts.filter((row) => cellKey(row.staffId, row.date) !== key);
+        return { ...current, shifts: [...others, saved] };
+      });
+    } catch (caught) {
+      if (shownWeekKey.current !== savingFor) return;
+      // Someone changed or cleared the shift meanwhile, so load the week again and say why
+      if (caught instanceof ApiRejection && (caught.statusCode === 409 || caught.statusCode === 404)) {
+        try {
+          const fetched = await fetchRosterWeek(selectedStoreId, savingWeek);
+          setWeek((current) =>
+            current.key !== savingFor
+              ? current
+              : {
+                  ...current,
+                  shifts: fetched.shifts,
+                  previousOvernight: fetched.previousOvernight,
+                  nearbyShifts: fetched.nearbyShifts,
+                },
+          );
+          if (shownWeekKey.current === savingFor) {
+            setSaveProblem("That shift was changed somewhere else, so the roster was reloaded. Check it and tick again.");
+          }
+          return;
+        } catch {
+          // Fall through to the original message
+        }
+      }
+      if (shownWeekKey.current === savingFor) setSaveProblem(describeFailure(caught));
+    } finally {
+      setBusyCells((current) => current.filter((id) => id !== busyId));
+    }
+  }
+
+  // The amber overtime chip, or for a shift with a tick box, a chip that opens it on a wide screen
+  function renderChip(
+    member: StaffView,
+    shift: RosterShiftView,
+    cost: ShiftCost | undefined,
+    offers: ShiftTickOffers | null,
+    asButton: boolean,
+  ) {
+    const overtime = cost && cost.overtimeHours > 0 ? `${formatEngineHours(cost.overtimeHours)} OT` : null;
+    let label: string | null = overtime;
+    let tone = "rosterChipOvertime";
+    if (offers?.extraHours) {
+      if (shift.extraHoursAgreed) {
+        label = "Agreed";
+        tone = "rosterChipNote";
+      } else if (!overtime) {
+        label = "Extra hours";
+        tone = "rosterChipNote";
+      }
+    } else if (offers?.schoolDay) {
+      label = shift.noSchoolToday ? "No school" : "School day";
+      tone = "rosterChipNote";
+    }
+    if (!label) return null;
+    if (!offers || !asButton) return <span className={`rosterChip ${tone}`}>{label}</span>;
+
+    const cell = cellKey(shift.staffId, shift.date);
+    const open = openTick?.key === weekKey && openTick.cell === cell;
+    const dayName = formatDay(shift.date, { weekday: "long" });
+    return (
+      <button
+        type="button"
+        className={`rosterChip ${tone} rosterChipButton`}
+        aria-expanded={open}
+        aria-label={`${label}. ${offers.extraHours ? "Extra hours" : "School day"} for ${member.fullName} on ${dayName}`}
+        onClick={() => setOpenTick(open ? null : { key: weekKey, cell })}
+      >
+        {label}
+      </button>
+    );
+  }
+
+  // The cost under a shift: its dollars and any chip, or "Not costed" when something about the person is missing
+  function renderShiftCost(member: StaffView, shift: RosterShiftView, chipsAsButtons: boolean) {
+    if (!rosterCost || !storeCostable) return null;
+    if (personCostById.get(member.staffId)?.status !== "costed") {
+      return <span className="rosterCostLine rosterCostMissing">Not costed</span>;
+    }
+    const cost = shiftCostOf(shift);
+    return (
+      <span className="rosterCostLine">
+        <span className="rosterCostValue">{cost ? formatCents(cost.totalCents) : ""}</span>
+        {renderChip(member, shift, cost, offersFor(member, shift), chipsAsButtons)}
+      </span>
+    );
+  }
+
+  // A person's week: their cost, or "Not costed" when they have shifts and can't be costed
+  function personWeekCost(member: StaffView): string {
+    if (!rosterCost || !storeCostable) return "";
+    const entry = personCostById.get(member.staffId);
+    const rostered = shifts.some((shift) => shift.staffId === member.staffId);
+    if (!entry || entry.status !== "costed") return rostered ? "Not costed" : "";
+    return rostered || entry.totalCents > 0 ? formatCents(entry.totalCents) : "";
+  }
+
+  // The box that explains a shift's tick and saves it. idPrefix keeps ids unique between the wide and phone views.
+  function renderTickBox(member: StaffView, shift: RosterShiftView, offers: ShiftTickOffers, idPrefix: string, onClose?: () => void) {
+    const cost = shiftCostOf(shift);
+    const busy = busyCells.includes(`${weekKey}|tick|${cellKey(shift.staffId, shift.date)}`);
+    const dayName = formatDay(shift.date, { weekday: "long" });
+    const inputId = `${idPrefix}-${shift.date}-${shift.staffId}`;
+    let intro: string;
+    let label: string;
+    let checked: boolean;
+    let change: ShiftTickChange;
+    if (offers.extraHours) {
+      const { agreedMinutes, paidMinutes } = offers.extraHours;
+      const extraMinutes = paidMinutes - agreedMinutes;
+      intro =
+        agreedMinutes > 0
+          ? `${member.fullName} is part time. Their agreed shift on ${dayName} is ${formatDuration(agreedMinutes)}, this shift is ${formatDuration(paidMinutes)}.`
+          : `${member.fullName} is part time and has no agreed shift on ${dayName}. This shift is ${formatDuration(paidMinutes)}.`;
+      label =
+        extraMinutes > 0
+          ? `Extra ${formatDuration(extraMinutes)} agreed in writing (paid at the normal rate)`
+          : "Extra hours agreed in writing (paid at the normal rate)";
+      checked = shift.extraHoursAgreed;
+      change = { extraHoursAgreed: !checked };
+    } else {
+      const school = offers.schoolDay!;
+      intro = shift.noSchoolToday
+        ? `${member.fullName}'s shift is costed with the ${school.usualMinimumHours} hour minimum, because there is no school today.`
+        : `${member.fullName}'s shift is costed with the ${school.schoolMinimumHours} hour school day minimum. No school today? Tick this to use the ${school.usualMinimumHours} hour minimum.`;
+      label = "No school today";
+      checked = shift.noSchoolToday;
+      change = { noSchoolToday: !checked };
+    }
+
+    return (
+      <div className="rosterTickBox" key={`${idPrefix}|${shift.date}|${shift.staffId}`}>
+        <div className="rosterTickHead">
+          <p className="rosterTickTitle">
+            {member.fullName}, {formatDay(shift.date, { weekday: "short", day: "numeric", month: "short" })}
+          </p>
+          {onClose && (
+            <button type="button" className="secondaryButton rosterTickClose" onClick={onClose}>
+              Close
+            </button>
+          )}
+        </div>
+        <p className="rosterTickIntro">{intro}</p>
+        <label className="rosterTickLabel" htmlFor={inputId}>
+          <input
+            id={inputId}
+            type="checkbox"
+            checked={checked}
+            disabled={busy}
+            onChange={() => void saveTick(shift, change)}
+          />
+          {label}
+        </label>
+        {cost && (
+          <p className="rosterTickResult">
+            Shift cost {formatCents(cost.totalCents)},{" "}
+            {cost.overtimeHours > 0 ? `${formatEngineHours(cost.overtimeHours)} of overtime` : "no overtime"}
+          </p>
+        )}
+      </div>
+    );
   }
 
   function renderSelect(member: StaffView, date: string, className: string) {
@@ -388,6 +651,7 @@ export function RosterPage() {
           <>
             <span className="rosterBlockName">{shift.templateName}</span>
             <span className="rosterBlockTimes">{formatTimes(shift)}</span>
+            {renderShiftCost(member, shift, true)}
           </>
         ) : (
           <span aria-hidden="true">+ Add</span>
@@ -475,6 +739,67 @@ export function RosterPage() {
     return status === "uncovered" || status === "short";
   });
   const anyNobodyOn = problemDays.some((date) => coverByDate.get(date)?.cover.status === "uncovered");
+
+  // The cream band's wage cost card, and an amber box when the store or someone can't be costed
+  let bandAside: ReactNode = null;
+  if (phase === "ready" && canManage && chosenStore && ready && hasTeam) {
+    if (!storeCostable) {
+      bandAside = (
+        <div className="rosterCostWarn">
+          <p className="rosterCostWarnTitle">No wage costs yet</p>
+          <p>
+            {chosenStore.name} has no award and state set.{" "}
+            {isOwner ? (
+              <Link to="/stores">Set them</Link>
+            ) : (
+              <>
+                <OwnerContact ownerEmail={profile?.ownerEmail} task="to set the store's award and state" />.
+              </>
+            )}
+          </p>
+        </div>
+      );
+    } else if (rosterCost) {
+      const shownReasons = notCosted.slice(0, NOT_COSTED_SHOWN);
+      const hiddenCount = notCosted.length - shownReasons.length;
+      bandAside = (
+        <>
+          <div className="rosterCostCard">
+            <p className="rosterCostCardLabel">Estimated wage cost</p>
+            <p className="rosterCostCardTotal">{formatCents(rosterCost.weekCents)}</p>
+            <p className="rosterCostCardSuper">Plus super {formatCents(rosterCost.superCents)}</p>
+          </div>
+          {notCosted.length > 0 && (
+            <div className="rosterCostWarn" role="status">
+              <p className="rosterCostWarnTitle">
+                {notCosted.length === 1 ? "1 person not costed" : `${notCosted.length} people not costed`}
+              </p>
+              <p>
+                {shownReasons.join(". ")}
+                {hiddenCount > 0 ? `, and ${hiddenCount} more` : ""}. <Link to="/staff">Open staff</Link>
+              </p>
+            </div>
+          )}
+        </>
+      );
+    }
+  }
+
+  // The desktop tick box for the chip last tapped, if that shift still offers one
+  let openTickBox: ReactNode = null;
+  if (openTick && openTick.key === weekKey) {
+    const shift = shiftByCell.get(openTick.cell);
+    const member = shift && team.staff.find((row) => row.staffId === shift.staffId);
+    const offers = shift && member ? offersFor(member, shift) : null;
+    if (shift && member && offers) openTickBox = renderTickBox(member, shift, offers, "wideTick", () => setOpenTick(null));
+  }
+
+  // Phone: every tick box for the chosen day sits under the list, no tap needed
+  const dayTickBoxes = team.staff.flatMap((member) => {
+    const shift = shiftByCell.get(cellKey(member.staffId, day));
+    const offers = shift ? offersFor(member, shift) : null;
+    return shift && offers ? [renderTickBox(member, shift, offers, "dayTick")] : [];
+  });
 
   // Phone only: the chosen day's opening hours as a timeline, a bar per person on and a band per gap.
   // It repeats what the list and status line say, so screen readers skip it.
@@ -572,7 +897,7 @@ export function RosterPage() {
   }
 
   return (
-    <AppFrame activeLabel="Roster" title="Roster" subtitle={subtitle} profile={profile}>
+    <AppFrame activeLabel="Roster" title="Roster" subtitle={subtitle} profile={profile} bandAside={bandAside}>
       {phase === "loading" && <p>Loading your roster</p>}
 
       {phase === "failed" && (
@@ -766,13 +1091,23 @@ export function RosterPage() {
                           {renderDayCover(date)}
                         </th>
                       ))}
-                      <th scope="col">Total</th>
                     </tr>
                   </thead>
                   <tbody>
                     {team.staff.map((member) => (
                       <tr key={member.staffId}>
-                        <th scope="row">{member.fullName}</th>
+                        <th scope="row">
+                          <span className="rosterRowName">{member.fullName}</span>
+                          <HoursLine
+                            minutes={sumMinutes(shifts.filter((shift) => shift.staffId === member.staffId))}
+                            maxHours={member.maxWeeklyHours}
+                          />
+                          <span
+                            className={`rosterRowCost${personWeekCost(member) === "Not costed" ? " rosterCostMissing" : ""}`}
+                          >
+                            {personWeekCost(member)}
+                          </span>
+                        </th>
                         {days.map((date) => {
                           const closed = isClosedDay(openingHours, date);
                           const shift = shiftByCell.get(cellKey(member.staffId, date));
@@ -787,26 +1122,28 @@ export function RosterPage() {
                             </td>
                           );
                         })}
-                        <td>
-                          <HoursLine
-                            minutes={sumMinutes(shifts.filter((shift) => shift.staffId === member.staffId))}
-                            maxHours={member.maxWeeklyHours}
-                          />
-                        </td>
                       </tr>
                     ))}
                   </tbody>
                   <tfoot>
                     <tr>
-                      <th scope="row">Day hours</th>
+                      <th scope="row">
+                        Day total
+                        <span className="rosterFootWeek">Week {formatDuration(sumMinutes(shifts))}</span>
+                      </th>
                       {days.map((date) => (
-                        <td key={date}>{formatDuration(sumMinutes(shifts.filter((shift) => shift.date === date)))}</td>
+                        <td key={date}>
+                          <span className="rosterFootHours">
+                            {formatDuration(sumMinutes(shifts.filter((shift) => shift.date === date)))}
+                          </span>
+                          {rosterCost && storeCostable && <span>{formatCents(dayCents(date))}</span>}
+                        </td>
                       ))}
-                      <td>{formatDuration(sumMinutes(shifts))}</td>
                     </tr>
                   </tfoot>
                 </table>
               </div>
+              {openTickBox && <div className="rosterWide">{openTickBox}</div>}
 
               <div className="rosterNarrow">
                 <div className="rosterDayTabs" role="group" aria-label="Day">
@@ -827,6 +1164,12 @@ export function RosterPage() {
                   <h2>{formatDay(day, { weekday: "long", day: "numeric", month: "short" })}</h2>
                   <span>{formatDuration(sumMinutes(shifts.filter((shift) => shift.date === day)))}</span>
                 </div>
+                {rosterCost && storeCostable && (
+                  <p className="rosterDayCost">
+                    {formatDay(day, { weekday: "long", day: "numeric", month: "long" })} costs{" "}
+                    <strong>{formatCents(dayCents(day))}</strong>
+                  </p>
+                )}
                 {renderDayTimeline(day)}
                 <ul className="rosterDayList">
                   {team.staff.map((member) => {
@@ -839,6 +1182,13 @@ export function RosterPage() {
                             minutes={sumMinutes(shifts.filter((row) => row.staffId === member.staffId))}
                             maxHours={member.maxWeeklyHours}
                           />
+                          {personWeekCost(member) && (
+                            <span
+                              className={`rosterRowCost${personWeekCost(member) === "Not costed" ? " rosterCostMissing" : ""}`}
+                            >
+                              {personWeekCost(member) === "Not costed" ? "Not costed" : `${personWeekCost(member)} this week`}
+                            </span>
+                          )}
                         </div>
                         <div className="rosterPick">
                           {renderSelect(
@@ -849,11 +1199,13 @@ export function RosterPage() {
                             }`,
                           )}
                           <span className="rosterTimes">{shift ? formatTimes(shift) : ""}</span>
+                          {shift && renderShiftCost(member, shift, false)}
                         </div>
                       </li>
                     );
                   })}
                 </ul>
+                {dayTickBoxes.length > 0 && <div className="rosterDayTicks">{dayTickBoxes}</div>}
               </div>
             </>
           )}

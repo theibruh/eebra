@@ -90,7 +90,7 @@
   position: sticky;
   left: 0;
   z-index: 1;
-  width: 150px;
+  width: 170px;
   padding-left: 12px;
   font-weight: 500;
   overflow-wrap: anywhere;
@@ -102,13 +102,34 @@
 
 .rosterTable th:last-child,
 .rosterTable td:last-child {
-  width: 116px;
   border-right: none;
 }
 
-.rosterTable tbody th,
-.rosterTable tbody td:last-child {
-  padding-top: 14px;
+.rosterTable tbody th {
+  padding-top: 10px;
+}
+
+/* Name column: the name, the week's hours, then the week's estimated cost */
+.rosterRowName {
+  display: block;
+}
+
+.rosterRowCost {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--teal-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.rosterFootWeek,
+.rosterFootHours {
+  display: block;
+}
+
+.rosterFootWeek {
+  font-weight: 400;
+  color: var(--text-secondary);
 }
 
 .rosterTable tfoot th,
@@ -276,6 +297,179 @@
 .rosterHoursOver {
   color: var(--danger-text);
   font-weight: 600;
+}
+
+/* Wage cost under each shift, with an amber chip for overtime or a teal outline chip for a tick box */
+.rosterCostLine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px 4px;
+  margin-top: 2px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.rosterCostValue {
+  font-weight: 600;
+}
+
+.rosterCostMissing {
+  color: var(--text-secondary);
+  font-weight: 400;
+}
+
+.rosterChip {
+  display: inline-block;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+.rosterChipOvertime {
+  background: #fbe6b8;
+  border: 1px solid #c7961f;
+  color: #6b4e00;
+}
+
+.rosterChipNote {
+  background: #ffffff;
+  border: 1px solid var(--teal);
+  color: var(--teal);
+}
+
+/* Sits above the see through select, so a tap on the chip opens the tick box instead of the shift list.
+   The invisible edge makes the tap area bigger than the chip. */
+.rosterChipButton {
+  position: relative;
+  z-index: 1;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.rosterChipButton::before {
+  content: "";
+  position: absolute;
+  inset: -12px -8px;
+}
+
+.rosterChipButton:focus-visible {
+  outline: 2px solid var(--teal);
+  outline-offset: 2px;
+}
+
+/* Week cost in the cream band, and the amber box for people or a store that can't be costed */
+.rosterCostCard,
+.rosterCostWarn {
+  padding: 10px 16px;
+  border-radius: var(--radius-md);
+}
+
+.rosterCostCard {
+  background: #ffffff;
+  border: 1px solid var(--border-cool);
+}
+
+.rosterCostCard p,
+.rosterCostWarn p {
+  margin: 0;
+}
+
+.rosterCostCardLabel,
+.rosterCostCardSuper {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.rosterCostCardTotal {
+  font-size: 22px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.rosterCostWarn {
+  max-width: 300px;
+  background: #fbf0d6;
+  color: #6b4e00;
+  font-size: 13px;
+}
+
+.rosterCostWarn a {
+  color: #6b4e00;
+}
+
+.rosterCostWarnTitle {
+  font-weight: 600;
+}
+
+/* The box that explains a shift's tick and saves it */
+.rosterTickBox {
+  max-width: 560px;
+  padding: 12px 16px;
+  background: #ffffff;
+  border: 1px solid var(--border-cool);
+  border-radius: var(--radius-md);
+}
+
+.rosterTickHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap-sm);
+}
+
+.rosterTickTitle {
+  margin: 0;
+  font-weight: 600;
+}
+
+.rosterTickIntro {
+  margin: 4px 0 0;
+  color: var(--text-secondary);
+}
+
+.rosterTickLabel {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-sm);
+  min-height: var(--touch-min);
+  cursor: pointer;
+}
+
+.rosterTickLabel input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--teal);
+}
+
+.rosterTickResult {
+  margin: 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.rosterDayCost {
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.rosterDayCost strong {
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.rosterDayTicks {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-sm);
+  margin-top: 12px;
 }
 
 /* Cover check. Green has enough people, amber is below the minimum, red has nobody on. */
@@ -545,5 +739,16 @@
 
   .rosterFillBanner .primaryButton {
     width: 100%;
+  }
+
+  /* The week cost runs the full width of the band on a phone */
+  .appBandAside {
+    width: 100%;
+  }
+
+  .rosterCostCard,
+  .rosterCostWarn {
+    flex: 1 1 100%;
+    max-width: none;
   }
 }
