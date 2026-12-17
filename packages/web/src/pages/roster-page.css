@@ -351,6 +351,44 @@
   cursor: pointer;
 }
 
+.rosterChipButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.rosterChipButton.rosterChipOvertime:hover {
+  background: #f6d68f;
+}
+
+.rosterChipButton.rosterChipNote:hover {
+  background: #e3f1ef;
+}
+
+.rosterChipArrow {
+  flex: none;
+  transition: transform 0.15s;
+}
+
+.rosterChipButton[aria-expanded="true"] .rosterChipArrow {
+  transform: rotate(180deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rosterChipArrow {
+    transition: none;
+  }
+}
+
+/* Leaves room above the box when the page scrolls to it */
+.rosterTickWide {
+  scroll-margin: 24px;
+}
+
+.rosterTickHint {
+  margin: 0;
+}
+
 .rosterChipButton::before {
   content: "";
   position: absolute;

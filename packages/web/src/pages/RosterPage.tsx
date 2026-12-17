@@ -283,6 +283,17 @@ export function RosterPage() {
   const [fillResult, setFillResult] = useState<{ key: string; text: string } | null>(null);
   // The shift whose tick box is open under the desktop grid, remembered with its week so it closes on a week change
   const [openTick, setOpenTick] = useState<{ key: string; cell: string } | null>(null);
+  const wideTickRef = useRef<HTMLDivElement>(null);
+
+  // The box opens under a tall grid, often below the screen, so bring it into view and put the cursor on its tick
+  useEffect(() => {
+    if (!openTick) return;
+    const box = wideTickRef.current;
+    if (!box) return;
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    box.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "center" });
+    box.querySelector("input")?.focus({ preventScroll: true });
+  }, [openTick]);
 
   const today = localToday();
   const weekStartDay = chosenStore?.weekStartDay ?? 1;
@@ -531,6 +542,9 @@ export function RosterPage() {
         onClick={() => setOpenTick(open ? null : { key: weekKey, cell })}
       >
         {label}
+        <svg className="rosterChipArrow" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+          <path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+        </svg>
       </button>
     );
   }
@@ -793,6 +807,17 @@ export function RosterPage() {
     const offers = shift && member ? offersFor(member, shift) : null;
     if (shift && member && offers) openTickBox = renderTickBox(member, shift, offers, "wideTick", () => setOpenTick(null));
   }
+
+  // Desktop: how many shifts this week have a box to tick, so people know the arrowed chips open something
+  const weekTickCount = team.staff.reduce((count, member) => {
+    return (
+      count +
+      days.filter((date) => {
+        const shift = shiftByCell.get(cellKey(member.staffId, date));
+        return !!shift && offersFor(member, shift) !== null;
+      }).length
+    );
+  }, 0);
 
   // Phone: every tick box for the chosen day sits under the list, no tap needed
   const dayTickBoxes = team.staff.flatMap((member) => {
@@ -1075,6 +1100,13 @@ export function RosterPage() {
             </div>
           )}
 
+          {ready && hasTeam && weekTickCount > 0 && (
+            <p className="rosterWide bannerNotice rosterTickHint">
+              {weekTickCount === 1 ? "1 shift has" : `${weekTickCount} shifts have`} a box to tick, for extra hours agreed in
+              writing or no school today. Click the chip with an arrow on the shift to open it.
+            </p>
+          )}
+
           {ready && hasTeam && (
             <>
               <div className="rosterWide rosterGridScroller">
@@ -1143,7 +1175,11 @@ export function RosterPage() {
                   </tfoot>
                 </table>
               </div>
-              {openTickBox && <div className="rosterWide">{openTickBox}</div>}
+              {openTickBox && (
+                <div className="rosterWide rosterTickWide" ref={wideTickRef}>
+                  {openTickBox}
+                </div>
+              )}
 
               <div className="rosterNarrow">
                 <div className="rosterDayTabs" role="group" aria-label="Day">
