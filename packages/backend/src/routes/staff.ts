@@ -20,6 +20,15 @@ import {
 } from "@eebra/core/types";
 import { normalizeStandingShifts } from "@eebra/core/standing-shifts";
 import { addDays } from "@eebra/core/roster-week";
+import { AWARD_LABELS } from "@eebra/core/store-wage-settings";
+import {
+  checkStartAfterBirth,
+  classificationForStore,
+  readStaffClassification,
+  readStartDate,
+  type StaffClassification,
+} from "@eebra/core/staff-wage-settings";
+import type { AwardCode } from "@eebra/core/awards/award-types";
 
 const staffDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 const staffTableName = process.env.EEBRA_TABLE_NAME!;
@@ -48,6 +57,8 @@ interface ParsedStaffFields {
   // Only the days being changed. PATCH merges them into the saved week.
   standingShifts?: Partial<StandingShifts>;
   classificationLevel?: string | null;
+  classification?: StaffClassification | null;
+  startDate?: string | null;
   contactEmail?: string | null;
   contactPhone?: string | null;
 }
@@ -59,7 +70,8 @@ function fail(message: string): ParseOutcome {
   return { ok: false, message };
 }
 
-function toStaffView(record: StaffRecord) {
+// A saved level from an award the store no longer pays under reads as not set
+function toStaffView(record: StaffRecord, storeAwardCode: AwardCode | null) {
   return {
     staffId: record.staffId,
     storeId: record.storeId,
@@ -72,6 +84,9 @@ function toStaffView(record: StaffRecord) {
     contractedWeeklyHours: record.contractedWeeklyHours ?? null,
     standingShifts: normalizeStandingShifts(record.standingShifts),
     classificationLevel: record.classificationLevel,
+    classification: classificationForStore(record.classification, storeAwardCode),
+    // Records made before start dates existed have none, which reads as not set
+    startDate: record.startDate ?? null,
     contactEmail: record.contactEmail,
     contactPhone: record.contactPhone,
     createdAt: record.createdAt,
@@ -212,6 +227,18 @@ function readStaffFields(rawBody: unknown): ParseOutcome {
     fields.classificationLevel = reading.value;
   }
 
+  if ("classification" in body) {
+    const reading = readStaffClassification(body.classification);
+    if (!reading.ok) return fail(reading.message);
+    fields.classification = reading.value;
+  }
+
+  if ("startDate" in body) {
+    const reading = readStartDate(body.startDate, new Date().toISOString().slice(0, 10));
+    if (!reading.ok) return fail(reading.message);
+    fields.startDate = reading.value;
+  }
+
   if ("contactEmail" in body) {
     const reading = readOptionalText(body.contactEmail, EMAIL_CEILING, "Contact email");
     if ("error" in reading) return fail(reading.error);
@@ -248,6 +275,22 @@ function checkEmploymentRules(
   }
   if (contractedWeeklyHours !== null && maxWeeklyHours !== null && contractedWeeklyHours > maxWeeklyHours) {
     return "Contracted weekly hours cannot be more than max weekly hours";
+  }
+  return null;
+}
+
+// A level can only be picked from the award the store pays under. Both answers are 409
+// because the store's award is saved state: it may be unset, or changed since the page loaded.
+function checkClassificationFitsStore(
+  classification: StaffClassification | null | undefined,
+  storeAwardCode: AwardCode | null,
+): string | null {
+  if (!classification) return null;
+  if (storeAwardCode === null) {
+    return "Set this store's award before picking a classification level";
+  }
+  if (classification.awardCode !== storeAwardCode) {
+    return `This store pays under the ${AWARD_LABELS[storeAwardCode]}. Reload and pick a level from that award`;
   }
   return null;
 }
@@ -305,11 +348,17 @@ async function gateStoreAccess(req: Request, res: Response, next: NextFunction):
   }
 
   res.locals.storeId = storeId;
+  // Stores made before wage settings existed have no award, which reads as not set
+  res.locals.storeAwardCode = (storeLookup.Item.awardCode as AwardCode | undefined) ?? null;
   next();
 }
 
 function storeIdFrom(res: Response): string {
   return res.locals.storeId as string;
+}
+
+function storeAwardFrom(res: Response): AwardCode | null {
+  return res.locals.storeAwardCode as AwardCode | null;
 }
 
 // Earliest date this person is rostered on, today or later, or null when they have none.
@@ -370,7 +419,7 @@ staffRouter.get("/", async (_req, res) => {
     }),
   );
   const records = (found.Items ?? []) as StaffRecord[];
-  res.json({ staff: records.map(toStaffView) });
+  res.json({ staff: records.map((record) => toStaffView(record, storeAwardFrom(res))) });
 });
 
 staffRouter.post("/", async (req, res) => {
@@ -395,6 +444,18 @@ staffRouter.post("/", async (req, res) => {
     res.status(400).json({ error: ruleProblem });
     return;
   }
+  const startDate = outcome.fields.startDate ?? null;
+  const startProblem = checkStartAfterBirth(startDate, dateOfBirth);
+  if (startProblem) {
+    res.status(400).json({ error: startProblem });
+    return;
+  }
+  const classification = outcome.fields.classification ?? null;
+  const awardProblem = checkClassificationFitsStore(classification, storeAwardFrom(res));
+  if (awardProblem) {
+    res.status(409).json({ error: awardProblem });
+    return;
+  }
 
   const storeId = storeIdFrom(res);
   const staffId = ulid();
@@ -412,6 +473,8 @@ staffRouter.post("/", async (req, res) => {
     employmentType,
     contractedWeeklyHours,
     classificationLevel: outcome.fields.classificationLevel ?? null,
+    classification,
+    startDate,
     contactEmail: outcome.fields.contactEmail ?? null,
     contactPhone: outcome.fields.contactPhone ?? null,
     createdAt: stamp,
@@ -425,7 +488,7 @@ staffRouter.post("/", async (req, res) => {
       ConditionExpression: "attribute_not_exists(PK)",
     }),
   );
-  res.status(201).json(toStaffView(freshRecord));
+  res.status(201).json(toStaffView(freshRecord, storeAwardFrom(res)));
 });
 
 staffRouter.patch("/:staffId", async (req, res) => {
@@ -445,15 +508,24 @@ staffRouter.patch("/:staffId", async (req, res) => {
     return;
   }
 
-  // Type, contracted hours and max hours depend on each other, and standing shifts merge into the saved week,
-  // so these changes read the saved record first and only write if nobody changed it in between
   const changes = outcome.fields;
+  const awardProblem = checkClassificationFitsStore(changes.classification, storeAwardFrom(res));
+  if (awardProblem) {
+    res.status(409).json({ error: awardProblem });
+    return;
+  }
+
+  // Type, contracted hours and max hours depend on each other, start date and date of birth too,
+  // and standing shifts merge into the saved week, so these changes read the saved record first
+  // and only write if nobody changed it in between
   let savedStamp: string | null = null;
   if (
     "employmentType" in changes ||
     "contractedWeeklyHours" in changes ||
     "maxWeeklyHours" in changes ||
-    "standingShifts" in changes
+    "standingShifts" in changes ||
+    "startDate" in changes ||
+    "dateOfBirth" in changes
   ) {
     const savedLookup = await staffDocClient.send(
       new GetCommand({
@@ -477,6 +549,14 @@ staffRouter.patch("/:staffId", async (req, res) => {
     );
     if (ruleProblem) {
       res.status(400).json({ error: ruleProblem });
+      return;
+    }
+    const startProblem = checkStartAfterBirth(
+      "startDate" in changes ? (changes.startDate ?? null) : (saved.startDate ?? null),
+      changes.dateOfBirth ?? saved.dateOfBirth,
+    );
+    if (startProblem) {
+      res.status(400).json({ error: startProblem });
       return;
     }
 
@@ -520,7 +600,7 @@ staffRouter.patch("/:staffId", async (req, res) => {
         ReturnValues: "ALL_NEW",
       }),
     );
-    res.json(toStaffView(changed.Attributes as StaffRecord));
+    res.json(toStaffView(changed.Attributes as StaffRecord, storeAwardFrom(res)));
   } catch (caught) {
     if (caught instanceof ConditionalCheckFailedException) {
       // Having just read the record, a failed check means someone changed or deleted it meanwhile

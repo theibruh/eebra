@@ -2,6 +2,7 @@ import type { EebraAccessTier } from "./constants.ts";
 import type { AwardCode } from "./awards/award-types.ts";
 import type { Jurisdiction } from "./awards/public-holidays.ts";
 import type { HolidayRegionId, StoreSpanException } from "./store-wage-settings.ts";
+import type { StaffClassification } from "./staff-wage-settings.ts";
 
 export interface OrgRecord {
   PK: string;
@@ -121,7 +122,12 @@ export interface StaffRecord {
   contractedWeeklyHours?: number | null;
   // Their usual week, a shift template per weekday. Missing on older records, which means none.
   standingShifts?: StandingShifts | null;
+  // Old free text, kept until the Staff form moves to the pick list. The wage engine never reads it.
   classificationLevel: string | null;
+  // Their level under the award it was picked from. Missing on older records, which means not set.
+  classification?: StaffClassification | null;
+  // First day with this employer, YYYY-MM-DD. Splits junior rates at 18 to 20. Missing means not set.
+  startDate?: string | null;
   contactEmail: string | null;
   contactPhone: string | null;
   createdAt: string;
