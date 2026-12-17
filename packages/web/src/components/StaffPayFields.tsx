@@ -405,7 +405,11 @@ export function StaffPayFields(props: StaffPayFieldsProps) {
                       </option>
                     ))}
                   </select>
-                  <p className="fieldHint">Only when their hours are averaged over a roster cycle, agreed in writing.</p>
+                  <p className="fieldHint">
+                    {employmentType === "casual"
+                      ? "Only matters if they work close to 38 hours a week. Most casuals can leave this."
+                      : "Only when their hours are averaged over a roster cycle, agreed in writing."}
+                  </p>
                 </div>
                 {draft.cycleWeeks !== "" && (
                   <div>
