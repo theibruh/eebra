@@ -60,6 +60,13 @@
 // maxHoursWithoutMealBreak has no unpaid break, shortMealBreak when a break
 // is shorter than mealBreakMinMinutes.
 //
+// Guaranteed hours: a full timer is paid 38 ordinary hours a week and a part
+// timer their agreed hours, whether rostered or not (Retail 9 and 10.5, Fast
+// Food 9 and 10.3). Hours not rostered come back as a separate line, at the
+// base rate with super, outside the shift totals. Leave and public holidays
+// will later explain part of that gap with their own lines. Skipped when a
+// roster cycle averages the hours, since one week can't tell.
+//
 // Super is added as a separate line, 12 percent of ordinary time earnings
 // (base plus loadings plus penalties, NOT overtime). Per Ticket 7 scope.
 
@@ -251,6 +258,9 @@ export interface WeekCostResult {
   // Super at SUPER_PERCENT of ordinary earnings (not on overtime, not on
   // allowances that are reimbursements or expense-of-employment).
   superCents: number;
+  // Guaranteed ordinary hours not covered by this week's shifts. Null when
+  // none are missing, for casuals, and when a roster cycle averages the hours.
+  guaranteedHoursShortfall: { hours: number; cents: Cents; superCents: Cents } | null;
   flags: WeekFlag[];
 }
 
@@ -280,7 +290,8 @@ export interface WeekFlag {
     | "minimumEngagementTopUp"
     | "splitShiftDay"
     | "higherDuties"
-    | "recallMinimum";
+    | "recallMinimum"
+    | "guaranteedHoursShortfall";
   date?: CalendarDate;
   detail: string;
 }
@@ -1614,6 +1625,36 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
 
   const superCents = roundCents(ordinaryCentsTotal * SUPER_PERCENT / 100);
 
+  let guaranteedHoursShortfall: WeekCostResult["guaranteedHoursShortfall"] = null;
+  const guaranteedHours = input.rosterCycle != null ? null
+    : input.employmentType === "fullTime" ? fullTimeWeekly
+    : input.employmentType === "partTime" && input.contractedWeeklyHours != null
+      ? Math.min(input.contractedWeeklyHours, fullTimeWeekly)
+      : null;
+  if (guaranteedHours != null) {
+    // Topped up minimum engagement hours are paid ordinary time, so they count
+    const covered = results.reduce((sum, r) => sum + r.ordinaryHours + r.minimumEngagementHours, 0);
+    const hours = Math.max(0, guaranteedHours - covered);
+    if (hours > 1e-9) {
+      const base = resolveBaseRate({
+        awardCode: input.awardCode,
+        classificationId: input.classificationId,
+        payPeriodStart: input.payPeriodStart,
+        shiftDate: input.payPeriodStart,
+        dateOfBirth: input.dateOfBirth,
+        startDate: input.startDate,
+        employmentType: input.employmentType,
+        apprentice: input.apprentice ?? null,
+      });
+      const cents = roundCents(base.permanentHourlyCents * hours);
+      guaranteedHoursShortfall = { hours, cents, superCents: roundCents(cents * SUPER_PERCENT / 100) };
+      flags.push({
+        kind: "guaranteedHoursShortfall",
+        detail: `Rostered ${covered.toFixed(2)} of ${guaranteedHours} guaranteed ordinary hours. The other ${hours.toFixed(2)}h are still paid as wages, leave or a public holiday`,
+      });
+    }
+  }
+
   return {
     shifts: results,
     ordinaryHoursTotal: results.reduce((sum, r) => sum + r.ordinaryHours, 0),
@@ -1625,6 +1666,7 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
     allowances,
     grandTotalCents,
     superCents,
+    guaranteedHoursShortfall,
     flags,
   };
 }

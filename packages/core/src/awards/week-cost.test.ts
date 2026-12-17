@@ -52,7 +52,9 @@ test("38 hours Mon-Fri 8h/day except one 6h day is all ordinary", () => {
   // Per-shift break deduction rounds 1391 each × 5 = 6955. Gross 22248×4 + 18077 = 107069.
   // Net ordinary 100114 (2 cents off the theoretical 36×2781 due to per-shift rounding).
   assert.equal(r.ordinaryCentsTotal, 100114);
-  assert.equal(r.flags.length, 0);
+  // 36 of 38 rostered, so 2 guaranteed hours come back as their own line
+  assert.equal(r.guaranteedHoursShortfall?.hours, 2);
+  assert.deepEqual(r.flags.map(f => f.kind), ["guaranteedHoursShortfall"]);
 });
 
 // ---------- Weekly overtime trigger ----------
@@ -273,7 +275,9 @@ test("empty week gives zero everywhere", () => {
   assert.equal(r.grandTotalCents, 0);
   assert.equal(r.superCents, 0);
   assert.equal(r.shifts.length, 0);
-  assert.equal(r.flags.length, 0);
+  // A full timer with nothing rostered is still owed 38 ordinary hours
+  assert.deepEqual(r.guaranteedHoursShortfall, { hours: 38, cents: 38 * 2781, superCents: Math.round(38 * 2781 * 0.12) });
+  assert.deepEqual(r.flags.map(f => f.kind), ["guaranteedHoursShortfall"]);
 });
 
 // ---------- Daily OT crosses with weekly ----------
@@ -2259,4 +2263,91 @@ test("Recall: Fast Food has no recall clause", () => {
   });
   assert.equal(r.grandTotalCents, 2781);
   assert.equal(r.minimumEngagementHoursTotal, 0);
+});
+
+// ---------- Guaranteed hours not rostered ----------
+
+test("Guaranteed: full time rostered 30h is owed 8h at the base rate", () => {
+  const r = minWeek({
+    employmentType: "fullTime",
+    shifts: ["14", "15", "16", "17", "18"].map(d => ({ shiftDate: `2026-12-${d}`, startTime: "09:00", endTime: "15:00" })),
+  });
+  // 8h x 27.81 = 222.48, super 26.6976 -> 26.70. Shift totals are unchanged.
+  assert.deepEqual(r.guaranteedHoursShortfall, { hours: 8, cents: 22248, superCents: 2670 });
+  assert.equal(r.grandTotalCents, 30 * 2781);
+});
+
+test("Guaranteed: full time rostered 38h has no shortfall", () => {
+  const r = minWeek({
+    employmentType: "fullTime",
+    shifts: [
+      ...["14", "15", "16", "17"].map(d => ({ shiftDate: `2026-12-${d}`, startTime: "09:00", endTime: "17:00" })),
+      { shiftDate: "2026-12-18", startTime: "09:00", endTime: "15:00" },
+    ],
+  });
+  assert.equal(r.ordinaryHoursTotal, 38);
+  assert.equal(r.guaranteedHoursShortfall, null);
+});
+
+test("Guaranteed: overtime hours do not count toward the 38", () => {
+  // Monday 11h is the long day, Tuesday 11h is 9 ordinary + 2 overtime, then 3 x 5h
+  const r = minWeek({
+    employmentType: "fullTime",
+    shifts: [
+      { shiftDate: "2026-12-14", startTime: "07:00", endTime: "18:00" },
+      { shiftDate: "2026-12-15", startTime: "07:00", endTime: "18:00" },
+      ...["16", "17", "18"].map(d => ({ shiftDate: `2026-12-${d}`, startTime: "09:00", endTime: "14:00" })),
+    ],
+  });
+  assert.equal(r.ordinaryHoursTotal, 35);
+  assert.equal(r.overtimeHoursTotal, 2);
+  assert.equal(r.guaranteedHoursShortfall?.hours, 3);
+});
+
+test("Guaranteed: skipped when a roster cycle averages the hours", () => {
+  const r = minWeek({
+    employmentType: "fullTime",
+    rosterCycle: { weeks: 2, ordinaryHoursEarlierInCycle: 46 },
+    shifts: [{ shiftDate: "2026-12-14", startTime: "09:00", endTime: "15:00" }],
+  });
+  assert.equal(r.guaranteedHoursShortfall, null);
+});
+
+test("Guaranteed: part time rostered under agreed hours is owed the rest", () => {
+  const r = minWeek({
+    employmentType: "partTime",
+    contractedWeeklyHours: 20,
+    shifts: ["14", "15", "16", "17", "18"].map(d => ({ shiftDate: `2026-12-${d}`, startTime: "10:00", endTime: "13:00" })),
+  });
+  // 15 of 20, so 5h x 27.81 = 139.05
+  assert.deepEqual(r.guaranteedHoursShortfall, { hours: 5, cents: 13905, superCents: 1669 });
+});
+
+test("Guaranteed: minimum engagement top up counts toward agreed hours", () => {
+  const r = minWeek({
+    employmentType: "partTime",
+    contractedWeeklyHours: 3,
+    shifts: [{ shiftDate: "2026-12-15", startTime: "10:00", endTime: "12:00" }],
+  });
+  assert.equal(r.minimumEngagementHoursTotal, 1);
+  assert.equal(r.guaranteedHoursShortfall, null);
+});
+
+test("Guaranteed: casuals have none, part time without agreed hours has none", () => {
+  const casual = minWeek({ shifts: [{ shiftDate: "2026-12-15", startTime: "10:00", endTime: "13:00" }] });
+  assert.equal(casual.guaranteedHoursShortfall, null);
+  const pt = minWeek({ employmentType: "partTime", shifts: [{ shiftDate: "2026-12-15", startTime: "10:00", endTime: "13:00" }] });
+  assert.equal(pt.guaranteedHoursShortfall, null);
+});
+
+test("Guaranteed: a junior full timer is owed the junior rate", () => {
+  const r = minWeek({
+    employmentType: "fullTime",
+    dateOfBirth: "2009-06-01",
+    shifts: [{ shiftDate: "2026-12-14", startTime: "10:00", endTime: "11:00" }],
+  });
+  const juniorHourly = r.shifts[0]!.base.permanentHourlyCents;
+  assert.ok(juniorHourly < 2781);
+  assert.equal(r.guaranteedHoursShortfall?.hours, 37);
+  assert.equal(r.guaranteedHoursShortfall?.cents, 37 * juniorHourly);
 });
