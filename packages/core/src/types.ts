@@ -1,4 +1,7 @@
 import type { EebraAccessTier } from "./constants.ts";
+import type { AwardCode } from "./awards/award-types.ts";
+import type { Jurisdiction } from "./awards/public-holidays.ts";
+import type { HolidayRegionId, StoreSpanException } from "./store-wage-settings.ts";
 
 export interface OrgRecord {
   PK: string;
@@ -46,6 +49,16 @@ export interface StoreRecord {
   weekStartDay?: number;
   // Missing means not set yet, so the cover check is skipped
   openingHours?: OpeningHours;
+  // Wage settings, checked together by mergeStoreWageSettings. Missing on
+  // stores made before wages existed, which read as not set (no costs shown).
+  awardCode?: AwardCode | null;
+  jurisdiction?: Jurisdiction | null;
+  // Which part of the state, for holidays that apply in only part of it
+  holidayRegion?: HolidayRegionId | null;
+  // Retail only, widens the span of ordinary hours
+  spanException?: StoreSpanException | null;
+  // NSW only, pays the Broken Hill allowance to everyone at the store
+  inBrokenHill?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -75,6 +88,11 @@ export interface StoreDraft {
   weekStartDay: number;
   // Null clears the hours back to not set
   openingHours?: OpeningHours | null;
+  awardCode: AwardCode;
+  jurisdiction: Jurisdiction;
+  holidayRegion: HolidayRegionId | null;
+  spanException: StoreSpanException | null;
+  inBrokenHill: boolean;
 }
 
 // Decides casual loading and how penalty rates apply once wages exist

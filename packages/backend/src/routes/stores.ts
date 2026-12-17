@@ -11,6 +11,14 @@ import {
 import { ulid } from "ulid";
 import { WEEKDAY_KEYS, type DayOpeningHours, type OpeningHours, type StoreRecord, type UserRecord } from "@eebra/core/types";
 import { isClockTime, minuteOfDay } from "@eebra/core/shift-math";
+import {
+  NO_WAGE_SETTINGS,
+  hasWageSettings,
+  mergeStoreWageSettings,
+  readStoreWageSettingsPatch,
+  storeWageSettingsOf,
+  type StoreWageSettingsPatch,
+} from "@eebra/core/store-wage-settings";
 
 const storeDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 const storeTableName = process.env.EEBRA_TABLE_NAME!;
@@ -36,6 +44,8 @@ interface ParsedStoreFields {
   weekStartDay?: number;
   // Null means clear the hours back to not set
   openingHours?: OpeningHours | null;
+  // Award, state, region, store type and Broken Hill. Only the keys sent.
+  wage: StoreWageSettingsPatch;
 }
 
 type ParseOutcome =
@@ -49,6 +59,7 @@ function toStoreView(record: StoreRecord) {
     address: record.address,
     weekStartDay: record.weekStartDay ?? DEFAULT_WEEK_START_DAY,
     openingHours: record.openingHours ?? null,
+    ...storeWageSettingsOf(record),
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,
   };
@@ -144,7 +155,11 @@ function readStoreFields(rawBody: unknown): ParseOutcome {
     return { ok: false, message: "Request body must be a JSON object" };
   }
   const body = rawBody as Record<string, unknown>;
-  const fields: ParsedStoreFields = {};
+  const wageReading = readStoreWageSettingsPatch(body);
+  if (!wageReading.ok) {
+    return wageReading;
+  }
+  const fields: ParsedStoreFields = { wage: wageReading.patch };
 
   if ("name" in body) {
     if (typeof body.name !== "string") {
@@ -277,6 +292,12 @@ storesRouter.post("/", ownersOnly, async (req, res) => {
     return;
   }
 
+  const wageOutcome = mergeStoreWageSettings(NO_WAGE_SETTINGS, outcome.fields.wage, "create");
+  if (!wageOutcome.ok) {
+    res.status(400).json({ error: wageOutcome.message });
+    return;
+  }
+
   const orgId = req.auth!.orgId;
   const storeId = ulid();
   const stamp = new Date().toISOString();
@@ -288,6 +309,7 @@ storesRouter.post("/", ownersOnly, async (req, res) => {
     name: outcome.fields.name,
     address: outcome.fields.address ?? null,
     weekStartDay: outcome.fields.weekStartDay ?? DEFAULT_WEEK_START_DAY,
+    ...wageOutcome.settings,
     createdAt: stamp,
     updatedAt: stamp,
   };
@@ -319,13 +341,25 @@ storesRouter.patch("/:id", ownersOnly, async (req, res) => {
     res.status(400).json({ error: outcome.message });
     return;
   }
-  const { name, address, weekStartDay, openingHours } = outcome.fields;
-  if (name === undefined && address === undefined && weekStartDay === undefined && openingHours === undefined) {
+  const { name, address, weekStartDay, openingHours, wage } = outcome.fields;
+  const wageSent = hasWageSettings(wage);
+  if (name === undefined && address === undefined && weekStartDay === undefined && openingHours === undefined && !wageSent) {
     res.status(400).json({ error: "Nothing to update" });
     return;
   }
 
   const storeKey = { PK: `ORG#${req.auth!.orgId}`, SK: `STORE#${storeId}` };
+
+  // The wage fields depend on each other (a region belongs to a state, a store
+  // type to the Retail award), so they are checked against the saved store
+  let savedRecord: StoreRecord | undefined;
+  async function loadSaved(): Promise<StoreRecord | undefined> {
+    if (!savedRecord) {
+      const current = await storeDocClient.send(new GetCommand({ TableName: storeTableName, Key: storeKey }));
+      savedRecord = current.Item as StoreRecord | undefined;
+    }
+    return savedRecord;
+  }
 
   // Saved rosters are keyed by their week start date, so the week start day is fixed once any exist.
   // The edit form always sends the field, so only a real change is refused.
@@ -339,12 +373,12 @@ storesRouter.patch("/:id", ownersOnly, async (req, res) => {
       }),
     );
     if ((rosterProbe.Items?.length ?? 0) > 0) {
-      const current = await storeDocClient.send(new GetCommand({ TableName: storeTableName, Key: storeKey }));
-      if (!current.Item) {
+      const current = await loadSaved();
+      if (!current) {
         res.status(404).json({ error: "Store not found" });
         return;
       }
-      const currentDay = (current.Item as StoreRecord).weekStartDay ?? DEFAULT_WEEK_START_DAY;
+      const currentDay = current.weekStartDay ?? DEFAULT_WEEK_START_DAY;
       if (weekStartDay !== currentDay) {
         res.status(409).json({ error: "This store already has rosters, so its week start day can't change" });
         return;
@@ -355,6 +389,38 @@ storesRouter.patch("/:id", ownersOnly, async (req, res) => {
   const setClauses = ["updatedAt = :editStamp"];
   const aliasMap: Record<string, string> = {};
   const valueMap: Record<string, unknown> = { ":editStamp": new Date().toISOString() };
+  let lockedOnVersion = false;
+
+  if (wageSent) {
+    const current = await loadSaved();
+    if (!current) {
+      res.status(404).json({ error: "Store not found" });
+      return;
+    }
+    const wageOutcome = mergeStoreWageSettings(storeWageSettingsOf(current), wage, "update");
+    if (!wageOutcome.ok) {
+      res.status(400).json({ error: wageOutcome.message });
+      return;
+    }
+    // All five are written together, so a cleared dependant (say Broken Hill
+    // after a move out of NSW) is saved as well
+    const settings = wageOutcome.settings;
+    setClauses.push(
+      "awardCode = :awardCode",
+      "jurisdiction = :jurisdiction",
+      "holidayRegion = :holidayRegion",
+      "spanException = :spanException",
+      "inBrokenHill = :inBrokenHill",
+    );
+    valueMap[":awardCode"] = settings.awardCode;
+    valueMap[":jurisdiction"] = settings.jurisdiction;
+    valueMap[":holidayRegion"] = settings.holidayRegion;
+    valueMap[":spanException"] = settings.spanException;
+    valueMap[":inBrokenHill"] = settings.inBrokenHill;
+    // Only write if nobody changed the store since it was read
+    valueMap[":readVersion"] = current.updatedAt;
+    lockedOnVersion = true;
+  }
 
   // "name" is a DynamoDB reserved word, so it needs an alias
   if (name !== undefined) {
@@ -388,13 +454,17 @@ storesRouter.patch("/:id", ownersOnly, async (req, res) => {
         UpdateExpression: `SET ${setClauses.join(", ")}${removePart}`,
         ExpressionAttributeNames: Object.keys(aliasMap).length > 0 ? aliasMap : undefined,
         ExpressionAttributeValues: valueMap,
-        ConditionExpression: "attribute_exists(PK)",
+        ConditionExpression: lockedOnVersion ? "attribute_exists(PK) AND updatedAt = :readVersion" : "attribute_exists(PK)",
         ReturnValues: "ALL_NEW",
       }),
     );
     res.json(toStoreView(changed.Attributes as StoreRecord));
   } catch (caught) {
     if (caught instanceof ConditionalCheckFailedException) {
+      if (lockedOnVersion) {
+        res.status(409).json({ error: "This store was changed by someone else just now. Reload and try again." });
+        return;
+      }
       res.status(404).json({ error: "Store not found" });
       return;
     }
