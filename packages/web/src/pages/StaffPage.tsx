@@ -113,6 +113,15 @@ function levelLabel(row: StaffView): string | null {
   return found?.label ?? null;
 }
 
+// "Sam", "Sam and Mia", "Sam, Mia and Tom", then "Sam, Mia, Tom and 2 more"
+function listNames(fullNames: string[]): string {
+  const shown = fullNames.slice(0, 3);
+  const extra = fullNames.length - shown.length;
+  if (extra > 0) return `${shown.join(", ")} and ${extra} more`;
+  if (shown.length === 1) return shown[0] ?? "";
+  return `${shown.slice(0, -1).join(", ")} and ${shown[shown.length - 1]}`;
+}
+
 function textOrNull(raw: string): string | null {
   const trimmed = raw.trim();
   return trimmed.length === 0 ? null : trimmed;
@@ -200,8 +209,6 @@ export function StaffPage() {
   const [removingId, setRemovingId] = useState<string | null>(null);
   const [rowProblem, setRowProblem] = useState("");
   const rowProblemRef = useRef<HTMLParagraphElement>(null);
-  // The name of a part timer just saved with no agreed shifts, so the page can point them to Standing shifts
-  const [agreedNudge, setAgreedNudge] = useState<string | null>(null);
 
   // The banner sits above the table, so bring it into view when Delete was pressed further down
   useEffect(() => {
@@ -218,7 +225,6 @@ export function StaffPage() {
     setStaffPhase("loading");
     setStaffRows([]);
     setTemplates([]);
-    setAgreedNudge(null);
 
     // Templates are for the Standing shifts tab, loaded together so switching tabs is instant
     Promise.all([fetchStaff(selectedStoreId), fetchShiftTemplates(selectedStoreId)])
@@ -250,7 +256,6 @@ export function StaffPage() {
   }
 
   function openAddForm() {
-    setAgreedNudge(null);
     setPendingRemovalId(null);
     setRowProblem("");
     setDraft(BLANK_DRAFT);
@@ -260,7 +265,6 @@ export function StaffPage() {
   }
 
   function openEditForm(row: StaffView) {
-    setAgreedNudge(null);
     setPendingRemovalId(null);
     setRowProblem("");
     setDraft(draftFromStaff(row));
@@ -271,7 +275,6 @@ export function StaffPage() {
 
   function chooseTab(nextTab: StaffViewTab) {
     closeForm();
-    setAgreedNudge(null);
     setPendingRemovalId(null);
     setRowProblem("");
     setViewTab(nextTab);
@@ -298,6 +301,9 @@ export function StaffPage() {
       0,
     );
   }
+
+  // Part timers with no agreed shifts stay listed until each one has some, so the notice can't be lost
+  const missingAgreed = staffRows.filter((row) => row.employmentType === "partTime" && agreedMinutes(row) === 0);
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
@@ -358,14 +364,12 @@ export function StaffPage() {
         setStaffRows((current) =>
           sortByFullName(current.map((row) => (row.staffId === changed.staffId ? changed : row))),
         );
-        setAgreedNudge(changed.employmentType === "partTime" && agreedMinutes(changed) === 0 ? changed.fullName : null);
       } else if (formTarget.kind === "adding") {
         const made = await createStaffMember(selectedStoreId, {
           ...details,
           ...payChanges(payDraft, null, storeAward, draft.employmentType),
         });
         setStaffRows((current) => sortByFullName([...current, made]));
-        setAgreedNudge(made.employmentType === "partTime" ? made.fullName : null);
       }
       closeForm();
     } catch (caught) {
@@ -638,11 +642,12 @@ export function StaffPage() {
                 </p>
               )}
 
-              {agreedNudge && !formIsOpen && (
+              {missingAgreed.length > 0 && !formIsOpen && (
                 <div className="bannerNotice staffAgreedNudge" role="status">
                   <span>
-                    {agreedNudge} is part time and has no agreed shifts yet. Until you set them, every hour they work
-                    is costed as overtime.
+                    {listNames(missingAgreed.map((row) => row.fullName))}{" "}
+                    {missingAgreed.length === 1 ? "is part time and has" : "are part time and have"} no agreed shifts
+                    yet. Until they're set, every hour they work is costed as overtime.
                   </span>
                   <button type="button" className="secondaryButton" onClick={() => chooseTab("standing")}>
                     Set agreed shifts

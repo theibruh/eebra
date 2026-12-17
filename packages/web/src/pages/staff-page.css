@@ -60,7 +60,7 @@
   text-align: left;
 }
 
-/* After saving a part timer with no agreed shifts: the message, then a button to set them */
+/* Shown while any part timer has no agreed shifts: the names, then a button to set them */
 .staffAgreedNudge {
   display: flex;
   flex-wrap: wrap;
