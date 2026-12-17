@@ -37,6 +37,15 @@
 // overtime past a daily or weekly cap is taken from the end of the shift.
 // Late or missed meal break penalty: neither award sets one, so nothing to do.
 //
+// Minimum engagement (Retail 10.9, 11.2 and 11.3, Fast Food 10.2 and 11.3):
+// a part time or casual shift paid for less than the minimum is topped up to
+// it. Each shift is topped up on its own. The missing time is paid as if the
+// person kept working past the finish (so evening, Sunday and holiday bands
+// carry on), never below the rate of the shift's last piece (so a rest breach,
+// shiftwork or overtime rate carries on too). Topped up time is paid but not
+// worked, so it never counts toward the weekly or agreed hours. See the
+// interpretations at the end of sources.md.
+//
 // Flags only (no pay impact): noMealBreakTaken when a shift past
 // maxHoursWithoutMealBreak has no unpaid break, shortMealBreak when a break
 // is shorter than mealBreakMinMinutes.
@@ -102,6 +111,10 @@ export interface WeekShiftInput {
   // means the next day. Leave both out when costing the roster itself.
   rosteredStartTime?: ClockTime;
   rosteredEndTime?: ClockTime;
+  // True when the person must attend school that day. Only read for the
+  // Retail school student minimum (clause 11.3). Missing means not known, and
+  // the normal 3 hour minimum is used so the cost is never understated.
+  onSchoolDay?: boolean;
 }
 
 // Each flag pays only if the store's award defines that allowance. Amounts,
@@ -170,6 +183,11 @@ export interface WeekCostInput {
   // Retail clause 24.2: the shiftworker is a baking production employee.
   // Only read when isShiftworker is true.
   isBakingProduction?: boolean;
+  // Retail clause 11.3: a casual who is a full time secondary school student,
+  // whose parent or guardian approved shifts under 3 hours, and for whom a
+  // longer shift is not possible. A shift wholly inside the award's window
+  // (3pm to 6:30pm) on a school day then has a 1.5 hour minimum.
+  isFullTimeSchoolStudent?: boolean;
 }
 
 export type ShiftworkKind = "standard" | "baking";
@@ -188,12 +206,17 @@ export interface WeekShiftCost {
   breakDeductionCents: number;
   // Which shiftwork rule paid this shift, or null for a normal shift
   shiftworkKind: ShiftworkKind | null;
+  // Paid but unworked hours added to reach the minimum engagement. Not part
+  // of ordinaryHours or overtimeHours. Their pay is inside ordinaryCents, or
+  // overtimeCents when the shift ended in overtime.
+  minimumEngagementHours: number;
 }
 
 export interface WeekCostResult {
   shifts: WeekShiftCost[];
   ordinaryHoursTotal: number;
   overtimeHoursTotal: number;
+  minimumEngagementHoursTotal: number;
   // Totals before super
   ordinaryCentsTotal: number;
   overtimeCentsTotal: number;
@@ -230,7 +253,9 @@ export interface WeekFlag {
     | "outsideSpan"
     | "outsideRosteredTimes"
     | "shiftworkHolidayHours"
-    | "shiftworkMixedWeek";
+    | "shiftworkMixedWeek"
+    | "minimumEngagementTopUp"
+    | "splitShiftDay";
   date?: CalendarDate;
   detail: string;
 }
@@ -1138,6 +1163,7 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
       totalCents,
       breakDeductionCents: shiftResult.breakDeductionCents,
       shiftworkKind: kind,
+      minimumEngagementHours: 0,
     });
   }
 
@@ -1281,6 +1307,123 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
     }
   }
 
+  // Minimum engagement. Runs last so it sees each shift's final paid hours and
+  // rates (after overtime, rest breach and the Sunday minimum).
+  const minimumRule = award.minimumEngagement.byType[input.employmentType];
+  if (minimumRule != null) {
+    const school = award.minimumEngagement.schoolStudent;
+    const shiftsPerDate = new Map<CalendarDate, number>();
+    for (const r of results) {
+      shiftsPerDate.set(r.shift.shiftDate, (shiftsPerDate.get(r.shift.shiftDate) ?? 0) + 1);
+    }
+    for (const [date, count] of shiftsPerDate) {
+      if (count < 2) continue;
+      flags.push({
+        kind: "splitShiftDay",
+        date,
+        detail: `${count} separate shifts on ${date}. Ordinary hours on a day must be continuous, and each shift is topped up to the minimum engagement on its own`,
+      });
+    }
+    for (let i = 0; i < results.length; i++) {
+      const target = results[i]!;
+      const shift = target.shift;
+      const schoolApplies = school != null
+        && input.employmentType === "casual"
+        && input.isFullTimeSchoolStudent === true
+        && shift.onSchoolDay === true
+        && shiftStartUtc(shift).getTime() >= utcFromDateTime(shift.shiftDate, school.window.from).getTime()
+        && shiftEndUtc(shift).getTime() <= utcFromDateTime(shift.shiftDate, school.window.to).getTime();
+      const minimumHours = schoolApplies ? school.hours : minimumRule.hours;
+      const clause = schoolApplies ? school.ref.clause : minimumRule.ref.clause;
+      const paidHours = target.ordinaryHours + target.overtimeHours;
+      if (paidHours <= 1e-9) continue;
+      const shortfallMinutes = Math.round((minimumHours - paidHours) * 60);
+      if (shortfallMinutes <= 0) continue;
+
+      const topUp = minimumTopUp(target, shortfallMinutes);
+      const topUpCents = topUp.segments.reduce((sum, s) => sum + s.cents, 0);
+      results[i] = {
+        ...target,
+        segments: [...target.segments, ...topUp.segments],
+        ordinaryCents: target.ordinaryCents + (topUp.continuesOvertime ? 0 : topUpCents),
+        overtimeCents: target.overtimeCents + (topUp.continuesOvertime ? topUpCents : 0),
+        totalCents: target.totalCents + topUpCents,
+        minimumEngagementHours: shortfallMinutes / 60,
+      };
+      flags.push({
+        kind: "minimumEngagementTopUp",
+        date: shift.shiftDate,
+        detail: `Shift on ${shift.shiftDate} paid for ${paidHours.toFixed(2)}h, topped up to the ${minimumHours}h minimum engagement (clause ${clause})`,
+      });
+    }
+  }
+
+  // The unworked time after a short shift, paid as if the person kept working.
+  // Each minute gets the rate its time band would pay (or the next overtime
+  // tier when the shift ended in overtime), but never less than the rate of
+  // the shift's last piece. The person's rate is the one the shift used.
+  function minimumTopUp(
+    target: WeekShiftCost,
+    minutes: number,
+  ): { segments: ShiftSegment[]; continuesOvertime: boolean } {
+    const shift = target.shift;
+    const worked = target.segments.filter(s => s.bandId !== "overtime-sunday-minimum");
+    const last = worked.reduce((a, b) => (segmentEndMs(b) > segmentEndMs(a) ? b : a));
+    const continuesOvertime = last.bandId != null && last.bandId.startsWith("overtime-");
+    const fromMs = shiftEndUtc(shift).getTime();
+    const toMs = fromMs + minutes * 60_000;
+    const hourly = target.base.permanentHourlyCents;
+    const piece = (a: number, b: number, percent: number, label: string): ShiftSegment => {
+      const toDay = new Date(b - 1).toISOString().slice(0, 10);
+      return {
+        fromDate: new Date(a).toISOString().slice(0, 10),
+        fromTime: new Date(a).toISOString().slice(11, 16),
+        toDate: toDay,
+        toTime: clockOf(b, utcFromDateTime(toDay, "00:00").getTime()),
+        hours: (b - a) / MS_PER_HOUR,
+        bandId: "minimum-engagement",
+        bandLabel: `Minimum engagement top up, ${label}`,
+        percent,
+        cents: roundCents(hourly * percent * ((b - a) / MS_PER_HOUR) / 100),
+      };
+    };
+
+    if (continuesOvertime) {
+      const dayType = dayTypeFor(shift.shiftDate, input.jurisdiction, regions);
+      const slices = splitOvertimeIntoTiers(
+        award, dayType, dailyOvertime.get(shift.shiftDate) ?? 0, minutes / 60, input.employmentType,
+      );
+      const segments: ShiftSegment[] = [];
+      let cursor = fromMs;
+      for (const slice of slices) {
+        const end = cursor + Math.round(slice.hours * MS_PER_HOUR);
+        segments.push(piece(cursor, end, Math.max(slice.percent, last.percent), `overtime ${slice.tierLabel}`));
+        cursor = end;
+      }
+      return { segments, continuesOvertime };
+    }
+
+    const extension = costShift({
+      awardCode: input.awardCode,
+      classificationId: input.classificationId,
+      payPeriodStart: input.payPeriodStart,
+      shiftDate: new Date(fromMs).toISOString().slice(0, 10),
+      startTime: new Date(fromMs).toISOString().slice(11, 16),
+      endTime: new Date(toMs).toISOString().slice(11, 16),
+      unpaidBreakMinutes: 0,
+      dateOfBirth: input.dateOfBirth,
+      startDate: input.startDate,
+      employmentType: input.employmentType,
+      jurisdiction: input.jurisdiction,
+      includeRegions: regions,
+    });
+    const segments = extension.segments.map(seg => {
+      const a = segmentStartMs(seg);
+      return piece(a, a + Math.round(seg.hours * MS_PER_HOUR), Math.max(seg.percent, last.percent), seg.bandLabel.toLowerCase());
+    });
+    return { segments, continuesOvertime };
+  }
+
   // Flags: long day used, day past its daily limit, week past the weekly limit.
   if (longDayDate != null && longDayRule != null) {
     flags.push({
@@ -1341,6 +1484,7 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
     shifts: results,
     ordinaryHoursTotal: results.reduce((sum, r) => sum + r.ordinaryHours, 0),
     overtimeHoursTotal: results.reduce((sum, r) => sum + r.overtimeHours, 0),
+    minimumEngagementHoursTotal: results.reduce((sum, r) => sum + r.minimumEngagementHours, 0),
     ordinaryCentsTotal,
     overtimeCentsTotal,
     allowanceCentsTotal,

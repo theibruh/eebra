@@ -1,4 +1,4 @@
-// Fifteen realistic shifts costed by hand, from the award text only, by two
+// Realistic shifts costed by hand, from the award text only, by two
 // separate agents that never saw the engine code (17 Dec 2026). Both agents
 // got the same unrounded dollars on every scenario. The engine rounds each
 // piece of a shift to the cent (and rounds junior hourly rates to the cent
@@ -16,6 +16,8 @@ type Scenario = {
   shifts: WeekShiftInput[];
   handDollars: number;
   overtimeHours: number;
+  // Minimum engagement hours topped up, when the scenario checks it
+  topUpHours?: number;
 };
 
 const R = "MA000004" as const;
@@ -57,6 +59,37 @@ const scenarios: Scenario[] = [
     handDollars: 208.575,
     overtimeHours: 1,
   },
+  // Minimum engagement, hand costed by two more agents that never saw the code
+  // (17 Dec 2026), using the reading recorded at the end of sources.md.
+  { name: "M1 Retail casual Saturday 2h", input: { awardCode: R, employmentType: "casual" }, shifts: days(["19"], "08:00", "10:00"), handDollars: 125.145, overtimeHours: 0, topUpHours: 1 },
+  { name: "M2 Retail part time 5pm to 7pm", input: { awardCode: R, employmentType: "partTime", contractedWeeklyHours: 15 }, shifts: days(["16"], "17:00", "19:00"), handDollars: 97.335, overtimeHours: 0, topUpHours: 1 },
+  { name: "M3 Retail casual aged 16, 6pm to 8pm", input: { awardCode: R, employmentType: "casual", dateOfBirth: "2010-03-01" }, shifts: days(["17"], "18:00", "20:00"), handDollars: 62.595, overtimeHours: 0, topUpHours: 1 },
+  {
+    name: "M4 Retail school student 1h on a school day",
+    input: { awardCode: R, employmentType: "casual", isFullTimeSchoolStudent: true },
+    shifts: [{ shiftDate: "2026-12-15", startTime: "15:30", endTime: "16:30", onSchoolDay: true }],
+    handDollars: 52.14375,
+    overtimeHours: 0,
+    topUpHours: 0.5,
+  },
+  { name: "M5 Fast Food casual Level 2 Sunday 1.5h", input: { awardCode: F, employmentType: "casual", classificationId: "L2" }, shifts: days(["20"], "11:00", "12:30"), handDollars: 154.6125, overtimeHours: 0, topUpHours: 1.5 },
+  {
+    name: "M6 Fast Food casual New Year's Eve into the holiday",
+    input: { awardCode: F, employmentType: "casual", payPeriodStart: "2026-12-28" },
+    shifts: days(["31"], "23:00", "00:30"),
+    handDollars: 176.5935,
+    overtimeHours: 0,
+    topUpHours: 1.5,
+  },
+  { name: "M7 Retail full time 2h has no minimum", input: { awardCode: R, employmentType: "fullTime" }, shifts: days(["14"], "10:00", "12:00"), handDollars: 55.62, overtimeHours: 0, topUpHours: 0 },
+  {
+    name: "M8 Retail casual two 1h shifts on one day",
+    input: { awardCode: R, employmentType: "casual" },
+    shifts: [...days(["16"], "09:00", "10:00"), ...days(["16"], "14:00", "15:00")],
+    handDollars: 208.575,
+    overtimeHours: 0,
+    topUpHours: 4,
+  },
 ];
 
 for (const s of scenarios) {
@@ -77,5 +110,6 @@ for (const s of scenarios) {
       `engine ${engineCents} cents, hand ${handCents.toFixed(2)} cents`,
     );
     assert.equal(r.overtimeHoursTotal, s.overtimeHours);
+    if (s.topUpHours !== undefined) assert.equal(r.minimumEngagementHoursTotal, s.topUpHours);
   });
 }

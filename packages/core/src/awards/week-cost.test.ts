@@ -1894,3 +1894,214 @@ test("Retail: casual averaging over a 2 week roster cycle", () => {
   assert.equal(r.overtimeHoursTotal, 0);
   assert.equal(r.ordinaryCentsTotal, 152954);
 });
+
+// ---------- Minimum engagement (Retail 10.9, 11.2, 11.3; Fast Food 10.2, 11.3) ----------
+// Level 1 adult is $27.81 an hour in both awards. Topped up time is paid as if
+// the person kept working past the finish, never below the last piece's rate.
+
+function minWeek(overrides: Partial<WeekCostInput> & { shifts: WeekShiftInput[] }) {
+  return costWeek({
+    awardCode: "MA000004",
+    classificationId: "L1",
+    payPeriodStart: "2026-12-14",
+    dateOfBirth: "1995-01-15",
+    startDate: "2024-01-01",
+    employmentType: "casual",
+    jurisdiction: "NSW",
+    ...overrides,
+  });
+}
+
+test("Minimum: Retail casual 2h weekday morning is paid 3h at 125%", () => {
+  const r = minWeek({ shifts: [{ shiftDate: "2026-12-15", startTime: "10:00", endTime: "12:00" }] });
+  // Worked 2h x 27.81 x 1.25 = 69.525 -> 6953. Top up 12:00 to 13:00 = 34.7625 -> 3476.
+  assert.equal(r.ordinaryHoursTotal, 2);
+  assert.equal(r.minimumEngagementHoursTotal, 1);
+  assert.equal(r.shifts[0]!.minimumEngagementHours, 1);
+  assert.equal(r.ordinaryCentsTotal, 10429);
+  assert.equal(r.overtimeCentsTotal, 0);
+  assert.equal(r.grandTotalCents, 10429);
+  // Topped up time is ordinary time earnings, so super counts it: 10429 x 12%
+  assert.equal(r.superCents, 1251);
+  assert.ok(r.flags.some(f => f.kind === "minimumEngagementTopUp" && f.date === "2026-12-15"));
+});
+
+test("Minimum: Retail casual 2h on Sunday tops up at the Sunday rate", () => {
+  const r = minWeek({ shifts: [{ shiftDate: "2026-12-20", startTime: "10:00", endTime: "12:00" }] });
+  // 175% casual Sunday. 2h = 97.335 -> 9734. Top up 1h = 48.6675 -> 4867.
+  assert.equal(r.grandTotalCents, 14601);
+});
+
+test("Minimum: Retail casual 4pm to 6pm tops up at the evening rate", () => {
+  const r = minWeek({ shifts: [{ shiftDate: "2026-12-14", startTime: "16:00", endTime: "18:00" }] });
+  // Worked 2h at 125% = 6953. Top up 6pm to 7pm at 150% = 41.715 -> 4172.
+  assert.equal(r.grandTotalCents, 11125);
+  const top = r.shifts[0]!.segments.filter(s => s.bandId === "minimum-engagement");
+  assert.equal(top.length, 1);
+  assert.equal(top[0]!.fromTime, "18:00");
+  assert.equal(top[0]!.toTime, "19:00");
+  assert.equal(top[0]!.percent, 150);
+});
+
+test("Minimum: Retail part time 2h is paid 3h, agreed hours unaffected", () => {
+  const r = minWeek({
+    employmentType: "partTime",
+    contractedWeeklyHours: 20,
+    shifts: [{ shiftDate: "2026-12-15", startTime: "10:00", endTime: "12:00" }],
+  });
+  // 2h x 27.81 = 5562, top up 1h = 2781.
+  assert.equal(r.grandTotalCents, 8343);
+  assert.equal(r.ordinaryHoursTotal, 2);
+  assert.equal(r.overtimeHoursTotal, 0);
+  assert.ok(!r.flags.some(f => f.kind === "pastAgreedHours"));
+});
+
+test("Minimum: full time has no minimum engagement", () => {
+  const r = minWeek({
+    employmentType: "fullTime",
+    shifts: [{ shiftDate: "2026-12-15", startTime: "10:00", endTime: "12:00" }],
+  });
+  assert.equal(r.grandTotalCents, 5562);
+  assert.equal(r.minimumEngagementHoursTotal, 0);
+  assert.ok(!r.flags.some(f => f.kind === "minimumEngagementTopUp"));
+});
+
+test("Minimum: a 3h casual shift is not topped up", () => {
+  const r = minWeek({ shifts: [{ shiftDate: "2026-12-15", startTime: "10:00", endTime: "13:00" }] });
+  assert.equal(r.minimumEngagementHoursTotal, 0);
+  assert.equal(r.grandTotalCents, 10429);
+});
+
+test("Minimum: Retail school student 1.5h inside 3pm to 6:30pm on a school day", () => {
+  const r = minWeek({
+    isFullTimeSchoolStudent: true,
+    shifts: [{ shiftDate: "2026-12-14", startTime: "15:30", endTime: "17:00", onSchoolDay: true }],
+  });
+  // 1.5h x 34.7625 = 52.14375 -> 5214, no top up.
+  assert.equal(r.grandTotalCents, 5214);
+  assert.equal(r.minimumEngagementHoursTotal, 0);
+});
+
+test("Minimum: Retail school student 1h on a school day tops up to 1.5h", () => {
+  const r = minWeek({
+    isFullTimeSchoolStudent: true,
+    shifts: [{ shiftDate: "2026-12-14", startTime: "15:00", endTime: "16:00", onSchoolDay: true }],
+  });
+  // 1h = 3476, top up 0.5h at 125% = 17.38125 -> 1738.
+  assert.equal(r.grandTotalCents, 5214);
+  assert.equal(r.minimumEngagementHoursTotal, 0.5);
+  assert.ok(r.flags.some(f => f.kind === "minimumEngagementTopUp" && f.detail.includes("11.3")));
+});
+
+test("Minimum: school student when the school day is unknown gets the 3h minimum", () => {
+  const r = minWeek({
+    isFullTimeSchoolStudent: true,
+    shifts: [{ shiftDate: "2026-12-14", startTime: "15:30", endTime: "17:00" }],
+  });
+  // Worked 1.5h = 5214. Top up 5pm to 6pm at 125% = 3476, 6pm to 6:30pm at 150% = 20.8575 -> 2086.
+  assert.equal(r.grandTotalCents, 10776);
+  assert.equal(r.minimumEngagementHoursTotal, 1.5);
+});
+
+test("Minimum: school student shift starting before 3pm gets the 3h minimum", () => {
+  const r = minWeek({
+    isFullTimeSchoolStudent: true,
+    shifts: [{ shiftDate: "2026-12-14", startTime: "14:30", endTime: "16:00", onSchoolDay: true }],
+  });
+  assert.equal(r.minimumEngagementHoursTotal, 1.5);
+});
+
+test("Minimum: part time school student keeps the 3h minimum", () => {
+  const r = minWeek({
+    employmentType: "partTime",
+    contractedWeeklyHours: 10,
+    isFullTimeSchoolStudent: true,
+    shifts: [{ shiftDate: "2026-12-14", startTime: "15:30", endTime: "17:00", onSchoolDay: true }],
+  });
+  assert.equal(r.minimumEngagementHoursTotal, 1.5);
+});
+
+test("Minimum: Fast Food has no school student minimum", () => {
+  const r = minWeek({
+    awardCode: "MA000003",
+    isFullTimeSchoolStudent: true,
+    shifts: [{ shiftDate: "2026-12-14", startTime: "15:30", endTime: "17:00", onSchoolDay: true }],
+  });
+  // 1.5h + 1.5h top up, all at 125% casual (Fast Food has no 6pm band).
+  // Each piece is 52.14375 -> 5214, rounded per piece like the pay guide.
+  assert.equal(r.minimumEngagementHoursTotal, 1.5);
+  assert.equal(r.grandTotalCents, 5214 + 5214);
+});
+
+test("Minimum: Fast Food part time 2h on Sunday, Level 1 at 125%", () => {
+  const r = minWeek({
+    awardCode: "MA000003",
+    employmentType: "partTime",
+    contractedWeeklyHours: 20,
+    shifts: [{ shiftDate: "2026-12-20", startTime: "10:00", endTime: "12:00" }],
+  });
+  // Fast Food Level 1 Sunday is 125% permanent. 2h = 6953, top up 1h = 3476.
+  assert.equal(r.grandTotalCents, 10429);
+});
+
+test("Minimum: two short shifts on one day are each topped up and flagged", () => {
+  const r = minWeek({
+    shifts: [
+      { shiftDate: "2026-12-14", startTime: "10:00", endTime: "11:30" },
+      { shiftDate: "2026-12-14", startTime: "17:00", endTime: "18:30" },
+    ],
+  });
+  // Shift 1: 1.5h at 125% = 5214, top up 11:30 to 1pm at 125% = 5214.
+  // Shift 2: 5pm to 6pm at 125% = 3476, 6pm to 6:30pm at 150% = 2086,
+  // top up 6:30pm to 8pm at 150% = 62.5725 -> 6257.
+  assert.equal(r.grandTotalCents, 5214 + 5214 + 3476 + 2086 + 6257);
+  assert.equal(r.minimumEngagementHoursTotal, 3);
+  assert.ok(r.flags.some(f => f.kind === "splitShiftDay" && f.date === "2026-12-14"));
+});
+
+test("Minimum: a short shift in rest breach tops up at the breach rate", () => {
+  const r = minWeek({
+    shifts: [
+      { shiftDate: "2026-12-14", startTime: "13:00", endTime: "21:00", unpaidBreakMinutes: 30 },
+      { shiftDate: "2026-12-15", startTime: "07:00", endTime: "09:00" },
+    ],
+  });
+  // Only 10h off before Tuesday, so Tuesday is at 225% casual (clause 16.6).
+  // 2h x 27.81 x 2.25 = 125.145 -> 12515. Top up 9am to 10am at 225% = 62.5725 -> 6257.
+  const tue = r.shifts.find(s => s.shift.shiftDate === "2026-12-15")!;
+  assert.equal(tue.totalCents, 12515 + 6257);
+  assert.equal(tue.minimumEngagementHours, 1);
+});
+
+test("Minimum: a short shift that is all overtime continues the overtime tiers", () => {
+  const r = minWeek({
+    awardCode: "MA000003",
+    employmentType: "partTime",
+    contractedWeeklyHours: 6,
+    shifts: [
+      { shiftDate: "2026-12-14", startTime: "09:00", endTime: "15:00", unpaidBreakMinutes: 0 },
+      { shiftDate: "2026-12-15", startTime: "10:00", endTime: "12:00" },
+    ],
+  });
+  // Monday uses the 6 agreed hours. Tuesday's 2h are overtime at 150% = 83.43 -> 8343.
+  // The top up hour is the third hour of overtime, so 200% = 55.62 -> 5562.
+  const tue = r.shifts.find(s => s.shift.shiftDate === "2026-12-15")!;
+  assert.equal(tue.overtimeHours, 2);
+  assert.equal(tue.minimumEngagementHours, 1);
+  assert.equal(tue.overtimeCents, 8343 + 5562);
+  // Overtime top up stays out of super: super is on Monday's 6h only (16686 x 12%)
+  assert.equal(r.ordinaryCentsTotal, 16686);
+  assert.equal(r.superCents, 2002);
+});
+
+test("Minimum: top up running past midnight into Christmas Day pays the holiday rate", () => {
+  const r = minWeek({
+    awardCode: "MA000003",
+    payPeriodStart: "2026-12-21",
+    shifts: [{ shiftDate: "2026-12-24", startTime: "22:00", endTime: "23:30" }],
+  });
+  // Fast Food casual 10pm to midnight is 135%: 1.5h = 56.31525 -> 5632.
+  // Top up 11:30pm to midnight at 135% = 18.77175 -> 1877, midnight to 1am on a
+  // public holiday at 250% = 69.525 -> 6953.
+  assert.equal(r.grandTotalCents, 5632 + 1877 + 6953);
+});
