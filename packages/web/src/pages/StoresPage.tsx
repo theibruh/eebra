@@ -11,6 +11,14 @@ import {
   type HoursProblem,
 } from "../components/OpeningHoursFields";
 import {
+  StoreWageFields,
+  describeWageSettings,
+  findWageProblem,
+  wageDraftFromSaved,
+  wagePayload,
+  type WageDraft,
+} from "../components/StoreWageFields";
+import {
   createStore,
   fetchStores,
   fetchWhoAmI,
@@ -76,6 +84,7 @@ export function StoresPage() {
   const [weekStartDraft, setWeekStartDraft] = useState(DEFAULT_WEEK_START_DAY);
   const [hoursDraft, setHoursDraft] = useState<HoursDraft>(() => draftFromSaved(null, true));
   const [hoursProblem, setHoursProblem] = useState<HoursProblem | null>(null);
+  const [wageDraft, setWageDraft] = useState<WageDraft>(() => wageDraftFromSaved(null));
   const [formProblem, setFormProblem] = useState("");
   const [saving, setSaving] = useState(false);
 
@@ -127,6 +136,7 @@ export function StoresPage() {
     setAddressDraft("");
     setWeekStartDraft(DEFAULT_WEEK_START_DAY);
     setHoursDraft(draftFromSaved(null, true));
+    setWageDraft(wageDraftFromSaved(null));
     setHoursProblem(null);
     setFormProblem("");
     setFormTarget({ kind: "adding" });
@@ -141,6 +151,7 @@ export function StoresPage() {
     setAddressDraft(row.address ?? "");
     setWeekStartDraft(row.weekStartDay);
     setHoursDraft(draftFromSaved(row.openingHours, row.openingHours !== null || startWithHours));
+    setWageDraft(wageDraftFromSaved(row));
     setHoursProblem(null);
     setFormProblem("");
     setFormTarget({ kind: "editing", storeId: row.storeId });
@@ -159,6 +170,11 @@ export function StoresPage() {
     }
     const cleanAddress = addressDraft.trim();
     const addressValue = cleanAddress.length === 0 ? null : cleanAddress;
+    const foundWageProblem = findWageProblem(wageDraft, formTarget.kind === "adding");
+    if (foundWageProblem) {
+      setFormProblem(foundWageProblem);
+      return;
+    }
     const foundHoursProblem = findHoursProblem(hoursDraft);
     if (foundHoursProblem) {
       setHoursProblem(foundHoursProblem);
@@ -170,6 +186,7 @@ export function StoresPage() {
       address: addressValue,
       weekStartDay: weekStartDraft,
       openingHours: savedFromDraft(hoursDraft),
+      ...wagePayload(wageDraft),
     };
 
     setSaving(true);
@@ -322,6 +339,7 @@ export function StoresPage() {
                 </select>
                 <p className="fieldHint">Each weekly roster for this store runs for seven days from this day.</p>
               </div>
+              <StoreWageFields draft={wageDraft} disabled={saving} onChange={setWageDraft} />
               <OpeningHoursFields
                 draft={hoursDraft}
                 problemGroup={hoursProblem?.group ?? null}
@@ -364,6 +382,7 @@ export function StoresPage() {
               <tr>
                 <th scope="col">Name</th>
                 <th scope="col">Opening hours</th>
+                <th scope="col">Award</th>
                 <th scope="col">Address</th>
                 <th scope="col">Week starts</th>
                 <th scope="col">Added</th>
@@ -391,6 +410,18 @@ export function StoresPage() {
                             onClick={() => openEditForm(row, true)}
                           >
                             Set hours
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </td>
+                  <td className="storeHoursCell">
+                    {describeWageSettings(row) ?? (
+                      <>
+                        <span className="storeMutedCell">Not set</span>
+                        {isOwner && (
+                          <button type="button" className="storeSetHoursButton" onClick={() => openEditForm(row)}>
+                            Set award
                           </button>
                         )}
                       </>
