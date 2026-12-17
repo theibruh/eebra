@@ -53,3 +53,17 @@
 .staffCheckHint {
   margin: 0 0 0 28px;
 }
+
+/* A part timer's agreed shifts in the Type column, a button that opens the Standing shifts tab */
+.staffAgreedLink {
+  padding: 0;
+  text-align: left;
+}
+
+/* After saving a part timer with no agreed shifts: the message, then a button to set them */
+.staffAgreedNudge {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}

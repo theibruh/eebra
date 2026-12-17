@@ -171,13 +171,15 @@ export function StaffPage() {
   const { phase, failure, profile, isOwner, canManage, stores, selectedStoreId, pickStore, retry } =
     useOwnerStores();
 
-  // Links such as /staff?store=ID open on that store, then the address is cleared so the picker works as normal
+  // Links such as /staff?store=ID open on that store, and &tab=standing on the Standing shifts tab.
+  // Then the address is cleared so the picker works as normal.
   const [searchParams, setSearchParams] = useSearchParams();
   useEffect(() => {
     if (phase !== "ready") return;
     const linkStoreId = searchParams.get("store");
     if (!linkStoreId) return;
     if (stores.some((option) => option.storeId === linkStoreId)) pickStore(linkStoreId);
+    if (searchParams.get("tab") === "standing") setViewTab("standing");
     setSearchParams({}, { replace: true });
   }, [phase, stores, searchParams, pickStore, setSearchParams]);
 
@@ -198,6 +200,8 @@ export function StaffPage() {
   const [removingId, setRemovingId] = useState<string | null>(null);
   const [rowProblem, setRowProblem] = useState("");
   const rowProblemRef = useRef<HTMLParagraphElement>(null);
+  // The name of a part timer just saved with no agreed shifts, so the page can point them to Standing shifts
+  const [agreedNudge, setAgreedNudge] = useState<string | null>(null);
 
   // The banner sits above the table, so bring it into view when Delete was pressed further down
   useEffect(() => {
@@ -214,6 +218,7 @@ export function StaffPage() {
     setStaffPhase("loading");
     setStaffRows([]);
     setTemplates([]);
+    setAgreedNudge(null);
 
     // Templates are for the Standing shifts tab, loaded together so switching tabs is instant
     Promise.all([fetchStaff(selectedStoreId), fetchShiftTemplates(selectedStoreId)])
@@ -245,6 +250,7 @@ export function StaffPage() {
   }
 
   function openAddForm() {
+    setAgreedNudge(null);
     setPendingRemovalId(null);
     setRowProblem("");
     setDraft(BLANK_DRAFT);
@@ -254,6 +260,7 @@ export function StaffPage() {
   }
 
   function openEditForm(row: StaffView) {
+    setAgreedNudge(null);
     setPendingRemovalId(null);
     setRowProblem("");
     setDraft(draftFromStaff(row));
@@ -264,6 +271,7 @@ export function StaffPage() {
 
   function chooseTab(nextTab: StaffViewTab) {
     closeForm();
+    setAgreedNudge(null);
     setPendingRemovalId(null);
     setRowProblem("");
     setViewTab(nextTab);
@@ -283,13 +291,12 @@ export function StaffPage() {
 
   // A part timer's agreed hours are their standing shifts added up, the same sum the wage estimate uses.
   // A day pointing at a deleted shift counts as no hours.
-  function agreedShiftsLabel(row: StaffView): string {
+  function agreedMinutes(row: StaffView): number {
     const paidById = new Map(templates.map((template) => [template.templateId, template.paidMinutes]));
-    const minutes = Object.values(row.standingShifts).reduce(
+    return Object.values(row.standingShifts).reduce(
       (total, templateId) => total + (templateId ? (paidById.get(templateId) ?? 0) : 0),
       0,
     );
-    return minutes === 0 ? "No agreed shifts yet" : `Agreed shifts ${formatDuration(minutes)} a week`;
   }
 
   async function handleSubmit(event: FormEvent) {
@@ -351,12 +358,14 @@ export function StaffPage() {
         setStaffRows((current) =>
           sortByFullName(current.map((row) => (row.staffId === changed.staffId ? changed : row))),
         );
+        setAgreedNudge(changed.employmentType === "partTime" && agreedMinutes(changed) === 0 ? changed.fullName : null);
       } else if (formTarget.kind === "adding") {
         const made = await createStaffMember(selectedStoreId, {
           ...details,
           ...payChanges(payDraft, null, storeAward, draft.employmentType),
         });
         setStaffRows((current) => sortByFullName([...current, made]));
+        setAgreedNudge(made.employmentType === "partTime" ? made.fullName : null);
       }
       closeForm();
     } catch (caught) {
@@ -629,6 +638,18 @@ export function StaffPage() {
                 </p>
               )}
 
+              {agreedNudge && !formIsOpen && (
+                <div className="bannerNotice staffAgreedNudge" role="status">
+                  <span>
+                    {agreedNudge} is part time and has no agreed shifts yet. Until you set them, every hour they work
+                    is costed as overtime.
+                  </span>
+                  <button type="button" className="secondaryButton" onClick={() => chooseTab("standing")}>
+                    Set agreed shifts
+                  </button>
+                </div>
+              )}
+
               {staffRows.length === 0 && !formIsOpen && (
                 <section className="readCard">
                   <h2 className="cardTitle">No staff yet</h2>
@@ -664,7 +685,15 @@ export function StaffPage() {
                               <div className="staffContactCell">
                                 <span>{EMPLOYMENT_TYPE_LABELS[row.employmentType]}</span>
                                 {row.employmentType === "partTime" && (
-                                  <span className="storeMutedCell">{agreedShiftsLabel(row)}</span>
+                                  <button
+                                    type="button"
+                                    className="linkButton staffAgreedLink"
+                                    onClick={() => chooseTab("standing")}
+                                  >
+                                    {agreedMinutes(row) === 0
+                                      ? "Set agreed shifts"
+                                      : `Agreed shifts ${formatDuration(agreedMinutes(row))} a week`}
+                                  </button>
                                 )}
                               </div>
                             )}

@@ -143,7 +143,7 @@ function toLine(storeId: string, item: AttentionItem, isOwner: boolean): Attenti
         dot: "attentionDotSetup",
         text: `${describeNames(item.fullNames)} ${item.fullNames.length === 1 ? "is a part timer" : "are part timers"} with no agreed shifts`,
         detail: "Every hour is costed as overtime until they're set",
-        to: `/staff?store=${encodeURIComponent(storeId)}`,
+        to: `/staff?store=${encodeURIComponent(storeId)}&tab=standing`,
         goWords: "Set agreed shifts",
       };
     case "removedStaffShifts":
