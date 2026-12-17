@@ -382,3 +382,24 @@ test("A segment ending at midnight is labelled 24:00 on the day it ran", () => {
   assert.equal(last.toDate, "2026-12-15");
   assert.equal(last.toTime, "02:00");
 });
+
+test("Review: a shift that starts and finishes at the same time is refused", () => {
+  assert.throws(
+    () => cost({ shiftDate: "2026-12-15", startTime: "09:00", endTime: "09:00" }),
+    /same time/,
+  );
+});
+
+test("Review: an unpaid break as long as the shift is refused", () => {
+  assert.throws(
+    () => cost({ shiftDate: "2026-12-15", startTime: "09:00", endTime: "10:00", unpaidBreakMinutes: 60 }),
+    /shorter than the shift/,
+  );
+  assert.throws(
+    () => cost({ shiftDate: "2026-12-15", startTime: "09:00", endTime: "10:00", unpaidBreakMinutes: 90 }),
+    /shorter than the shift/,
+  );
+  // One minute shorter is fine
+  const paid = cost({ shiftDate: "2026-12-15", startTime: "09:00", endTime: "10:00", unpaidBreakMinutes: 59 }).paidHours;
+  assert.ok(Math.abs(paid - 1 / 60) < 1e-9);
+});

@@ -8,6 +8,7 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 
+import { AUDIT_EXPECTED, AUDIT_SCENARIOS } from "./oracle-audit-scenarios.ts";
 import { costWeek, type WeekCostInput, type WeekShiftInput } from "./week-cost.ts";
 
 type Scenario = {
@@ -111,5 +112,20 @@ for (const s of scenarios) {
     );
     assert.equal(r.overtimeHoursTotal, s.overtimeHours);
     if (s.topUpHours !== undefined) assert.equal(r.minimumEngagementHoursTotal, s.topUpHours);
+  });
+}
+
+// The engine audit gate: every scenario hand costed by two checkers, locked to
+// the agreed figures so any change to wage maths that moves one fails here.
+for (const sc of AUDIT_SCENARIOS) {
+  test(`Audit ${sc.id} (slice ${sc.slice})`, () => {
+    const expected = AUDIT_EXPECTED[sc.id];
+    assert.ok(expected != null, `no agreed figures for ${sc.id}`);
+    const r = costWeek(sc.input);
+    assert.equal(r.ordinaryCentsTotal + r.overtimeCentsTotal, expected.wagesCents, sc.text);
+    assert.equal(r.overtimeHoursTotal, expected.overtimeHours, sc.text);
+    assert.equal(r.minimumEngagementHoursTotal, expected.topUpHours, sc.text);
+    assert.equal(r.allowanceCentsTotal, expected.allowanceCents, sc.text);
+    assert.equal(r.superCents, expected.superCents, sc.text);
   });
 }

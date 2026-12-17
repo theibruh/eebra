@@ -398,6 +398,11 @@ test("moreThanSixMonths uses calendar months, not days", () => {
   // Month end rollover
   assert.equal(moreThanSixMonths("2026-01-31", "2026-07-31"), false); // 6 months exactly
   assert.equal(moreThanSixMonths("2026-08-31", "2027-02-28"), false); // 6 months exactly on short Feb
+  // The day after the clamped month end is past 6 months (was 3 March before the fix)
+  assert.equal(moreThanSixMonths("2026-08-31", "2027-03-01"), true);
+  // Leap year: 31 Aug 2027 reaches 6 months on 29 Feb 2028
+  assert.equal(moreThanSixMonths("2027-08-31", "2028-02-29"), false);
+  assert.equal(moreThanSixMonths("2027-08-31", "2028-03-01"), true);
 });
 
 test("selectDated picks the latest entry on or before the date", () => {

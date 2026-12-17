@@ -109,11 +109,18 @@ export function ageOn(dateOfBirth: CalendarDate, onDate: CalendarDate): number {
 // True if strictly more than 6 calendar months have passed between start and shift.
 // Example: start 2026-01-15, shift 2026-07-15 is exactly 6 months, so false.
 // Shift 2026-07-16 is more than 6 months, so true.
+// A start day the target month lacks lands on that month's last day, so a
+// 31 August start reaches 6 months on 28 February (29 in a leap year), not 3 March.
 export function moreThanSixMonths(startDate: CalendarDate, shiftDate: CalendarDate): boolean {
   const start = parseDate(startDate);
   const shift = parseDate(shiftDate);
-  const sixMonthsLater = new Date(start);
-  sixMonthsLater.setUTCMonth(sixMonthsLater.getUTCMonth() + 6);
+  const targetMonth = start.getUTCMonth() + 6;
+  const lastDayOfTarget = new Date(Date.UTC(start.getUTCFullYear(), targetMonth + 1, 0)).getUTCDate();
+  const sixMonthsLater = new Date(Date.UTC(
+    start.getUTCFullYear(),
+    targetMonth,
+    Math.min(start.getUTCDate(), lastDayOfTarget),
+  ));
   return shift.getTime() > sixMonthsLater.getTime();
 }
 

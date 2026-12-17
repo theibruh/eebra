@@ -520,15 +520,46 @@ test("Fast Food casual: day 6 stays ordinary (no pastDaysPerWeek trigger for cas
   assert.ok(!r.flags.some(f => f.kind === "pastDaysPerWeek"));
 });
 
-test("Retail: day 6 is ordinary (no pastDaysPerWeek trigger in Retail)", () => {
-  // Retail full time's triggers are pastOrdinaryHours and outsideSpan, not days-per-week.
+test("Retail: a full timer's 6th day is all overtime unless the other cycle week has 4 days or fewer", () => {
+  // 15.7(b) and (c) are roster conditions, so Table 10(iii) makes a 6th day
+  // overtime (research Q1, [2025] FCA 1092). Mon to Fri 7h = 35h ordinary.
+  // Sat 7h all overtime: 3h at 150% = 12515 (12514.5), 4h at 200% = 22248.
+  const input = {
+    awardCode: "MA000004" as const,
+    classificationId: "L1",
+    payPeriodStart: "2026-12-14",
+    dateOfBirth: "1995-01-15",
+    startDate: "2024-01-01",
+    employmentType: "fullTime" as const,
+    jurisdiction: "NSW" as const,
+    shifts: ["14", "15", "16", "17", "18", "19"].map(d => ({ shiftDate: `2026-12-${d}`, startTime: "09:00", endTime: "16:00" })),
+  };
+  const r = costWeek(input);
+  assert.equal(r.ordinaryHoursTotal, 35);
+  assert.equal(r.overtimeHoursTotal, 7);
+  assert.equal(r.shifts[5]!.overtimeCents, 12515 + 22248);
+  assert.ok(r.flags.some(f => f.kind === "pastDaysPerWeek" && f.date === "2026-12-19"));
+  // Last week had 4 days, so this is the 6 day week of the cycle: Sat is
+  // ordinary until 38h, then 4h of weekly overtime
+  const allowed = costWeek({ ...input, previousWeekWorkedDays: 4 });
+  assert.equal(allowed.ordinaryHoursTotal, 38);
+  assert.equal(allowed.overtimeHoursTotal, 4);
+  assert.ok(!allowed.flags.some(f => f.kind === "pastDaysPerWeek"));
+  // Next week works the same way
+  assert.equal(costWeek({ ...input, nextWeekWorkedDays: 4 }).ordinaryHoursTotal, 38);
+  // 5 days in the other week does not allow it
+  assert.equal(costWeek({ ...input, nextWeekWorkedDays: 5 }).ordinaryHoursTotal, 35);
+});
+
+test("Retail: the old day 6 check, kept for the part timer, who has no days trigger", () => {
+  // Part time Table 10 triggers are agreed hours and the span only
   const r = costWeek({
     awardCode: "MA000004",
     classificationId: "L1",
     payPeriodStart: "2026-12-14",
     dateOfBirth: "1995-01-15",
     startDate: "2024-01-01",
-    employmentType: "fullTime",
+    employmentType: "partTime",
     jurisdiction: "NSW",
     shifts: [
       { shiftDate: "2026-12-14", startTime: "09:00", endTime: "16:00" },
@@ -538,6 +569,7 @@ test("Retail: day 6 is ordinary (no pastDaysPerWeek trigger in Retail)", () => {
       { shiftDate: "2026-12-18", startTime: "09:00", endTime: "16:00" },
       { shiftDate: "2026-12-19", startTime: "09:00", endTime: "16:00" }, // Sat day 6
     ],
+    contractedWeeklyHours: 38,
   });
   assert.equal(r.ordinaryHoursTotal, 38);
   assert.equal(r.overtimeHoursTotal, 4);
@@ -1365,7 +1397,11 @@ test("Retail: two shifts on the same day are not a rest breach", () => {
     ],
   });
   assert.ok(!r.flags.some(f => f.kind === "restBetweenShiftsBreach"));
-  assert.equal(r.shifts[1]!.totalCents, 11124);
+  // The 2pm block is separate from the morning (3h gap, longer than any meal
+  // break), so for a full timer it is all overtime (15.3, Table 10(iii)):
+  // 3h at 150% = 12515 (12514.5), 1h at 200% = 5562
+  assert.equal(r.shifts[1]!.totalCents, 12515 + 5562);
+  assert.ok(r.flags.some(f => f.kind === "separateBlockOvertime" && f.date === "2026-12-14"));
 });
 
 test("Retail: 12h rest (exact minimum) is not a breach", () => {
@@ -1598,12 +1634,12 @@ test("Shiftwork: hours that run into a public holiday get 225% and a check flag"
   assert.ok(r.flags.some(f => f.kind === "shiftworkHolidayHours" && f.date === "2027-01-25"));
 });
 
-test("Shiftwork: weekly overtime on Sunday hours keeps the higher 175% rate", () => {
+test("Shiftwork: weekly overtime on Sunday hours is Sunday overtime, above the 175% shiftwork rate", () => {
   // Mon to Thu 9am to 5pm, not shiftwork (paid breaks, 32h). Sat 10pm to Sun
-  // 6am is shiftwork: 6h ordinary (38 reached) then 2h overtime. The overtime
-  // tier for a Saturday start is 150%, but those hours fall on Sunday where
-  // the shiftwork rate is 175%, so 175% is paid.
-  // Sat 2h x 1.50 = 8343. Sun 4h x 1.75 = 19467. Sun 2h x 1.75 = 9733.5, so 9734.
+  // 6am is shiftwork: 6h ordinary (38 reached) then 2h overtime. Overtime is
+  // paid by the day it falls on (research Q5), so those Sunday hours are
+  // Sunday overtime at 200%, above the 175% Sunday shiftwork rate.
+  // Sat 2h x 1.50 = 8343. Sun 4h x 1.75 = 19467. Sun 2h x 2.00 = 11124.
   const r = shiftworkWeek({}, [
     { shiftDate: "2026-12-14", startTime: "09:00", endTime: "17:00" },
     { shiftDate: "2026-12-15", startTime: "09:00", endTime: "17:00" },
@@ -1615,7 +1651,7 @@ test("Shiftwork: weekly overtime on Sunday hours keeps the higher 175% rate", ()
   assert.equal(sat.ordinaryHours, 6);
   assert.equal(sat.overtimeHours, 2);
   assert.equal(sat.ordinaryCents, 8343 + 19467);
-  assert.equal(sat.overtimeCents, 9734);
+  assert.equal(sat.overtimeCents, 11124);
   assert.ok(r.flags.some(f => f.kind === "shiftworkMixedWeek"));
 });
 
@@ -2167,8 +2203,10 @@ test("Higher duties: 2.5h across two shifts in a day lifts both whole shifts", (
       { shiftDate: "2026-12-14", startTime: "14:00", endTime: "15:30", higherDuties: { classificationId: "L4", startTime: "14:00", endTime: "15:00" } },
     ],
   });
-  // 3h at Level 4 = 88.35. Engine rounds each shift: (41.72 + 2.46) x 2 = 88.36
-  assert.equal(r.grandTotalCents, 8836);
+  // The 2pm shift is a separate block, so all overtime for a full timer.
+  // Whole day at Level 4 ($29.45): 1.5h at 100% = 44.175, 1.5h at 150% = 66.2625.
+  // Engine rounds each piece: 4172 + 246 and 6257 + 369
+  assert.equal(r.grandTotalCents, 4418 + 6626);
 });
 
 test("Higher duties: overtime hours get the higher rate too", () => {
@@ -2187,14 +2225,17 @@ test("Higher duties: overtime hours get the higher rate too", () => {
   assert.equal(tue.ordinaryCents, 25029 + 1476);
 });
 
-test("Higher duties: a junior is paid the junior rate of the higher level", () => {
+test("Higher duties: a junior is paid the adult rate of the higher level", () => {
+  // 17.5 names the column 3 (adult) rate of Table 4 (research Q4). A 17 year
+  // old casual Level 1 doing 3h of Level 2 duties gets the adult Level 2
+  // $28.45 for the whole shift, plus the casual 125%.
   const r = minWeek({
     dateOfBirth: "2009-06-01",
     shifts: [{ shiftDate: "2026-12-14", startTime: "10:00", endTime: "13:00", higherDuties: { classificationId: "L2" } }],
   });
   const own = r.shifts[0]!.base.permanentHourlyCents;
-  const pct = r.shifts[0]!.base.juniorPercent!;
-  const l2 = Math.round(Math.round(108100 * pct / 100) / 38);
+  assert.ok(r.shifts[0]!.base.juniorPercent != null);
+  const l2 = 2845;
   assert.ok(l2 > own);
   assert.equal(r.grandTotalCents, Math.round(own * 1.25 * 3) + Math.round((l2 - own) * 125 * 3 / 100));
 });
@@ -2228,9 +2269,12 @@ test("Recall: full time recalled for 1h in the evening is paid 3h", () => {
       { shiftDate: "2026-12-14", startTime: "20:00", endTime: "21:00", recall: {} },
     ],
   });
-  // Recall 8pm to 9pm at 125% = 34.7625 -> 3476, top up 9pm to 11pm at 125% = 69.525 -> 6953
+  // A recall after the day's roster is a separate block, so for a full timer
+  // it is overtime (research Q1). 8pm to 9pm at 150% = 4172 (4171.5), and the
+  // top up 9pm to 11pm carries on as overtime, still in the first 3 hours: 8343
   const recall = r.shifts[1]!;
-  assert.equal(recall.totalCents, 3476 + 6953);
+  assert.equal(recall.totalCents, 4172 + 8343);
+  assert.equal(recall.overtimeCents, 4172 + 8343);
   assert.equal(recall.minimumEngagementHours, 2);
   assert.ok(r.flags.some(f => f.kind === "recallMinimum" && f.detail.includes("19.11")));
   // Full time has no minimum engagement, so no split day flag either
@@ -2350,4 +2394,358 @@ test("Guaranteed: a junior full timer is owed the junior rate", () => {
   assert.ok(juniorHourly < 2781);
   assert.equal(r.guaranteedHoursShortfall?.hours, 37);
   assert.equal(r.guaranteedHoursShortfall?.cents, 37 * juniorHourly);
+});
+
+// Engine audit gate (17 Dec 2026). Each test below pins a finding from the
+// independent hand costing or the research agents.
+
+test("Audit: a minimum engagement top up past the 9pm span end is overtime", () => {
+  // H8: part time 19:00 to 20:30. Worked 1.5h at 125% = 52.14375 -> 5214.
+  // Top up 20:30 to 21:00 at 125% = 17.38125 -> 1738. Top up 21:00 to 22:00
+  // is outside the span, overtime at 150% = 41.715 -> 4172.
+  const r = minWeek({
+    employmentType: "partTime",
+    contractedWeeklyHours: 20,
+    shifts: [{ shiftDate: "2026-12-14", startTime: "19:00", endTime: "20:30" }],
+  });
+  const s = r.shifts[0]!;
+  assert.equal(s.totalCents, 5214 + 1738 + 4172);
+  assert.equal(s.overtimeCents, 4172);
+  assert.equal(s.minimumEngagementHours, 1.5);
+  // Super leaves the overtime part out: 12% of (5214 + 1738)
+  assert.equal(r.superCents, Math.round((5214 + 1738) * 0.12));
+});
+
+test("Audit: with late trading the top up stays ordinary until 11pm", () => {
+  const r = minWeek({
+    employmentType: "partTime",
+    contractedWeeklyHours: 20,
+    storeSpanExceptions: ["lateTrading"],
+    shifts: [{ shiftDate: "2026-12-14", startTime: "19:00", endTime: "20:30" }],
+  });
+  // 3h at 125% = 104.2875: worked 5214 plus top up 1.5h = 52.14375 -> 5214
+  assert.equal(r.shifts[0]!.totalCents, 5214 + 5214);
+  assert.equal(r.shifts[0]!.overtimeCents, 0);
+});
+
+test("Audit: a full timer's recall is overtime and left out of super", () => {
+  // H5: full time Mon 08:00 to 16:30 (30 min break) then recalled 19:00 to 20:00.
+  // The recall is a separate block, so overtime (research Q1): 1h at 150% =
+  // 4172, top up 2h at 150% = 8343. Main shift 8h = 22248.
+  const r = minWeek({
+    employmentType: "fullTime",
+    shifts: [
+      { shiftDate: "2026-12-14", startTime: "08:00", endTime: "16:30", unpaidBreakMinutes: 30 },
+      { shiftDate: "2026-12-14", startTime: "19:00", endTime: "20:00", recall: {} },
+    ],
+  });
+  assert.equal(r.shifts[1]!.totalCents, 4172 + 8343);
+  assert.equal(r.shifts[0]!.totalCents + r.shifts[1]!.totalCents, 34763);
+  // Super on the main shift only, the recall is all overtime
+  assert.equal(r.superCents, Math.round(22248 * 0.12));
+});
+
+test("Audit: the unworked recall time on a day off is left out of super", () => {
+  // Casual Saturday recall 1h at 150% = 4172, topped up 3h = 12515
+  const r = minWeek({
+    shifts: [{ shiftDate: "2026-12-19", startTime: "10:00", endTime: "11:00", recall: { homeToHomeMinutes: 240 } }],
+  });
+  assert.equal(r.grandTotalCents, 4172 + 12515);
+  assert.equal(r.superCents, Math.round(4172 * 0.12));
+});
+
+test("Audit: a shiftworker's top up is never span overtime", () => {
+  // Casual shiftworker 22:00 to 24:00 Monday, topped up 1h after midnight
+  const r = minWeek({
+    isShiftworker: true,
+    shifts: [{ shiftDate: "2026-12-14", startTime: "22:00", endTime: "24:00" }],
+  });
+  assert.equal(r.shifts[0]!.minimumEngagementHours, 1);
+  assert.equal(r.shifts[0]!.overtimeCents, 0);
+});
+
+test("Audit: super counts first aid, liquor licence, cold work and Broken Hill", () => {
+  // G1: full time 38h plus first aid 1455, liquor licence 3469, laundry 642.
+  // Laundry is an expense allowance, so it is left out.
+  const g1 = minWeek({
+    employmentType: "fullTime",
+    personAllowances: { hasFirstAid: true, hasLiquorLicence: true, launders: true },
+    shifts: ["14", "15", "16", "17", "18"].map(d => ({
+      shiftDate: `2026-12-${d}`, startTime: "09:00", endTime: "16:36",
+    })),
+  });
+  assert.equal(g1.ordinaryHoursTotal, 38);
+  assert.equal(g1.superCents, Math.round((g1.ordinaryCentsTotal + 1455 + 3469) * 0.12));
+  // G3: casual 4h with cold work 38c and 59c an hour
+  const g3 = minWeek({
+    shifts: [{ shiftDate: "2026-12-15", startTime: "10:00", endTime: "14:00", isColdWork: true, isColdWorkBelowZero: true }],
+  });
+  assert.equal(g3.allowanceCentsTotal, 152 + 236);
+  assert.equal(g3.superCents, Math.round((13905 + 152 + 236) * 0.12));
+  // G4: Broken Hill counts, the car allowance does not
+  const g4 = minWeek({
+    personAllowances: { inBrokenHillRegion: true },
+    shifts: [{ shiftDate: "2026-12-16", startTime: "10:00", endTime: "14:00", kilometresDriven: 30 }],
+  });
+  assert.equal(g4.allowanceCentsTotal, 504 + 3000);
+  assert.equal(g4.superCents, Math.round((13905 + 504) * 0.12));
+});
+
+test("Audit: hour totals carry no floating point drift", () => {
+  // G6: Mon to Thu 7.6h, Fri 07:00 to 20:00 less 30 min. 42.9h, 4.9h overtime.
+  const r = minWeek({
+    employmentType: "fullTime",
+    shifts: [
+      ...["14", "15", "16", "17"].map(d => ({ shiftDate: `2026-12-${d}`, startTime: "09:00", endTime: "16:36" })),
+      { shiftDate: "2026-12-18", startTime: "07:00", endTime: "20:00", unpaidBreakMinutes: 30 },
+    ],
+  });
+  assert.equal(r.overtimeHoursTotal, 4.9);
+  assert.equal(r.ordinaryHoursTotal, 38);
+});
+
+test("Audit: NSW daylight saving pays the hours actually worked", () => {
+  // I6: Fast Food casual Sat 3 Oct 2026 22:00 to Sun 06:00, clocks go forward.
+  // Sat 2h at 150% = 8343, Sun 5 real hours at 150% = 208.575 -> 20858
+  const oct = costWeek({
+    awardCode: "MA000003", classificationId: "L1", payPeriodStart: "2026-09-28",
+    dateOfBirth: "1995-01-15", startDate: "2024-01-01", employmentType: "casual", jurisdiction: "NSW",
+    shifts: [{ shiftDate: "2026-10-03", startTime: "22:00", endTime: "06:00" }],
+  });
+  assert.equal(oct.ordinaryHoursTotal, 7);
+  assert.equal(oct.grandTotalCents, 8343 + 20858);
+  // I7: Sat 3 Apr 2027, clocks go back. Sun 7 real hours = 292.005 -> 29201
+  const apr = costWeek({
+    awardCode: "MA000003", classificationId: "L1", payPeriodStart: "2027-03-29",
+    dateOfBirth: "1995-01-15", startDate: "2024-01-01", employmentType: "casual", jurisdiction: "NSW",
+    shifts: [{ shiftDate: "2027-04-03", startTime: "22:00", endTime: "06:00" }],
+  });
+  assert.equal(apr.ordinaryHoursTotal, 9);
+  assert.equal(apr.grandTotalCents, 8343 + 29201);
+  // QLD has no daylight saving: 8 hours
+  const qld = costWeek({
+    awardCode: "MA000003", classificationId: "L1", payPeriodStart: "2026-09-28",
+    dateOfBirth: "1995-01-15", startDate: "2024-01-01", employmentType: "casual", jurisdiction: "QLD",
+    shifts: [{ shiftDate: "2026-10-03", startTime: "22:00", endTime: "06:00" }],
+  });
+  assert.equal(qld.ordinaryHoursTotal, 8);
+});
+
+test("Audit: a junior phase change applies from the first full week on or after 1 Dec 2027", () => {
+  // Retail casual L1, aged 18, more than 6 months service. Week of Mon 29 Nov
+  // 2027 is still the 1 Jul 2027 phase (80%): 845.44 / 38 = 22.25, 4h at 125% = 111.25.
+  // Week of Mon 6 Dec 2027 is the 1 Dec 2027 phase (85%): 898.28 / 38 = 23.64, 4h = 118.20.
+  const junior = { dateOfBirth: "2009-06-01", startDate: "2026-01-01" };
+  const before = minWeek({
+    ...junior, payPeriodStart: "2027-11-29",
+    shifts: [{ shiftDate: "2027-12-01", startTime: "10:00", endTime: "14:00" }],
+  });
+  assert.equal(before.shifts[0]!.base.permanentHourlyCents, 2225);
+  assert.equal(before.grandTotalCents, 11125);
+  const after = minWeek({
+    ...junior, payPeriodStart: "2027-12-06",
+    shifts: [{ shiftDate: "2027-12-08", startTime: "10:00", endTime: "14:00" }],
+  });
+  assert.equal(after.shifts[0]!.base.permanentHourlyCents, 2364);
+  assert.equal(after.grandTotalCents, 11820);
+});
+
+// ---------- Code review fixes ----------
+
+test("Review: Fast Food Sunday minimum on a public holiday Sunday is paid at the holiday overtime rate", () => {
+  // Anzac Day 2027 is Sunday 25 April (NSW, no substitute). Mon to Fri 38h,
+  // then 2h on the Sunday: all overtime, topped up to 4h. Every hour at 250%.
+  const r = costWeek({
+    awardCode: "MA000003", classificationId: "L1", payPeriodStart: "2027-04-19",
+    dateOfBirth: "1995-01-15", startDate: "2024-01-01", employmentType: "fullTime", jurisdiction: "NSW",
+    shifts: [
+      ...["19", "20", "21", "22"].map(d => ({ shiftDate: `2027-04-${d}`, startTime: "09:00", endTime: "17:00" })),
+      { shiftDate: "2027-04-23", startTime: "09:00", endTime: "15:00" },
+      { shiftDate: "2027-04-25", startTime: "09:00", endTime: "11:00" },
+    ],
+  });
+  const sunday = r.shifts.find(s => s.shift.shiftDate === "2027-04-25")!;
+  assert.equal(sunday.overtimeHours, 4);
+  // 2h worked at 250% = 13905, top up 2h at 250% = 13905
+  assert.equal(sunday.overtimeCents, 13905 + 13905);
+  assert.ok(sunday.segments.some(s => s.bandId === "overtime-sunday-minimum" && s.percent === 250));
+});
+
+test("Review: a roster cycle on Retail part time still reports guaranteed hours not rostered", () => {
+  // Retail part time hours are not averaged, so the cycle changes nothing
+  const shifts = [{ shiftDate: "2026-12-15", startTime: "09:00", endTime: "17:00" }];
+  const r = minWeek({
+    employmentType: "partTime", contractedWeeklyHours: 20,
+    rosterCycle: { weeks: 2, ordinaryHoursEarlierInCycle: 20 }, shifts,
+  });
+  assert.equal(r.guaranteedHoursShortfall?.hours, 12);
+  // Fast Food part time does average over up to 4 weeks, so one week can't tell
+  const ff = minWeek({
+    awardCode: "MA000003", employmentType: "partTime", contractedWeeklyHours: 20,
+    rosterCycle: { weeks: 2, ordinaryHoursEarlierInCycle: 20 }, shifts,
+  });
+  assert.equal(ff.guaranteedHoursShortfall, null);
+});
+
+test("Review: Fast Food Sunday minimum top up hours do not earn an overtime meal", () => {
+  // 1h of Sunday overtime topped up to 4h. Only 1h was worked, which is not
+  // more than 1 hour, so no meal.
+  const r = costWeek({
+    awardCode: "MA000003", classificationId: "L1", payPeriodStart: "2026-12-14",
+    dateOfBirth: "1995-01-15", startDate: "2024-01-01", employmentType: "fullTime", jurisdiction: "NSW",
+    shifts: [
+      ...["14", "15", "16", "17"].map(d => ({ shiftDate: `2026-12-${d}`, startTime: "09:00", endTime: "17:00" })),
+      { shiftDate: "2026-12-18", startTime: "09:00", endTime: "15:00" },
+      { shiftDate: "2026-12-20", startTime: "09:00", endTime: "10:00", overtimeMealEligible: true },
+    ],
+  });
+  assert.equal(r.shifts.find(s => s.shift.shiftDate === "2026-12-20")!.overtimeHours, 4);
+  assert.ok(!r.allowances.some(a => a.id === "overtimeMeal"));
+});
+
+test("Review: overtime tiers go in time order, so the first 3 hours get the first tier", () => {
+  // Retail full time shiftworker, 38h Mon to Fri, then Sat 9pm to Sun 2am all
+  // overtime. Sat 3h are the first 3 hours: 150% (the Saturday shiftwork rate
+  // is also 150%). Sun 2h are after 3 hours: 200%, above the 175% Sunday
+  // shiftwork rate. 3h at 150% = 12514.5 -> 12515, 2h at 200% = 11124.
+  const r = minWeek({
+    employmentType: "fullTime", isShiftworker: true,
+    shifts: [
+      ...["14", "15", "16", "17", "18"].map(d => ({ shiftDate: `2026-12-${d}`, startTime: "09:00", endTime: "16:36" })),
+      { shiftDate: "2026-12-19", startTime: "21:00", endTime: "02:00" },
+    ],
+  });
+  const sat = r.shifts.find(s => s.shift.shiftDate === "2026-12-19")!;
+  assert.equal(sat.overtimeHours, 5);
+  assert.equal(sat.overtimeCents, 12515 + 11124);
+  assert.deepEqual(sat.segments.map(s => [s.fromDate, s.fromTime, s.percent]), [
+    ["2026-12-19", "21:00", 150],
+    ["2026-12-20", "00:00", 200],
+  ]);
+});
+
+test("Review: the long day goes where it turns the most hours into ordinary", () => {
+  // Mon 10am to 11pm less 30 min: 12.5h paid, 2h past the 9pm span, so 10.5h
+  // could be ordinary. Tue 8am to 7:30pm less 30 min: 11h, all inside the span.
+  // Tuesday as the long day saves 2h of overtime, Monday only 1.5h.
+  const r = minWeek({
+    employmentType: "fullTime",
+    shifts: [
+      { shiftDate: "2026-12-14", startTime: "10:00", endTime: "23:00", unpaidBreakMinutes: 30 },
+      { shiftDate: "2026-12-15", startTime: "08:00", endTime: "19:30", unpaidBreakMinutes: 30 },
+    ],
+  });
+  assert.ok(r.flags.some(f => f.kind === "longDayUsed" && f.date === "2026-12-15"));
+  assert.equal(r.ordinaryHoursTotal, 20);
+  assert.equal(r.overtimeHoursTotal, 3.5);
+});
+
+test("Review: a Fast Food 6th day with a break has no ordinary slice left over", () => {
+  // Mon to Fri 7h, then Sat 9am to 5pm less 30 min, all overtime as the 6th
+  // day: 7.5h, first 2h at 150% = 8343, then 5.5h at 200% = 30591.
+  const r = costWeek({
+    awardCode: "MA000003", classificationId: "L1", payPeriodStart: "2026-12-14",
+    dateOfBirth: "1995-01-15", startDate: "2024-01-01", employmentType: "fullTime", jurisdiction: "NSW",
+    shifts: [
+      ...["14", "15", "16", "17", "18"].map(d => ({ shiftDate: `2026-12-${d}`, startTime: "09:00", endTime: "16:00" })),
+      { shiftDate: "2026-12-19", startTime: "09:00", endTime: "17:00", unpaidBreakMinutes: 30 },
+    ],
+  });
+  const sat = r.shifts.find(s => s.shift.shiftDate === "2026-12-19")!;
+  assert.equal(sat.ordinaryHours, 0);
+  assert.equal(sat.overtimeHours, 7.5);
+  assert.equal(sat.ordinaryCents, 0);
+  assert.equal(sat.breakDeductionCents, 0);
+  assert.equal(sat.breakInsideOvertime, true);
+  assert.ok(sat.segments.every(s => (s.bandId ?? "").startsWith("overtime-")));
+  assert.equal(sat.totalCents, 8343 + 30591);
+  // Super only on the 35 ordinary hours: 35 x 27.81 = 97335 -> 11680
+  assert.equal(r.ordinaryCentsTotal, 97335);
+});
+
+// ---------- Research answers (17 Dec 2026, two agents each) ----------
+
+test("Research Q5: Retail overtime after midnight into Good Friday is public holiday overtime", () => {
+  // Full time Thu 25 Mar 2027 17:00 to Fri 01:00. Past the 9pm span is
+  // overtime. Thu 21:00 to 24:00 is the first 3 hours at 150% = 12515
+  // (12514.5). Fri 00:00 to 01:00 is on Good Friday: 250% = 6953 (6952.5).
+  const r = minWeek({
+    employmentType: "fullTime", payPeriodStart: "2027-03-22",
+    shifts: [{ shiftDate: "2027-03-25", startTime: "17:00", endTime: "01:00" }],
+  });
+  const shift = r.shifts[0]!;
+  assert.equal(shift.overtimeHours, 4);
+  assert.equal(shift.overtimeCents, 12515 + 6953);
+  assert.ok(shift.segments.some(s => s.fromDate === "2027-03-26" && s.percent === 250));
+});
+
+test("Research Q5: overtime inside a part day holiday is public holiday overtime", () => {
+  // NT Christmas Eve 2026 is a holiday from 7pm. Retail full time Thu 24 Dec
+  // 13:00 to 23:00: 21:00 to 23:00 is past the span, both hours inside the
+  // holiday, so 250% = 13905.
+  const r = minWeek({
+    employmentType: "fullTime", jurisdiction: "NT", payPeriodStart: "2026-12-21",
+    shifts: [{ shiftDate: "2026-12-24", startTime: "13:00", endTime: "23:00" }],
+  });
+  assert.equal(r.shifts[0]!.overtimeHours, 2);
+  assert.equal(r.shifts[0]!.overtimeCents, 13905);
+});
+
+test("Research Q5: Fast Food casual overtime from Saturday into Sunday is Sunday overtime", () => {
+  // Sat 16:00 to Sun 04:00 is 12h, past the 11h daily cap by 1h. That last
+  // hour falls on Sunday: 225% = 6257 (6257.25).
+  const r = minWeek({
+    awardCode: "MA000003",
+    shifts: [{ shiftDate: "2026-12-19", startTime: "16:00", endTime: "04:00" }],
+  });
+  assert.equal(r.shifts[0]!.overtimeHours, 1);
+  assert.equal(r.shifts[0]!.overtimeCents, 6257);
+});
+
+test("Research Q5: the first hours of overtime start again after midnight", () => {
+  // Fast Food full time, Mon to Thu 9.5h = 38h. Fri 20:00 to Sat 02:00 is all
+  // weekly overtime. Each day stands alone (20.6(b)): Fri 2h at 150% = 8343,
+  // 2h at 200% = 11124, then Sat starts again at 150%: 2h = 8343.
+  const r = minWeek({
+    awardCode: "MA000003", employmentType: "fullTime",
+    shifts: [
+      ...["14", "15", "16", "17"].map(d => ({ shiftDate: `2026-12-${d}`, startTime: "09:00", endTime: "18:30" })),
+      { shiftDate: "2026-12-18", startTime: "20:00", endTime: "02:00" },
+    ],
+  });
+  const fri = r.shifts[4]!;
+  assert.equal(fri.overtimeHours, 6);
+  assert.equal(fri.overtimeCents, 8343 + 11124 + 8343);
+});
+
+test("Research Q1: a Fast Food part timer's second block on a day is overtime, a casual's is not", () => {
+  // Mon 09:00 to 12:00 and 17:00 to 20:00. For a part timer the evening block
+  // is outside the ordinary hours (20.3(d) with 13.6): 2h at 150% = 8343, 1h
+  // at 200% = 5562.
+  const shifts = [
+    { shiftDate: "2026-12-14", startTime: "09:00", endTime: "12:00" },
+    { shiftDate: "2026-12-14", startTime: "17:00", endTime: "20:00" },
+  ];
+  const pt = minWeek({ awardCode: "MA000003", employmentType: "partTime", contractedWeeklyHours: 20, shifts });
+  assert.equal(pt.shifts[1]!.overtimeHours, 3);
+  assert.equal(pt.shifts[1]!.overtimeCents, 8343 + 5562);
+  assert.ok(pt.flags.some(f => f.kind === "separateBlockOvertime"));
+  // Casuals have no such trigger (20.4)
+  const casual = minWeek({ awardCode: "MA000003", shifts });
+  assert.equal(casual.overtimeHoursTotal, 0);
+  assert.ok(!casual.flags.some(f => f.kind === "separateBlockOvertime"));
+});
+
+test("Research Q1: a gap no longer than the longest meal break keeps the block going", () => {
+  // Retail full time 09:00 to 13:00 then 14:00 to 18:00: a 60 minute gap is a
+  // meal break, so both are ordinary
+  const r = minWeek({
+    employmentType: "fullTime",
+    shifts: [
+      { shiftDate: "2026-12-14", startTime: "09:00", endTime: "13:00" },
+      { shiftDate: "2026-12-14", startTime: "14:00", endTime: "18:00" },
+    ],
+  });
+  assert.equal(r.overtimeHoursTotal, 0);
+  assert.ok(!r.flags.some(f => f.kind === "separateBlockOvertime"));
 });

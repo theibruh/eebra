@@ -22,6 +22,7 @@ import type {
 } from "./award-types.ts";
 import type { ApprenticeInput, BaseRateResult } from "./base-rate.ts";
 import { awardByCode, resolveBaseRate } from "./base-rate.ts";
+import { clockChangesBetween, realHoursBetween } from "./daylight-saving.ts";
 import type { Jurisdiction } from "./public-holidays.ts";
 import { holidaysOn } from "./public-holidays.ts";
 
@@ -229,6 +230,12 @@ export function costShift(input: ShiftCostInput): ShiftCostResult {
   });
   const award = awardByCode(input.awardCode);
 
+  // The same start and finish would read as a 24 hour shift. Shift templates
+  // already refuse it, so reaching here means bad input.
+  if (input.startTime === input.endTime) {
+    throw new Error(`A shift can't start and finish at the same time (${input.startTime} on ${input.shiftDate})`);
+  }
+
   const shiftStart = utcFromDateTime(input.shiftDate, input.startTime);
   let shiftEnd = utcFromDateTime(input.shiftDate, input.endTime);
   if (shiftEnd.getTime() <= shiftStart.getTime()) shiftEnd = addDays(shiftEnd, 1);
@@ -253,6 +260,11 @@ export function costShift(input: ShiftCostInput): ShiftCostResult {
       boundarySet.add(r.to.getTime());
     }
     dayCursor = addDays(dayCursor, 1);
+  }
+  // Daylight saving: the clock hour that is skipped or repeated is its own piece
+  for (const c of clockChangesBetween(shiftStart.getTime(), shiftEnd.getTime(), input.jurisdiction)) {
+    boundarySet.add(c.fromMs);
+    boundarySet.add(c.toMs);
   }
 
   const boundaries = [...boundarySet]
@@ -287,7 +299,9 @@ export function costShift(input: ShiftCostInput): ShiftCostResult {
 
     if (match && match.band.on.kind === "publicHoliday") touchedPublicHoliday = true;
 
-    const hours = (b - a) / MS_PER_HOUR;
+    // Real hours, so a skipped clock hour counts 0 and a repeated one counts 2
+    const hours = realHoursBetween(a, b, input.jurisdiction);
+    if (hours <= 0) continue;
     const percent = match ? percentFor(match.band, input.employmentType) : ordinaryPercent(input.employmentType, award);
     const cents = roundCents(base.permanentHourlyCents * percent * hours / 100);
 
@@ -316,7 +330,7 @@ export function costShift(input: ShiftCostInput): ShiftCostResult {
     }
   }
 
-  const grossHours = (shiftEnd.getTime() - shiftStart.getTime()) / MS_PER_HOUR;
+  const grossHours = realHoursBetween(shiftStart.getTime(), shiftEnd.getTime(), input.jurisdiction);
   const grossCents = segments.reduce((sum, s) => sum + s.cents, 0);
 
   // Break deduction: deducted at the lowest percent the shift touches, which is
@@ -324,6 +338,11 @@ export function costShift(input: ShiftCostInput): ShiftCostResult {
   // of the day with the lowest penalty.
   const breakMinutes = Math.max(0, input.unpaidBreakMinutes ?? 0);
   const breakHours = breakMinutes / 60;
+  // A break as long as the shift or longer would leave nothing (or less than
+  // nothing) paid. Shift templates already refuse it.
+  if (breakMinutes > 0 && breakHours >= grossHours) {
+    throw new Error(`The unpaid break (${breakMinutes} minutes) must be shorter than the shift on ${input.shiftDate}`);
+  }
   const lowestPercent = segments.length === 0 ? 100 : Math.min(...segments.map(s => s.percent));
   const breakDeductionCents = roundCents(base.permanentHourlyCents * lowestPercent * breakHours / 100);
   const paidHours = Math.max(0, grossHours - breakHours);

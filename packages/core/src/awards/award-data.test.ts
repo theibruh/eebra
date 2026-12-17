@@ -259,3 +259,10 @@ test("source metadata points at the real amendment", () => {
   assert.equal(FAST_FOOD_AWARD.source.amendmentsUpTo, "2026-12-01");
   assert.equal(FAST_FOOD_AWARD.source.latestVariation, "PR813654");
 });
+
+test("Tasmania: Easter Sunday is a public holiday from 2027, not in 2026", () => {
+  // Statutory Holidays Amendment Act 2026 (Tas), No. 18 of 2026, applied
+  // 9 Oct 2026. The FWO lists show it for 2027 only (research Q3).
+  assert.equal(holidaysOn("2026-04-05", "TAS", new Set()).length, 0);
+  assert.ok(holidaysOn("2027-03-28", "TAS", new Set()).some(h => h.name === "Easter Sunday"));
+});

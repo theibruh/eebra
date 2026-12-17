@@ -308,6 +308,10 @@ export interface Allowance {
   amountCents: Cents | null;
   // Null means every employment type
   employmentTypes: EmploymentType[] | null;
+  // True when super is paid on it: allowances for a skill, a duty or working
+  // conditions are ordinary time earnings. Expense allowances (laundry, car,
+  // meals, travel) are not (SGR 2009/2, qualifying earnings from 1 July 2026).
+  countsForSuper: boolean;
   // When it is payable, in plain words close to the award
   when: string;
   ref: ClauseRef;
