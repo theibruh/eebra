@@ -22,11 +22,18 @@ import { normalizeStandingShifts } from "@eebra/core/standing-shifts";
 import { addDays } from "@eebra/core/roster-week";
 import { AWARD_LABELS } from "@eebra/core/store-wage-settings";
 import {
+  NO_WAGE_EXTRAS,
+  WAGE_EXTRA_KEYS,
   checkStartAfterBirth,
   classificationForStore,
+  mergeStaffWageExtras,
   readStaffClassification,
+  readStaffWageExtrasPatch,
   readStartDate,
+  staffWageExtrasOf,
   type StaffClassification,
+  type StaffWageContext,
+  type StaffWageExtrasPatch,
 } from "@eebra/core/staff-wage-settings";
 import type { AwardCode } from "@eebra/core/awards/award-types";
 
@@ -47,7 +54,8 @@ const MAX_STAFF_AGE = 100;
 const MIN_WEEKLY_HOURS = 1;
 const MAX_WEEKLY_HOURS = 80;
 
-interface ParsedStaffFields {
+// The wage extras (shiftworker, apprentice, allowances, roster cycle and so on) ride along
+interface ParsedStaffFields extends StaffWageExtrasPatch {
   fullName?: string;
   dateOfBirth?: string;
   positionTitle?: string | null;
@@ -87,6 +95,7 @@ function toStaffView(record: StaffRecord, storeAwardCode: AwardCode | null) {
     classification: classificationForStore(record.classification, storeAwardCode),
     // Records made before start dates existed have none, which reads as not set
     startDate: record.startDate ?? null,
+    ...staffWageExtrasOf(record),
     contactEmail: record.contactEmail,
     contactPhone: record.contactPhone,
     createdAt: record.createdAt,
@@ -239,6 +248,10 @@ function readStaffFields(rawBody: unknown): ParseOutcome {
     fields.startDate = reading.value;
   }
 
+  const extras = readStaffWageExtrasPatch(body, new Date().toISOString().slice(0, 10));
+  if (!extras.ok) return fail(extras.message);
+  Object.assign(fields, extras.patch);
+
   if ("contactEmail" in body) {
     const reading = readOptionalText(body.contactEmail, EMAIL_CEILING, "Contact email");
     if ("error" in reading) return fail(reading.error);
@@ -350,6 +363,8 @@ async function gateStoreAccess(req: Request, res: Response, next: NextFunction):
   res.locals.storeId = storeId;
   // Stores made before wage settings existed have no award, which reads as not set
   res.locals.storeAwardCode = (storeLookup.Item.awardCode as AwardCode | undefined) ?? null;
+  // Stores made before week start days existed read as Monday
+  res.locals.storeWeekStartDay = (storeLookup.Item.weekStartDay as number | undefined) ?? 1;
   next();
 }
 
@@ -359,6 +374,15 @@ function storeIdFrom(res: Response): string {
 
 function storeAwardFrom(res: Response): AwardCode | null {
   return res.locals.storeAwardCode as AwardCode | null;
+}
+
+function wageContextFrom(res: Response, employmentType: StaffWageContext["employmentType"], dateOfBirth: string): StaffWageContext {
+  return {
+    storeAwardCode: storeAwardFrom(res),
+    storeWeekStartDay: res.locals.storeWeekStartDay as number,
+    employmentType,
+    dateOfBirth,
+  };
 }
 
 // Earliest date this person is rostered on, today or later, or null when they have none.
@@ -457,6 +481,16 @@ staffRouter.post("/", async (req, res) => {
     return;
   }
 
+  const extrasOutcome = mergeStaffWageExtras(
+    NO_WAGE_EXTRAS,
+    outcome.fields,
+    wageContextFrom(res, employmentType, dateOfBirth),
+  );
+  if (!extrasOutcome.ok) {
+    res.status(extrasOutcome.status).json({ error: extrasOutcome.message });
+    return;
+  }
+
   const storeId = storeIdFrom(res);
   const staffId = ulid();
   const stamp = new Date().toISOString();
@@ -475,6 +509,7 @@ staffRouter.post("/", async (req, res) => {
     classificationLevel: outcome.fields.classificationLevel ?? null,
     classification,
     startDate,
+    ...extrasOutcome.extras,
     contactEmail: outcome.fields.contactEmail ?? null,
     contactPhone: outcome.fields.contactPhone ?? null,
     createdAt: stamp,
@@ -525,7 +560,8 @@ staffRouter.patch("/:staffId", async (req, res) => {
     "maxWeeklyHours" in changes ||
     "standingShifts" in changes ||
     "startDate" in changes ||
-    "dateOfBirth" in changes
+    "dateOfBirth" in changes ||
+    WAGE_EXTRA_KEYS.some((key) => key in changes)
   ) {
     const savedLookup = await staffDocClient.send(
       new GetCommand({
@@ -559,6 +595,19 @@ staffRouter.patch("/:staffId", async (req, res) => {
       res.status(400).json({ error: startProblem });
       return;
     }
+
+    // Wage extras depend on the store's award, the type and the date of birth, and some clear
+    // when another changes, so the whole merged set is written back
+    const extrasOutcome = mergeStaffWageExtras(
+      staffWageExtrasOf(saved),
+      changes,
+      wageContextFrom(res, changes.employmentType ?? saved.employmentType ?? null, changes.dateOfBirth ?? saved.dateOfBirth),
+    );
+    if (!extrasOutcome.ok) {
+      res.status(extrasOutcome.status).json({ error: extrasOutcome.message });
+      return;
+    }
+    Object.assign(changes, extrasOutcome.extras);
 
     if (changes.standingShifts !== undefined) {
       // Only the days being set are checked, so a day still pointing at a deleted template can be cleared

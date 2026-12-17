@@ -7,6 +7,7 @@
 // set, so somebody picks a level from the new award.
 
 import type { AwardCode, CalendarDate } from "./awards/award-types.ts";
+import type { EmploymentType } from "./types.ts";
 import { AWARDS } from "./awards/base-rate.ts";
 
 export interface StaffClassification {
@@ -93,4 +94,298 @@ export function readStartDate(raw: unknown, today: CalendarDate): StartDateReadi
 export function checkStartAfterBirth(startDate: CalendarDate | null, dateOfBirth: CalendarDate): string | null {
   if (startDate !== null && startDate <= dateOfBirth) return "Start date must be after the date of birth";
   return null;
+}
+
+// Step 1b: the rest of what the wage engine reads about a person
+
+export interface StaffApprenticeship {
+  // One of the store award's apprentice schemes
+  schemeId: string;
+  // First day of the apprenticeship. The year of the apprenticeship and
+  // whether they are an adult apprentice (21 or over at the start) are worked
+  // out from this and the date of birth, so they never go stale.
+  startDate: CalendarDate;
+  // Retail 17.4(c): worked for this employer before the apprenticeship long
+  // enough to keep their old rate when it is higher. Adult apprentices only.
+  keepsPriorRate: boolean;
+}
+
+export interface StaffPersonAllowances {
+  hasFirstAid: boolean;
+  hasLiquorLicence: boolean;
+  launders: boolean;
+}
+
+export const MIN_ROSTER_CYCLE_WEEKS = 2;
+export const MAX_ROSTER_CYCLE_WEEKS = 4;
+
+export interface StaffRosterCycle {
+  // Ordinary hours average to 38 a week over this many weeks
+  weeks: number;
+  // A week start (on the store's weekStartDay) that begins a cycle. Later
+  // cycles follow on from it every `weeks` weeks.
+  firstWeekStart: CalendarDate;
+}
+
+export interface StaffWageExtras {
+  isShiftworker: boolean;
+  isBakingProduction: boolean;
+  isFullTimeSchoolStudent: boolean;
+  // Retail 16.6: agreed to a 10 hour break between shifts instead of 12
+  hasRestAgreement: boolean;
+  apprentice: StaffApprenticeship | null;
+  personAllowances: StaffPersonAllowances;
+  rosterCycle: StaffRosterCycle | null;
+}
+
+export type StaffWageExtrasPatch = Partial<StaffWageExtras>;
+
+export const NO_PERSON_ALLOWANCES: StaffPersonAllowances = { hasFirstAid: false, hasLiquorLicence: false, launders: false };
+
+export const NO_WAGE_EXTRAS: StaffWageExtras = {
+  isShiftworker: false,
+  isBakingProduction: false,
+  isFullTimeSchoolStudent: false,
+  hasRestAgreement: false,
+  apprentice: null,
+  personAllowances: NO_PERSON_ALLOWANCES,
+  rosterCycle: null,
+};
+
+export const WAGE_EXTRA_KEYS = Object.keys(NO_WAGE_EXTRAS) as (keyof StaffWageExtras)[];
+
+// Staff made before these fields existed have none of them, which reads as off or not set
+export function staffWageExtrasOf(record: Partial<Record<keyof StaffWageExtras, unknown>>): StaffWageExtras {
+  const allowances = (record.personAllowances ?? {}) as Partial<StaffPersonAllowances>;
+  return {
+    isShiftworker: record.isShiftworker === true,
+    isBakingProduction: record.isBakingProduction === true,
+    isFullTimeSchoolStudent: record.isFullTimeSchoolStudent === true,
+    hasRestAgreement: record.hasRestAgreement === true,
+    apprentice: (record.apprentice as StaffApprenticeship | null | undefined) ?? null,
+    personAllowances: {
+      hasFirstAid: allowances.hasFirstAid === true,
+      hasLiquorLicence: allowances.hasLiquorLicence === true,
+      launders: allowances.launders === true,
+    },
+    rosterCycle: (record.rosterCycle as StaffRosterCycle | null | undefined) ?? null,
+  };
+}
+
+type ExtrasReading = { ok: true; patch: StaffWageExtrasPatch } | { ok: false; message: string };
+
+const FLAG_LABELS = {
+  isShiftworker: "Shiftworker",
+  isBakingProduction: "Baking production",
+  isFullTimeSchoolStudent: "Full time school student",
+  hasRestAgreement: "10 hour rest agreement",
+} as const;
+
+// Checks the shape of each field in a request body. How the fields fit the
+// store and each other is checked by mergeStaffWageExtras.
+export function readStaffWageExtrasPatch(body: Record<string, unknown>, today: CalendarDate): ExtrasReading {
+  const patch: StaffWageExtrasPatch = {};
+
+  for (const key of Object.keys(FLAG_LABELS) as (keyof typeof FLAG_LABELS)[]) {
+    if (!(key in body)) continue;
+    if (typeof body[key] !== "boolean") return { ok: false, message: `${FLAG_LABELS[key]} must be true or false` };
+    patch[key] = body[key] as boolean;
+  }
+
+  if ("apprentice" in body) {
+    const raw = body.apprentice;
+    if (raw === null) {
+      patch.apprentice = null;
+    } else {
+      if (typeof raw !== "object" || Array.isArray(raw)) {
+        return { ok: false, message: "Apprentice must be { schemeId, startDate, keepsPriorRate } or null" };
+      }
+      const fields = raw as Record<string, unknown>;
+      if (typeof fields.schemeId !== "string" || fields.schemeId.length === 0) {
+        return { ok: false, message: "Pick the apprenticeship type" };
+      }
+      const start = readStartDate(fields.startDate ?? undefined, today);
+      if (!start.ok || start.value === null) {
+        return { ok: false, message: "Apprenticeship start date must look like 2025-02-03" };
+      }
+      if (typeof fields.keepsPriorRate !== "boolean") {
+        return { ok: false, message: "Keeps prior rate must be true or false" };
+      }
+      patch.apprentice = { schemeId: fields.schemeId, startDate: start.value, keepsPriorRate: fields.keepsPriorRate };
+    }
+  }
+
+  if ("personAllowances" in body) {
+    const raw = body.personAllowances;
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+      return { ok: false, message: "Allowances must be { hasFirstAid, hasLiquorLicence, launders }" };
+    }
+    const fields = raw as Record<string, unknown>;
+    if (
+      typeof fields.hasFirstAid !== "boolean" ||
+      typeof fields.hasLiquorLicence !== "boolean" ||
+      typeof fields.launders !== "boolean"
+    ) {
+      return { ok: false, message: "Each allowance (first aid, liquor licence, laundry) must be true or false" };
+    }
+    patch.personAllowances = {
+      hasFirstAid: fields.hasFirstAid,
+      hasLiquorLicence: fields.hasLiquorLicence,
+      launders: fields.launders,
+    };
+  }
+
+  if ("rosterCycle" in body) {
+    const raw = body.rosterCycle;
+    if (raw === null) {
+      patch.rosterCycle = null;
+    } else {
+      if (typeof raw !== "object" || Array.isArray(raw)) {
+        return { ok: false, message: "Roster cycle must be { weeks, firstWeekStart } or null" };
+      }
+      const fields = raw as Record<string, unknown>;
+      const weeks = fields.weeks;
+      if (
+        typeof weeks !== "number" ||
+        !Number.isInteger(weeks) ||
+        weeks < MIN_ROSTER_CYCLE_WEEKS ||
+        weeks > MAX_ROSTER_CYCLE_WEEKS
+      ) {
+        return { ok: false, message: `Roster cycle must be ${MIN_ROSTER_CYCLE_WEEKS} to ${MAX_ROSTER_CYCLE_WEEKS} weeks` };
+      }
+      const first = fields.firstWeekStart;
+      if (typeof first !== "string" || !DATE_SHAPE.test(first) || !isRealDate(first)) {
+        return { ok: false, message: "Roster cycle first week must be a date like 2027-01-04" };
+      }
+      patch.rosterCycle = { weeks, firstWeekStart: first };
+    }
+  }
+
+  return { ok: true, patch };
+}
+
+export interface StaffWageContext {
+  // The store's award, null for an older store without one
+  storeAwardCode: AwardCode | null;
+  // 1 (Monday) to 7 (Sunday)
+  storeWeekStartDay: number;
+  // As they will be saved after this edit
+  employmentType: EmploymentType | null;
+  dateOfBirth: CalendarDate;
+}
+
+type ExtrasMerge =
+  | { ok: true; extras: StaffWageExtras }
+  | { ok: false; status: 400 | 409; message: string };
+
+function isoWeekdayOf(date: CalendarDate): number {
+  const jsDay = new Date(`${date}T00:00:00Z`).getUTCDay();
+  return jsDay === 0 ? 7 : jsDay;
+}
+
+const WEEKDAY_NAMES = ["", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+
+// Puts an edit on top of the saved fields and checks the result.
+// A setting that only exists under General Retail is refused (409) when the
+// store pays under another award or has none, because that is saved store
+// state the page may be out of date about. Turning a setting on is checked;
+// a stale value left from an earlier award is kept but ignored when costing,
+// so an unrelated edit is never blocked by it.
+// Dependants clear: baking when shiftwork is turned off, the school student
+// flag when the person stops being casual.
+export function mergeStaffWageExtras(
+  saved: StaffWageExtras,
+  patch: StaffWageExtrasPatch,
+  context: StaffWageContext,
+): ExtrasMerge {
+  // Only the extras are taken from the patch, so a whole request body can be passed in
+  const merged: StaffWageExtras = { ...saved };
+  for (const key of WAGE_EXTRA_KEYS) {
+    if (patch[key] !== undefined) (merged as unknown as Record<string, unknown>)[key] = patch[key];
+  }
+  const award = context.storeAwardCode === null
+    ? null
+    : AWARDS.find((candidate) => candidate.code === context.storeAwardCode) ?? null;
+  const awardName = award ? award.name : "store's award";
+  const conflict = (message: string): ExtrasMerge => ({ ok: false, status: 409, message });
+  const invalid = (message: string): ExtrasMerge => ({ ok: false, status: 400, message });
+  const needsAward = () => conflict("Set this store's award first");
+
+  if (patch.isShiftworker === false && patch.isBakingProduction === undefined) merged.isBakingProduction = false;
+  if (context.employmentType !== "casual" && patch.isFullTimeSchoolStudent === undefined) {
+    merged.isFullTimeSchoolStudent = false;
+  }
+
+  if (patch.isShiftworker === true) {
+    if (!award) return needsAward();
+    if (award.shiftwork === null) return conflict(`The ${awardName} has no shiftwork rates`);
+  }
+  if (patch.isBakingProduction === true) {
+    if (!award) return needsAward();
+    if (award.shiftwork === null) return conflict(`The ${awardName} has no baking shiftwork rates`);
+    if (!merged.isShiftworker) return invalid("Baking production is only for shiftworkers. Tick shiftworker too");
+  }
+  if (patch.isFullTimeSchoolStudent === true) {
+    if (!award) return needsAward();
+    if (award.minimumEngagement.schoolStudent === null) {
+      return conflict(`The ${awardName} has no school student minimum`);
+    }
+    if (context.employmentType !== "casual") {
+      return invalid("The school student minimum is only for casuals");
+    }
+  }
+  if (patch.hasRestAgreement === true) {
+    if (!award) return needsAward();
+    if (award.restBetweenShifts?.agreedMinHours == null) {
+      return conflict(`The ${awardName} has no shorter rest by agreement`);
+    }
+  }
+
+  if (patch.personAllowances) {
+    const turnedOn = (["hasFirstAid", "hasLiquorLicence", "launders"] as const).filter(
+      (key) => patch.personAllowances![key] && !saved.personAllowances[key],
+    );
+    if (turnedOn.length > 0 && !award) return needsAward();
+    const allowanceIds = new Set(award ? award.allowances.flatMap((table) => table.value.allowances.map((a) => a.id)) : []);
+    const idsFor = { hasFirstAid: ["firstAid"], hasLiquorLicence: ["liquorLicence"], launders: ["laundryFullTime", "laundryPartTimeCasual"] };
+    const plain = { hasFirstAid: "first aid allowance", hasLiquorLicence: "liquor licence allowance", launders: "laundry allowance" };
+    for (const key of turnedOn) {
+      if (!idsFor[key].some((id) => allowanceIds.has(id))) return conflict(`The ${awardName} has no ${plain[key]}`);
+    }
+  }
+
+  if (patch.apprentice) {
+    if (!award) return needsAward();
+    if (award.apprentices === null) return conflict(`The ${awardName} has no apprentice rates in Eebra`);
+    const scheme = award.apprentices.schemes.find((candidate) => candidate.id === patch.apprentice!.schemeId);
+    if (!scheme) return invalid(`That apprenticeship type is not in the ${awardName}`);
+    const startedBefore2014 = patch.apprentice.startDate < "2014-01-01";
+    if (scheme.started === "before2014" && !startedBefore2014) {
+      return invalid("That apprenticeship type is for apprenticeships that started before 2014");
+    }
+    if (scheme.started === "from2014" && startedBefore2014) {
+      return invalid("That apprenticeship type is for apprenticeships that started in 2014 or later");
+    }
+  }
+  if (merged.apprentice && merged.apprentice.startDate <= context.dateOfBirth) {
+    return invalid("Apprenticeship start date must be after the date of birth");
+  }
+
+  if (patch.rosterCycle && isoWeekdayOf(patch.rosterCycle.firstWeekStart) !== context.storeWeekStartDay) {
+    return invalid(`The roster cycle's first week must start on a ${WEEKDAY_NAMES[context.storeWeekStartDay]}, like the store's weeks`);
+  }
+
+  return { ok: true, extras: merged };
+}
+
+// The year of the apprenticeship on a given day, 1 for the first year
+export function apprenticeYearOn(startDate: CalendarDate, onDate: CalendarDate): number {
+  let years = Number(onDate.slice(0, 4)) - Number(startDate.slice(0, 4));
+  if (onDate.slice(5) < startDate.slice(5)) years -= 1;
+  return Math.max(0, years) + 1;
+}
+
+// 21 or over on the first day of the apprenticeship (Retail clause 2)
+export function isAdultApprentice(dateOfBirth: CalendarDate, apprenticeStart: CalendarDate): boolean {
+  return apprenticeYearOn(dateOfBirth, apprenticeStart) - 1 >= 21;
 }

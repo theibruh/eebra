@@ -2,7 +2,7 @@ import type { EebraAccessTier } from "./constants.ts";
 import type { AwardCode } from "./awards/award-types.ts";
 import type { Jurisdiction } from "./awards/public-holidays.ts";
 import type { HolidayRegionId, StoreSpanException } from "./store-wage-settings.ts";
-import type { StaffClassification } from "./staff-wage-settings.ts";
+import type { StaffClassification, StaffWageExtras } from "./staff-wage-settings.ts";
 
 export interface OrgRecord {
   PK: string;
@@ -104,8 +104,10 @@ export type EmploymentType = (typeof EMPLOYMENT_TYPES)[number];
 export const MIN_CONTRACTED_HOURS = 1;
 export const MAX_CONTRACTED_HOURS = 37.75;
 
-// Stored as PK STORE#<storeId>, SK STAFF#<staffId>
-export interface StaffRecord {
+// Stored as PK STORE#<storeId>, SK STAFF#<staffId>. The wage extras (shiftworker,
+// apprentice, allowances, roster cycle and so on) are missing on older records,
+// which read as off or not set through staffWageExtrasOf.
+export interface StaffRecord extends Partial<StaffWageExtras> {
   PK: string;
   SK: string;
   orgId: string;
