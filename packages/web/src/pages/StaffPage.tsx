@@ -4,6 +4,14 @@ import { AppFrame } from "../components/AppFrame";
 import { OwnerContact } from "../components/OwnerContact";
 import { StorePicker } from "../components/StorePicker";
 import { StandingShiftsGrid } from "../components/StandingShiftsGrid";
+import {
+  StaffPayFields,
+  findPayProblem,
+  payChanges,
+  payDraftFromSaved,
+  type PayDraft,
+} from "../components/StaffPayFields";
+import { classificationLevels } from "@eebra/core/staff-wage-settings";
 import { EMPLOYMENT_TYPE_LABELS } from "../employment-labels";
 import { useOwnerStores } from "../hooks/use-owner-stores";
 import {
@@ -45,7 +53,6 @@ interface StaffFormDraft {
   // Empty until a type is picked, which also covers people added before types existed
   employmentType: EmploymentType | "";
   contractedWeeklyHours: string;
-  classificationLevel: string;
   contactEmail: string;
   contactPhone: string;
 }
@@ -63,7 +70,6 @@ const BLANK_DRAFT: StaffFormDraft = {
   maxWeeklyHours: "",
   employmentType: "",
   contractedWeeklyHours: "",
-  classificationLevel: "",
   contactEmail: "",
   contactPhone: "",
 };
@@ -104,6 +110,15 @@ function ageFromBirthDate(isoDate: string): number {
   return years;
 }
 
+// The picked level's name, like "Fast food employee level 2"
+function levelLabel(row: StaffView): string | null {
+  if (!row.classification) return null;
+  const found = classificationLevels(row.classification.awardCode).find(
+    (level) => level.id === row.classification?.levelId,
+  );
+  return found?.label ?? null;
+}
+
 function textOrNull(raw: string): string | null {
   const trimmed = raw.trim();
   return trimmed.length === 0 ? null : trimmed;
@@ -117,7 +132,6 @@ function draftFromStaff(row: StaffView): StaffFormDraft {
     maxWeeklyHours: row.maxWeeklyHours === null ? "" : String(row.maxWeeklyHours),
     employmentType: row.employmentType ?? "",
     contractedWeeklyHours: row.contractedWeeklyHours === null ? "" : String(row.contractedWeeklyHours),
-    classificationLevel: row.classificationLevel ?? "",
     contactEmail: row.contactEmail ?? "",
     contactPhone: row.contactPhone ?? "",
   };
@@ -183,6 +197,7 @@ export function StaffPage() {
 
   const [formTarget, setFormTarget] = useState<FormTarget>({ kind: "closed" });
   const [draft, setDraft] = useState<StaffFormDraft>(BLANK_DRAFT);
+  const [payDraft, setPayDraft] = useState<PayDraft>(() => payDraftFromSaved(null));
   const [formProblem, setFormProblem] = useState("");
   const [saving, setSaving] = useState(false);
 
@@ -240,6 +255,7 @@ export function StaffPage() {
     setPendingRemovalId(null);
     setRowProblem("");
     setDraft(BLANK_DRAFT);
+    setPayDraft(payDraftFromSaved(null));
     setFormProblem("");
     setFormTarget({ kind: "adding" });
   }
@@ -248,6 +264,7 @@ export function StaffPage() {
     setPendingRemovalId(null);
     setRowProblem("");
     setDraft(draftFromStaff(row));
+    setPayDraft(payDraftFromSaved(row));
     setFormProblem("");
     setFormTarget({ kind: "editing", staffId: row.staffId });
   }
@@ -322,6 +339,15 @@ export function StaffPage() {
       }
     }
 
+    const storeAward = chosenStore?.awardCode ?? null;
+    const payProblem = findPayProblem(payDraft, storeAward, chosenStore?.weekStartDay ?? 1);
+    if (payProblem) {
+      setFormProblem(payProblem);
+      return;
+    }
+    const savedRow =
+      formTarget.kind === "editing" ? (staffRows.find((row) => row.staffId === formTarget.staffId) ?? null) : null;
+
     const details: StaffDetails = {
       fullName: cleanName,
       dateOfBirth: draft.dateOfBirth,
@@ -329,7 +355,6 @@ export function StaffPage() {
       maxWeeklyHours: hoursValue,
       employmentType: draft.employmentType,
       contractedWeeklyHours: contractedValue,
-      classificationLevel: textOrNull(draft.classificationLevel),
       contactEmail: textOrNull(draft.contactEmail),
       contactPhone: textOrNull(draft.contactPhone),
     };
@@ -338,12 +363,18 @@ export function StaffPage() {
     setFormProblem("");
     try {
       if (formTarget.kind === "editing") {
-        const changed = await updateStaffMember(selectedStoreId, formTarget.staffId, details);
+        const changed = await updateStaffMember(selectedStoreId, formTarget.staffId, {
+          ...details,
+          ...payChanges(payDraft, savedRow, storeAward, draft.employmentType),
+        });
         setStaffRows((current) =>
           sortByFullName(current.map((row) => (row.staffId === changed.staffId ? changed : row))),
         );
       } else if (formTarget.kind === "adding") {
-        const made = await createStaffMember(selectedStoreId, details);
+        const made = await createStaffMember(selectedStoreId, {
+          ...details,
+          ...payChanges(payDraft, null, storeAward, draft.employmentType),
+        });
         setStaffRows((current) => sortByFullName([...current, made]));
       }
       closeForm();
@@ -572,13 +603,6 @@ export function StaffPage() {
                       onChange={(next) => setDraftField("positionTitle", next)}
                     />
                     <FormField
-                      fieldId="staffLevel"
-                      label="Award classification level (optional)"
-                      value={draft.classificationLevel}
-                      maxLength={40}
-                      onChange={(next) => setDraftField("classificationLevel", next)}
-                    />
-                    <FormField
                       fieldId="staffMaxHours"
                       label="Max weekly hours (optional)"
                       inputType="number"
@@ -605,6 +629,17 @@ export function StaffPage() {
                       onChange={(next) => setDraftField("contactPhone", next)}
                     />
                   </div>
+                  <StaffPayFields
+                    draft={payDraft}
+                    onChange={setPayDraft}
+                    disabled={saving}
+                    awardCode={chosenStore?.awardCode ?? null}
+                    employmentType={draft.employmentType}
+                    dateOfBirth={draft.dateOfBirth}
+                    weekStartDay={chosenStore?.weekStartDay ?? 1}
+                    isOwner={isOwner}
+                    todayIso={todayIso}
+                  />
                   <div className="storeFormActions">
                     <button type="submit" className="primaryButton" disabled={saving}>
                       {saving ? "Saving" : formTarget.kind === "editing" ? "Save changes" : "Add staff member"}
@@ -665,8 +700,8 @@ export function StaffPage() {
                           <td className={row.positionTitle ? undefined : "storeMutedCell"}>
                             {row.positionTitle ?? "Not set"}
                           </td>
-                          <td className={row.classificationLevel ? undefined : "storeMutedCell"}>
-                            {row.classificationLevel ?? "Not set"}
+                          <td className={row.classification ? undefined : "storeMutedCell"}>
+                            {levelLabel(row) ?? "Not set"}
                           </td>
                           <td className="storeDateCell">{ageFromBirthDate(row.dateOfBirth)}</td>
                           <td className={row.maxWeeklyHours === null ? "storeMutedCell storeDateCell" : "storeDateCell"}>

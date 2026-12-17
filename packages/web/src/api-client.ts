@@ -3,6 +3,7 @@ import type { EmploymentType, OpeningHours, StandingShifts } from "@eebra/core/t
 import type { SkippedShift } from "@eebra/core/standing-shifts";
 import type { AttentionStoreInput } from "@eebra/core/attention";
 import type { StoreWageSettings, StoreWageSettingsPatch } from "@eebra/core/store-wage-settings";
+import type { StaffClassification, StaffWageExtras } from "@eebra/core/staff-wage-settings";
 
 export interface WhoAmIPayload {
   orgId: string;
@@ -41,15 +42,21 @@ export interface StaffDetails {
   employmentType: EmploymentType;
   // Only for part time, null otherwise
   contractedWeeklyHours: number | null;
-  classificationLevel: string | null;
   contactEmail: string | null;
   contactPhone: string | null;
 }
 
-export type StaffChanges = Partial<StaffDetails>;
+// The level, start date and the other things the wage engine reads about a person
+export interface StaffPay extends StaffWageExtras {
+  // Null when not set, or when it was picked under an award the store no longer uses
+  classification: StaffClassification | null;
+  startDate: string | null;
+}
+
+export type StaffChanges = Partial<StaffDetails> & Partial<StaffPay>;
 
 // People added before employment types existed come back with a null type
-export interface StaffView extends Omit<StaffDetails, "employmentType"> {
+export interface StaffView extends Omit<StaffDetails, "employmentType">, StaffPay {
   employmentType: EmploymentType | null;
   // All seven days, null where they have no standing shift
   standingShifts: StandingShifts;
@@ -216,7 +223,7 @@ export async function fetchStaff(storeId: string): Promise<StaffView[]> {
   return listing.staff;
 }
 
-export function createStaffMember(storeId: string, details: StaffDetails): Promise<StaffView> {
+export function createStaffMember(storeId: string, details: StaffDetails & Partial<StaffPay>): Promise<StaffView> {
   return callApi<StaffView>(staffRoute(storeId), "POST", details);
 }
 
