@@ -92,6 +92,15 @@ export function StandingShiftsGrid({ storeId, weekStartDay, openingHours, staff,
     const minutes = weeklyMinutes(member);
     const contracted = member.contractedWeeklyHours;
     const differs = contracted !== null && minutes !== Math.round(contracted * 60);
+    // For a part timer the standing shifts are their agreed shifts: the award's agreed hours each day
+    if (member.employmentType === "partTime") {
+      return (
+        <span className={`standingNote${differs || minutes === 0 ? " standingNoteDiffers" : ""}`}>
+          {minutes === 0 ? "Part time, no agreed shifts yet" : `Part time, agreed shifts ${formatDuration(minutes)} a week`}
+          {differs && ` (contract ${contracted}h)`}
+        </span>
+      );
+    }
     const typeLabel = member.employmentType ? `${EMPLOYMENT_TYPE_LABELS[member.employmentType]}, ` : "";
     return (
       <span className={`standingNote${differs ? " standingNoteDiffers" : ""}`}>
@@ -161,7 +170,8 @@ export function StandingShiftsGrid({ storeId, weekStartDay, openingHours, staff,
     <>
       <p className="standingIntro">
         Pick each person's usual shift for each day. Changes save straight away. On the Roster page, "Fill from
-        standing shifts" copies this into a week's empty cells.
+        standing shifts" copies this into a week's empty cells. For part timers these are their agreed shifts: hours
+        past them are costed as overtime unless the extra hours were agreed in writing.
       </p>
 
       {problem && (

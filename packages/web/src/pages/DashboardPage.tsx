@@ -109,6 +109,43 @@ function toLine(storeId: string, item: AttentionItem, isOwner: boolean): Attenti
         to: `/staff?store=${encodeURIComponent(storeId)}`,
         goWords: "Open staff",
       };
+    case "noAward":
+      return {
+        key: "award",
+        dot: "attentionDotSetup",
+        text: "Award and state aren't set, so wages can't be worked out",
+        // Only owners can edit stores
+        detail: isOwner ? "" : "to set them",
+        to: isOwner ? "/stores" : null,
+        goWords: "Set award",
+      };
+    case "noClassification":
+      return {
+        key: "level",
+        dot: "attentionDotSetup",
+        text: `${describeNames(item.fullNames)} ${item.fullNames.length === 1 ? "has" : "have"} no classification level`,
+        detail: "Needed for pay rates",
+        to: `/staff?store=${encodeURIComponent(storeId)}`,
+        goWords: "Open staff",
+      };
+    case "noStartDate":
+      return {
+        key: "startDate",
+        dot: "attentionDotSetup",
+        text: `${describeNames(item.fullNames)} ${item.fullNames.length === 1 ? "has" : "have"} no start date`,
+        detail: "Aged 18 to 20 earn more after 6 months",
+        to: `/staff?store=${encodeURIComponent(storeId)}`,
+        goWords: "Open staff",
+      };
+    case "noAgreedShifts":
+      return {
+        key: "agreed",
+        dot: "attentionDotSetup",
+        text: `${describeNames(item.fullNames)} ${item.fullNames.length === 1 ? "is a part timer" : "are part timers"} with no agreed shifts`,
+        detail: "Every hour is costed as overtime until they're set",
+        to: `/staff?store=${encodeURIComponent(storeId)}`,
+        goWords: "Set agreed shifts",
+      };
     case "removedStaffShifts":
       return {
         key: `removed|${item.weekStart}`,
