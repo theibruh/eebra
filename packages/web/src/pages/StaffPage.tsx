@@ -14,12 +14,8 @@ import {
 import { classificationLevels } from "@eebra/core/staff-wage-settings";
 import { EMPLOYMENT_TYPE_LABELS } from "../employment-labels";
 import { useOwnerStores } from "../hooks/use-owner-stores";
-import {
-  EMPLOYMENT_TYPES,
-  MAX_CONTRACTED_HOURS,
-  MIN_CONTRACTED_HOURS,
-  type EmploymentType,
-} from "@eebra/core/types";
+import { EMPLOYMENT_TYPES, type EmploymentType } from "@eebra/core/types";
+import { formatDuration } from "@eebra/core/shift-math";
 import {
   ApiRejection,
   createStaffMember,
@@ -52,7 +48,6 @@ interface StaffFormDraft {
   maxWeeklyHours: string;
   // Empty until a type is picked, which also covers people added before types existed
   employmentType: EmploymentType | "";
-  contractedWeeklyHours: string;
   contactEmail: string;
   contactPhone: string;
 }
@@ -69,7 +64,6 @@ const BLANK_DRAFT: StaffFormDraft = {
   positionTitle: "",
   maxWeeklyHours: "",
   employmentType: "",
-  contractedWeeklyHours: "",
   contactEmail: "",
   contactPhone: "",
 };
@@ -131,7 +125,6 @@ function draftFromStaff(row: StaffView): StaffFormDraft {
     positionTitle: row.positionTitle ?? "",
     maxWeeklyHours: row.maxWeeklyHours === null ? "" : String(row.maxWeeklyHours),
     employmentType: row.employmentType ?? "",
-    contractedWeeklyHours: row.contractedWeeklyHours === null ? "" : String(row.contractedWeeklyHours),
     contactEmail: row.contactEmail ?? "",
     contactPhone: row.contactPhone ?? "",
   };
@@ -288,6 +281,17 @@ export function StaffPage() {
     pickStore(nextStoreId);
   }
 
+  // A part timer's agreed hours are their standing shifts added up, the same sum the wage estimate uses.
+  // A day pointing at a deleted shift counts as no hours.
+  function agreedShiftsLabel(row: StaffView): string {
+    const paidById = new Map(templates.map((template) => [template.templateId, template.paidMinutes]));
+    const minutes = Object.values(row.standingShifts).reduce(
+      (total, templateId) => total + (templateId ? (paidById.get(templateId) ?? 0) : 0),
+      0,
+    );
+    return minutes === 0 ? "No agreed shifts yet" : `Agreed shifts ${formatDuration(minutes)} a week`;
+  }
+
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
     if (!selectedStoreId) return;
@@ -317,28 +321,6 @@ export function StaffPage() {
       return;
     }
 
-    // Only part time staff have contracted hours. Switching type clears them.
-    let contractedValue: number | null = null;
-    if (draft.employmentType === "partTime") {
-      const contractedText = draft.contractedWeeklyHours.trim();
-      contractedValue = contractedText === "" ? Number.NaN : Number(contractedText);
-      if (
-        !Number.isFinite(contractedValue) ||
-        contractedValue < MIN_CONTRACTED_HOURS ||
-        contractedValue > MAX_CONTRACTED_HOURS ||
-        !Number.isInteger(contractedValue * 4)
-      ) {
-        setFormProblem(
-          `Contracted weekly hours must be between ${MIN_CONTRACTED_HOURS} and ${MAX_CONTRACTED_HOURS}, in quarter hours.`,
-        );
-        return;
-      }
-      if (hoursValue !== null && contractedValue > hoursValue) {
-        setFormProblem("Contracted weekly hours can't be more than max weekly hours.");
-        return;
-      }
-    }
-
     const storeAward = chosenStore?.awardCode ?? null;
     const payProblem = findPayProblem(payDraft, storeAward, chosenStore?.weekStartDay ?? 1);
     if (payProblem) {
@@ -354,7 +336,6 @@ export function StaffPage() {
       positionTitle: textOrNull(draft.positionTitle),
       maxWeeklyHours: hoursValue,
       employmentType: draft.employmentType,
-      contractedWeeklyHours: contractedValue,
       contactEmail: textOrNull(draft.contactEmail),
       contactPhone: textOrNull(draft.contactPhone),
     };
@@ -580,21 +561,12 @@ export function StaffPage() {
                           </option>
                         ))}
                       </select>
-                      <p className="fieldHint">Decides casual loading and penalty rates.</p>
+                      <p className="fieldHint">
+                        {draft.employmentType === "partTime"
+                          ? "Decides casual loading and penalty rates. Their agreed hours are the shifts you give them on the Standing shifts tab."
+                          : "Decides casual loading and penalty rates."}
+                      </p>
                     </div>
-                    {draft.employmentType === "partTime" && (
-                      <FormField
-                        fieldId="staffContractedHours"
-                        label="Contracted weekly hours"
-                        inputType="number"
-                        value={draft.contractedWeeklyHours}
-                        min={MIN_CONTRACTED_HOURS}
-                        max={MAX_CONTRACTED_HOURS}
-                        step={0.25}
-                        hint="The hours they are guaranteed each week."
-                        onChange={(next) => setDraftField("contractedWeeklyHours", next)}
-                      />
-                    )}
                     <FormField
                       fieldId="staffPosition"
                       label="Position title (optional)"
@@ -691,8 +663,8 @@ export function StaffPage() {
                             ) : (
                               <div className="staffContactCell">
                                 <span>{EMPLOYMENT_TYPE_LABELS[row.employmentType]}</span>
-                                {row.contractedWeeklyHours !== null && (
-                                  <span className="storeMutedCell">{row.contractedWeeklyHours} hours contracted</span>
+                                {row.employmentType === "partTime" && (
+                                  <span className="storeMutedCell">{agreedShiftsLabel(row)}</span>
                                 )}
                               </div>
                             )}

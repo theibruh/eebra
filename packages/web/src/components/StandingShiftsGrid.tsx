@@ -20,6 +20,9 @@ interface StandingShiftsGridProps {
 // A day pointing at a deleted template gets its own option, so it shows and can be cleared
 const REMOVED = "removed";
 
+// A full time week under both awards we cost
+const FULL_TIME_WEEK_MINUTES = 38 * 60;
+
 function cellKey(staffId: string, dayKey: WeekdayKey): string {
   return `${staffId}|${dayKey}`;
 }
@@ -90,23 +93,25 @@ export function StandingShiftsGrid({ storeId, weekStartDay, openingHours, staff,
 
   function personNote(member: StaffView) {
     const minutes = weeklyMinutes(member);
-    const contracted = member.contractedWeeklyHours;
-    const differs = contracted !== null && minutes !== Math.round(contracted * 60);
+    const overMax = member.maxWeeklyHours !== null && minutes > Math.round(member.maxWeeklyHours * 60);
+    const maxNote = overMax ? ` (over their ${member.maxWeeklyHours}h max)` : "";
     // For a part timer the standing shifts are their agreed shifts: the award's agreed hours each day
     if (member.employmentType === "partTime") {
+      // 38 hours is a full time week under both awards, so a part timer's pattern must stay under it
+      const fullTimeWeek = minutes >= FULL_TIME_WEEK_MINUTES;
       return (
-        <span className={`standingNote${differs || minutes === 0 ? " standingNoteDiffers" : ""}`}>
+        <span className={`standingNote${overMax || fullTimeWeek || minutes === 0 ? " standingNoteDiffers" : ""}`}>
           {minutes === 0 ? "Part time, no agreed shifts yet" : `Part time, agreed shifts ${formatDuration(minutes)} a week`}
-          {differs && ` (contract ${contracted}h)`}
+          {fullTimeWeek ? " (38h or more is a full time week)" : maxNote}
         </span>
       );
     }
     const typeLabel = member.employmentType ? `${EMPLOYMENT_TYPE_LABELS[member.employmentType]}, ` : "";
     return (
-      <span className={`standingNote${differs ? " standingNoteDiffers" : ""}`}>
+      <span className={`standingNote${overMax ? " standingNoteDiffers" : ""}`}>
         {typeLabel}
         {formatDuration(minutes)} a week
-        {differs && ` (contract ${contracted}h)`}
+        {maxNote}
       </span>
     );
   }

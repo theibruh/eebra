@@ -40,8 +40,6 @@ export interface StaffDetails {
   positionTitle: string | null;
   maxWeeklyHours: number | null;
   employmentType: EmploymentType;
-  // Only for part time, null otherwise
-  contractedWeeklyHours: number | null;
   contactEmail: string | null;
   contactPhone: string | null;
 }
