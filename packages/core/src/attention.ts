@@ -11,6 +11,13 @@ export interface AttentionStaff {
   maxWeeklyHours: number | null;
   // Null for people added before employment types existed
   employmentType: EmploymentType | null;
+  // Pay setup checks. Missing means not known, and that check is skipped.
+  // True when they have a level from the store's current award
+  hasClassification?: boolean;
+  dateOfBirth?: string;
+  startDate?: string | null;
+  // True when at least one weekday has a standing shift (a part timer's agreed shifts)
+  hasStandingShifts?: boolean;
 }
 
 export interface AttentionShift {
@@ -27,6 +34,8 @@ export interface AttentionStoreInput {
   name: string;
   weekStartDay: number;
   openingHours: OpeningHours | null;
+  // False for a store with no award or state yet. Missing means not known, and the check is skipped.
+  hasAward?: boolean;
   staff: AttentionStaff[];
   shifts: AttentionShift[];
 }
@@ -43,6 +52,14 @@ export type AttentionItem =
       maxWeeklyHours: number;
     }
   | { kind: "noOpeningHours" }
+  // The store has no award or state, so no wages can be worked out
+  | { kind: "noAward" }
+  // Staff with no classification level under the store's award, sorted by name
+  | { kind: "noClassification"; fullNames: string[] }
+  // Staff aged 18 to 20 with no start date, so their junior rate may be too low
+  | { kind: "noStartDate"; fullNames: string[] }
+  // Part timers with no agreed shifts, so every hour they work is costed as overtime
+  | { kind: "noAgreedShifts"; fullNames: string[] }
   // Staff with no employment type yet, sorted by name. Wages can't be worked out for them.
   | { kind: "noEmploymentType"; fullNames: string[] }
   // Shifts from today on whose staff member no longer exists. The roster grid hides them.
@@ -114,6 +131,12 @@ function weekItems(
   return items;
 }
 
+// Whole years old on a date. Both are YYYY-MM-DD, so the month and day compare as text.
+function ageOn(dateOfBirth: string, onDate: string): number {
+  const years = Number(onDate.slice(0, 4)) - Number(dateOfBirth.slice(0, 4));
+  return onDate.slice(5) < dateOfBirth.slice(5) ? years - 1 : years;
+}
+
 export function collectAttention(store: AttentionStoreInput, today: string): StoreAttention {
   const thisWeekStart = weekStartFor(today, store.weekStartDay);
   const nextWeekStart = addDays(thisWeekStart, 7);
@@ -129,6 +152,23 @@ export function collectAttention(store: AttentionStoreInput, today: string): Sto
     .map((member) => member.fullName)
     .sort((left, right) => left.localeCompare(right));
   if (untyped.length > 0) setup.push({ kind: "noEmploymentType", fullNames: untyped });
+  if (store.hasAward === false) setup.push({ kind: "noAward" });
+  const namesWhere = (test: (member: AttentionStaff) => boolean) =>
+    store.staff
+      .filter(test)
+      .map((member) => member.fullName)
+      .sort((left, right) => left.localeCompare(right));
+  // Without an award there are no levels to pick, so the award line covers it
+  const unlevelled = store.hasAward === true ? namesWhere((member) => member.hasClassification === false) : [];
+  if (unlevelled.length > 0) setup.push({ kind: "noClassification", fullNames: unlevelled });
+  const undated = namesWhere((member) => {
+    if (member.startDate !== null || member.dateOfBirth === undefined) return false;
+    const age = ageOn(member.dateOfBirth, today);
+    return age >= 18 && age <= 20;
+  });
+  if (undated.length > 0) setup.push({ kind: "noStartDate", fullNames: undated });
+  const unagreed = namesWhere((member) => member.employmentType === "partTime" && member.hasStandingShifts === false);
+  if (unagreed.length > 0) setup.push({ kind: "noAgreedShifts", fullNames: unagreed });
   for (const weekStart of [thisWeekStart, nextWeekStart]) {
     const count = store.shifts.filter(
       (shift) => !staffIds.has(shift.staffId) && shift.date >= today && isWithinWeek(shift.date, weekStart),

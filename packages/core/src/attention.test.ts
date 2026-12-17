@@ -141,3 +141,36 @@ test("staff who all have a type add no setup line", () => {
   const result = collectAttention(store(), TODAY);
   assert.deepEqual(result.setup, []);
 });
+
+test("pay setup lines: no award, no level, no start date at 18 to 20, part timer with no agreed shifts", () => {
+  const base = { maxWeeklyHours: null, hasClassification: true, startDate: "2025-01-01", hasStandingShifts: true };
+  const staff: AttentionStaff[] = [
+    // Turns 19 on the day, no start date
+    { ...base, staffId: "A", fullName: "Alex", employmentType: "casual", dateOfBirth: "2007-12-16", startDate: null },
+    // 17, no start date: the service split only matters from 18
+    { ...base, staffId: "B", fullName: "Bo", employmentType: "casual", dateOfBirth: "2009-06-01", startDate: null },
+    // 21 tomorrow, so 20 today
+    { ...base, staffId: "C", fullName: "Cam", employmentType: "casual", dateOfBirth: "2005-12-17", startDate: null },
+    { ...base, staffId: "D", fullName: "Dee", employmentType: "partTime", dateOfBirth: "1990-01-01", hasStandingShifts: false },
+    { ...base, staffId: "E", fullName: "Eli", employmentType: "fullTime", dateOfBirth: "1990-01-01", hasClassification: false, hasStandingShifts: false },
+  ];
+  const withAward = collectAttention(store({ staff, hasAward: true, shifts: [] }), TODAY).setup;
+  assert.deepEqual(
+    withAward.filter((item) => item.kind !== "noOpeningHours"),
+    [
+      { kind: "noClassification", fullNames: ["Eli"] },
+      { kind: "noStartDate", fullNames: ["Alex", "Cam"] },
+      { kind: "noAgreedShifts", fullNames: ["Dee"] },
+    ],
+  );
+  const noAward = collectAttention(store({ staff, hasAward: false, shifts: [] }), TODAY).setup;
+  assert.deepEqual(
+    noAward.map((item) => item.kind),
+    ["noAward", "noStartDate", "noAgreedShifts"],
+  );
+});
+
+test("older data without the pay fields adds no pay setup lines", () => {
+  const result = collectAttention(store(), TODAY);
+  assert.deepEqual(result.setup, []);
+});

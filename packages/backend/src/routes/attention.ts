@@ -4,6 +4,8 @@ import { DynamoDBDocumentClient, QueryCommand, type QueryCommandInput } from "@a
 import type { RosterShiftRecord, StaffRecord, StoreRecord } from "@eebra/core/types";
 import type { AttentionShift, AttentionStaff, AttentionStoreInput } from "@eebra/core/attention";
 import { addDays, weekStartFor } from "@eebra/core/roster-week";
+import { classificationForStore } from "@eebra/core/staff-wage-settings";
+import { normalizeStandingShifts } from "@eebra/core/standing-shifts";
 import { readBrowserToday } from "../browser-today";
 
 const attentionDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
@@ -54,6 +56,10 @@ async function loadStore(store: StoreRecord, today: string): Promise<AttentionSt
     fullName: member.fullName,
     maxWeeklyHours: member.maxWeeklyHours,
     employmentType: member.employmentType ?? null,
+    hasClassification: classificationForStore(member.classification, store.awardCode ?? null) !== null,
+    dateOfBirth: member.dateOfBirth,
+    startDate: member.startDate ?? null,
+    hasStandingShifts: Object.values(normalizeStandingShifts(member.standingShifts)).some((templateId) => templateId !== null),
   }));
   // Week headers sit in the same range but have no staffId
   const shifts: AttentionShift[] = rosterItems
@@ -71,6 +77,7 @@ async function loadStore(store: StoreRecord, today: string): Promise<AttentionSt
     name: store.name,
     weekStartDay,
     openingHours: store.openingHours ?? null,
+    hasAward: (store.awardCode ?? null) !== null && (store.jurisdiction ?? null) !== null,
     staff,
     shifts,
   };
