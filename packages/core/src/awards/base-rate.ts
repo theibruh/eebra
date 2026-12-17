@@ -46,6 +46,22 @@ export interface BaseRateInput {
   // flag the result so the UI can ask for a start date.
   startDate: CalendarDate | null;
   employmentType: EmploymentType;
+  // Retail apprentices (clauses 17.3 and 17.4). Missing or null means not an
+  // apprentice. Awards without apprentice rules reject it.
+  apprentice?: ApprenticeInput | null;
+}
+
+export interface ApprenticeInput {
+  // One of the award's apprentice schemes, for example "fourYearFrom2014"
+  schemeId: string;
+  // Year of the apprenticeship, 1 for the first year
+  year: number;
+  // 21 or over at the start of the apprenticeship (Retail clause 2)
+  adultApprentice: boolean;
+  // Retail 17.4(c): employed by this employer before the apprenticeship for at
+  // least 6 months full time, or 12 months part time or regular casual. Keeps
+  // the rate of their own classification if that is higher. Adult only.
+  keepsPriorRate: boolean;
 }
 
 export interface BaseRateResult {
@@ -54,7 +70,7 @@ export interface BaseRateResult {
   // What a permanent would earn at this rate, for comparison
   permanentHourlyCents: Cents;
   // Which schedule was used
-  rateType: "adult" | "junior";
+  rateType: "adult" | "junior" | "apprentice";
   // The percentage applied if junior, otherwise null
   juniorPercent: number | null;
   // The age used, on the shift date
@@ -134,6 +150,37 @@ function pickJuniorPercent(phase: JuniorPercent[], age: number, service: JuniorS
   throw new Error(`No junior row for age ${age} service ${service}`);
 }
 
+// Retail 17.3: an apprentice earns a percent of the standard weekly rate (Level
+// 4) by scheme and year, whatever their age (Schedule B.4.2). Retail 17.4: an
+// adult apprentice who began on 1 January 2014 or later gets at least 80% of
+// the standard weekly rate in the first year, and at least the lowest adult
+// rate in Table 4 from the second year. Weekly first, then hourly, both
+// rounded to the cent, which reproduces every Schedule B figure.
+function apprenticeHourlyCents(
+  award: AwardData,
+  baseEntry: Dated<{ classifications: ClassificationRate[] }>,
+  input: ApprenticeInput,
+): Cents {
+  const rules = award.apprentices;
+  if (rules == null) throw new Error(`${award.code} has no apprentice rates`);
+  const scheme = rules.schemes.find(s => s.id === input.schemeId);
+  if (scheme == null) throw new Error(`Unknown apprentice scheme ${input.schemeId} in ${award.code}`);
+  if (!Number.isInteger(input.year) || input.year < 1 || input.year > scheme.lengthYears) {
+    throw new Error(`Apprentice year must be 1 to ${scheme.lengthYears} for ${scheme.id}, got ${input.year}`);
+  }
+  const standardWeekly = findClassificationRate(baseEntry, rules.standardClassificationId).weeklyCents;
+  let weekly = roundCents(standardWeekly * scheme.percentByYear[input.year - 1]! / 100);
+  if (input.adultApprentice && scheme.started === "from2014") {
+    if (input.year === 1) {
+      weekly = Math.max(weekly, roundCents(standardWeekly * rules.adult.firstYearMinPercentOfStandard / 100));
+    } else if (rules.adult.laterYearsMinIsLowestAdultRate) {
+      const lowest = Math.min(...baseEntry.value.classifications.map(c => c.weeklyCents));
+      weekly = Math.max(weekly, lowest);
+    }
+  }
+  return roundCents(weekly / 38);
+}
+
 // Resolves the base hourly rate for one shift. Does not apply penalty rates, overtime,
 // shiftwork or allowances: those sit on top of this figure.
 export function resolveBaseRate(input: BaseRateInput): BaseRateResult {
@@ -153,7 +200,7 @@ export function resolveBaseRate(input: BaseRateInput): BaseRateResult {
     !classification.juniorRatesApply;
 
   let permanentHourlyCents: Cents;
-  let rateType: "adult" | "junior" = "adult";
+  let rateType: "adult" | "junior" | "apprentice" = "adult";
   let juniorPercent: number | null = null;
   let assumedShortService = false;
 
@@ -179,6 +226,17 @@ export function resolveBaseRate(input: BaseRateInput): BaseRateResult {
     permanentHourlyCents = roundCents(juniorWeekly / 38);
     rateType = "junior";
     juniorPercent = row.percent;
+  }
+
+  if (input.apprentice != null) {
+    const ownRate = permanentHourlyCents;
+    permanentHourlyCents = apprenticeHourlyCents(award, baseEntry, input.apprentice);
+    if (input.apprentice.adultApprentice && input.apprentice.keepsPriorRate) {
+      permanentHourlyCents = Math.max(permanentHourlyCents, ownRate);
+    }
+    rateType = "apprentice";
+    juniorPercent = null;
+    assumedShortService = false;
   }
 
   const casualMultiplier = 1 + award.casualLoading.percent / 100;

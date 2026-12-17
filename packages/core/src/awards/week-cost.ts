@@ -67,7 +67,7 @@ import type {
   SpanExceptionId,
 } from "./award-types.ts";
 import { awardByCode, resolveBaseRate, selectDated } from "./base-rate.ts";
-import type { BaseRateResult } from "./base-rate.ts";
+import type { ApprenticeInput, BaseRateResult } from "./base-rate.ts";
 import type { Jurisdiction } from "./public-holidays.ts";
 import { holidaysOn } from "./public-holidays.ts";
 import type { ShiftCostInput, ShiftSegment } from "./shift-cost.ts";
@@ -188,6 +188,9 @@ export interface WeekCostInput {
   // longer shift is not possible. A shift wholly inside the award's window
   // (3pm to 6:30pm) on a school day then has a 1.5 hour minimum.
   isFullTimeSchoolStudent?: boolean;
+  // Retail apprentices (clauses 17.3 and 17.4). Every penalty, overtime and
+  // shiftwork percent applies to the apprentice rate (Schedule B.4 and B.5).
+  apprentice?: ApprenticeInput | null;
 }
 
 export type ShiftworkKind = "standard" | "baking";
@@ -940,6 +943,7 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
       employmentType: input.employmentType,
       jurisdiction: input.jurisdiction,
       includeRegions: regions,
+      apprentice: input.apprentice ?? null,
     };
     const costed = costShift(costInput);
     const kind = kinds[idx] ?? null;
@@ -1416,6 +1420,7 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
       employmentType: input.employmentType,
       jurisdiction: input.jurisdiction,
       includeRegions: regions,
+      apprentice: input.apprentice ?? null,
     });
     const segments = extension.segments.map(seg => {
       const a = segmentStartMs(seg);

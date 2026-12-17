@@ -20,7 +20,7 @@ import type {
   ClockTime,
   PenaltyBand,
 } from "./award-types.ts";
-import type { BaseRateResult } from "./base-rate.ts";
+import type { ApprenticeInput, BaseRateResult } from "./base-rate.ts";
 import { awardByCode, resolveBaseRate } from "./base-rate.ts";
 import type { Jurisdiction } from "./public-holidays.ts";
 import { holidaysOn } from "./public-holidays.ts";
@@ -47,6 +47,8 @@ export interface ShiftCostInput {
   jurisdiction: Jurisdiction;
   // Regions the store opts in to. Null means every region applies.
   includeRegions?: ReadonlySet<string> | null;
+  // Retail apprentices only, see resolveBaseRate
+  apprentice?: ApprenticeInput | null;
 }
 
 export interface ShiftSegment {
@@ -223,6 +225,7 @@ export function costShift(input: ShiftCostInput): ShiftCostResult {
     dateOfBirth: input.dateOfBirth,
     startDate: input.startDate,
     employmentType: input.employmentType,
+    apprentice: input.apprentice ?? null,
   });
   const award = awardByCode(input.awardCode);
 
