@@ -87,8 +87,37 @@ function toShiftView(record: RosterShiftRecord) {
     paidMinutes: span.paidMinutes,
     crossesMidnight: span.crossesMidnight,
     period: span.period,
+    // Wage estimate ticks, old shifts read as false
+    extraHoursAgreed: record.extraHoursAgreed === true,
+    noSchoolToday: record.noSchoolToday === true,
     updatedAt: record.updatedAt,
   };
+}
+
+const SHIFT_TICK_KEYS = ["extraHoursAgreed", "noSchoolToday"] as const;
+type ShiftTicks = Partial<Record<(typeof SHIFT_TICK_KEYS)[number], boolean>>;
+
+// Reads a tick change: the shift's updatedAt as the browser saw it, plus at least one tick
+function readTickChange(body: unknown): { ok: true; seenStamp: string; ticks: ShiftTicks } | { ok: false; message: string } {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) {
+    return { ok: false, message: "Send the shift's updatedAt and at least one tick" };
+  }
+  const fields = body as Record<string, unknown>;
+  const allowed = new Set<string>(["updatedAt", ...SHIFT_TICK_KEYS]);
+  const unknownKey = Object.keys(fields).find((key) => !allowed.has(key));
+  if (unknownKey !== undefined) return { ok: false, message: `Unknown field: ${unknownKey}` };
+  if (typeof fields.updatedAt !== "string" || fields.updatedAt.length === 0) {
+    return { ok: false, message: "updatedAt is required" };
+  }
+  const ticks: ShiftTicks = {};
+  for (const key of SHIFT_TICK_KEYS) {
+    const value = fields[key];
+    if (value === undefined) continue;
+    if (typeof value !== "boolean") return { ok: false, message: `${key} must be true or false` };
+    ticks[key] = value;
+  }
+  if (Object.keys(ticks).length === 0) return { ok: false, message: "Send at least one tick" };
+  return { ok: true, seenStamp: fields.updatedAt, ticks };
 }
 
 // Plain Request types a param as string or string[], so keep only a real string
@@ -130,22 +159,21 @@ function checkShiftPath(rawDate: unknown, rawStaffId: unknown, weekStart: string
   return { date, staffId };
 }
 
-// Shifts from the day before the week that run past midnight, so they count toward cover on the first morning.
-// That day belongs to the previous week. The week start day is locked once rosters exist, so it began 7 days earlier.
-async function loadPreviousOvernight(storeId: string, weekStart: string) {
-  const dayBefore = addDays(weekStart, -1);
-  const found = await rosterDocClient.send(
-    new QueryCommand({
-      TableName: rosterTableName,
-      KeyConditionExpression: "PK = :storePartition AND begins_with(SK, :dayPrefix)",
-      ExpressionAttributeValues: {
-        ":storePartition": `STORE#${storeId}`,
-        ":dayPrefix": rosterShiftKey(addDays(weekStart, -7), dayBefore, ""),
-      },
-    }),
-  );
-  const records = (found.Items ?? []) as RosterShiftRecord[];
-  return records.map(toShiftView).filter((shift) => shift.crossesMidnight);
+// The cost check looks this many weeks back: a 4 week roster cycle needs the 3 weeks before, and the
+// week before also feeds the rest check and the 6th day rule. The week after feeds the 6th day rule.
+const NEARBY_WEEKS_BEFORE = 3;
+
+// Only what the wage estimate needs from a shift outside the week being shown
+function toNearbyShift(record: RosterShiftRecord) {
+  return {
+    staffId: record.staffId,
+    date: record.date,
+    startTime: record.startTime,
+    endTime: record.endTime,
+    unpaidBreakMinutes: record.unpaidBreakMinutes,
+    extraHoursAgreed: record.extraHoursAgreed === true,
+    noSchoolToday: record.noSchoolToday === true,
+  };
 }
 
 export const rostersRouter = Router({ mergeParams: true });
@@ -157,28 +185,27 @@ rostersRouter.get("/:weekStart", async (req, res) => {
 
   const store = readGatedStore(res);
   const headerKey = rosterHeaderKey(weekStart);
-  const items: Array<RosterRecord | RosterShiftRecord> = [];
-  let resumeKey: Record<string, unknown> | undefined;
+  const weekShiftPrefix = `${headerKey}#SHIFT#`;
+  const firstWeek = addDays(weekStart, -7 * NEARBY_WEEKS_BEFORE);
+  const lastWeek = addDays(weekStart, 7);
 
-  // One page holds thousands of shifts, but follow the pages anyway so nothing is ever dropped
-  do {
-    const page = await rosterDocClient.send(
-      new QueryCommand({
-        TableName: rosterTableName,
-        KeyConditionExpression: "PK = :storePartition AND begins_with(SK, :weekPrefix)",
-        ExpressionAttributeValues: {
-          ":storePartition": `STORE#${store.storeId}`,
-          ":weekPrefix": headerKey,
-        },
-        ExclusiveStartKey: resumeKey,
-      }),
-    );
-    items.push(...((page.Items ?? []) as Array<RosterRecord | RosterShiftRecord>));
-    resumeKey = page.LastEvaluatedKey;
-  } while (resumeKey);
+  // One Query over every week from firstWeek to lastWeek. The week start day is locked once rosters exist,
+  // so every week key in this range is one of those weeks. "~" sorts after "#", so the last week's shifts are in.
+  const items = await queryEvery<RosterRecord | RosterShiftRecord>({
+    TableName: rosterTableName,
+    KeyConditionExpression: "PK = :storePartition AND SK BETWEEN :fromKey AND :toKey",
+    ExpressionAttributeValues: {
+      ":storePartition": `STORE#${store.storeId}`,
+      ":fromKey": rosterHeaderKey(firstWeek),
+      ":toKey": `${rosterHeaderKey(lastWeek)}#~`,
+    },
+  });
 
   const header = items.find((item): item is RosterRecord => item.SK === headerKey);
-  const shifts = items.filter((item): item is RosterShiftRecord => item.SK !== headerKey);
+  const allShifts = items.filter((item): item is RosterShiftRecord => item.SK.includes("#SHIFT#"));
+  const shifts = allShifts.filter((shift) => shift.SK.startsWith(weekShiftPrefix));
+  const otherShifts = allShifts.filter((shift) => !shift.SK.startsWith(weekShiftPrefix));
+  const dayBefore = addDays(weekStart, -1);
 
   res.json({
     weekStart,
@@ -187,8 +214,14 @@ rostersRouter.get("/:weekStart", async (req, res) => {
     // Null until the first shift is assigned in this week
     status: header?.status ?? null,
     shifts: shifts.map(toShiftView),
-    // Kept apart from shifts so they never count toward this week's hours
-    previousOvernight: await loadPreviousOvernight(store.storeId, weekStart),
+    // Shifts from the day before that run past midnight, for the first morning's cover.
+    // Kept apart from shifts so they never count toward this week's hours.
+    previousOvernight: otherShifts
+      .filter((shift) => shift.date === dayBefore)
+      .map(toShiftView)
+      .filter((shift) => shift.crossesMidnight),
+    // Every shift from three weeks before this week to the end of the week after, for the wage estimate
+    nearbyShifts: otherShifts.map(toNearbyShift),
   });
 });
 
@@ -256,6 +289,57 @@ rostersRouter.put("/:weekStart/shifts/:date/:staffId", async (req, res) => {
   );
 
   res.json(toShiftView(shiftRecord));
+});
+
+// Saves the wage estimate ticks on one shift. Locked on updatedAt, so a cell changed or cleared
+// meanwhile is never ticked by mistake. The ticks are kept whatever the person's type; the cost ignores
+// a tick that does not apply to them.
+rostersRouter.patch("/:weekStart/shifts/:date/:staffId", async (req, res) => {
+  const weekStart = checkWeekStart(req.params.weekStart, res);
+  if (!weekStart) return;
+  const shiftPath = checkShiftPath(req.params.date, req.params.staffId, weekStart, res);
+  if (!shiftPath) return;
+  const change = readTickChange(req.body);
+  if (!change.ok) {
+    res.status(400).json({ error: change.message });
+    return;
+  }
+
+  const setClauses = ["updatedAt = :editStamp"];
+  const valueMap: Record<string, unknown> = { ":editStamp": new Date().toISOString(), ":seenStamp": change.seenStamp };
+  for (const [key, value] of Object.entries(change.ticks)) {
+    setClauses.push(`${key} = :${key}`);
+    valueMap[`:${key}`] = value;
+  }
+
+  try {
+    const changed = await rosterDocClient.send(
+      new UpdateCommand({
+        TableName: rosterTableName,
+        Key: {
+          PK: `STORE#${readGatedStore(res).storeId}`,
+          SK: rosterShiftKey(weekStart, shiftPath.date, shiftPath.staffId),
+        },
+        UpdateExpression: `SET ${setClauses.join(", ")}`,
+        ExpressionAttributeValues: valueMap,
+        ConditionExpression: "attribute_exists(PK) AND updatedAt = :seenStamp",
+        // On a failed check this hands back the saved shift, which tells changed apart from gone
+        ReturnValuesOnConditionCheckFailure: "ALL_OLD",
+        ReturnValues: "ALL_NEW",
+      }),
+    );
+    res.json(toShiftView(changed.Attributes as RosterShiftRecord));
+  } catch (caught) {
+    if (caught instanceof ConditionalCheckFailedException) {
+      if (caught.Item) {
+        res.status(409).json({ error: "This shift was just changed somewhere else. Reload and try again" });
+        return;
+      }
+      res.status(404).json({ error: "There is no shift in this cell" });
+      return;
+    }
+    throw caught;
+  }
 });
 
 rostersRouter.delete("/:weekStart/shifts/:date/:staffId", async (req, res) => {

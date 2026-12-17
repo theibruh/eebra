@@ -93,12 +93,12 @@ flowchart TB
   managers -- "AdminCreateUser, AdminGetUser, AdminDeleteUser" --> pool["Cognito user pool"]
 
   gate --> templates["/stores/:storeId/shift-templates"]
-  gate --> rosters["/stores/:storeId/rosters<br/>load a week, assign and clear a cell,<br/>fill empty cells from standing shifts"]
+  gate --> rosters["/stores/:storeId/rosters<br/>load a week with nearby weeks, assign and clear a cell,<br/>save wage ticks on a shift, fill empty cells from standing shifts"]
   staffGate --> staff["/stores/:storeId/staff"]
   guard --> stores["/stores<br/>list: owners every store, managers their storeIds<br/>create, edit, delete: owners only<br/>delete blocked while the STORE# partition has items"]
   owners -. "on create, edit, delete" .-> stores
 
-  core["@eebra/core<br/>types, shift-math, roster-week, cover-check,<br/>standing-shifts, constants"]
+  core["@eebra/core<br/>types, shift-math, roster-week, cover-check,<br/>standing-shifts, roster-cost, awards, constants"]
   templates -. "measureShift" .-> core
   rosters -. "measureShift, week dates, planStandingFill" .-> core
   staff -. "types" .-> core
@@ -219,6 +219,30 @@ Each staff member can have a usual week: a shift template for each weekday, or n
 
 No new AWS resources. A fill is one Lambda run with at most one write per person per day.
 
+### Roster wage costs
+
+The Roster page shows an estimated wage cost per shift, person, day and week. The cost is worked out in the browser by `costRosterWeek` in `@eebra/core/roster-cost`, which hands each person's week to the wage engine. Nothing about money is stored.
+
+```
+ BROWSER                              AWS ap-southeast-2
++--------------------------+  (1)   +---------------------------+  (2)  +----------------------+
+| Roster page              |------->| EebraApi GET week         |------>| DynamoDB ROSTER#     |
+| costRosterWeek [new]     |<-------| [changing]                |<------| items [built]        |
+|                          |  (3)   +---------------------------+       | ticks [new]          |
+|                          |  (4)   +---------------------------+  (5)  |                      |
+| tick boxes [new]         |------->| EebraApi PATCH shift      |------>|                      |
++--------------------------+<-------| [new]                     |       +----------------------+
+                                    +---------------------------+
+```
+
+1. The Roster page asks for a week with `GET /stores/:storeId/rosters/:weekStart`, as before.
+2. The API runs one Query over the week keys from three weeks before to the week after (`SK BETWEEN "ROSTER#<start minus 21 days>" AND "ROSTER#<start plus 7 days>#~"`). Before, it ran two Queries (the week, and the day before).
+3. The answer keeps `shifts` and `previousOvernight` and adds `nearbyShifts`: every other shift in that range, with only times, break and ticks. The browser costs the week with them, because the rest check, the 6th day rule and roster cycles of up to 4 weeks look at nearby weeks.
+4. Ticking "extra hours agreed in writing" (part time) or "no school today" (school student) sends `PATCH /stores/:storeId/rosters/:weekStart/shifts/:date/:staffId` with `{ updatedAt, extraHoursAgreed?, noSchoolToday? }`.
+5. The API updates the shift only if its `updatedAt` still matches (409 if it changed, 404 if the cell is empty). Assigning a shift writes a fresh record, so the ticks clear.
+
+No new AWS resources. A week load reads about five weeks of shift items instead of one, still a single Lambda run.
+
 ## Data model
 
 One DynamoDB table, keys `PK` and `SK`, plus index `gsi1` on `GSI1PK` and `GSI1SK`. IDs are ULIDs.
@@ -233,6 +257,6 @@ One DynamoDB table, keys `PK` and `SK`, plus index `gsi1` on `GSI1PK` and `GSI1S
 | Roster week | `STORE#<storeId>` | `ROSTER#<weekStart>` | `/stores/:storeId/rosters`, created on the first assign |
 | Roster shift | `STORE#<storeId>` | `ROSTER#<weekStart>#SHIFT#<date>#<staffId>` | `/stores/:storeId/rosters`, including the fill |
 
-A roster shift keeps a copy of the template's name, times and break taken at assign time, so editing a template never changes an existing roster. Paid hours are calculated with `measureShift` on read. Loading a week is one Query on `begins_with(SK, "ROSTER#<weekStart>")`, which returns the header and every shift. There is one shift per staff member per day.
+A roster shift keeps a copy of the template's name, times and break taken at assign time, so editing a template never changes an existing roster. It can also hold two wage ticks, `extraHoursAgreed` and `noSchoolToday` (missing reads as false). Paid hours are calculated with `measureShift` on read. Loading a week is one Query over the key range from three weeks before to the week after, which returns the header, every shift of the week and the nearby shifts the wage estimate needs. There is one shift per staff member per day.
 
 A store can hold `openingHours`, a map keyed `"1"` (Monday) to `"7"` (Sunday). Each day is `null` for closed or `{ open, close, minStaff }` with `HH:MM` times, close after open on the same day (`24:00` allowed for midnight) and `minStaff` from 1 to 20. A store without the field has no hours set, and the cover check is skipped for it.

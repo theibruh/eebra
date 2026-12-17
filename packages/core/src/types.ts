@@ -205,6 +205,11 @@ export interface RosterShiftRecord {
   startTime: string;
   endTime: string;
   unpaidBreakMinutes: number;
+  // Ticks used by the wage estimate, missing means false. A new assign writes a fresh record, so they clear.
+  // Part time: the hours past this day's agreed shift were agreed in writing.
+  extraHoursAgreed?: boolean;
+  // School student: no school that day, so the 1.5 hour school day minimum does not apply
+  noSchoolToday?: boolean;
   createdAt: string;
   updatedAt: string;
 }
