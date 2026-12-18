@@ -260,3 +260,57 @@ One DynamoDB table, keys `PK` and `SK`, plus index `gsi1` on `GSI1PK` and `GSI1S
 A roster shift keeps a copy of the template's name, times and break taken at assign time, so editing a template never changes an existing roster. It can also hold two wage ticks, `extraHoursAgreed` and `noSchoolToday` (missing reads as false). Paid hours are calculated with `measureShift` on read. Loading a week is one Query over the key range from three weeks before to the week after, which returns the header, every shift of the week and the nearby shifts the wage estimate needs. There is one shift per staff member per day.
 
 A store can hold `openingHours`, a map keyed `"1"` (Monday) to `"7"` (Sunday). Each day is `null` for closed or `{ open, close, minStaff }` with `HH:MM` times, close after open on the same day (`24:00` allowed for midnight) and `minStaff` from 1 to 20. A store without the field has no hours set, and the cover check is skipped for it.
+
+//wage engine design archetecture
+WAGE ENGINE (Ticket 7)
+│
+├── RETAIL (MA000004) + FAST FOOD (MA000003)
+│   │
+│   ├── Push 1: Research (16 Dec 2026), two agents per step, results compared
+│   │   ├── 1. Decide scope (which awards, which rules, super, no payslips)
+│   │   ├── 2. Pay guides:        Agent A vs Agent B → every dollar matched
+│   │   ├── 3. Award texts:       Agent A vs Agent B → every %, clause, rule matched
+│   │   └── 4. Public holidays:   Agent A vs Agent B → all 8 states, 2026 and 2027, matched
+│   │       └── Result written up in sources.md
+│   │
+│   ├── Push 2: Build the engine (16 to 17 Dec 2026)
+│   │   ├── Steps 1-6: data files (rates with dates) + engine code + unit tests
+│   │   │   ├── Tests reproduce pay guide figures
+│   │   │   ├── First check: 15 shifts hand costed by 2 agents who never saw the code
+│   │   │   │   └── Engine within 3 cents of both
+│   │   │   └── 3 unclear rules → 2 research agents each vs Fair Work sources
+│   │   ├── Step 7: minimum engagement, apprentices, higher duties, recall
+│   │   │   ├── 2 research agents on how minimums work → agreed
+│   │   │   └── 8 scenarios hand costed by 2 more agents → engine within 1 cent
+│   │   └── Step 8: ENGINE AUDIT GATE
+│   │       ├── Coverage list: every level, age, type, state, overtime trigger, allowance
+│   │       ├── 93 scenarios in 9 slices (A to I), each costed by 2 independent checkers
+│   │       ├── Engine compared to both → disagreements checked by hand → fixes + tests
+│   │       ├── 5 unclear questions (Q1 to Q5) → 2 research agents each
+│   │       ├── 1 code review agent read the engine against the award, clause by clause
+│   │       └── All scenarios locked into the tests → ENGINE READY (432 tests)
+│   │
+│   └── Push 3: Wages in the app (17 to 18 Dec 2026)
+│       ├── Part time agreed hours → 2 research agents → agreed
+│       ├── Store award and state, staff pay fields (backend, then frontend)
+│       └── Costs on the roster grid → 479 tests, your browser check passed
+│
+└── RESTAURANT (MA000119) + HOSPITALITY (MA000009)   ← Push 3B, in progress
+    │
+    ├── Research (18 Dec 2026), two agents each, results compared   [DONE]
+    │   ├── Coverage (40 business types):  A vs B → same award for every type
+    │   ├── Restaurant pay guide:           A vs B → all 255 figures matched
+    │   ├── Hospitality pay guide:          A vs B → all 562 figures matched
+    │   ├── Restaurant award text:          A vs B → agreed
+    │   ├── Hospitality award text:         A vs B → 3 differences settled against the source
+    │   ├── Junior rounding: script checked against the guides (96/96, 191/191)
+    │   └── Open questions, 3 groups, 2 agents each → all agreed
+    │       ├── Group 1: public holiday overtime, Christmas on a weekend, $2.95/$4.42 counting
+    │       ├── Group 2: part time extra hours, full time overtime, 8 hour break, daily minimums
+    │       └── Group 3: juniors (levels, trade, alcohol, office), missed meal break
+    │
+    ├── Step 4.1: write both awards into sources.md            [WRITING NOW]
+    ├── Step 4.2: agree new data shapes                        [NEXT]
+    ├── Step 4.3: data files + engine changes, one commit each [TO DO]
+    ├── Step 4.4: FULL AUDIT GATE for each award (same as above) [TO DO]
+    └── Step 4.5: part timer features made award dependent     [TO DO]
