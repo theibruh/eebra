@@ -153,6 +153,7 @@ export const RESTAURANT_AWARD: AwardData = {
     maxRosterCycleWeeks: 4,
     // Split shifts are allowed (15.1(g)), so a second block is not overtime
     continuousExceptBreaks: false,
+    maxSpread: { hours: 12, employmentTypes: ["fullTime", "partTime"], ref: { clause: "15.1(g), 23.1(a), 10.13(b)(ii)" } },
   },
 
   // No span of ordinary hours ([2018] FWCFB 2559 [14])

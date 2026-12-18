@@ -216,6 +216,10 @@ export interface OrdinaryHoursRules {
   consecutiveDaysOff: { perWeek: number; perTwoWeeks: number; ref: ClauseRef } | null;
   maxRosterCycleWeeks: number;
   continuousExceptBreaks: boolean;
+  // Restaurant 15.1(g) with 23.1(a) and 10.13(b)(ii), Hospitality 15.1(c)(v)
+  // and 15.2(e): work more than this many hours after the day's first start
+  // is outside the spread of hours, so overtime
+  maxSpread?: { hours: number; employmentTypes: EmploymentType[]; ref: ClauseRef } | null;
 }
 
 export interface SpanOfHours {

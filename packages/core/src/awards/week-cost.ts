@@ -1122,8 +1122,23 @@ function computeSplitShiftLines(
   for (const [date, day] of byDate) {
     if (day.length < 2) continue;
     if (rules.kind === "perWorkPeriod") {
+      // Blocks with a gap no longer than the longest meal break are one work
+      // period (the gap is the break, not a split)
+      const periods: number[] = [];
+      let lastEndMs = -Infinity;
       for (const r of day) {
-        if (r.ordinaryHours + r.overtimeHours >= rules.minPeriodHours - 1e-9) pay(rules.allowanceId, date);
+        const startMs = shiftStartUtc(r.shift).getTime();
+        const hours = r.ordinaryHours + r.overtimeHours;
+        if (periods.length > 0 && (startMs - lastEndMs) / MS_PER_HOUR <= award.breaks.mealBreakMaxMinutes / 60 + 1e-9) {
+          periods[periods.length - 1]! += hours;
+        } else {
+          periods.push(hours);
+        }
+        lastEndMs = Math.max(lastEndMs, shiftEndUtc(r.shift).getTime());
+      }
+      if (periods.length < 2) continue;
+      for (const hours of periods) {
+        if (hours >= rules.minPeriodHours - 1e-9) pay(rules.allowanceId, date);
       }
       continue;
     }
@@ -1209,7 +1224,24 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
   function overtimeWindowsFor(shift: WeekShiftInput, kind: ShiftworkKind | null) {
     const spanWindows = kind != null ? [] : outsideSpanWindows(shift, award, input.storeSpanExceptions ?? []);
     const rosterWindows = rosterTriggerApplies ? outsideRosterWindows(shift) : [];
-    return { spanWindows, rosterWindows, merged: mergeWindows([...spanWindows, ...rosterWindows]) };
+    // Restaurant and Hospitality: time past the 12 hour spread from the day's
+    // first start is overtime (only matters on a split day)
+    const spreadRule = award.ordinaryHours.maxSpread ?? null;
+    const spreadWindows: MsWindow[] = [];
+    const sameDay = input.shifts.filter(other => other.shiftDate === shift.shiftDate);
+    if (spreadRule != null && spreadRule.employmentTypes.includes(input.employmentType) && sameDay.length >= 2) {
+      const firstStartMs = Math.min(...sameDay.map(other => shiftStartUtc(other).getTime()));
+      const spreadEndMs = addRealHours(firstStartMs, spreadRule.hours, input.jurisdiction);
+      const endMs = shiftEndUtc(shift).getTime();
+      if (endMs > spreadEndMs) {
+        spreadWindows.push({ from: Math.max(spreadEndMs, shiftStartUtc(shift).getTime()), to: endMs });
+      }
+    }
+    return {
+      spanWindows: [...spanWindows, ...spreadWindows],
+      rosterWindows,
+      merged: mergeWindows([...spanWindows, ...rosterWindows, ...spreadWindows]),
+    };
   }
 
   const sorted = [...input.shifts].sort(compareShifts);
@@ -1416,6 +1448,9 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
         ...input,
         payPeriodStart: previousStart,
         shifts: lastWeek,
+        // The cycle position belongs to this week, so last week is costed as
+        // a plain 38 hour week
+        rosterCycle: undefined,
         previousWeekShifts: undefined,
         previousWeekWorkedDays: undefined,
         nextWeekWorkedDays: undefined,
@@ -1503,7 +1538,7 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
       flags.push({
         kind: "outsideSpan",
         date: shift.shiftDate,
-        detail: `${outsideSpanHours.toFixed(2)}h of this shift falls outside the span of hours`,
+        detail: `${outsideSpanHours.toFixed(2)}h of this shift falls outside the span of hours (or past the 12 hour spread of a split day)`,
       });
     }
     if (outsideRosterHours > 1e-9) {
@@ -1785,6 +1820,16 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
   // the whole day is short of the minimum
   const lastIndexOnDate = new Map<CalendarDate, number>();
   results.forEach((r, idx) => lastIndexOnDate.set(r.shift.shiftDate, idx));
+  // True when any part of the shift falls on a public holiday, part day
+  // holidays included (checked every 15 minutes)
+  const touchesHoliday = (shift: WeekShiftInput) => {
+    const fromMs = shiftStartUtc(shift).getTime();
+    const toMs = shiftEndUtc(shift).getTime();
+    for (let t = fromMs; t < toMs; t += 15 * 60 * 1000) {
+      if (isPublicHolidayAt(t + 1, input.jurisdiction, regions)) return true;
+    }
+    return toMs > fromMs && isPublicHolidayAt(toMs - 1, input.jurisdiction, regions);
+  };
   const paidOnDate = (date: CalendarDate) => results
     .filter(r => r.shift.shiftDate === date)
     .reduce((sum, r) => sum + r.ordinaryHours + r.overtimeHours, 0);
@@ -1826,31 +1871,43 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
       }
       // Restaurant 24.4 and Hospitality 29.4: paid at least 4 hours (casuals
       // 2) for working on a public holiday
+      // 2) for working on a public holiday, including part day holidays and a
+      // shift that runs into one (24.4(c), 29.4(c))
       let isHolidayMinimum = false;
-      if (holidayMinimum != null && dayTypeFor(shift.shiftDate, input.jurisdiction, regions) === "publicHoliday") {
+      const onRdo = rdoApplies(shift);
+      // The full time 6 and part time 3 hour day minimums are about ordinary
+      // hours: a day with none (all overtime, or a rostered day off) gets no
+      // ordinary top up, and the top up itself is never overtime
+      let ordinaryDayMinimum = minimumPerDay && !isRecall;
+      const dayHasOrdinary = results.some(r => r.shift.shiftDate === shift.shiftDate && r.ordinaryHours > 1e-9);
+      if (ordinaryDayMinimum && (!dayHasOrdinary || onRdo)) {
+        minimumHours = 0;
+        ordinaryDayMinimum = false;
+      }
+      if (holidayMinimum != null && touchesHoliday(shift)) {
         const holidayHours = holidayMinimum.byType[input.employmentType];
         if (holidayHours > minimumHours) {
           minimumHours = holidayHours;
           clause = holidayMinimum.ref.clause;
           isHolidayMinimum = true;
+          ordinaryDayMinimum = false;
         }
       }
-      // Rostered day off: the shift is all overtime, so the day off minimum
-      // replaces the ordinary hours day minimum
-      const onRdo = rdoApplies(shift);
-      if (onRdo) {
-        minimumHours = Math.max(rdoRule!.minimumHours, isHolidayMinimum ? minimumHours : 0);
-        if (!isHolidayMinimum) clause = rdoRule!.ref.clause;
+      // Rostered day off: at least 4 hours for the day, at the day off rate
+      if (onRdo && rdoRule!.minimumHours > minimumHours) {
+        minimumHours = rdoRule!.minimumHours;
+        clause = rdoRule!.ref.clause;
+        isHolidayMinimum = false;
       }
       if (minimumHours <= 0) continue;
-      const perDay = minimumPerDay && !isRecall && !onRdo;
+      const perDay = (minimumPerDay && !isRecall) || onRdo;
       if (perDay && lastIndexOnDate.get(shift.shiftDate) !== i) continue;
       const paidHours = perDay ? paidOnDate(shift.shiftDate) : target.ordinaryHours + target.overtimeHours;
       if (paidHours <= 1e-9) continue;
       const shortfallMinutes = Math.round((minimumHours - paidHours) * 60);
       if (shortfallMinutes <= 0) continue;
 
-      const topUp = minimumTopUp(target, shortfallMinutes, kinds[i] ?? null);
+      const topUp = minimumTopUp(target, shortfallMinutes, kinds[i] ?? null, ordinaryDayMinimum);
       const isOvertimeTopUp = (seg: ShiftSegment) => seg.bandId === "minimum-engagement-overtime";
       const topUpOvertimeCents = topUp.segments.filter(isOvertimeTopUp).reduce((sum, s) => sum + s.cents, 0);
       const topUpOrdinaryCents = topUp.segments.filter(s => !isOvertimeTopUp(s)).reduce((sum, s) => sum + s.cents, 0);
@@ -1886,12 +1943,18 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
     target: WeekShiftCost,
     minutes: number,
     kind: ShiftworkKind | null,
+    // A full or part time day minimum: paid at the ordinary rate for the
+    // time, never less than the shift's last ordinary piece, never overtime
+    asOrdinary = false,
   ): { segments: ShiftSegment[]; continuesOvertime: boolean } {
     const shift = target.shift;
-    const worked = target.segments.filter(s => s.bandId !== "overtime-sunday-minimum");
+    const isOvertimeSeg = (s: ShiftSegment) => s.bandId != null && s.bandId.startsWith("overtime-");
+    const workedAll = target.segments.filter(s => s.bandId !== "overtime-sunday-minimum");
+    const ordinaryWorked = workedAll.filter(s => !isOvertimeSeg(s));
+    const worked = asOrdinary && ordinaryWorked.length > 0 ? ordinaryWorked : workedAll;
     const j = input.jurisdiction;
     const last = worked.reduce((a, b) => (segmentEndMs(b, j) > segmentEndMs(a, j) ? b : a));
-    const continuesOvertime = last.bandId != null && last.bandId.startsWith("overtime-");
+    const continuesOvertime = !asOrdinary && isOvertimeSeg(last);
     const fromMs = shiftEndUtc(shift).getTime();
     const toMs = addRealHours(fromMs, minutes / 60, j);
     const hourly = target.base.permanentHourlyCents;
@@ -1981,6 +2044,17 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
       startDate: input.startDate,
       employmentType: input.employmentType,
     }).permanentHourlyCents;
+    // The percent another level gets for the same penalty band
+    const levelPenaltyPercent = (classId: string, seg: ShiftSegment): number => {
+      const band = award.penalties.find(p => p.id === seg.bandId);
+      if (band == null || band.classificationIds == null || band.classificationIds.includes(classId)) return seg.percent;
+      const twin = award.penalties.find(p => p.classificationIds != null
+        && p.classificationIds.includes(classId)
+        && JSON.stringify(p.on) === JSON.stringify(band.on)
+        && p.from === band.from && p.to === band.to);
+      if (twin == null) return seg.percent;
+      return input.employmentType === "casual" ? twin.casualPercent : twin.permanentPercent;
+    };
     const dutyWindow = (shift: WeekShiftInput): MsWindow => {
       const duty = shift.higherDuties!;
       const startMs = shiftStartUtc(shift).getTime();
@@ -2029,7 +2103,12 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
           hours = realHoursBetween(Math.max(a, window.from), Math.min(b, window.to), input.jurisdiction);
         }
         if (hours <= 0) continue;
-        const extra = roundCents(diff * seg.percent * hours / 100);
+        // A penalty that depends on the level (Restaurant casual Sunday) is
+        // paid at the higher level's percent
+        const higherPercent = Math.max(seg.percent, levelPenaltyPercent(classId, seg));
+        const extra = roundCents(
+          (higherHourly(classId, date) * higherPercent - target.base.permanentHourlyCents * seg.percent) * hours / 100,
+        );
         if (isOvertimePiece(seg)) overtimeExtra += extra;
         else ordinaryExtra += extra;
       }

@@ -1500,13 +1500,32 @@ Raw outputs in `eebra-research\push3b\out\research-g1-*`, `-g2-*`, `-g3-*` (the 
 - **Q5. Full timer overtime.** Restaurant: no span; overtime past 11.5 a day, past a 38 average over the agreed cycle, or outside the roster (high on the span, medium on the average). Hospitality: past the agreed 15.1 arrangement's day length; needs a staff setting, default the day's standing shift hours or 7.6 hours (medium).
 - **Q6. Break after overtime. Restaurant 23.2(c) only:** less than 8 hours after overtime ended, the whole next shift is at overtime rates by the day it falls on, tiers restarting each day (medium; 200% throughout would be the never understate extreme). Hospitality has no such rule (high).
 - **Q7. Daily minimums.** Casual 2 hours is a paid minimum (high). Full time 6 and part time 3 are worded as roster limits (low that they are paid minimums). House rule: top up to 6 or 3 at the ordinary rate, not counted toward overtime, flagged on the roster.
-- **Q8. Juniors.** Percentages apply at every level in both awards. Hospitality tradesperson grades have no junior rate. Restaurant tradesperson grades can be reached by "appropriate level of training", so juniors there get junior rates unless marked trade qualified. Trade qualified juniors: adult rate of their level (medium, pay guide line). Liquor service: any junior who sells, serves or delivers alcohol, waiters too (Restaurant high, [2018] FWCFB 7263; Hospitality medium). Junior office (Hospitality Table 6): clerical and front office grades as the pay guide does (medium). Not taken: paying the higher of Tables 5 and 6 (only differs under 16).
+- **Q8. Juniors.** Percentages apply at every level in both awards. Hospitality tradesperson grades have no junior rate. Restaurant tradesperson grades can be reached by "appropriate level of training", so juniors there get junior rates unless marked trade qualified. Trade qualified juniors: adult rate of their level (medium, pay guide line). **Superseded by the push 3B audit:** anyone who completed a full apprenticeship gets at least the standard rate (Level 4), at any level and age (Restaurant 18.3(a)(i), Hospitality 19.1(a), 19.2(a)). Liquor service: any junior who sells, serves or delivers alcohol, waiters too (Restaurant high, [2018] FWCFB 7263; Hospitality medium). Junior office (Hospitality Table 6): clerical and front office grades as the pay guide does (medium). Not taken: paying the higher of Tables 5 and 6 (only differs under 16).
 - **Q9. Meal break not allowed (50% extra).** Casuals: 50% of the rate without the loading (Hospitality high, Restaurant medium). Paid on top of overtime and penalty rates. Juniors: 50% of what they are paid. Worked examples: casual Level 2, Sunday 10am to 6pm with no break: Restaurant $352.04, Hospitality $406.20. Costed in Ticket 8; the roster warns.
 - **Coverage.** Two agents, 40 business types, no disagreement (see each award's Coverage). A café or restaurant inside a hotel or club takes the venue's award even when leased. Takeaway bakery: Retail or Fast Food, the owner picks.
 - **Settled against the source** (`ma000009-award-reconciled.md`): the Hospitality legacy daily fork-lift allowance is all purpose (not costed); overnight stays are out of scope; the Hospitality loaded rate Level 3 $30.85 is right (110.30% of $27.97).
 
 Not costed in either award (show "not costed" with the reason): annualised wage staff, Hospitality loaded rate staff, hotel managers on salaries absorption, the legacy daily fork-lift allowance.
 
+---
+
+## Push 3B audit gate (19 Dec 2026)
+
+**Scenarios.** 57 shifts and weeks (`oracle-audit-3b-scenarios.ts`): RA (Restaurant levels, juniors, alcohol service, apprentices, public holidays in NSW, SA part day and VIC), RB (Restaurant overtime by type, Saturday tiers, 8 hour break after overtime, rostered day off, flat late night and early morning amounts, split shifts, daily minimums, tools, overtime meal, higher duties), HA (Hospitality tradesperson, office, casino and fork-lift levels, juniors, NT part day holiday, waiting and cooking apprentices), HB (Hospitality full timer day lengths, Saturday overtime, casual 12 hours, weekly overtime, rostered day off, split shift gaps, first aid, tools, motel and catering laundry, public holiday minimums, evening and night amounts, higher duties, overtime meal). Two checkers per slice, reading only the award text and pay guide. **All 57 agreed with each other and with the engine within 1 cent** on wages, overtime hours, top up hours, allowances and super. Locked in `oracle-scenarios.test.ts`.
+
+**Checker doubts, all settled earlier:** the 6 and 3 hour day minimums read as rostering limits (house rule tops them up, never understates); waiters serving alcohol at adult rates ([2018] FWCFB 7263); public holiday overtime at 225% / 250%; tradesperson juniors.
+
+**Code review (one agent, clause by clause), each finding checked by hand against the award text:**
+- Fixed: the Restaurant 8 hour look back costed last week with this week's roster cycle position; last week is now a plain 38 hour week.
+- Fixed: the 12 hour spread on a split day (Restaurant 15.1(g) with 23.1(a) and 10.13(b)(ii), Hospitality 15.1(c)(v), 15.2(e)): full and part time work past 12 hours from the day's first start is overtime. Only on days with two or more blocks (the limit is for split shifts).
+- Fixed: higher duties pay the higher level's penalty percent where it depends on level (Restaurant casual Sunday 175% from Level 3).
+- Fixed: completed apprentices get at least the standard rate (see Q8).
+- Fixed: the public holiday minimum applies to any shift touching holiday time, part day holidays and shifts running into the holiday included (Restaurant 24.4(c), Hospitality 29.4(c)).
+- Fixed: the 6 and 3 hour day minimums apply only to days with ordinary hours, and the top up is at the ordinary rate for the time, never overtime (house rule). A day that is all overtime gets no ordinary top up.
+- Fixed: the rostered day off 4 hour minimum is per day, not per shift.
+- Fixed: Restaurant split shift allowance needs a gap longer than the longest meal break (60 minutes).
+- Left, overstates: flat amounts round a part hour up per shift rather than per day (two evening blocks on one day can pay one unit more); the rostered day off exception for a roster that began the day before; Hospitality higher duties exclusion for food and beverage grades 2 and 3.
+- Left, needs inputs not yet stored: 4th year apprentice proficiency payments (Restaurant 18.4, Hospitality 19.3, 19.4, about $1.47 an hour when the employer certifies proficiency); Hospitality 152 hours in 4 weeks arrangement (a 21st day in the cycle is overtime).
 ---
 
 ## Next

@@ -191,6 +191,7 @@ export const HOSPITALITY_AWARD: AwardData = {
     maxRosterCycleWeeks: 4,
     // Split shifts are allowed (15.1(c)(v), 15.2(e))
     continuousExceptBreaks: false,
+    maxSpread: { hours: 12, employmentTypes: ["fullTime", "partTime"], ref: { clause: "15.1(c)(v), 15.2(e), 28.2(a), 10.13(b)(ii)" } },
   },
 
   // No span of ordinary hours

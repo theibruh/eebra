@@ -285,6 +285,18 @@ export function resolveBaseRate(input: BaseRateInput): BaseRateResult {
     juniorPercent = row.percent;
   }
 
+  // Restaurant 18.3(a)(i), Hospitality 19.1(a) and 19.2(a): anyone who has
+  // completed a full apprenticeship gets at least the standard rate, whatever
+  // level they are on and whatever their age
+  if (input.tradeQualified === true && adultRateWhen.tradeQualified && input.apprentice == null) {
+    const standard = findClassificationRate(baseEntry, award.standardRateClassificationId).hourlyCents;
+    if (standard > permanentHourlyCents) {
+      permanentHourlyCents = standard;
+      rateType = "adult";
+      juniorPercent = null;
+    }
+  }
+
   if (input.apprentice != null) {
     const ownRate = permanentHourlyCents;
     permanentHourlyCents = apprenticeHourlyCents(award, baseEntry, input.apprentice);

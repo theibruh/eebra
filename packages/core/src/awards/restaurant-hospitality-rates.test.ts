@@ -184,7 +184,11 @@ test("Hospitality tradesperson levels and the fork-lift driver have no junior ra
 
 test("Hospitality juniors who serve alcohol or are trade qualified get the adult rate", () => {
   assert.equal(rate("MA000009", "L2", "casual", { age: 18, servesAlcohol: true }).hourlyCents, 3385);
-  assert.equal(rate("MA000009", "L3", "fullTime", { age: 17, tradeQualified: true }).hourlyCents, 2797);
+  // Completed an apprenticeship: at least the standard rate (Level 4, $29.45)
+  // whatever their level (19.1(a), 19.2(a)), adults too
+  assert.equal(rate("MA000009", "L3", "fullTime", { age: 17, tradeQualified: true }).hourlyCents, 2945);
+  assert.equal(rate("MA000009", "L5", "fullTime", { tradeQualified: true }).hourlyCents, 3130);
+  assert.equal(rate("MA000119", "L1", "casual", { tradeQualified: true }).hourlyCents, 3681);
 });
 
 test("Hospitality penalty columns from the pay guide", () => {

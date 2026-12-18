@@ -361,6 +361,10 @@ test("Hospitality: split shift pays once a day by the gap, $3.69 for 2 to 3 hour
   assert.deepEqual(linesOf(casual, ...ids), []);
 });
 
+const monFri = (start: string, end: string): WeekShiftInput[] => ["14", "15", "16", "17", "18"].map(d => ({
+  shiftDate: `2026-12-${d}`, startTime: start, endTime: end,
+}));
+
 // ---------- Per day allowances with a weekly cap ----------
 
 const fiveDays: WeekShiftInput[] = ["14", "15", "16", "17", "18"].map(d => ({
@@ -421,8 +425,9 @@ test("Both awards: a 17 year old who serves alcohol is costed at the adult rate"
     const serves = week({ award, type: "casual", classification: "L2", dob: "2009-01-15", shifts, extra: { servesAlcohol: true } });
     assert.ok(junior.shifts[0]!.base.permanentHourlyCents < 2708, award);
     assert.equal(serves.shifts[0]!.base.permanentHourlyCents, 2708, award);
+    // Trade qualified: at least the standard rate (Level 4)
     const trade = week({ award, type: "casual", classification: "L2", dob: "2009-01-15", shifts, extra: { tradeQualified: true } });
-    assert.equal(trade.shifts[0]!.base.permanentHourlyCents, 2708, award);
+    assert.equal(trade.shifts[0]!.base.permanentHourlyCents, 2945, award);
   }
 });
 
@@ -548,4 +553,113 @@ test("Both awards: Christmas on a weekend that is not a holiday is flagged for a
     ] });
     assert.ok(!y2027.flags.some(f => f.kind === "christmasOnWeekend"), award);
   }
+});
+
+// ---------- Fixes from the code review (push 3B audit gate) ----------
+
+test("Restaurant: last week's overtime is found without this week's roster cycle", () => {
+  // Last week 40h Monday to Friday plus Sunday 2pm to 10pm: 48h, so on a
+  // plain 38 hour week all of Sunday is overtime, ending 10pm. Monday 4am is
+  // 6 hours later. This week's cycle position must not change last week.
+  const lastWeek = [
+    ...["07", "08", "09", "10", "11"].map(d => ({ shiftDate: `2026-12-${d}`, startTime: "08:00", endTime: "16:00" })),
+    { shiftDate: "2026-12-13", startTime: "14:00", endTime: "22:00" },
+  ];
+  const r = week({ award: "MA000119", type: "fullTime", shifts: [
+    { shiftDate: "2026-12-14", startTime: "04:00", endTime: "10:00" },
+  ], extra: { previousWeekShifts: lastWeek, rosterCycle: { weeks: 2, ordinaryHoursEarlierInCycle: 0 } } });
+  assert.equal(r.shifts[0]!.overtimeHours, 6);
+});
+
+test("Both awards: work past a 12 hour spread on a split day is overtime", () => {
+  for (const award of both) {
+    // 8am to noon and 5pm to 10pm: the spread ends at 8pm, so 8pm to 10pm is
+    // overtime (Monday, 150%)
+    const r = week({ award, type: "fullTime", shifts: [
+      { shiftDate: "2026-12-14", startTime: "08:00", endTime: "12:00" },
+      { shiftDate: "2026-12-14", startTime: "17:00", endTime: "22:00" },
+    ], extra: { fullTimeDailyOrdinaryHours: 11.5 } });
+    assert.equal(r.overtimeHoursTotal, 2, award);
+    assert.deepEqual(overtimePieces(r, 1), [[2, 150]], award);
+  }
+  // Casuals have no spread limit
+  const casual = week({ award: "MA000119", type: "casual", shifts: [
+    { shiftDate: "2026-12-14", startTime: "08:00", endTime: "12:00" },
+    { shiftDate: "2026-12-14", startTime: "17:00", endTime: "22:00" },
+  ] });
+  assert.equal(casual.overtimeHoursTotal, 0);
+});
+
+test("Restaurant: a Level 2 casual doing Level 3 work all Sunday gets Level 3's 175%", () => {
+  // 8h x $27.97 x 175% = $391.58
+  const r = week({ award: "MA000119", type: "casual", classification: "L2", shifts: [
+    { shiftDate: "2026-12-20", startTime: "10:00", endTime: "18:00", higherDuties: { classificationId: "L3" } },
+  ] });
+  assert.equal(r.ordinaryCentsTotal + r.overtimeCentsTotal, 39158);
+});
+
+test("Both awards: the public holiday minimum covers part day holidays", () => {
+  for (const award of both) {
+    // SA Christmas Eve, holiday from 7pm. Part timer Level 2, 7pm to 10pm:
+    // paid 4 hours at 225%, 4 x $27.08 x 2.25 = $243.72
+    const r = week({ award, type: "partTime", classification: "L2", payPeriodStart: "2026-12-21", shifts: [
+      { shiftDate: "2026-12-24", startTime: "19:00", endTime: "22:00" },
+    ], extra: { jurisdiction: "SA" } });
+    assert.equal(r.minimumEngagementHoursTotal, 1, award);
+    assert.equal(r.ordinaryCentsTotal + r.overtimeCentsTotal, 24372, award);
+  }
+});
+
+test("Both awards: a shift running into a public holiday gets the holiday minimum", () => {
+  for (const award of both) {
+    // NSW, Thursday 24 Dec 11pm to Christmas Day 1am, part timer Level 2.
+    // 1h at 100%, 1h at 225%, topped up 2h at 225% to 4 hours
+    const r = week({ award, type: "partTime", classification: "L2", payPeriodStart: "2026-12-21", shifts: [
+      { shiftDate: "2026-12-24", startTime: "23:00", endTime: "01:00" },
+    ] });
+    assert.equal(r.minimumEngagementHoursTotal, 2, award);
+    assert.equal(r.ordinaryCentsTotal + r.overtimeCentsTotal, 2708 + Math.round(2708 * 2.25) + Math.round(2708 * 2.25 * 2), award);
+  }
+});
+
+test("Restaurant: a full time day that is all overtime gets no 6 hour top up", () => {
+  // 38h Monday to Friday, then Saturday 10am to 1pm, all overtime
+  const r = week({ award: "MA000119", type: "fullTime", shifts: [
+    ...monFri("08:00", "15:36"),
+    { shiftDate: "2026-12-19", startTime: "10:00", endTime: "13:00" },
+  ] });
+  assert.equal(r.minimumEngagementHoursTotal, 0);
+  assert.deepEqual(overtimePieces(r, 5), [[2, 175], [1, 200]]);
+});
+
+test("Restaurant: a full time day ending in overtime is topped up at the ordinary rate", () => {
+  // 36h Monday to Thursday, then Friday 8am to 11am: 2h ordinary, 1h
+  // overtime, topped up 3h to 6 at 100%, not overtime
+  const r = week({ award: "MA000119", type: "fullTime", shifts: [
+    ...["14", "15", "16", "17"].map(d => ({ shiftDate: `2026-12-${d}`, startTime: "08:00", endTime: "17:00" })),
+    { shiftDate: "2026-12-18", startTime: "08:00", endTime: "11:00" },
+  ] });
+  assert.equal(r.minimumEngagementHoursTotal, 3);
+  const topUp = r.shifts[4]!.segments.filter(s => s.bandId === "minimum-engagement");
+  assert.equal(topUp.reduce((sum, s) => sum + s.hours, 0), 3);
+  assert.ok(topUp.every(s => s.percent === 100));
+});
+
+test("Both awards: the rostered day off minimum is 4 hours a day, not a shift", () => {
+  for (const award of both) {
+    const r = week({ award, type: "partTime", shifts: [
+      { shiftDate: "2026-12-14", startTime: "09:00", endTime: "11:00", rosteredDayOff: true },
+      { shiftDate: "2026-12-14", startTime: "14:00", endTime: "16:00", rosteredDayOff: true },
+    ] });
+    assert.equal(r.minimumEngagementHoursTotal, 0, award);
+    assert.equal(r.ordinaryCentsTotal + r.overtimeCentsTotal, L3 * 2 * 4, award);
+  }
+});
+
+test("Restaurant: a gap no longer than a meal break is not a split shift", () => {
+  const r = week({ award: "MA000119", type: "fullTime", shifts: [
+    { shiftDate: "2026-12-14", startTime: "09:00", endTime: "12:00" },
+    { shiftDate: "2026-12-14", startTime: "12:30", endTime: "16:00" },
+  ] });
+  assert.deepEqual(linesOf(r, "splitShift"), []);
 });
