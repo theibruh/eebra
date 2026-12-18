@@ -174,3 +174,31 @@ test("older data without the pay fields adds no pay setup lines", () => {
   const result = collectAttention(store(), TODAY);
   assert.deepEqual(result.setup, []);
 });
+
+test("a part timer with no agreed shifts is only listed under Retail and Fast Food", () => {
+  const partTimer = {
+    staffId: "D",
+    fullName: "Dee",
+    maxWeeklyHours: null,
+    employmentType: "partTime" as const,
+    hasClassification: true,
+    dateOfBirth: "1990-01-01",
+    startDate: "2025-01-01",
+    hasStandingShifts: false,
+  };
+  const store = (awardCode: "MA000004" | "MA000119" | "MA000009") => ({
+    storeId: "S",
+    name: "Shop",
+    weekStartDay: 1,
+    openingHours: null,
+    hasAward: true,
+    awardCode,
+    staff: [partTimer],
+    shifts: [],
+  });
+  const kinds = (awardCode: "MA000004" | "MA000119" | "MA000009") =>
+    collectAttention(store(awardCode), "2027-03-09").setup.map((item) => item.kind);
+  assert.ok(kinds("MA000004").includes("noAgreedShifts"));
+  assert.ok(!kinds("MA000119").includes("noAgreedShifts"));
+  assert.ok(!kinds("MA000009").includes("noAgreedShifts"));
+});

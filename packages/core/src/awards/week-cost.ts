@@ -363,6 +363,10 @@ export interface WeekFlag {
     | "christmasOnWeekend";
   date?: CalendarDate;
   detail: string;
+  // Minimum top ups: the hours paid for, and whether the minimum is for the
+  // whole day rather than one shift. For the roster's plain notices.
+  minimumHours?: number;
+  perDay?: boolean;
 }
 
 type DayType = "mondayToSaturday" | "saturday" | "sunday" | "publicHoliday";
@@ -1923,6 +1927,8 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
       flags.push({
         kind: isRecall ? "recallMinimum" : isHolidayMinimum ? "publicHolidayMinimum" : "minimumEngagementTopUp",
         date: shift.shiftDate,
+        minimumHours,
+        perDay,
         detail: isRecall
           ? `Recall on ${shift.shiftDate} paid for ${paidHours.toFixed(2)}h, topped up to ${minimumHours.toFixed(2)}h (clause ${clause})`
           : isHolidayMinimum

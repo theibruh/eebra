@@ -123,6 +123,26 @@ export interface StaffPersonAllowances {
 export const MIN_FULL_TIME_DAY_MINUTES = 456;
 export const MAX_FULL_TIME_DAY_MINUTES = 690;
 
+// Full time pay arrangements Eebra does not cost (sources.md: Restaurant 20,
+// Hospitality 24, 18.2 and Schedule I). Someone on one shows as "not costed".
+export const PAY_ARRANGEMENTS = ["annualised", "loadedRate", "managerSalary"] as const;
+export type PayArrangement = (typeof PAY_ARRANGEMENTS)[number];
+
+export const PAY_ARRANGEMENT_LABELS: Record<PayArrangement, string> = {
+  annualised: "Annualised wage",
+  loadedRate: "Loaded rate",
+  managerSalary: "Hotel manager salary",
+};
+
+const PAY_ARRANGEMENTS_BY_AWARD: Partial<Record<AwardCode, readonly PayArrangement[]>> = {
+  MA000119: ["annualised"],
+  MA000009: ["annualised", "loadedRate", "managerSalary"],
+};
+
+export function payArrangementsFor(awardCode: AwardCode | null): readonly PayArrangement[] {
+  return awardCode === null ? [] : (PAY_ARRANGEMENTS_BY_AWARD[awardCode] ?? []);
+}
+
 export const MIN_ROSTER_CYCLE_WEEKS = 2;
 export const MAX_ROSTER_CYCLE_WEEKS = 4;
 
@@ -150,6 +170,8 @@ export interface StaffWageExtras {
   tradeQualified: boolean;
   // Hospitality full timers only, null means the award default (7.6 hours)
   fullTimeDailyMinutes: number | null;
+  // Full timers paid outside the award's hourly rates, null for award rates
+  payArrangement: PayArrangement | null;
 }
 
 export type StaffWageExtrasPatch = Partial<StaffWageExtras>;
@@ -172,6 +194,7 @@ export const NO_WAGE_EXTRAS: StaffWageExtras = {
   servesAlcohol: false,
   tradeQualified: false,
   fullTimeDailyMinutes: null,
+  payArrangement: null,
 };
 
 export const WAGE_EXTRA_KEYS = Object.keys(NO_WAGE_EXTRAS) as (keyof StaffWageExtras)[];
@@ -195,6 +218,7 @@ export function staffWageExtrasOf(record: Partial<Record<keyof StaffWageExtras, 
     servesAlcohol: record.servesAlcohol === true,
     tradeQualified: record.tradeQualified === true,
     fullTimeDailyMinutes: typeof record.fullTimeDailyMinutes === "number" ? record.fullTimeDailyMinutes : null,
+    payArrangement: (record.payArrangement as PayArrangement | null | undefined) ?? null,
   };
 }
 
@@ -308,6 +332,14 @@ export function readStaffWageExtrasPatch(body: Record<string, unknown>, today: C
     }
   }
 
+  if ("payArrangement" in body) {
+    const raw = body.payArrangement;
+    if (raw !== null && (typeof raw !== "string" || !(PAY_ARRANGEMENTS as readonly string[]).includes(raw))) {
+      return { ok: false, message: "Pay arrangement must be annualised, loadedRate, managerSalary or null" };
+    }
+    patch.payArrangement = raw as PayArrangement | null;
+  }
+
   return { ok: true, patch };
 }
 
@@ -340,7 +372,7 @@ const WEEKDAY_NAMES = ["", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday
 // so an unrelated edit is never blocked by it.
 // Dependants clear: baking when shiftwork is turned off, the school student
 // flag when the person stops being casual, the full timer's day length when
-// they stop being full time.
+// they stop being full time, and so does their pay arrangement.
 export function mergeStaffWageExtras(
   saved: StaffWageExtras,
   patch: StaffWageExtrasPatch,
@@ -365,6 +397,9 @@ export function mergeStaffWageExtras(
   }
   if (context.employmentType !== "fullTime" && patch.fullTimeDailyMinutes === undefined) {
     merged.fullTimeDailyMinutes = null;
+  }
+  if (context.employmentType !== "fullTime" && patch.payArrangement === undefined) {
+    merged.payArrangement = null;
   }
 
   if (patch.isShiftworker === true) {
@@ -407,6 +442,14 @@ export function mergeStaffWageExtras(
     const arranged = award.overtime.triggers.fullTime.triggers.some((trigger) => trigger.kind === "pastArrangedDailyHours");
     if (!arranged) return conflict(`The ${awardName} has no full time day length to set`);
     if (context.employmentType !== "fullTime") return invalid("The normal day length is only for full timers");
+  }
+
+  if (patch.payArrangement != null) {
+    if (!award) return needsAward();
+    if (!payArrangementsFor(award.code).includes(patch.payArrangement)) {
+      return conflict(`The ${awardName} has no ${PAY_ARRANGEMENT_LABELS[patch.payArrangement].toLowerCase()} option in Eebra`);
+    }
+    if (context.employmentType !== "fullTime") return invalid("These pay arrangements are only for full timers");
   }
 
   if (patch.personAllowances) {

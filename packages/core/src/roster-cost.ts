@@ -9,11 +9,17 @@
 // in writing" takes its own paid hours as agreed. The weekly agreed figure is
 // the week's agreed day hours added up, so a part timer with no standing
 // shifts has every hour costed as overtime.
+//
+// That reading is for Retail and Fast Food only, where hours past the agreed
+// hours are overtime. Restaurant and Hospitality part timers may be rostered
+// past their guaranteed hours at ordinary rates, so there the standing shifts
+// are only a weekly paid floor and the "extra hours agreed in writing" tick is
+// never offered (push 3B, see sources.md).
 
-import type { AwardCode, CalendarDate, SpanExceptionId } from "./awards/award-types.ts";
+import type { AwardCode, AwardData, CalendarDate, SpanExceptionId } from "./awards/award-types.ts";
 import { AWARDS } from "./awards/base-rate.ts";
 import type { Jurisdiction } from "./awards/public-holidays.ts";
-import { costWeek, type WeekCostInput, type WeekCostResult, type WeekShiftInput } from "./awards/week-cost.ts";
+import { costWeek, type WeekCostInput, type WeekCostResult, type WeekFlag, type WeekShiftInput } from "./awards/week-cost.ts";
 import { addDays, isoWeekday, isWithinWeek } from "./roster-week.ts";
 import { isSchoolDay } from "./school-terms.ts";
 import { measureShift } from "./shift-math.ts";
@@ -22,10 +28,11 @@ import {
   apprenticeYearOn,
   classificationForStore,
   isAdultApprentice,
+  PAY_ARRANGEMENT_LABELS,
   type StaffClassification,
   type StaffWageExtras,
 } from "./staff-wage-settings.ts";
-import { includeRegionsFor, type StoreWageSettings } from "./store-wage-settings.ts";
+import { includeRegionsFor, laundryArrangementFor, type StoreWageSettings } from "./store-wage-settings.ts";
 import type { EmploymentType, OpeningHours, StandingShifts, WeekdayKey } from "./types.ts";
 
 export interface RosterCostStore extends StoreWageSettings {
@@ -52,6 +59,8 @@ export interface RosterCostShift {
   extraHoursAgreed?: boolean;
   // The person did not have school that day, so the 1.5 hour school student minimum does not apply
   noSchoolToday?: boolean;
+  // Restaurant and Hospitality, full and part time: the shift is on their rostered day off
+  rosteredDayOff?: boolean;
 }
 
 export interface RosterCostInput {
@@ -69,7 +78,18 @@ export type PersonCost =
   | { staffId: string; status: "costed"; result: WeekCostResult; totalCents: number; superCents: number }
   // Something the engine needs is not set, listed in plain words
   | { staffId: string; status: "missing"; missing: string[] }
+  // Paid in a way Eebra does not cost (an annualised wage, say), with the reason in plain words
+  | { staffId: string; status: "notCosted"; reason: string }
   | { staffId: string; status: "failed"; message: string };
+
+// Something about a person's week the manager should know, in plain words.
+// Date is null for a note about the whole week.
+export interface RosterNotice {
+  staffId: string;
+  date: CalendarDate | null;
+  kind: WeekFlag["kind"];
+  text: string;
+}
 
 export interface ShiftCost {
   totalCents: number;
@@ -88,6 +108,8 @@ export interface RosterCost {
   superCents: number;
   // How many people with shifts this week could not be costed
   uncostedCount: number;
+  // In date order, week notes last
+  notices: RosterNotice[];
 }
 
 // Which tick boxes a roster shift offers. A box already ticked always shows, so it can be unticked.
@@ -97,6 +119,19 @@ export interface ShiftTickOffers {
   // Retail casual school student, a short shift inside the after school window on a school day,
   // costed with the shorter school day minimum
   schoolDay: { schoolMinimumHours: number; usualMinimumHours: number } | null;
+  // Restaurant and Hospitality full and part time: the shift can be marked as on their rostered day off
+  rosteredDayOff: { percent: number; minimumHours: number } | null;
+}
+
+function awardFor(awardCode: AwardCode | null): AwardData | undefined {
+  return AWARDS.find((candidate) => candidate.code === awardCode);
+}
+
+// Retail and Fast Food: a part timer's hours past their agreed hours are overtime unless agreed
+// in writing, so their standing shifts are the agreed hours. Restaurant and Hospitality: hours past
+// the guaranteed hours are ordinary, so standing shifts are only a weekly floor.
+export function partTimeAgreedHoursCapOvertime(awardCode: AwardCode | null): boolean {
+  return awardFor(awardCode)?.overtime.triggers.partTime.triggers.some((trigger) => trigger.kind === "pastAgreedHours") ?? false;
 }
 
 export function shiftTickOffers(
@@ -105,10 +140,11 @@ export function shiftTickOffers(
   shift: RosterCostShift,
   templatePaidMinutes: ReadonlyMap<string, number>,
 ): ShiftTickOffers {
-  const offers: ShiftTickOffers = { extraHours: null, schoolDay: null };
+  const offers: ShiftTickOffers = { extraHours: null, schoolDay: null, rosteredDayOff: null };
   const span = measureShift(shift.startTime, shift.endTime, shift.unpaidBreakMinutes);
+  const award = awardFor(store.awardCode);
 
-  if (person.employmentType === "partTime") {
+  if (person.employmentType === "partTime" && partTimeAgreedHoursCapOvertime(store.awardCode)) {
     const templateId = person.standingShifts[String(isoWeekday(shift.date)) as WeekdayKey];
     const agreedMinutes = templateId ? (templatePaidMinutes.get(templateId) ?? 0) : 0;
     if (span.paidMinutes > agreedMinutes || shift.extraHoursAgreed) {
@@ -116,7 +152,11 @@ export function shiftTickOffers(
     }
   }
 
-  const award = AWARDS.find((candidate) => candidate.code === store.awardCode);
+  const dayOffRule = award?.overtime.rosteredDayOff;
+  if (dayOffRule && person.employmentType !== null && dayOffRule.employmentTypes.includes(person.employmentType)) {
+    offers.rosteredDayOff = { percent: dayOffRule.percent, minimumHours: dayOffRule.minimumHours };
+  }
+
   const school = award?.minimumEngagement.schoolStudent;
   const usual = award?.minimumEngagement.byType.casual;
   if (
@@ -173,6 +213,7 @@ function toEngineShift(shift: RosterCostShift): WeekShiftInput {
     startTime: shift.startTime,
     endTime: shift.endTime,
     unpaidBreakMinutes: shift.unpaidBreakMinutes,
+    ...(shift.rosteredDayOff ? { rosteredDayOff: true } : {}),
   };
 }
 
@@ -207,6 +248,8 @@ function engineInputFor(context: PersonWeekContext, weekStart: CalendarDate, ord
   const previousWeekShifts = context.personShifts.filter((shift) => isWithinWeek(shift.date, addDays(weekStart, -7)));
   const nextWeekShifts = context.personShifts.filter((shift) => isWithinWeek(shift.date, addDays(weekStart, 7)));
   const partTime = context.employmentType === "partTime";
+  // Only where hours past the agreed hours are overtime do the day's agreed hours cap a shift
+  const agreedHoursCap = partTime && partTimeAgreedHoursCapOvertime(store.awardCode);
   const casual = context.employmentType === "casual";
   const schoolStudent = casual && person.isFullTimeSchoolStudent;
 
@@ -217,7 +260,7 @@ function engineInputFor(context: PersonWeekContext, weekStart: CalendarDate, ord
 
   const shifts: WeekShiftInput[] = weekShifts.map((shift) => {
     const engineShift = toEngineShift(shift);
-    if (partTime) {
+    if (agreedHoursCap) {
       const dayAgreed = agreedDayMinutes(context, shift.date);
       if (shift.extraHoursAgreed) {
         const paid = measureShift(shift.startTime, shift.endTime, shift.unpaidBreakMinutes).paidMinutes;
@@ -234,7 +277,7 @@ function engineInputFor(context: PersonWeekContext, weekStart: CalendarDate, ord
     return engineShift;
   });
 
-  const award = AWARDS.find((candidate) => candidate.code === store.awardCode);
+  const award = awardFor(store.awardCode);
   let apprentice: WeekCostInput["apprentice"] = null;
   if (person.apprentice && award?.apprentices) {
     const scheme = award.apprentices.schemes.find((candidate) => candidate.id === person.apprentice?.schemeId);
@@ -270,11 +313,19 @@ function engineInputFor(context: PersonWeekContext, weekStart: CalendarDate, ord
     contractedWeeklyHours: partTime ? hours(weeklyAgreedMinutes) : null,
     useAgreedRestMinimum: person.hasRestAgreement,
     storeSpanExceptions: context.spanExceptions,
-    personAllowances: { ...person.personAllowances, inBrokenHillRegion: store.inBrokenHill },
+    personAllowances: {
+      ...person.personAllowances,
+      inBrokenHillRegion: store.inBrokenHill,
+      laundryArrangement: store.awardCode === "MA000009" ? laundryArrangementFor(store.hospitalityBusiness) : null,
+    },
     isShiftworker: person.isShiftworker,
     isBakingProduction: person.isShiftworker && person.isBakingProduction,
     isFullTimeSchoolStudent: schoolStudent,
     apprentice,
+    servesAlcohol: person.servesAlcohol,
+    tradeQualified: person.tradeQualified,
+    fullTimeDailyOrdinaryHours:
+      context.employmentType === "fullTime" && person.fullTimeDailyMinutes !== null ? hours(person.fullTimeDailyMinutes) : null,
     rosterCycle:
       ordinaryHoursEarlierInCycle === null || !person.rosterCycle
         ? undefined
@@ -312,6 +363,7 @@ export function costRosterWeek(input: RosterCostInput): RosterCost {
     weekCents: 0,
     superCents: 0,
     uncostedCount: 0,
+    notices: [],
   };
   const hasShiftThisWeek = (staffId: string) =>
     input.shifts.some((shift) => shift.staffId === staffId && isWithinWeek(shift.date, weekStart));
@@ -324,6 +376,16 @@ export function costRosterWeek(input: RosterCostInput): RosterCost {
     if (store.awardCode !== null && classification === null) missing.push("classification level");
     if (missing.length > 0 || store.awardCode === null || store.jurisdiction === null || person.employmentType === null || !classification) {
       cost.people.push({ staffId: person.staffId, status: "missing", missing });
+      if (hasShiftThisWeek(person.staffId)) cost.uncostedCount += 1;
+      continue;
+    }
+
+    if (person.employmentType === "fullTime" && person.payArrangement !== null) {
+      cost.people.push({
+        staffId: person.staffId,
+        status: "notCosted",
+        reason: `${PAY_ARRANGEMENT_LABELS[person.payArrangement]}, which Eebra does not cost`,
+      });
       if (hasShiftThisWeek(person.staffId)) cost.uncostedCount += 1;
       continue;
     }
@@ -368,6 +430,73 @@ export function costRosterWeek(input: RosterCostInput): RosterCost {
       });
       cost.dayCents.set(date, (cost.dayCents.get(date) ?? 0) + shiftCost.totalCents);
     }
+    cost.notices.push(...noticesFor(person, result));
   }
+  cost.notices.sort((a, b) => (a.date ?? "9999").localeCompare(b.date ?? "9999"));
   return cost;
+}
+
+function hoursText(value: number): string {
+  const rounded = Math.round(value * 100) / 100;
+  return `${rounded} ${rounded === 1 ? "hour" : "hours"}`;
+}
+
+// The engine's notes that change what a manager might roster, in plain words. Overtime itself
+// already shows as a chip on the shift, so it is not repeated here.
+function noticesFor(person: RosterCostPerson, result: WeekCostResult): RosterNotice[] {
+  const notices: RosterNotice[] = [];
+  const dayOffDates = new Set(result.flags.filter((flag) => flag.kind === "rosteredDayOff").map((flag) => flag.date));
+  const seen = new Set<string>();
+  const add = (flag: WeekFlag, text: string) => {
+    const key = `${flag.kind}|${flag.date ?? ""}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    notices.push({ staffId: person.staffId, date: flag.date ?? null, kind: flag.kind, text });
+  };
+
+  for (const flag of result.flags) {
+    switch (flag.kind) {
+      case "minimumEngagementTopUp": {
+        // A rostered day off has its own note that already says 4 hours
+        if (flag.date !== undefined && dayOffDates.has(flag.date)) break;
+        const minimum = hoursText(flag.minimumHours ?? 0);
+        const which = person.employmentType === "casual"
+          ? "the casual minimum"
+          : flag.perDay ? "the award's daily minimum" : "the minimum shift";
+        add(flag, `Costed as ${minimum}, ${which}. Lengthen the shift or expect to pay the minimum`);
+        break;
+      }
+      case "publicHolidayMinimum":
+        add(flag, `Public holiday: costed as ${hoursText(flag.minimumHours ?? 0)}, the least anyone working a public holiday is paid`);
+        break;
+      case "restAfterOvertime":
+        add(flag, "Less than 8 hours since overtime ended. The whole shift costs overtime unless they start later");
+        break;
+      case "rosteredDayOff":
+        add(flag, "Rostered day off: every hour costs double time, at least 4 hours");
+        break;
+      case "christmasOnWeekend":
+        add(flag, "Christmas Day falls on a weekend without a public holiday here. Paid the weekend rate, and a substitute day off is owed");
+        break;
+      case "restBetweenShiftsBreach":
+        add(flag, "Too short a break since their last shift, so the whole shift costs a higher rate. Start later to avoid it");
+        break;
+      case "splitShiftDay":
+        add(flag, "More than one shift this day. Each is paid at least the minimum on its own");
+        break;
+      default:
+        break;
+    }
+  }
+
+  const shortfall = result.guaranteedHoursShortfall;
+  if (shortfall && shortfall.hours > 1e-9) {
+    notices.push({
+      staffId: person.staffId,
+      date: null,
+      kind: "guaranteedHoursShortfall",
+      text: `Rostered under their guaranteed hours. The other ${hoursText(shortfall.hours)} are still paid (as wages, leave or a public holiday) and are in the estimate`,
+    });
+  }
+  return notices;
 }

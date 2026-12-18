@@ -8,6 +8,17 @@ import { JURISDICTIONS, type Jurisdiction } from "./awards/public-holidays.ts";
 
 export const AWARD_CODES = ["MA000004", "MA000003", "MA000119", "MA000009"] as const satisfies readonly AwardCode[];
 
+// Awards where a part timer's hours past their agreed hours are overtime unless agreed in
+// writing (Retail 10.6, Fast Food 10.5), so their standing shifts are their agreed hours.
+// Restaurant and Hospitality part timers may be rostered past their guaranteed hours at
+// ordinary rates. Kept as a list so pages need not load the award data; a test checks it
+// against the data.
+export const PART_TIME_AGREED_HOURS_AWARDS = ["MA000004", "MA000003"] as const satisfies readonly AwardCode[];
+
+export function partTimeAgreedHoursMatter(awardCode: AwardCode | null | undefined): boolean {
+  return (PART_TIME_AGREED_HOURS_AWARDS as readonly string[]).includes(awardCode ?? "");
+}
+
 export const AWARD_LABELS: Record<AwardCode, string> = {
   MA000004: "General Retail Industry Award",
   MA000003: "Fast Food Industry Award",

@@ -259,3 +259,19 @@ test("Restaurant and Hospitality apprentices can be saved", () => {
   const wrongAward = merge(NO_WAGE_EXTRAS, { apprentice: waiting }, restaurantCasual);
   assert.ok(!wrongAward.ok && wrongAward.status === 400);
 });
+
+test("pay arrangements Eebra does not cost are full time only and follow the award", () => {
+  assert.ok(merge(NO_WAGE_EXTRAS, { payArrangement: "loadedRate" }, hospitalityFullTimer).ok);
+  const restaurantFullTimer = { ...hospitalityFullTimer, storeAwardCode: "MA000119" as const };
+  assert.ok(merge(NO_WAGE_EXTRAS, { payArrangement: "annualised" }, restaurantFullTimer).ok);
+  const noLoaded = merge(NO_WAGE_EXTRAS, { payArrangement: "loadedRate" }, restaurantFullTimer);
+  assert.ok(!noLoaded.ok && noLoaded.status === 409);
+  const retail = merge(NO_WAGE_EXTRAS, { payArrangement: "annualised" }, { ...hospitalityFullTimer, storeAwardCode: "MA000004" });
+  assert.ok(!retail.ok && retail.status === 409);
+  const casual = merge(NO_WAGE_EXTRAS, { payArrangement: "annualised" }, { ...hospitalityFullTimer, employmentType: "casual" });
+  assert.ok(!casual.ok && casual.status === 400);
+  const moved = merge({ ...NO_WAGE_EXTRAS, payArrangement: "managerSalary" }, {}, { ...hospitalityFullTimer, employmentType: "partTime" });
+  assert.ok(moved.ok && moved.extras.payArrangement === null);
+  const bad = merge(NO_WAGE_EXTRAS, { payArrangement: "salary" }, hospitalityFullTimer);
+  assert.ok(!bad.ok && bad.status === 400);
+});

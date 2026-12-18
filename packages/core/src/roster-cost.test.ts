@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { costWeek } from "./awards/week-cost.ts";
-import { costRosterWeek, shiftKey, shiftTickOffers, type RosterCostInput, type RosterCostPerson, type RosterCostShift } from "./roster-cost.ts";
+import { AWARD_CODES, partTimeAgreedHoursMatter } from "./store-wage-settings.ts";
+import { costRosterWeek, partTimeAgreedHoursCapOvertime, shiftKey, shiftTickOffers, type RosterCostInput, type RosterCostPerson, type RosterCostShift } from "./roster-cost.ts";
 import { NO_WAGE_EXTRAS } from "./staff-wage-settings.ts";
 import { emptyStandingShifts } from "./standing-shifts.ts";
 import type { DayOpeningHours, OpeningHours } from "./types.ts";
@@ -279,4 +280,129 @@ test("a short after school shift on a school day offers the no school today box,
   assert.equal(offer(input().store, TUESDAY, "15:30", "17:00"), null);
   // Not for someone who is not a school student
   assert.equal(shiftTickOffers(retailStore, person(), shift(TUESDAY, "15:30", "17:00"), minutes).schoolDay, null);
+});
+
+// Push 3B: Restaurant and Hospitality
+
+const restaurantStore = { ...input().store, awardCode: "MA000119" as const };
+const hospitalityStore = { ...input().store, awardCode: "MA000009" as const, hospitalityBusiness: "other" as const };
+
+function restaurantPerson(overrides: Partial<RosterCostPerson> = {}): RosterCostPerson {
+  return person({ classification: { awardCode: "MA000119", levelId: "L2" }, ...overrides });
+}
+
+function hospitalityPerson(overrides: Partial<RosterCostPerson> = {}): RosterCostPerson {
+  return person({ classification: { awardCode: "MA000009", levelId: "L2" }, ...overrides });
+}
+
+test("a Restaurant part timer past their standing shifts is costed at ordinary rates, with no agreed in writing box", () => {
+  const partTimer = restaurantPerson({ employmentType: "partTime" });
+  const sixHours = shift(TUESDAY, "09:00", "15:00");
+  const result = costRosterWeek(input({ store: restaurantStore, people: [partTimer], shifts: [sixHours] }));
+  const cost = result.shifts.get(shiftKey(TUESDAY, "P1"));
+  assert.equal(cost?.ordinaryHours, 6);
+  assert.equal(cost?.overtimeHours, 0);
+  assert.equal(shiftTickOffers(restaurantStore, partTimer, sixHours, new Map()).extraHours, null);
+});
+
+test("a Restaurant part timer's standing shifts are a weekly floor, with a notice for the hours not rostered", () => {
+  const standing = { ...emptyStandingShifts(), "2": "T4", "4": "T4" };
+  const result = costRosterWeek(
+    input({ store: restaurantStore, people: [restaurantPerson({ employmentType: "partTime", standingShifts: standing })] }),
+  );
+  const entry = costed(result);
+  assert.equal(entry.result.guaranteedHoursShortfall?.hours, 4);
+  assert.ok(result.notices.some((notice) => notice.kind === "guaranteedHoursShortfall" && /other 4 hours/.test(notice.text)));
+});
+
+test("a Hospitality junior who serves alcohol costs the same as an adult, trade qualified at least the standard rate", () => {
+  const adult = costRosterWeek(input({ store: hospitalityStore, people: [hospitalityPerson()] })).weekCents;
+  const junior = hospitalityPerson({ dateOfBirth: "2010-01-01" });
+  const plain = costRosterWeek(input({ store: hospitalityStore, people: [junior] })).weekCents;
+  const serving = costRosterWeek(input({ store: hospitalityStore, people: [{ ...junior, servesAlcohol: true }] })).weekCents;
+  const qualified = costRosterWeek(input({ store: hospitalityStore, people: [{ ...junior, tradeQualified: true }] })).weekCents;
+  assert.ok(plain < adult);
+  assert.equal(serving, adult);
+  // Trade qualified lifts anyone, adult or junior, to at least the award's standard (tradesperson) rate
+  assert.ok(qualified > adult);
+  const qualifiedAdult = costRosterWeek(input({ store: hospitalityStore, people: [hospitalityPerson({ tradeQualified: true })] })).weekCents;
+  assert.equal(qualified, qualifiedAdult);
+});
+
+test("a Hospitality full timer's longer normal day keeps a 9.5 hour shift ordinary", () => {
+  const long = [shift(TUESDAY, "08:00", "18:00", { unpaidBreakMinutes: 30 })];
+  const fullTimer = hospitalityPerson({ employmentType: "fullTime" });
+  const standard = costRosterWeek(input({ store: hospitalityStore, people: [fullTimer], shifts: long }));
+  assert.ok((standard.shifts.get(shiftKey(TUESDAY, "P1"))?.overtimeHours ?? 0) > 1.8);
+  const nineAndAHalf = costRosterWeek(
+    input({ store: hospitalityStore, people: [{ ...fullTimer, fullTimeDailyMinutes: 570 }], shifts: long }),
+  );
+  assert.equal(nineAndAHalf.shifts.get(shiftKey(TUESDAY, "P1"))?.overtimeHours, 0);
+  // Ignored for anyone not full time
+  const casual = costRosterWeek(
+    input({ store: hospitalityStore, people: [hospitalityPerson({ fullTimeDailyMinutes: 456 })], shifts: long }),
+  );
+  assert.equal(casual.shifts.get(shiftKey(TUESDAY, "P1"))?.overtimeHours, 0);
+});
+
+test("own tools and motel laundry are paid from the person's ticks and the store's business type", () => {
+  const allowanceIds = (result: ReturnType<typeof costRosterWeek>) => costed(result).result.allowances.map((line) => line.id);
+  const tools = costRosterWeek(
+    input({ store: restaurantStore, people: [restaurantPerson({ personAllowances: { ...NO_WAGE_EXTRAS.personAllowances, providesOwnTools: true } })] }),
+  );
+  assert.ok(allowanceIds(tools).includes("tools"));
+  const launders = { personAllowances: { ...NO_WAGE_EXTRAS.personAllowances, launders: true } };
+  const motel = costRosterWeek(
+    input({ store: { ...hospitalityStore, hospitalityBusiness: "motel" }, people: [hospitalityPerson(launders)] }),
+  );
+  assert.ok(allowanceIds(motel).includes("laundryMotel"));
+  const catering = costRosterWeek(
+    input({ store: { ...hospitalityStore, hospitalityBusiness: "catering" }, people: [hospitalityPerson(launders)] }),
+  );
+  assert.ok(allowanceIds(catering).includes("laundryCateringPartTimeCasual"));
+  const other = costRosterWeek(input({ store: hospitalityStore, people: [hospitalityPerson(launders)] }));
+  assert.ok(!allowanceIds(other).some((id) => id.startsWith("laundryCatering") || id === "laundryMotel"));
+});
+
+test("a rostered day off is offered to full and part timers, costs double time and gets a notice", () => {
+  const fullTimer = hospitalityPerson({ employmentType: "fullTime" });
+  const plainShift = shift(TUESDAY, "09:00", "15:00");
+  assert.deepEqual(shiftTickOffers(hospitalityStore, fullTimer, plainShift, new Map()).rosteredDayOff, { percent: 200, minimumHours: 4 });
+  assert.equal(shiftTickOffers(hospitalityStore, hospitalityPerson(), plainShift, new Map()).rosteredDayOff, null);
+  assert.equal(shiftTickOffers(input().store, person({ employmentType: "fullTime" }), plainShift, new Map()).rosteredDayOff, null);
+
+  const ordinary = costRosterWeek(input({ store: hospitalityStore, people: [fullTimer], shifts: [plainShift] }));
+  const dayOff = costRosterWeek(
+    input({ store: hospitalityStore, people: [fullTimer], shifts: [{ ...plainShift, rosteredDayOff: true }] }),
+  );
+  const dayOffShift = dayOff.shifts.get(shiftKey(TUESDAY, "P1"));
+  assert.equal(dayOffShift?.overtimeHours, 6);
+  assert.ok((dayOffShift?.totalCents ?? 0) > (ordinary.shifts.get(shiftKey(TUESDAY, "P1"))?.totalCents ?? 0));
+  const notices = dayOff.notices.filter((notice) => notice.date === TUESDAY);
+  assert.deepEqual(notices.map((notice) => notice.kind), ["rosteredDayOff"]);
+});
+
+test("short shifts get a plain minimum notice: casual 2 hours, full time 6 hours a day", () => {
+  const casual = costRosterWeek(input({ store: restaurantStore, people: [restaurantPerson()], shifts: [shift(TUESDAY, "09:00", "10:30")] }));
+  assert.equal(casual.notices[0]?.text, "Costed as 2 hours, the casual minimum. Lengthen the shift or expect to pay the minimum");
+  assert.equal(casual.notices[0]?.date, TUESDAY);
+  const fullTime = costRosterWeek(
+    input({ store: restaurantStore, people: [restaurantPerson({ employmentType: "fullTime" })], shifts: [shift(TUESDAY, "09:00", "13:00")] }),
+  );
+  assert.ok(fullTime.notices.some((notice) => notice.text.startsWith("Costed as 6 hours, the award's daily minimum")));
+});
+
+test("a full timer on an annualised wage or loaded rate is not costed, with the reason", () => {
+  const result = costRosterWeek(
+    input({ store: hospitalityStore, people: [hospitalityPerson({ employmentType: "fullTime", payArrangement: "loadedRate" })] }),
+  );
+  assert.deepEqual(result.people[0], { staffId: "P1", status: "notCosted", reason: "Loaded rate, which Eebra does not cost" });
+  assert.equal(result.uncostedCount, 1);
+  assert.equal(result.weekCents, 0);
+});
+
+test("the list of awards where part timers' agreed hours matter matches the award data", () => {
+  for (const awardCode of AWARD_CODES) {
+    assert.equal(partTimeAgreedHoursMatter(awardCode), partTimeAgreedHoursCapOvertime(awardCode), awardCode);
+  }
 });

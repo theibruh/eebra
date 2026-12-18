@@ -4,6 +4,8 @@ import type { EmploymentType, OpeningHours, WeekdayKey } from "./types.ts";
 import { measureShift } from "./shift-math.ts";
 import { addDays, isWithinWeek, isoWeekday, weekDates, weekStartFor } from "./roster-week.ts";
 import { checkDayCover, type CoverGap } from "./cover-check.ts";
+import type { AwardCode } from "./awards/award-types.ts";
+import { partTimeAgreedHoursMatter } from "./store-wage-settings.ts";
 
 export interface AttentionStaff {
   staffId: string;
@@ -36,6 +38,9 @@ export interface AttentionStoreInput {
   openingHours: OpeningHours | null;
   // False for a store with no award or state yet. Missing means not known, and the check is skipped.
   hasAward?: boolean;
+  // The store's award. The "no agreed shifts" check only applies under awards where a part
+  // timer's agreed hours decide overtime. Missing means not known, and the check runs.
+  awardCode?: AwardCode | null;
   staff: AttentionStaff[];
   shifts: AttentionShift[];
 }
@@ -167,7 +172,10 @@ export function collectAttention(store: AttentionStoreInput, today: string): Sto
     return age >= 18 && age <= 20;
   });
   if (undated.length > 0) setup.push({ kind: "noStartDate", fullNames: undated });
-  const unagreed = namesWhere((member) => member.employmentType === "partTime" && member.hasStandingShifts === false);
+  const agreedShiftsMatter = store.awardCode === undefined || store.awardCode === null || partTimeAgreedHoursMatter(store.awardCode);
+  const unagreed = agreedShiftsMatter
+    ? namesWhere((member) => member.employmentType === "partTime" && member.hasStandingShifts === false)
+    : [];
   if (unagreed.length > 0) setup.push({ kind: "noAgreedShifts", fullNames: unagreed });
   for (const weekStart of [thisWeekStart, nextWeekStart]) {
     const count = store.shifts.filter(
