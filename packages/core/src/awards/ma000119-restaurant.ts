@@ -260,6 +260,9 @@ export const RESTAURANT_AWARD: AwardData = {
     ],
     sundayMinimum: null,
     restAfterOvertime: { hours: 8, ref: { clause: "23.2(c)" } },
+    // Table 7 prints 200% for full and part time only; casuals have no
+    // rostered days off
+    rosteredDayOff: { percent: 200, minimumHours: 4, employmentTypes: ["fullTime", "partTime"], ref: { clause: "23.1(d), (e)" } },
   },
 
   minimumEngagement: {
@@ -406,4 +409,5 @@ export const RESTAURANT_AWARD: AwardData = {
   higherDuties: { ref: { clause: "18.8" }, wholeShiftAfterHours: 2, inclusive: true },
   recall: null,
   publicHolidaysRef: { clause: "30" },
+  christmasOnWeekend: { employmentTypes: ["fullTime", "partTime"], ref: { clause: "24.4(f), (g)" } },
 };

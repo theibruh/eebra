@@ -180,6 +180,10 @@ export interface WeekShiftInput {
   // roster that day, or on a day they did not work. homeToHomeMinutes is the
   // time from leaving home until getting back, when known.
   recall?: { homeToHomeMinutes?: number };
+  // Restaurant 23.1(d)(e), Hospitality 28.2(d) to (f): worked on the person's
+  // rostered (or accrued) day off. All overtime at 200% or more, at least 4
+  // hours. Full and part time only; ignored for other awards.
+  rosteredDayOff?: boolean;
 }
 
 // Each flag pays only if the store's award defines that allowance. Amounts,
@@ -197,6 +201,10 @@ export interface PersonAllowanceInput {
   providesOwnTools?: boolean;
   // Works in Broken Hill (both awards). Retail pays per hour, Fast Food per week.
   inBrokenHillRegion?: boolean;
+  // Hospitality 26.6(d)(e): set laundry amounts for a catering employer or a
+  // motel. With launders and no arrangement, Hospitality and Restaurant
+  // laundry is an agreed amount Eebra cannot know.
+  laundryArrangement?: "catering" | "motel" | null;
 }
 
 export interface WeekCostInput {
@@ -350,7 +358,9 @@ export interface WeekFlag {
     | "recallMinimum"
     | "guaranteedHoursShortfall"
     | "restAfterOvertime"
-    | "publicHolidayMinimum";
+    | "publicHolidayMinimum"
+    | "rosteredDayOff"
+    | "christmasOnWeekend";
   date?: CalendarDate;
   detail: string;
 }
@@ -947,11 +957,12 @@ function computeAllowances(
       lines.push({ id: a.id, label: a.label, cents: a.amountCents });
       return;
     }
-    if (a.weeklyCapCents != null) {
+    if (a.weeklyCapCents != null || a.perDay === true) {
+      const cap = a.weeklyCapCents ?? Infinity;
       let paid = 0;
       const dates = [...new Set(sortedShifts.map(shift => shift.shiftDate))];
       for (const date of dates) {
-        const cents = Math.min(a.amountCents, a.weeklyCapCents - paid);
+        const cents = Math.min(a.amountCents, cap - paid);
         if (cents <= 0) break;
         paid += cents;
         lines.push({ id: a.id, label: a.label, cents, date });
@@ -970,7 +981,13 @@ function computeAllowances(
   if (person.hasLiquorLicence === true) addForPerson("liquorLicence");
   if (person.inBrokenHillRegion === true) addForPerson("brokenHill");
   if (person.launders === true) {
-    addForPerson(type === "fullTime" ? "laundryFullTime" : "laundryPartTimeCasual");
+    if (person.laundryArrangement === "catering") {
+      addForPerson(type === "fullTime" ? "laundryCateringFullTime" : "laundryCateringPartTimeCasual");
+    } else if (person.laundryArrangement === "motel") {
+      addForPerson("laundryMotel");
+    } else {
+      addForPerson(type === "fullTime" ? "laundryFullTime" : "laundryPartTimeCasual");
+    }
   }
 
   for (let i = 0; i < sortedShifts.length; i++) {
@@ -1387,6 +1404,35 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
   // Restaurant 23.2(c): when the last overtime of the week so far ended
   const restAfterOvertime = award.overtime.restAfterOvertime ?? null;
   let lastOvertimeEndMs = -Infinity;
+  // Overtime late last week counts too: cost last week's shifts on their own
+  // (without the week before them) and take the end of their last overtime
+  if (restAfterOvertime != null && (input.previousWeekShifts ?? []).length > 0) {
+    const previousStart = new Date(Date.parse(`${input.payPeriodStart}T00:00:00Z`) - 7 * 24 * MS_PER_HOUR)
+      .toISOString().slice(0, 10);
+    const lastWeek = (input.previousWeekShifts ?? []).filter(s =>
+      compareDates(s.shiftDate, input.payPeriodStart) < 0 && compareDates(s.shiftDate, previousStart) >= 0);
+    if (lastWeek.length > 0) {
+      const previous = costWeek({
+        ...input,
+        payPeriodStart: previousStart,
+        shifts: lastWeek,
+        previousWeekShifts: undefined,
+        previousWeekWorkedDays: undefined,
+        nextWeekWorkedDays: undefined,
+      });
+      for (const r of previous.shifts) {
+        for (const seg of r.segments) {
+          if (!(seg.bandId ?? "").startsWith("overtime-")) continue;
+          lastOvertimeEndMs = Math.max(lastOvertimeEndMs, segmentEndMs(seg, input.jurisdiction));
+        }
+      }
+    }
+  }
+  // Restaurant and Hospitality: a shift on a rostered day off is all overtime
+  const rdoRule = award.overtime.rosteredDayOff ?? null;
+  const rdoApplies = (shift: WeekShiftInput) => rdoRule != null
+    && shift.rosteredDayOff === true
+    && rdoRule.employmentTypes.includes(input.employmentType);
 
   for (let i = 0; i < sorted.length; i++) {
     const shift = sorted[i]!;
@@ -1405,7 +1451,8 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
         detail: `Starts less than ${restAfterOvertime!.hours}h after overtime ended, so the whole shift is overtime (clause ${restAfterOvertime!.ref.clause})`,
       });
     }
-    const allOvertime = isAllOvertimeDay(shift.shiftDate) || separateBlock[i] === true || shortRestAfterOvertime;
+    const onRdo = rdoApplies(shift);
+    const allOvertime = isAllOvertimeDay(shift.shiftDate) || separateBlock[i] === true || shortRestAfterOvertime || onRdo;
     if (separateBlock[i] === true) {
       flags.push({
         kind: "separateBlockOvertime",
@@ -1518,6 +1565,29 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
       }
     }
 
+    // Rostered day off: every overtime piece at the day off rate, or the
+    // higher rate the piece already has (Sunday, public holiday)
+    if (onRdo) {
+      const floor = rdoRule!.percent;
+      segments = segments.map(seg => {
+        if (!(seg.bandId ?? "").startsWith("overtime-") || seg.percent >= floor) return seg;
+        return {
+          ...seg,
+          percent: floor,
+          cents: roundCents(shiftResult.base.permanentHourlyCents * floor * seg.hours / 100),
+          bandLabel: `${seg.bandLabel} (rostered day off)`,
+        };
+      });
+      overtimeCents = segments
+        .filter(seg => (seg.bandId ?? "").startsWith("overtime-"))
+        .reduce((sum, seg) => sum + seg.cents, 0);
+      flags.push({
+        kind: "rosteredDayOff",
+        date: shift.shiftDate,
+        detail: `Worked on a rostered day off: all overtime at ${floor}% or more, paid for at least ${rdoRule!.minimumHours}h (clause ${rdoRule!.ref.clause})`,
+      });
+    }
+
     const grossCents = ordinaryCents + overtimeCents;
     const totalCents = grossCents - breakDeductionCents;
 
@@ -1602,6 +1672,26 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
         }
       }
       latestEndMs = Math.max(latestEndMs, shiftEndUtc(curr).getTime());
+    }
+  }
+
+  // Christmas Day on a weekend that is not a public holiday (Restaurant
+  // 24.4(f), Hospitality 29.4(f)): the pay is the weekend rate already
+  // costed, and a substitute day off is owed, so only flag it
+  const christmas = award.christmasOnWeekend ?? null;
+  if (christmas != null && christmas.employmentTypes.includes(input.employmentType)) {
+    const flagged = new Set<CalendarDate>();
+    for (const shift of sorted) {
+      const date = shift.shiftDate;
+      if (date.slice(5) !== "12-25" || flagged.has(date)) continue;
+      const day = dayTypeFor(date, input.jurisdiction, regions);
+      if (day !== "saturday" && day !== "sunday") continue;
+      flagged.add(date);
+      flags.push({
+        kind: "christmasOnWeekend",
+        date,
+        detail: `Christmas Day on a ${day === "saturday" ? "Saturday" : "Sunday"} that is not a public holiday here: paid the weekend rate, and a substitute day off is owed (clause ${christmas.ref.clause})`,
+      });
     }
   }
 
@@ -1745,8 +1835,15 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
           isHolidayMinimum = true;
         }
       }
+      // Rostered day off: the shift is all overtime, so the day off minimum
+      // replaces the ordinary hours day minimum
+      const onRdo = rdoApplies(shift);
+      if (onRdo) {
+        minimumHours = Math.max(rdoRule!.minimumHours, isHolidayMinimum ? minimumHours : 0);
+        if (!isHolidayMinimum) clause = rdoRule!.ref.clause;
+      }
       if (minimumHours <= 0) continue;
-      const perDay = minimumPerDay && !isRecall;
+      const perDay = minimumPerDay && !isRecall && !onRdo;
       if (perDay && lastIndexOnDate.get(shift.shiftDate) !== i) continue;
       const paidHours = perDay ? paidOnDate(shift.shiftDate) : target.ordinaryHours + target.overtimeHours;
       if (paidHours <= 1e-9) continue;

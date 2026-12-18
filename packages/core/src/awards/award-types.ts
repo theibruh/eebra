@@ -97,15 +97,24 @@ export interface JuniorRules {
 export interface ApprenticeScheme {
   id: string;
   label: string;
-  lengthYears: 3 | 4;
+  lengthYears: 2 | 3 | 4;
   // "before" means the apprenticeship began before 1 January 2014
   started: "before2014" | "from2014";
   // Null when the award does not split by year 12
   completedYear12: boolean | null;
-  // Index 0 is the first year
+  // Index 0 is the first year. Empty when the scheme is paid in stages.
   percentByYear: AwardPercent[];
+  // Schemes paid in 6 month stages instead of years (Hospitality waiting,
+  // Table 10). Index 0 is the first 6 months.
+  sixMonthStages?: ApprenticeStage[];
   ref: ClauseRef;
 }
+
+// One 6 month stage: a percent of the standard weekly rate, or midway between
+// the standard weekly rate and a classification's weekly rate or the stage before
+export type ApprenticeStage =
+  | { kind: "percent"; percent: AwardPercent }
+  | { kind: "midwayToStandard"; from: { classificationId: string } | "previousStage" };
 
 export interface AdultApprenticeRules {
   ref: ClauseRef;
@@ -186,6 +195,14 @@ export interface OvertimeRules {
   // Restaurant 23.2(c): a shift starting less than this many hours after
   // overtime ended is all overtime
   restAfterOvertime?: { hours: number; ref: ClauseRef } | null;
+  // Restaurant 23.1(d)(e), Hospitality 28.2(d) to (f): work on a rostered day
+  // off is all overtime at this percent or more, paid for at least minimumHours
+  rosteredDayOff?: {
+    percent: AwardPercent;
+    minimumHours: number;
+    employmentTypes: EmploymentType[];
+    ref: ClauseRef;
+  } | null;
 }
 
 export interface OrdinaryHoursRules {
@@ -352,6 +369,8 @@ export interface Allowance {
   when: string;
   // Per shift amounts that stop at a weekly maximum
   weeklyCapCents?: Cents;
+  // A person amount paid once for each day worked, however many shifts
+  perDay?: boolean;
   ref: ClauseRef;
 }
 
@@ -447,4 +466,9 @@ export interface AwardData {
   higherDuties: HigherDutiesRules | null;
   recall: RecallRules | null;
   publicHolidaysRef: ClauseRef;
+  // Restaurant 24.4(f)(g), Hospitality 29.4(f)(g): full and part timers who
+  // work 25 December on a Saturday or Sunday that is not a public holiday get
+  // the higher of 125% and the weekend rate (always the weekend rate in these
+  // awards) plus a substitute day off, so only a flag is raised
+  christmasOnWeekend?: { employmentTypes: EmploymentType[]; ref: ClauseRef } | null;
 }

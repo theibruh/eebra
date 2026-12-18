@@ -64,6 +64,9 @@ export interface ApprenticeInput {
   schemeId: string;
   // Year of the apprenticeship, 1 for the first year
   year: number;
+  // For schemes paid in 6 month stages (Hospitality waiting): the stage, 1
+  // for the first 6 months. Required for those schemes.
+  stage?: number;
   // 21 or over at the start of the apprenticeship (Retail clause 2)
   adultApprentice: boolean;
   // Retail 17.4(c): employed by this employer before the apprenticeship for at
@@ -184,7 +187,34 @@ function apprenticeHourlyCents(
     throw new Error(`Apprentice year must be 1 to ${scheme.lengthYears} for ${scheme.id}, got ${input.year}`);
   }
   const standardWeekly = findClassificationRate(baseEntry, rules.standardClassificationId).weeklyCents;
-  let weekly = roundCents(standardWeekly * scheme.percentByYear[input.year - 1]! / 100);
+  let weekly: Cents;
+  if (scheme.sixMonthStages != null) {
+    const stages = scheme.sixMonthStages;
+    const stage = input.stage;
+    if (stage == null || !Number.isInteger(stage) || stage < 1 || stage > stages.length) {
+      throw new Error(`Apprentice stage must be 1 to ${stages.length} for ${scheme.id}, got ${stage}`);
+    }
+    if (Math.ceil(stage / 2) !== input.year) {
+      throw new Error(`Apprentice stage ${stage} is not in year ${input.year}`);
+    }
+    // Hospitality Table 10, weekly figures checked against the pay guide
+    let previous: Cents = 0;
+    weekly = 0;
+    for (let k = 0; k < stage; k++) {
+      const step = stages[k]!;
+      if (step.kind === "percent") {
+        weekly = roundCents(standardWeekly * step.percent / 100);
+      } else {
+        const from = step.from === "previousStage"
+          ? previous
+          : findClassificationRate(baseEntry, step.from.classificationId).weeklyCents;
+        weekly = roundCents((from + standardWeekly) / 2);
+      }
+      previous = weekly;
+    }
+  } else {
+    weekly = roundCents(standardWeekly * scheme.percentByYear[input.year - 1]! / 100);
+  }
   if (input.adultApprentice && scheme.started === "from2014") {
     if (input.year === 1) {
       weekly = Math.max(weekly, roundCents(standardWeekly * rules.adult.firstYearMinPercentOfStandard / 100));

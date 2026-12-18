@@ -152,6 +152,24 @@ export const HOSPITALITY_AWARD: AwardData = {
         percentByYear: [55, 65, 80, 95],
         ref: { clause: "19.1(b)", variation: "PR799290" },
       },
+      {
+        // Table 10: 70% and 85% of the standard rate, then midway between
+        // food and beverage attendant grade 2 (Level 2) and the standard
+        // rate, then midway between that and the standard rate
+        id: "waitingTwoYear",
+        label: "Waiting apprenticeship, 2 years",
+        lengthYears: 2,
+        started: "from2014",
+        completedYear12: null,
+        percentByYear: [],
+        sixMonthStages: [
+          { kind: "percent", percent: 70 },
+          { kind: "percent", percent: 85 },
+          { kind: "midwayToStandard", from: { classificationId: "L2" } },
+          { kind: "midwayToStandard", from: "previousStage" },
+        ],
+        ref: { clause: "19.2, Table 10", variation: "PR799290" },
+      },
     ],
     adult: {
       ref: { clause: "19.5" },
@@ -274,6 +292,8 @@ export const HOSPITALITY_AWARD: AwardData = {
     ],
     sundayMinimum: null,
     restAfterOvertime: null,
+    // Rostered or accrued day off, full and part time
+    rosteredDayOff: { percent: 200, minimumHours: 4, employmentTypes: ["fullTime", "partTime"], ref: { clause: "28.2(d) to (f)" } },
   },
 
   minimumEngagement: {
@@ -417,6 +437,43 @@ export const HOSPITALITY_AWARD: AwardData = {
             ref: { clause: "26.6" },
           },
           {
+            id: "laundryCateringFullTime",
+            label: "Laundry",
+            kind: "person",
+            unit: "perWeek",
+            amountCents: 616,
+            employmentTypes: ["fullTime"],
+            countsForSuper: false,
+            when: "Catering employer, full time, launders their uniform",
+            ref: { clause: "26.6(d)" },
+          },
+          {
+            // Per uniform; costed as one uniform for each day worked
+            id: "laundryCateringPartTimeCasual",
+            label: "Laundry",
+            kind: "person",
+            unit: "perShift",
+            amountCents: 210,
+            perDay: true,
+            employmentTypes: ["partTime", "casual"],
+            countsForSuper: false,
+            when: "Catering employer, part time or casual, per uniform laundered",
+            ref: { clause: "26.6(d)" },
+          },
+          {
+            // Per uniform; costed as one uniform for each day worked
+            id: "laundryMotel",
+            label: "Laundry",
+            kind: "person",
+            unit: "perShift",
+            amountCents: 246,
+            weeklyCapCents: 765,
+            employmentTypes: null,
+            countsForSuper: false,
+            when: "Motel employee, per uniform laundered, up to a weekly maximum",
+            ref: { clause: "26.6(e)" },
+          },
+          {
             id: "transport",
             label: "Late or early transport",
             kind: "shift",
@@ -457,4 +514,5 @@ export const HOSPITALITY_AWARD: AwardData = {
   higherDuties: { ref: { clause: "22" }, wholeShiftAfterHours: 2, inclusive: true },
   recall: null,
   publicHolidaysRef: { clause: "35" },
+  christmasOnWeekend: { employmentTypes: ["fullTime", "partTime"], ref: { clause: "29.4(f), (g)" } },
 };

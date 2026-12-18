@@ -425,3 +425,127 @@ test("Both awards: a 17 year old who serves alcohol is costed at the adult rate"
     assert.equal(trade.shifts[0]!.base.permanentHourlyCents, 2708, award);
   }
 });
+
+// ---------- Rostered day off ----------
+
+test("Both awards: work on a rostered day off is all overtime at 200%", () => {
+  for (const award of both) {
+    // Monday 9am to 3pm: 6h at 200%, not 150% for the first 2 hours
+    const r = week({ award, type: "fullTime", shifts: [
+      { shiftDate: "2026-12-14", startTime: "09:00", endTime: "15:00", rosteredDayOff: true },
+    ] });
+    assert.equal(r.ordinaryHoursTotal, 0, award);
+    assert.deepEqual(overtimePieces(r).map(p => p[1]), overtimePieces(r).map(() => 200), award);
+    assert.equal(r.overtimeCentsTotal, L3 * 2 * 6, award);
+    assert.ok(r.flags.some(f => f.kind === "rosteredDayOff"), award);
+  }
+});
+
+test("Restaurant: a 3 hour Saturday on a day off is paid 4 hours at 200%", () => {
+  // Saturday overtime would start at 175%; the day off rate lifts it to 200%
+  const r = week({ award: "MA000119", type: "partTime", shifts: [
+    { shiftDate: "2026-12-19", startTime: "10:00", endTime: "13:00", rosteredDayOff: true },
+  ] });
+  assert.equal(r.minimumEngagementHoursTotal, 1);
+  assert.equal(r.grandTotalCents, L3 * 2 * 4);
+  // Overtime earns no super
+  assert.equal(r.superCents, 0);
+});
+
+test("Both awards: a day off that is a public holiday keeps the holiday rate", () => {
+  for (const award of both) {
+    const r = week({ award, type: "fullTime", payPeriodStart: "2026-12-21", shifts: [
+      { shiftDate: "2026-12-25", startTime: "10:00", endTime: "12:00", rosteredDayOff: true },
+    ] });
+    assert.equal(r.minimumEngagementHoursTotal, 2, award);
+    assert.ok(r.shifts[0]!.segments.every(s => s.percent === 225), award);
+  }
+});
+
+test("A rostered day off is ignored for casuals and for Retail", () => {
+  const casual = week({ award: "MA000119", type: "casual", shifts: [
+    { shiftDate: "2026-12-14", startTime: "09:00", endTime: "15:00", rosteredDayOff: true },
+  ] });
+  assert.equal(casual.ordinaryHoursTotal, 6);
+  const retail = costWeek({
+    awardCode: "MA000004", classificationId: "L1", payPeriodStart: "2026-12-14",
+    dateOfBirth: "1995-01-15", startDate: "2024-01-01", employmentType: "fullTime", jurisdiction: "NSW",
+    shifts: [{ shiftDate: "2026-12-14", startTime: "09:00", endTime: "15:00", rosteredDayOff: true }],
+  });
+  assert.equal(retail.ordinaryHoursTotal, 6);
+});
+
+// ---------- 8 hour break after overtime, across weeks ----------
+
+test("Restaurant: overtime late last week makes an early Monday all overtime", () => {
+  // Last Sunday 7am to 8pm, 13h: 1.5h overtime ending 8pm. Monday starts 3am
+  const lastWeek = [{ shiftDate: "2026-12-13", startTime: "07:00", endTime: "20:00" }];
+  const early = week({ award: "MA000119", type: "fullTime", shifts: [
+    { shiftDate: "2026-12-14", startTime: "03:00", endTime: "09:00" },
+  ], extra: { previousWeekShifts: lastWeek } });
+  assert.equal(early.shifts[0]!.overtimeHours, 6);
+  assert.ok(early.flags.some(f => f.kind === "restAfterOvertime"));
+  // Starting at 4am gives the full 8 hours
+  const later = week({ award: "MA000119", type: "fullTime", shifts: [
+    { shiftDate: "2026-12-14", startTime: "04:00", endTime: "10:00" },
+  ], extra: { previousWeekShifts: lastWeek } });
+  assert.equal(later.shifts[0]!.ordinaryHours, 6);
+  // No overtime last week, no effect
+  const noOvertime = week({ award: "MA000119", type: "fullTime", shifts: [
+    { shiftDate: "2026-12-14", startTime: "03:00", endTime: "09:00" },
+  ], extra: { previousWeekShifts: [{ shiftDate: "2026-12-13", startTime: "12:00", endTime: "20:00" }] } });
+  assert.equal(noOvertime.shifts[0]!.ordinaryHours, 6);
+});
+
+// ---------- Hospitality laundry amounts ----------
+
+test("Hospitality: catering laundry is $6.16 a week full time, $2.10 a day otherwise", () => {
+  const launders = (arrangement: "catering" | "motel" | null) => ({ personAllowances: { launders: true, laundryArrangement: arrangement } });
+  const laundryIds = ["laundryCateringFullTime", "laundryCateringPartTimeCasual", "laundryMotel"];
+  const ft = week({ award: "MA000009", type: "fullTime", shifts: fiveDays, extra: launders("catering") });
+  assert.deepEqual(linesOf(ft, ...laundryIds), [616]);
+  const casual = week({ award: "MA000009", type: "casual", shifts: fiveDays, extra: launders("catering") });
+  assert.deepEqual(linesOf(casual, ...laundryIds), [210, 210, 210, 210, 210]);
+  // Two shifts on one day: one uniform
+  const twoOnOneDay = week({ award: "MA000009", type: "casual", shifts: [
+    { shiftDate: "2026-12-14", startTime: "07:00", endTime: "10:00" },
+    { shiftDate: "2026-12-14", startTime: "17:00", endTime: "20:00" },
+  ], extra: launders("catering") });
+  assert.deepEqual(linesOf(twoOnOneDay, ...laundryIds), [210]);
+  // Motel: $2.46 a day up to $7.65 a week
+  const motel = week({ award: "MA000009", type: "partTime", shifts: fiveDays, extra: launders("motel") });
+  assert.deepEqual(linesOf(motel, ...laundryIds), [246, 246, 246, 27]);
+  // Anyone else: an agreed amount, not costed
+  const other = week({ award: "MA000009", type: "casual", shifts: fiveDays, extra: launders(null) });
+  assert.equal(other.allowances.filter(a => a.id.startsWith("laundry")).length, 0);
+  // Laundry is an expense, no super
+  assert.equal(casual.superCents, Math.round(casual.ordinaryCentsTotal * SUPER_PERCENT / 100));
+});
+
+test("Restaurant: the catering and motel laundry amounts do not apply", () => {
+  const r = week({ award: "MA000119", type: "casual", shifts: fiveDays, extra: { personAllowances: { launders: true, laundryArrangement: "motel" } } });
+  assert.equal(r.allowances.filter(a => a.id.startsWith("laundry")).length, 0);
+});
+
+// ---------- Christmas Day on a weekend ----------
+
+test("Both awards: Christmas on a weekend that is not a holiday is flagged for a day off", () => {
+  for (const award of both) {
+    // 25 December 2032 is a Saturday. Holidays for 2032 are not loaded, so
+    // it reads as a plain Saturday: paid 125%, flagged for the substitute day
+    const r = week({ award, type: "partTime", payPeriodStart: "2032-12-20", shifts: [
+      { shiftDate: "2032-12-25", startTime: "10:00", endTime: "14:00" },
+    ] });
+    assert.ok(r.flags.some(f => f.kind === "christmasOnWeekend"), award);
+    assert.ok(r.shifts[0]!.segments.every(s => s.percent === 125), award);
+    const casual = week({ award, type: "casual", payPeriodStart: "2032-12-20", shifts: [
+      { shiftDate: "2032-12-25", startTime: "10:00", endTime: "14:00" },
+    ] });
+    assert.ok(!casual.flags.some(f => f.kind === "christmasOnWeekend"), award);
+    // 25 December 2027 is a Saturday and a public holiday everywhere: no flag
+    const y2027 = week({ award, type: "partTime", payPeriodStart: "2027-12-20", shifts: [
+      { shiftDate: "2027-12-25", startTime: "10:00", endTime: "14:00" },
+    ] });
+    assert.ok(!y2027.flags.some(f => f.kind === "christmasOnWeekend"), award);
+  }
+});

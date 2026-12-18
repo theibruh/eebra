@@ -385,6 +385,15 @@ export function apprenticeYearOn(startDate: CalendarDate, onDate: CalendarDate):
   return Math.max(0, years) + 1;
 }
 
+// The 6 month stage of the apprenticeship on a given day, 1 for the first 6
+// months (Hospitality waiting apprentices, Table 10)
+export function apprenticeStageOn(startDate: CalendarDate, onDate: CalendarDate): number {
+  let months = (Number(onDate.slice(0, 4)) - Number(startDate.slice(0, 4))) * 12
+    + Number(onDate.slice(5, 7)) - Number(startDate.slice(5, 7));
+  if (onDate.slice(8) < startDate.slice(8)) months -= 1;
+  return Math.floor(Math.max(0, months) / 6) + 1;
+}
+
 // 21 or over on the first day of the apprenticeship (Retail clause 2)
 export function isAdultApprentice(dateOfBirth: CalendarDate, apprenticeStart: CalendarDate): boolean {
   return apprenticeYearOn(dateOfBirth, apprenticeStart) - 1 >= 21;

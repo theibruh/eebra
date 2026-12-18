@@ -16,7 +16,7 @@ interface RateOptions {
   age?: number;
   servesAlcohol?: boolean;
   tradeQualified?: boolean;
-  apprentice?: { schemeId: string; year: number; adultApprentice: boolean };
+  apprentice?: { schemeId: string; year: number; stage?: number; adultApprentice: boolean };
 }
 
 function rate(award: AwardCode, classificationId: string, type: EmploymentType, options: RateOptions = {}) {
@@ -207,4 +207,23 @@ test("Hospitality apprentices, junior and adult", () => {
     const a = rate("MA000009", "L1", "fullTime", { age: 25, apprentice: { schemeId: "tradeFourYear", year, adultApprentice: true } });
     assert.equal(a.hourlyCents, adult[year - 1], `adult year ${year}`);
   }
+});
+
+test("Hospitality waiting apprentices, 6 month stages from Table 10", () => {
+  // Pay guide: $20.62, $25.03, $28.27 (midway between Level 2 and standard
+  // weekly, $1,074.10), $28.86 (midway between that and standard, $1,096.60).
+  // Adults: at least 80% of standard in the first year ($23.56), at least the
+  // lowest adult rate later.
+  const junior = [2062, 2503, 2827, 2886];
+  const adult = [2356, 2503, 2827, 2886];
+  for (let stage = 1; stage <= 4; stage++) {
+    const year = Math.ceil(stage / 2);
+    const j = rate("MA000009", "L1", "fullTime", { age: 17, apprentice: { schemeId: "waitingTwoYear", year, stage, adultApprentice: false } });
+    assert.equal(j.hourlyCents, junior[stage - 1], `junior stage ${stage}`);
+    const a = rate("MA000009", "L1", "fullTime", { age: 25, apprentice: { schemeId: "waitingTwoYear", year, stage, adultApprentice: true } });
+    assert.equal(a.hourlyCents, adult[stage - 1], `adult stage ${stage}`);
+  }
+  // A stage is required, and must sit in the year given
+  assert.throws(() => rate("MA000009", "L1", "fullTime", { apprentice: { schemeId: "waitingTwoYear", year: 1, adultApprentice: false } }));
+  assert.throws(() => rate("MA000009", "L1", "fullTime", { apprentice: { schemeId: "waitingTwoYear", year: 1, stage: 3, adultApprentice: false } }));
 });

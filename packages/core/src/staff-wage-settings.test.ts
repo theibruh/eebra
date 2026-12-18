@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   NO_WAGE_EXTRAS,
+  apprenticeStageOn,
   apprenticeYearOn,
   checkStartAfterBirth,
   classificationForStore,
@@ -181,4 +182,12 @@ test("apprentice year and adult status come from the dates", () => {
   assert.equal(apprenticeYearOn("2024-02-29", "2027-03-01"), 4);
   assert.equal(isAdultApprentice("2004-02-03", "2025-02-03"), true);
   assert.equal(isAdultApprentice("2004-02-04", "2025-02-03"), false);
+});
+
+test("apprenticeStageOn counts 6 month stages", () => {
+  assert.equal(apprenticeStageOn("2026-01-15", "2026-01-15"), 1);
+  assert.equal(apprenticeStageOn("2026-01-15", "2026-07-14"), 1);
+  assert.equal(apprenticeStageOn("2026-01-15", "2026-07-15"), 2);
+  assert.equal(apprenticeStageOn("2026-01-15", "2027-01-15"), 3);
+  assert.equal(apprenticeStageOn("2026-01-15", "2027-07-15"), 4);
 });

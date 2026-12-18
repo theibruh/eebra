@@ -18,6 +18,7 @@ import { addDays, isoWeekday, isWithinWeek } from "./roster-week.ts";
 import { isSchoolDay } from "./school-terms.ts";
 import { measureShift } from "./shift-math.ts";
 import {
+  apprenticeStageOn,
   apprenticeYearOn,
   classificationForStore,
   isAdultApprentice,
@@ -237,12 +238,14 @@ function engineInputFor(context: PersonWeekContext, weekStart: CalendarDate, ord
   let apprentice: WeekCostInput["apprentice"] = null;
   if (person.apprentice && award?.apprentices) {
     const scheme = award.apprentices.schemes.find((candidate) => candidate.id === person.apprentice?.schemeId);
-    const year = apprenticeYearOn(person.apprentice.startDate, weekStart);
+    const stage = scheme?.sixMonthStages != null ? apprenticeStageOn(person.apprentice.startDate, weekStart) : null;
+    const year = stage != null ? Math.ceil(stage / 2) : apprenticeYearOn(person.apprentice.startDate, weekStart);
     // Before it starts or after its last year, they are paid as their own classification
     if (scheme && person.apprentice.startDate <= weekStart && year <= scheme.lengthYears) {
       apprentice = {
         schemeId: scheme.id,
         year,
+        ...(stage != null ? { stage } : {}),
         adultApprentice: isAdultApprentice(person.dateOfBirth, person.apprentice.startDate),
         keepsPriorRate: person.apprentice.keepsPriorRate,
       };
