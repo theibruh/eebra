@@ -790,3 +790,59 @@
     max-width: none;
   }
 }
+
+/* A day off chip offered on every full and part time shift, kept quiet until it is ticked */
+.rosterChipQuiet {
+  background: transparent;
+  border: 1px dashed var(--border-cool);
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+
+.rosterChipButton.rosterChipQuiet:hover {
+  background: #f3f6f6;
+}
+
+/* Cost notes from the wage estimate: short minimums, rostered days off and so on */
+.rosterNotes {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 4px;
+  background: #ffffff;
+  border: 1px solid var(--border-cool);
+  border-left: var(--strip-width) solid var(--teal);
+}
+
+.rosterNotes summary,
+.rosterNotesTitle {
+  margin: 0;
+  font-weight: 600;
+}
+
+.rosterNotes summary {
+  cursor: pointer;
+  /* With the line height this makes a 44px tap target */
+  padding: 10px 0;
+  margin: -8px 0;
+}
+
+.rosterNotesList {
+  margin: 10px 0 0;
+  padding-left: 18px;
+}
+
+.rosterNotesList li + li {
+  margin-top: 4px;
+}
+
+.rosterNotesWho {
+  font-weight: 600;
+}
+
+.rosterNotesDay {
+  margin-top: 12px;
+}
+
+.rosterDayOffBox {
+  margin-top: 12px;
+}

@@ -207,8 +207,12 @@ function joinWithAnd(parts: string[]): string {
 function notCostedReason(name: string, entry: PersonCost): string {
   if (entry.status === "missing") return `${name} has no ${joinWithAnd(entry.missing)}`;
   if (entry.status === "failed") return `${name}: ${entry.message}`;
+  if (entry.status === "notCosted") return `${name}: ${entry.reason}`;
   return name;
 }
+
+// Cost notes start folded when there are more than this many
+const NOTES_OPEN_UP_TO = 4;
 
 // Shown under the grid on a wide screen, so the people beyond the first few stay one tap away
 const NOT_COSTED_SHOWN = 3;
@@ -428,8 +432,17 @@ export function RosterPage() {
   function offersFor(member: StaffView, shift: RosterShiftView): ShiftTickOffers | null {
     if (!chosenStore || personCostById.get(member.staffId)?.status !== "costed") return null;
     const offers = shiftTickOffers(chosenStore, member, shift, templatePaidMinutes);
-    return offers.extraHours || offers.schoolDay ? offers : null;
+    return offers.extraHours || offers.schoolDay || offers.rosteredDayOff ? offers : null;
   }
+
+  // The engine's notes for people still on the team, with their names, in date order
+  const nameById = new Map(team.staff.map((member) => [member.staffId, member.fullName]));
+  const notices = storeCostable
+    ? (rosterCost?.notices ?? []).flatMap((notice) => {
+        const fullName = nameById.get(notice.staffId);
+        return fullName ? [{ ...notice, fullName }] : [];
+      })
+    : [];
 
   function dayCents(date: string): number {
     return rosterCost?.dayCents.get(date) ?? 0;
@@ -526,8 +539,18 @@ export function RosterPage() {
     } else if (offers?.schoolDay) {
       label = shift.noSchoolToday ? "No school" : "School day";
       tone = "rosterChipNote";
+    } else if (offers?.rosteredDayOff) {
+      // Every full and part time shift can be a day off, so the chip stays quiet until it is ticked
+      if (shift.rosteredDayOff) {
+        label = "Day off";
+      } else if (!overtime) {
+        label = "Day off?";
+        tone = "rosterChipQuiet";
+      }
     }
     if (!label) return null;
+    // On a phone the day off ticks sit in their own box under the list, so the quiet chip is left out
+    if (tone === "rosterChipQuiet" && !asButton) return null;
     if (!offers || !asButton) return <span className={`rosterChip ${tone}`}>{label}</span>;
 
     const cell = cellKey(shift.staffId, shift.date);
@@ -538,7 +561,7 @@ export function RosterPage() {
         type="button"
         className={`rosterChip ${tone} rosterChipButton`}
         aria-expanded={open}
-        aria-label={`${label}. ${offers.extraHours ? "Extra hours" : "School day"} for ${member.fullName} on ${dayName}`}
+        aria-label={`${label}. ${offers.extraHours ? "Extra hours" : offers.schoolDay ? "School day" : "Rostered day off"} for ${member.fullName} on ${dayName}`}
         onClick={() => setOpenTick(open ? null : { key: weekKey, cell })}
       >
         {label}
@@ -596,6 +619,15 @@ export function RosterPage() {
           : "Extra hours agreed in writing (paid at the normal rate)";
       checked = shift.extraHoursAgreed;
       change = { extraHoursAgreed: !checked };
+    } else if (offers.rosteredDayOff) {
+      const { percent, minimumHours } = offers.rosteredDayOff;
+      const double = percent === 200 ? "double time" : `${percent}%`;
+      intro = shift.rosteredDayOff
+        ? `${member.fullName}'s shift is costed as their rostered day off: every hour at ${double}, paid for at least ${minimumHours} hours.`
+        : `If ${dayName} is ${member.fullName}'s rostered day off, every hour costs ${double}, paid for at least ${minimumHours} hours.`;
+      label = "This is their rostered day off";
+      checked = shift.rosteredDayOff;
+      change = { rosteredDayOff: !checked };
     } else {
       const school = offers.schoolDay!;
       intro = shift.noSchoolToday
@@ -814,17 +846,49 @@ export function RosterPage() {
       count +
       days.filter((date) => {
         const shift = shiftByCell.get(cellKey(member.staffId, date));
-        return !!shift && offersFor(member, shift) !== null;
+        const offers = shift ? offersFor(member, shift) : null;
+        return !!offers && (offers.extraHours !== null || offers.schoolDay !== null);
       }).length
     );
   }, 0);
+  // Full and part timers under Restaurant or Hospitality can have any shift marked as their rostered day off
+  const dayOffOffered = shifts.some((shift) => {
+    const member = team.staff.find((row) => row.staffId === shift.staffId);
+    return !!member && offersFor(member, shift)?.rosteredDayOff != null;
+  });
 
   // Phone: every tick box for the chosen day sits under the list, no tap needed
+  // A day off can be marked on any full or part timer's shift, so those share one short box
   const dayTickBoxes = team.staff.flatMap((member) => {
     const shift = shiftByCell.get(cellKey(member.staffId, day));
     const offers = shift ? offersFor(member, shift) : null;
-    return shift && offers ? [renderTickBox(member, shift, offers, "dayTick")] : [];
+    if (!shift || !offers || (offers.rosteredDayOff && !offers.extraHours && !offers.schoolDay)) return [];
+    return [renderTickBox(member, shift, offers, "dayTick")];
   });
+  const dayOffRows = team.staff.flatMap((member) => {
+    const shift = shiftByCell.get(cellKey(member.staffId, day));
+    const offers = shift ? offersFor(member, shift) : null;
+    return shift && offers?.rosteredDayOff ? [{ member, shift, minimumHours: offers.rosteredDayOff.minimumHours }] : [];
+  });
+  const dayNotices = notices.filter((notice) => notice.date === day || notice.date === null);
+
+  function renderNoticeList(shown: typeof notices, withDates: boolean) {
+    return (
+      <ul className="rosterNotesList">
+        {shown.map((notice, index) => (
+          <li key={`${notice.staffId}|${notice.date ?? "week"}|${notice.kind}|${index}`}>
+            <span className="rosterNotesWho">
+              {notice.fullName}
+              {withDates || notice.date === null
+                ? `, ${notice.date === null ? "this week" : formatDay(notice.date, { weekday: "short", day: "numeric", month: "short" })}`
+                : ""}
+            </span>{" "}
+            {notice.text}.
+          </li>
+        ))}
+      </ul>
+    );
+  }
 
   // Phone only: the chosen day's opening hours as a timeline, a bar per person on and a band per gap.
   // It repeats what the list and status line say, so screen readers skip it.
@@ -1100,6 +1164,21 @@ export function RosterPage() {
             </div>
           )}
 
+          {ready && hasTeam && notices.length > 0 && (
+            <details className="rosterWide rosterNotes" open={notices.length <= NOTES_OPEN_UP_TO}>
+              <summary>
+                {notices.length === 1 ? "1 cost note" : `${notices.length} cost notes`} this week
+              </summary>
+              {renderNoticeList(notices, true)}
+            </details>
+          )}
+
+          {ready && hasTeam && dayOffOffered && (
+            <p className="rosterWide bannerNotice rosterTickHint">
+              To cost a full or part timer's shift as their rostered day off, click Day off? on the shift.
+            </p>
+          )}
+
           {ready && hasTeam && weekTickCount > 0 && (
             <p className="rosterWide bannerNotice rosterTickHint">
               {weekTickCount === 1 ? "1 shift has" : `${weekTickCount} shifts have`} a box to tick, for extra hours agreed in
@@ -1242,6 +1321,37 @@ export function RosterPage() {
                   })}
                 </ul>
                 {dayTickBoxes.length > 0 && <div className="rosterDayTicks">{dayTickBoxes}</div>}
+                {dayOffRows.length > 0 && (
+                  <div className="rosterTickBox rosterDayOffBox">
+                    <p className="rosterTickTitle">Rostered days off</p>
+                    <p className="rosterTickIntro">
+                      Tick a shift that falls on that person's rostered day off. Every hour then costs double time, paid
+                      for at least {dayOffRows[0]!.minimumHours} hours.
+                    </p>
+                    {dayOffRows.map(({ member, shift }) => {
+                      const inputId = `dayOff-${shift.date}-${shift.staffId}`;
+                      const busy = busyCells.includes(`${weekKey}|tick|${cellKey(shift.staffId, shift.date)}`);
+                      return (
+                        <label key={inputId} className="rosterTickLabel" htmlFor={inputId}>
+                          <input
+                            id={inputId}
+                            type="checkbox"
+                            checked={shift.rosteredDayOff}
+                            disabled={busy}
+                            onChange={() => void saveTick(shift, { rosteredDayOff: !shift.rosteredDayOff })}
+                          />
+                          {member.fullName}
+                        </label>
+                      );
+                    })}
+                  </div>
+                )}
+                {dayNotices.length > 0 && (
+                  <div className="rosterNotes rosterNotesDay">
+                    <p className="rosterNotesTitle">Cost notes</p>
+                    {renderNoticeList(dayNotices, false)}
+                  </div>
+                )}
               </div>
             </>
           )}
