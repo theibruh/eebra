@@ -1,7 +1,7 @@
 import type { EebraAccessTier } from "./constants.ts";
 import type { AwardCode } from "./awards/award-types.ts";
 import type { Jurisdiction } from "./awards/public-holidays.ts";
-import type { HolidayRegionId, StoreSpanException } from "./store-wage-settings.ts";
+import type { HolidayRegionId, HospitalityBusiness, StoreSpanException } from "./store-wage-settings.ts";
 import type { StaffClassification, StaffWageExtras } from "./staff-wage-settings.ts";
 
 export interface OrgRecord {
@@ -60,6 +60,8 @@ export interface StoreRecord {
   spanException?: StoreSpanException | null;
   // NSW only, pays the Broken Hill allowance to everyone at the store
   inBrokenHill?: boolean;
+  // Hospitality only: catering company, motel or other, for the laundry amounts
+  hospitalityBusiness?: HospitalityBusiness | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -94,6 +96,7 @@ export interface StoreDraft {
   holidayRegion: HolidayRegionId | null;
   spanException: StoreSpanException | null;
   inBrokenHill: boolean;
+  hospitalityBusiness: HospitalityBusiness | null;
 }
 
 // Decides casual loading and how penalty rates apply once wages exist
@@ -205,6 +208,8 @@ export interface RosterShiftRecord {
   extraHoursAgreed?: boolean;
   // School student: no school that day, so the 1.5 hour school day minimum does not apply
   noSchoolToday?: boolean;
+  // Restaurant and Hospitality, full and part time: the shift falls on their rostered day off
+  rosteredDayOff?: boolean;
   createdAt: string;
   updatedAt: string;
 }

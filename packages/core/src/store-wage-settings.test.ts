@@ -4,6 +4,7 @@ import {
   NO_WAGE_SETTINGS,
   defaultHolidayRegion,
   includeRegionsFor,
+  laundryArrangementFor,
   mergeStoreWageSettings,
   readStoreWageSettingsPatch,
   storeWageSettingsOf,
@@ -17,6 +18,7 @@ const retailNsw: StoreWageSettings = {
   holidayRegion: null,
   spanException: "newsagency",
   inBrokenHill: true,
+  hospitalityBusiness: null,
 };
 
 function mergedOrThrow(saved: StoreWageSettings, body: Record<string, unknown>, mode: "create" | "update") {
@@ -50,6 +52,7 @@ test("create in NSW needs no region and defaults the rest", () => {
     holidayRegion: null,
     spanException: null,
     inBrokenHill: false,
+    hospitalityBusiness: null,
   });
 });
 
@@ -73,7 +76,7 @@ test("a region is refused for a state without regional holidays", () => {
 });
 
 test("unknown values are refused", () => {
-  assert.match(mergeMessage(NO_WAGE_SETTINGS, { awardCode: "MA000009" }, "update"), /Award must be/);
+  assert.match(mergeMessage(NO_WAGE_SETTINGS, { awardCode: "MA000010" }, "update"), /Award must be/);
   assert.match(mergeMessage(NO_WAGE_SETTINGS, { awardCode: null }, "update"), /Award must be/);
   assert.match(mergeMessage(NO_WAGE_SETTINGS, { jurisdiction: "nsw" }, "update"), /State must be/);
   assert.match(mergeMessage(NO_WAGE_SETTINGS, { holidayRegion: "sydney" }, "update"), /not one Eebra knows/);
@@ -140,4 +143,33 @@ test("region choices pick the right regional holidays", () => {
   // Easter Tuesday is for the Tasmanian public service, never a store
   assert.deepEqual(names("2026-04-07", "TAS", "hobart"), []);
   assert.deepEqual(names("2026-04-07", "TAS", "restOfTas"), []);
+});
+
+test("Restaurant and Hospitality can be picked, and Hospitality needs its business type", () => {
+  assert.equal(mergedOrThrow(NO_WAGE_SETTINGS, { awardCode: "MA000119", jurisdiction: "NSW" }, "create").awardCode, "MA000119");
+  assert.match(
+    mergeMessage(NO_WAGE_SETTINGS, { awardCode: "MA000009", jurisdiction: "NSW" }, "create"),
+    /Pick what kind of hospitality business/,
+  );
+  const motel = mergedOrThrow(NO_WAGE_SETTINGS, { awardCode: "MA000009", jurisdiction: "NSW", hospitalityBusiness: "motel" }, "create");
+  assert.equal(motel.hospitalityBusiness, "motel");
+  assert.match(mergeMessage(NO_WAGE_SETTINGS, { hospitalityBusiness: "hostel" }, "update"), /Business type must be/);
+  assert.match(
+    mergeMessage(NO_WAGE_SETTINGS, { awardCode: "MA000119", jurisdiction: "NSW", hospitalityBusiness: "motel" }, "create"),
+    /only applies under the Hospitality award/,
+  );
+});
+
+test("the business type clears when the store leaves Hospitality and is kept on unrelated edits", () => {
+  const saved = { ...NO_WAGE_SETTINGS, awardCode: "MA000009" as const, jurisdiction: "NSW" as const, hospitalityBusiness: "catering" as const };
+  assert.equal(mergedOrThrow(saved, { jurisdiction: "VIC", holidayRegion: "melbourneCup" }, "update").hospitalityBusiness, "catering");
+  assert.equal(mergedOrThrow(saved, { awardCode: "MA000119" }, "update").hospitalityBusiness, null);
+  assert.match(mergeMessage({ ...saved, awardCode: "MA000004", hospitalityBusiness: null }, { awardCode: "MA000009" }, "update"), /Pick what kind/);
+});
+
+test("only catering and motel give the engine a laundry arrangement", () => {
+  assert.equal(laundryArrangementFor("catering"), "catering");
+  assert.equal(laundryArrangementFor("motel"), "motel");
+  assert.equal(laundryArrangementFor("other"), null);
+  assert.equal(laundryArrangementFor(null), null);
 });

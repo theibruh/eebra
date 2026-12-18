@@ -114,7 +114,14 @@ export interface StaffPersonAllowances {
   hasFirstAid: boolean;
   hasLiquorLicence: boolean;
   launders: boolean;
+  // A cook or apprentice cook who brings their own tools (Restaurant and Hospitality)
+  providesOwnTools: boolean;
 }
+
+// Hospitality full timers (28.2(a), 15.1(c)): how long their normal day is.
+// 7.6 hours (5 days of 7h36m) up to 11.5 hours, saved in minutes.
+export const MIN_FULL_TIME_DAY_MINUTES = 456;
+export const MAX_FULL_TIME_DAY_MINUTES = 690;
 
 export const MIN_ROSTER_CYCLE_WEEKS = 2;
 export const MAX_ROSTER_CYCLE_WEEKS = 4;
@@ -136,11 +143,23 @@ export interface StaffWageExtras {
   apprentice: StaffApprenticeship | null;
   personAllowances: StaffPersonAllowances;
   rosterCycle: StaffRosterCycle | null;
+  // Restaurant and Hospitality 13.5: a junior who sells, serves or delivers
+  // alcohol is paid the adult rate
+  servesAlcohol: boolean;
+  // Finished an apprenticeship, so a junior is paid the adult rate
+  tradeQualified: boolean;
+  // Hospitality full timers only, null means the award default (7.6 hours)
+  fullTimeDailyMinutes: number | null;
 }
 
 export type StaffWageExtrasPatch = Partial<StaffWageExtras>;
 
-export const NO_PERSON_ALLOWANCES: StaffPersonAllowances = { hasFirstAid: false, hasLiquorLicence: false, launders: false };
+export const NO_PERSON_ALLOWANCES: StaffPersonAllowances = {
+  hasFirstAid: false,
+  hasLiquorLicence: false,
+  launders: false,
+  providesOwnTools: false,
+};
 
 export const NO_WAGE_EXTRAS: StaffWageExtras = {
   isShiftworker: false,
@@ -150,6 +169,9 @@ export const NO_WAGE_EXTRAS: StaffWageExtras = {
   apprentice: null,
   personAllowances: NO_PERSON_ALLOWANCES,
   rosterCycle: null,
+  servesAlcohol: false,
+  tradeQualified: false,
+  fullTimeDailyMinutes: null,
 };
 
 export const WAGE_EXTRA_KEYS = Object.keys(NO_WAGE_EXTRAS) as (keyof StaffWageExtras)[];
@@ -167,8 +189,12 @@ export function staffWageExtrasOf(record: Partial<Record<keyof StaffWageExtras, 
       hasFirstAid: allowances.hasFirstAid === true,
       hasLiquorLicence: allowances.hasLiquorLicence === true,
       launders: allowances.launders === true,
+      providesOwnTools: allowances.providesOwnTools === true,
     },
     rosterCycle: (record.rosterCycle as StaffRosterCycle | null | undefined) ?? null,
+    servesAlcohol: record.servesAlcohol === true,
+    tradeQualified: record.tradeQualified === true,
+    fullTimeDailyMinutes: typeof record.fullTimeDailyMinutes === "number" ? record.fullTimeDailyMinutes : null,
   };
 }
 
@@ -179,6 +205,8 @@ const FLAG_LABELS = {
   isBakingProduction: "Baking production",
   isFullTimeSchoolStudent: "Full time school student",
   hasRestAgreement: "10 hour rest agreement",
+  servesAlcohol: "Serves or delivers alcohol",
+  tradeQualified: "Trade qualified",
 } as const;
 
 // Checks the shape of each field in a request body. How the fields fit the
@@ -218,21 +246,40 @@ export function readStaffWageExtrasPatch(body: Record<string, unknown>, today: C
   if ("personAllowances" in body) {
     const raw = body.personAllowances;
     if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
-      return { ok: false, message: "Allowances must be { hasFirstAid, hasLiquorLicence, launders }" };
+      return { ok: false, message: "Allowances must be { hasFirstAid, hasLiquorLicence, launders, providesOwnTools }" };
     }
     const fields = raw as Record<string, unknown>;
     if (
       typeof fields.hasFirstAid !== "boolean" ||
       typeof fields.hasLiquorLicence !== "boolean" ||
-      typeof fields.launders !== "boolean"
+      typeof fields.launders !== "boolean" ||
+      (fields.providesOwnTools !== undefined && typeof fields.providesOwnTools !== "boolean")
     ) {
-      return { ok: false, message: "Each allowance (first aid, liquor licence, laundry) must be true or false" };
+      return { ok: false, message: "Each allowance (first aid, liquor licence, laundry, own tools) must be true or false" };
     }
     patch.personAllowances = {
       hasFirstAid: fields.hasFirstAid,
       hasLiquorLicence: fields.hasLiquorLicence,
       launders: fields.launders,
+      // Older pages do not send it, which reads as off
+      providesOwnTools: fields.providesOwnTools === true,
     };
+  }
+
+  if ("fullTimeDailyMinutes" in body) {
+    const raw = body.fullTimeDailyMinutes;
+    if (raw === null) {
+      patch.fullTimeDailyMinutes = null;
+    } else if (
+      typeof raw !== "number" ||
+      !Number.isInteger(raw) ||
+      raw < MIN_FULL_TIME_DAY_MINUTES ||
+      raw > MAX_FULL_TIME_DAY_MINUTES
+    ) {
+      return { ok: false, message: "A full timer's normal day must be 7.6 to 11.5 hours" };
+    } else {
+      patch.fullTimeDailyMinutes = raw;
+    }
   }
 
   if ("rosterCycle" in body) {
@@ -292,7 +339,8 @@ const WEEKDAY_NAMES = ["", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday
 // a stale value left from an earlier award is kept but ignored when costing,
 // so an unrelated edit is never blocked by it.
 // Dependants clear: baking when shiftwork is turned off, the school student
-// flag when the person stops being casual.
+// flag when the person stops being casual, the full timer's day length when
+// they stop being full time.
 export function mergeStaffWageExtras(
   saved: StaffWageExtras,
   patch: StaffWageExtrasPatch,
@@ -314,6 +362,9 @@ export function mergeStaffWageExtras(
   if (patch.isShiftworker === false && patch.isBakingProduction === undefined) merged.isBakingProduction = false;
   if (context.employmentType !== "casual" && patch.isFullTimeSchoolStudent === undefined) {
     merged.isFullTimeSchoolStudent = false;
+  }
+  if (context.employmentType !== "fullTime" && patch.fullTimeDailyMinutes === undefined) {
+    merged.fullTimeDailyMinutes = null;
   }
 
   if (patch.isShiftworker === true) {
@@ -341,14 +392,42 @@ export function mergeStaffWageExtras(
     }
   }
 
+  if (patch.servesAlcohol === true || patch.tradeQualified === true) {
+    if (!award) return needsAward();
+    if (patch.servesAlcohol === true && !award.junior.adultRateWhen.servesAlcohol) {
+      return conflict(`Serving alcohol does not change junior pay under the ${awardName}`);
+    }
+    if (patch.tradeQualified === true && !award.junior.adultRateWhen.tradeQualified) {
+      return conflict(`Being trade qualified does not change junior pay under the ${awardName}`);
+    }
+  }
+
+  if (patch.fullTimeDailyMinutes != null) {
+    if (!award) return needsAward();
+    const arranged = award.overtime.triggers.fullTime.triggers.some((trigger) => trigger.kind === "pastArrangedDailyHours");
+    if (!arranged) return conflict(`The ${awardName} has no full time day length to set`);
+    if (context.employmentType !== "fullTime") return invalid("The normal day length is only for full timers");
+  }
+
   if (patch.personAllowances) {
-    const turnedOn = (["hasFirstAid", "hasLiquorLicence", "launders"] as const).filter(
+    const allowanceKeys = ["hasFirstAid", "hasLiquorLicence", "launders", "providesOwnTools"] as const;
+    const turnedOn = allowanceKeys.filter(
       (key) => patch.personAllowances![key] && !saved.personAllowances[key],
     );
     if (turnedOn.length > 0 && !award) return needsAward();
     const allowanceIds = new Set(award ? award.allowances.flatMap((table) => table.value.allowances.map((a) => a.id)) : []);
-    const idsFor = { hasFirstAid: ["firstAid"], hasLiquorLicence: ["liquorLicence"], launders: ["laundryFullTime", "laundryPartTimeCasual"] };
-    const plain = { hasFirstAid: "first aid allowance", hasLiquorLicence: "liquor licence allowance", launders: "laundry allowance" };
+    const idsFor = {
+      hasFirstAid: ["firstAid", "firstAidFullTime", "firstAidPartTimeCasual"],
+      hasLiquorLicence: ["liquorLicence"],
+      launders: ["laundry", "laundryFullTime", "laundryPartTimeCasual"],
+      providesOwnTools: ["tools"],
+    };
+    const plain = {
+      hasFirstAid: "first aid allowance",
+      hasLiquorLicence: "liquor licence allowance",
+      launders: "laundry allowance",
+      providesOwnTools: "tools allowance",
+    };
     for (const key of turnedOn) {
       if (!idsFor[key].some((id) => allowanceIds.has(id))) return conflict(`The ${awardName} has no ${plain[key]}`);
     }

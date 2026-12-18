@@ -44,7 +44,7 @@ interface ParsedStoreFields {
   weekStartDay?: number;
   // Null means clear the hours back to not set
   openingHours?: OpeningHours | null;
-  // Award, state, region, store type and Broken Hill. Only the keys sent.
+  // Award, state, region, store type, Broken Hill and the Hospitality business type. Only the keys sent.
   wage: StoreWageSettingsPatch;
 }
 
@@ -402,7 +402,7 @@ storesRouter.patch("/:id", ownersOnly, async (req, res) => {
       res.status(400).json({ error: wageOutcome.message });
       return;
     }
-    // All five are written together, so a cleared dependant (say Broken Hill
+    // All six are written together, so a cleared dependant (say Broken Hill
     // after a move out of NSW) is saved as well
     const settings = wageOutcome.settings;
     setClauses.push(
@@ -411,12 +411,14 @@ storesRouter.patch("/:id", ownersOnly, async (req, res) => {
       "holidayRegion = :holidayRegion",
       "spanException = :spanException",
       "inBrokenHill = :inBrokenHill",
+      "hospitalityBusiness = :hospitalityBusiness",
     );
     valueMap[":awardCode"] = settings.awardCode;
     valueMap[":jurisdiction"] = settings.jurisdiction;
     valueMap[":holidayRegion"] = settings.holidayRegion;
     valueMap[":spanException"] = settings.spanException;
     valueMap[":inBrokenHill"] = settings.inBrokenHill;
+    valueMap[":hospitalityBusiness"] = settings.hospitalityBusiness;
     // Only write if nobody changed the store since it was read
     valueMap[":readVersion"] = current.updatedAt;
     lockedOnVersion = true;

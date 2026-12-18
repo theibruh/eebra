@@ -6,7 +6,7 @@
 import type { AwardCode } from "./awards/award-types.ts";
 import { JURISDICTIONS, type Jurisdiction } from "./awards/public-holidays.ts";
 
-export const AWARD_CODES = ["MA000004", "MA000003"] as const satisfies readonly AwardCode[];
+export const AWARD_CODES = ["MA000004", "MA000003", "MA000119", "MA000009"] as const satisfies readonly AwardCode[];
 
 export const AWARD_LABELS: Record<AwardCode, string> = {
   MA000004: "General Retail Industry Award",
@@ -24,6 +24,22 @@ export const SPAN_EXCEPTION_LABELS: Record<StoreSpanException, string> = {
   newsagency: "Newsagency, ordinary hours from 5:00am",
   videoShop: "Video shop, ordinary hours until midnight",
 };
+
+// Hospitality 26.6(d)(e): catering companies and motels have set laundry
+// amounts. Any other Hospitality business agrees an amount Eebra cannot know.
+export const HOSPITALITY_BUSINESS_CHOICES = ["catering", "motel", "other"] as const;
+export type HospitalityBusiness = (typeof HOSPITALITY_BUSINESS_CHOICES)[number];
+
+export const HOSPITALITY_BUSINESS_LABELS: Record<HospitalityBusiness, string> = {
+  catering: "Catering company",
+  motel: "Motel",
+  other: "Hotel, pub, bar or other",
+};
+
+// What the wage engine reads for the person's laundry amounts
+export function laundryArrangementFor(business: HospitalityBusiness | null): "catering" | "motel" | null {
+  return business === "catering" || business === "motel" ? business : null;
+}
 
 export interface HolidayRegionChoice {
   id: string;
@@ -86,6 +102,8 @@ export interface StoreWageSettings {
   holidayRegion: HolidayRegionId | null;
   spanException: StoreSpanException | null;
   inBrokenHill: boolean;
+  // Hospitality only, required there
+  hospitalityBusiness: HospitalityBusiness | null;
 }
 
 // What a create or edit sends. A missing key means unchanged.
@@ -95,6 +113,7 @@ export interface StoreWageSettingsPatch {
   holidayRegion?: HolidayRegionId | null;
   spanException?: StoreSpanException | null;
   inBrokenHill?: boolean;
+  hospitalityBusiness?: HospitalityBusiness | null;
 }
 
 export const NO_WAGE_SETTINGS: StoreWageSettings = {
@@ -103,6 +122,7 @@ export const NO_WAGE_SETTINGS: StoreWageSettings = {
   holidayRegion: null,
   spanException: null,
   inBrokenHill: false,
+  hospitalityBusiness: null,
 };
 
 // Stores made before wage settings existed have none of the fields, which read as not set
@@ -112,6 +132,7 @@ export function storeWageSettingsOf(record: {
   holidayRegion?: HolidayRegionId | null;
   spanException?: StoreSpanException | null;
   inBrokenHill?: boolean;
+  hospitalityBusiness?: HospitalityBusiness | null;
 }): StoreWageSettings {
   return {
     awardCode: record.awardCode ?? null,
@@ -119,6 +140,7 @@ export function storeWageSettingsOf(record: {
     holidayRegion: record.holidayRegion ?? null,
     spanException: record.spanException ?? null,
     inBrokenHill: record.inBrokenHill ?? false,
+    hospitalityBusiness: record.hospitalityBusiness ?? null,
   };
 }
 
@@ -132,7 +154,10 @@ export function readStoreWageSettingsPatch(body: Record<string, unknown>): Patch
   if ("awardCode" in body) {
     const raw = body.awardCode;
     if (typeof raw !== "string" || !(AWARD_CODES as readonly string[]).includes(raw)) {
-      return { ok: false, message: "Award must be MA000004 (General Retail) or MA000003 (Fast Food)" };
+      return {
+        ok: false,
+        message: "Award must be MA000004 (General Retail), MA000003 (Fast Food), MA000119 (Restaurant) or MA000009 (Hospitality)",
+      };
     }
     patch.awardCode = raw as AwardCode;
   }
@@ -168,6 +193,14 @@ export function readStoreWageSettingsPatch(body: Record<string, unknown>): Patch
     patch.inBrokenHill = body.inBrokenHill;
   }
 
+  if ("hospitalityBusiness" in body) {
+    const raw = body.hospitalityBusiness;
+    if (raw !== null && (typeof raw !== "string" || !(HOSPITALITY_BUSINESS_CHOICES as readonly string[]).includes(raw))) {
+      return { ok: false, message: "Business type must be catering, motel, other or null" };
+    }
+    patch.hospitalityBusiness = raw as HospitalityBusiness | null;
+  }
+
   return { ok: true, patch };
 }
 
@@ -182,7 +215,8 @@ type MergeOutcome = { ok: true; settings: StoreWageSettings } | { ok: false; mes
 // request does not send it again: the span exception when the award stops
 // being Retail, Broken Hill when the state stops being NSW, and the region
 // when the state changes to one without regional holidays. A state with
-// regional holidays needs its region sent with it.
+// regional holidays needs its region sent with it. A Hospitality store needs
+// its business type (catering, motel or other); it clears under other awards.
 export function mergeStoreWageSettings(
   saved: StoreWageSettings,
   patch: StoreWageSettingsPatch,
@@ -239,5 +273,21 @@ export function mergeStoreWageSettings(
     inBrokenHill = jurisdiction === "NSW" ? saved.inBrokenHill : false;
   }
 
-  return { ok: true, settings: { awardCode, jurisdiction, holidayRegion, spanException, inBrokenHill } };
+  let hospitalityBusiness: HospitalityBusiness | null;
+  if (patch.hospitalityBusiness !== undefined) {
+    hospitalityBusiness = patch.hospitalityBusiness;
+    if (hospitalityBusiness !== null && awardCode !== "MA000009") {
+      return { ok: false, message: "The business type only applies under the Hospitality award" };
+    }
+  } else {
+    hospitalityBusiness = awardCode === "MA000009" ? saved.hospitalityBusiness : null;
+  }
+  if (awardCode === "MA000009" && hospitalityBusiness === null) {
+    return { ok: false, message: "Pick what kind of hospitality business this is (catering company, motel, or other)" };
+  }
+
+  return {
+    ok: true,
+    settings: { awardCode, jurisdiction, holidayRegion, spanException, inBrokenHill, hospitalityBusiness },
+  };
 }

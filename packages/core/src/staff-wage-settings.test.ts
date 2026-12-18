@@ -93,6 +93,7 @@ test("older staff records read every extra as off or not set", () => {
     hasFirstAid: false,
     hasLiquorLicence: false,
     launders: true,
+    providesOwnTools: false,
   });
 });
 
@@ -190,4 +191,71 @@ test("apprenticeStageOn counts 6 month stages", () => {
   assert.equal(apprenticeStageOn("2026-01-15", "2026-07-15"), 2);
   assert.equal(apprenticeStageOn("2026-01-15", "2027-01-15"), 3);
   assert.equal(apprenticeStageOn("2026-01-15", "2027-07-15"), 4);
+});
+
+const hospitalityFullTimer: StaffWageContext = { ...retailCasual, storeAwardCode: "MA000009", employmentType: "fullTime" };
+const restaurantCasual: StaffWageContext = { ...retailCasual, storeAwardCode: "MA000119" };
+
+test("serves alcohol and trade qualified are Restaurant and Hospitality only", () => {
+  const served = merge(NO_WAGE_EXTRAS, { servesAlcohol: true, tradeQualified: true }, restaurantCasual);
+  assert.ok(served.ok && served.extras.servesAlcohol && served.extras.tradeQualified);
+  for (const context of [retailCasual, fastFood]) {
+    const refused = merge(NO_WAGE_EXTRAS, { servesAlcohol: true }, context);
+    assert.ok(!refused.ok && refused.status === 409);
+  }
+  const noAwardYet = merge(NO_WAGE_EXTRAS, { tradeQualified: true }, noAward);
+  assert.ok(!noAwardYet.ok && /award first/.test(noAwardYet.message));
+  const badShape = merge(NO_WAGE_EXTRAS, { servesAlcohol: "yes" }, restaurantCasual);
+  assert.ok(!badShape.ok && badShape.status === 400);
+  // A stale tick from another award never blocks an unrelated edit
+  const stale = merge({ ...NO_WAGE_EXTRAS, servesAlcohol: true }, { isShiftworker: false }, retailCasual);
+  assert.ok(stale.ok);
+});
+
+test("a Hospitality full timer's day length is 7.6 to 11.5 hours, in minutes", () => {
+  const nine = merge(NO_WAGE_EXTRAS, { fullTimeDailyMinutes: 570 }, hospitalityFullTimer);
+  assert.ok(nine.ok && nine.extras.fullTimeDailyMinutes === 570);
+  for (const minutes of [455, 691, 480.5, "480"]) {
+    const refused = merge(NO_WAGE_EXTRAS, { fullTimeDailyMinutes: minutes }, hospitalityFullTimer);
+    assert.ok(!refused.ok && refused.status === 400, String(minutes));
+  }
+  const restaurant = merge(NO_WAGE_EXTRAS, { fullTimeDailyMinutes: 480 }, { ...hospitalityFullTimer, storeAwardCode: "MA000119" });
+  assert.ok(!restaurant.ok && restaurant.status === 409);
+  const casual = merge(NO_WAGE_EXTRAS, { fullTimeDailyMinutes: 480 }, { ...hospitalityFullTimer, employmentType: "casual" });
+  assert.ok(!casual.ok && casual.status === 400);
+  const cleared = merge(NO_WAGE_EXTRAS, { fullTimeDailyMinutes: null }, hospitalityFullTimer);
+  assert.ok(cleared.ok && cleared.extras.fullTimeDailyMinutes === null);
+});
+
+test("the day length clears when a full timer becomes part time", () => {
+  const moved = merge({ ...NO_WAGE_EXTRAS, fullTimeDailyMinutes: 570 }, {}, { ...hospitalityFullTimer, employmentType: "partTime" });
+  assert.ok(moved.ok && moved.extras.fullTimeDailyMinutes === null);
+});
+
+test("own tools and Hospitality first aid follow the store's award", () => {
+  const allowances = (extra: Record<string, boolean>) => ({
+    personAllowances: { hasFirstAid: false, hasLiquorLicence: false, launders: false, providesOwnTools: false, ...extra },
+  });
+  const tools = merge(NO_WAGE_EXTRAS, allowances({ providesOwnTools: true }), restaurantCasual);
+  assert.ok(tools.ok && tools.extras.personAllowances.providesOwnTools);
+  const retailTools = merge(NO_WAGE_EXTRAS, allowances({ providesOwnTools: true }), retailCasual);
+  assert.ok(!retailTools.ok && /tools allowance/.test(retailTools.message));
+  const firstAid = merge(NO_WAGE_EXTRAS, allowances({ hasFirstAid: true, launders: true }), hospitalityFullTimer);
+  assert.ok(firstAid.ok);
+  const restaurantFirstAid = merge(NO_WAGE_EXTRAS, allowances({ hasFirstAid: true }), restaurantCasual);
+  assert.ok(!restaurantFirstAid.ok && /first aid/.test(restaurantFirstAid.message));
+  const restaurantLaundry = merge(NO_WAGE_EXTRAS, allowances({ launders: true }), restaurantCasual);
+  assert.ok(restaurantLaundry.ok);
+  // Older pages that do not send own tools read it as off
+  const older = merge(NO_WAGE_EXTRAS, { personAllowances: { hasFirstAid: false, hasLiquorLicence: false, launders: true } }, restaurantCasual);
+  assert.ok(older.ok && older.extras.personAllowances.providesOwnTools === false);
+});
+
+test("Restaurant and Hospitality apprentices can be saved", () => {
+  const apprentice = { schemeId: "cookingFourYear", startDate: "2026-02-02", keepsPriorRate: false };
+  assert.ok(merge(NO_WAGE_EXTRAS, { apprentice }, restaurantCasual).ok);
+  const waiting = { schemeId: "waitingTwoYear", startDate: "2026-02-02", keepsPriorRate: false };
+  assert.ok(merge(NO_WAGE_EXTRAS, { apprentice: waiting }, hospitalityFullTimer).ok);
+  const wrongAward = merge(NO_WAGE_EXTRAS, { apprentice: waiting }, restaurantCasual);
+  assert.ok(!wrongAward.ok && wrongAward.status === 400);
 });

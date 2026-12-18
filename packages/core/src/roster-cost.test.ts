@@ -35,6 +35,7 @@ function input(overrides: Partial<RosterCostInput> = {}): RosterCostInput {
       holidayRegion: null,
       spanException: null,
       inBrokenHill: false,
+      hospitalityBusiness: null,
       weekStartDay: 1,
       openingHours: null,
     },

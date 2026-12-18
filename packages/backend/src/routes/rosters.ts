@@ -90,11 +90,12 @@ function toShiftView(record: RosterShiftRecord) {
     // Wage estimate ticks, old shifts read as false
     extraHoursAgreed: record.extraHoursAgreed === true,
     noSchoolToday: record.noSchoolToday === true,
+    rosteredDayOff: record.rosteredDayOff === true,
     updatedAt: record.updatedAt,
   };
 }
 
-const SHIFT_TICK_KEYS = ["extraHoursAgreed", "noSchoolToday"] as const;
+const SHIFT_TICK_KEYS = ["extraHoursAgreed", "noSchoolToday", "rosteredDayOff"] as const;
 type ShiftTicks = Partial<Record<(typeof SHIFT_TICK_KEYS)[number], boolean>>;
 
 // Reads a tick change: the shift's updatedAt as the browser saw it, plus at least one tick
@@ -173,6 +174,7 @@ function toNearbyShift(record: RosterShiftRecord) {
     unpaidBreakMinutes: record.unpaidBreakMinutes,
     extraHoursAgreed: record.extraHoursAgreed === true,
     noSchoolToday: record.noSchoolToday === true,
+    rosteredDayOff: record.rosteredDayOff === true,
   };
 }
 
