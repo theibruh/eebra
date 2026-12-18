@@ -19,6 +19,7 @@ import type {
 import { measureShift } from "@eebra/core/shift-math";
 import { WEEKDAY_NAMES, addDays, isCalendarDate, isWithinWeek, isoWeekday, weekDates } from "@eebra/core/roster-week";
 import { fillCellKey, planStandingFill, type SkippedShift } from "@eebra/core/standing-shifts";
+import { dayOffPatternThatCounts, staffWageExtrasOf } from "@eebra/core/staff-wage-settings";
 import { requireStoreAccess, readGatedStore } from "../middleware/store-gate";
 import { readBrowserToday } from "../browser-today";
 
@@ -90,12 +91,12 @@ function toShiftView(record: RosterShiftRecord) {
     // Wage estimate ticks, old shifts read as false
     extraHoursAgreed: record.extraHoursAgreed === true,
     noSchoolToday: record.noSchoolToday === true,
-    rosteredDayOff: record.rosteredDayOff === true,
+    dayOffMoved: record.dayOffMoved === true,
     updatedAt: record.updatedAt,
   };
 }
 
-const SHIFT_TICK_KEYS = ["extraHoursAgreed", "noSchoolToday", "rosteredDayOff"] as const;
+const SHIFT_TICK_KEYS = ["extraHoursAgreed", "noSchoolToday", "dayOffMoved"] as const;
 type ShiftTicks = Partial<Record<(typeof SHIFT_TICK_KEYS)[number], boolean>>;
 
 // Reads a tick change: the shift's updatedAt as the browser saw it, plus at least one tick
@@ -174,7 +175,7 @@ function toNearbyShift(record: RosterShiftRecord) {
     unpaidBreakMinutes: record.unpaidBreakMinutes,
     extraHoursAgreed: record.extraHoursAgreed === true,
     noSchoolToday: record.noSchoolToday === true,
-    rosteredDayOff: record.rosteredDayOff === true,
+    dayOffMoved: record.dayOffMoved === true,
   };
 }
 
@@ -402,7 +403,16 @@ rostersRouter.post("/:weekStart/fill", async (req, res) => {
     days: weekDates(weekStart),
     today: todayReading.today,
     openingHours: store.openingHours ?? null,
-    staff: staffItems.map((member) => ({ staffId: member.staffId, standingShifts: member.standingShifts })),
+    // A standing shift never lands on someone's rostered day off
+    staff: staffItems.map((member) => ({
+      staffId: member.staffId,
+      standingShifts: member.standingShifts,
+      dayOffPattern: dayOffPatternThatCounts(
+        store.awardCode ?? null,
+        member.employmentType ?? null,
+        staffWageExtrasOf(member).dayOffPattern,
+      ),
+    })),
     templateIds: new Set(templates.keys()),
     filledCells: new Set(weekShifts.map((shift) => fillCellKey(shift.date, shift.staffId))),
   });
