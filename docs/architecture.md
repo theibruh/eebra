@@ -314,3 +314,24 @@ WAGE ENGINE (Ticket 7)
     ├── Step 4.3: data files + engine changes, one commit each [TO DO]
     ├── Step 4.4: FULL AUDIT GATE for each award (same as above) [TO DO]
     └── Step 4.5: part timer features made award dependent     [TO DO]
+
+    Audit gate
+├── 1. Coverage list (Claude)
+│     every rule and input that changes the pay
+├── 2. Scenarios
+│     realistic awkward shifts, at least one per coverage item
+├── Costing, three answers per shift
+│   ├── Agent A: by hand, award text and pay guides only, no code
+│   ├── Agent B: same, working alone
+│   └── 3. Engine: same shifts run through our code
+├── 4. Compare (A vs B vs engine, within 3 cents)
+│   ├── all agree → lock in
+│   └── disagree → check the clause by hand
+│       ├── unclear wording → two research agents, answer in sources.md
+│       └── fix the engine or the scenario, compare again
+├── 5. Code review agent (runs alongside A and B)
+│     reads the engine beside the award, clause by clause
+│     └── each finding checked by hand → real bug: fix and add a scenario
+└── 6. Lock in
+      every agreed shift becomes a permanent test
+      final report lists coverage and any gaps
