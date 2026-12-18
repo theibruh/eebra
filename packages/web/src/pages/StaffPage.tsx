@@ -402,10 +402,9 @@ export function StaffPage() {
   const storeAwardCode = chosenStore?.awardCode ?? null;
   const agreedHoursMatter = storeAwardCode === null || partTimeAgreedHoursMatter(storeAwardCode);
 
-  // Part timers with no agreed shifts stay listed until each one has some, so the notice can't be lost
-  const missingAgreed = agreedHoursMatter
-    ? staffRows.filter((row) => row.employmentType === "partTime" && agreedMinutes(row) === 0)
-    : [];
+  // Part timers with no agreed shifts stay listed until each one has some, so the notice can't be lost.
+  // Every award needs them: agreed hours (Retail, Fast Food) or guaranteed hours (Restaurant, Hospitality).
+  const missingAgreed = staffRows.filter((row) => row.employmentType === "partTime" && agreedMinutes(row) === 0);
 
   // The header line stays quiet while loading, so the page only says "Loading" once, in the body
   let subtitle = "";
@@ -659,11 +658,13 @@ export function StaffPage() {
                 <div className="bannerNotice staffAgreedNudge" role="status">
                   <span>
                     {listNames(missingAgreed.map((row) => row.fullName))}{" "}
-                    {missingAgreed.length === 1 ? "is part time and has" : "are part time and have"} no agreed shifts
-                    yet. Until they're set, every hour they work is costed as overtime.
+                    {missingAgreed.length === 1 ? "is part time and has" : "are part time and have"}{" "}
+                    {agreedHoursMatter
+                      ? "no agreed shifts yet. Until they're set, every hour they work is costed as overtime."
+                      : "no guaranteed hours yet. The award needs a part timer's guaranteed hours agreed in writing. Add them as standing shifts."}
                   </span>
                   <button type="button" className="secondaryButton" onClick={() => chooseTab("standing")}>
-                    Set agreed shifts
+                    {agreedHoursMatter ? "Set agreed shifts" : "Set guaranteed hours"}
                   </button>
                 </div>
               )}
