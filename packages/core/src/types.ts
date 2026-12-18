@@ -208,8 +208,9 @@ export interface RosterShiftRecord {
   extraHoursAgreed?: boolean;
   // School student: no school that day, so the 1.5 hour school day minimum does not apply
   noSchoolToday?: boolean;
-  // Restaurant and Hospitality, full and part time: the shift falls on their rostered day off
-  rosteredDayOff?: boolean;
+  // Restaurant and Hospitality: the shift falls on the person's rostered day off, but they agreed to move it,
+  // so it costs as a normal day. Older records may carry rosteredDayOff, which is no longer read.
+  dayOffMoved?: boolean;
   createdAt: string;
   updatedAt: string;
 }

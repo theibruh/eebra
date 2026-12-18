@@ -5,6 +5,7 @@ import { AWARD_CODES, partTimeAgreedHoursMatter } from "./store-wage-settings.ts
 import { costRosterWeek, partTimeAgreedHoursCapOvertime, shiftKey, shiftTickOffers, type RosterCostInput, type RosterCostPerson, type RosterCostShift } from "./roster-cost.ts";
 import { NO_WAGE_EXTRAS } from "./staff-wage-settings.ts";
 import { emptyStandingShifts } from "./standing-shifts.ts";
+import { addDays } from "./roster-week.ts";
 import type { DayOpeningHours, OpeningHours } from "./types.ts";
 
 // Monday 8 March 2027, a NSW school week
@@ -364,22 +365,36 @@ test("own tools and motel laundry are paid from the person's ticks and the store
   assert.ok(!allowanceIds(other).some((id) => id.startsWith("laundryCatering") || id === "laundryMotel"));
 });
 
-test("a rostered day off is offered to full and part timers, costs double time and gets a notice", () => {
-  const fullTimer = hospitalityPerson({ employmentType: "fullTime" });
+test("a shift on someone's rostered day off costs double time, unless the day off was moved", () => {
+  // Day off every 2 weeks from the Tuesday a fortnight before, so this Tuesday is one
+  const pattern = { everyWeeks: 2, firstDate: addDays(TUESDAY, -14) };
+  const fullTimer = hospitalityPerson({ employmentType: "fullTime", dayOffPattern: pattern });
   const plainShift = shift(TUESDAY, "09:00", "15:00");
   assert.deepEqual(shiftTickOffers(hospitalityStore, fullTimer, plainShift, new Map()).rosteredDayOff, { percent: 200, minimumHours: 4 });
-  assert.equal(shiftTickOffers(hospitalityStore, hospitalityPerson(), plainShift, new Map()).rosteredDayOff, null);
-  assert.equal(shiftTickOffers(input().store, person({ employmentType: "fullTime" }), plainShift, new Map()).rosteredDayOff, null);
-
-  const ordinary = costRosterWeek(input({ store: hospitalityStore, people: [fullTimer], shifts: [plainShift] }));
-  const dayOff = costRosterWeek(
-    input({ store: hospitalityStore, people: [fullTimer], shifts: [{ ...plainShift, rosteredDayOff: true }] }),
+  // Not their day off: the Wednesday, or the Tuesday a week later
+  assert.equal(shiftTickOffers(hospitalityStore, fullTimer, shift(addDays(TUESDAY, 1), "09:00", "15:00"), new Map()).rosteredDayOff, null);
+  assert.equal(shiftTickOffers(hospitalityStore, fullTimer, shift(addDays(TUESDAY, 7), "09:00", "15:00"), new Map()).rosteredDayOff, null);
+  // No pattern, a casual, or an award without rostered days off: nothing offered
+  assert.equal(shiftTickOffers(hospitalityStore, hospitalityPerson({ employmentType: "fullTime" }), plainShift, new Map()).rosteredDayOff, null);
+  assert.equal(shiftTickOffers(hospitalityStore, hospitalityPerson({ dayOffPattern: pattern }), plainShift, new Map()).rosteredDayOff, null);
+  assert.equal(
+    shiftTickOffers(input().store, person({ employmentType: "fullTime", dayOffPattern: pattern }), plainShift, new Map()).rosteredDayOff,
+    null,
   );
+
+  const ordinary = costRosterWeek(input({ store: hospitalityStore, people: [hospitalityPerson({ employmentType: "fullTime" })], shifts: [plainShift] }));
+  const dayOff = costRosterWeek(input({ store: hospitalityStore, people: [fullTimer], shifts: [plainShift] }));
   const dayOffShift = dayOff.shifts.get(shiftKey(TUESDAY, "P1"));
   assert.equal(dayOffShift?.overtimeHours, 6);
   assert.ok((dayOffShift?.totalCents ?? 0) > (ordinary.shifts.get(shiftKey(TUESDAY, "P1"))?.totalCents ?? 0));
   const notices = dayOff.notices.filter((notice) => notice.date === TUESDAY);
   assert.deepEqual(notices.map((notice) => notice.kind), ["rosteredDayOff"]);
+
+  // They agreed to move it: costed like any other day, and the box still shows so it can be unticked
+  const moved = costRosterWeek(input({ store: hospitalityStore, people: [fullTimer], shifts: [{ ...plainShift, dayOffMoved: true }] }));
+  assert.equal(moved.shifts.get(shiftKey(TUESDAY, "P1"))?.totalCents, ordinary.shifts.get(shiftKey(TUESDAY, "P1"))?.totalCents);
+  assert.equal(moved.notices.filter((notice) => notice.kind === "rosteredDayOff").length, 0);
+  assert.notEqual(shiftTickOffers(hospitalityStore, fullTimer, { ...plainShift, dayOffMoved: true }, new Map()).rosteredDayOff, null);
 });
 
 test("short shifts get a plain minimum notice: casual 2 hours, full time 6 hours a day", () => {

@@ -8,6 +8,7 @@ import {
   classificationForStore,
   classificationLevels,
   isAdultApprentice,
+  isDayOffOn,
   mergeStaffWageExtras,
   readStaffClassification,
   readStaffWageExtrasPatch,
@@ -274,4 +275,36 @@ test("pay arrangements Eebra does not cost are full time only and follow the awa
   assert.ok(moved.ok && moved.extras.payArrangement === null);
   const bad = merge(NO_WAGE_EXTRAS, { payArrangement: "salary" }, hospitalityFullTimer);
   assert.ok(!bad.ok && bad.status === 400);
+});
+
+test("a rostered day off pattern repeats every 1 to 4 weeks from its first date", () => {
+  const fortnightly = { everyWeeks: 2, firstDate: "2027-01-08" };
+  assert.equal(isDayOffOn(fortnightly, "2027-01-08"), true);
+  assert.equal(isDayOffOn(fortnightly, "2027-01-22"), true);
+  assert.equal(isDayOffOn(fortnightly, "2027-01-15"), false);
+  assert.equal(isDayOffOn(fortnightly, "2027-01-09"), false);
+  // Before the first one there is none, and across the April daylight saving change it still lands
+  assert.equal(isDayOffOn(fortnightly, "2026-12-25"), false);
+  assert.equal(isDayOffOn({ everyWeeks: 1, firstDate: "2027-03-29" }, "2027-04-05"), true);
+  assert.equal(isDayOffOn(null, "2027-01-08"), false);
+});
+
+test("a rostered day off is for Restaurant and Hospitality full and part timers, and clears for a casual", () => {
+  const pattern = { everyWeeks: 4, firstDate: "2027-01-08" };
+  const saved = merge(NO_WAGE_EXTRAS, { dayOffPattern: pattern }, hospitalityFullTimer);
+  assert.ok(saved.ok && saved.extras.dayOffPattern?.everyWeeks === 4);
+  const partTime = merge(NO_WAGE_EXTRAS, { dayOffPattern: pattern }, { ...hospitalityFullTimer, storeAwardCode: "MA000119", employmentType: "partTime" });
+  assert.ok(partTime.ok);
+  const retail = merge(NO_WAGE_EXTRAS, { dayOffPattern: pattern }, { ...hospitalityFullTimer, storeAwardCode: "MA000004" });
+  assert.ok(!retail.ok && retail.status === 409);
+  const casual = merge(NO_WAGE_EXTRAS, { dayOffPattern: pattern }, { ...hospitalityFullTimer, employmentType: "casual" });
+  assert.ok(!casual.ok && casual.status === 400);
+  for (const bad of [{ everyWeeks: 5, firstDate: "2027-01-08" }, { everyWeeks: 0, firstDate: "2027-01-08" }, { everyWeeks: 2, firstDate: "2027-02-30" }, "friday"]) {
+    const refused = merge(NO_WAGE_EXTRAS, { dayOffPattern: bad }, hospitalityFullTimer);
+    assert.ok(!refused.ok && refused.status === 400, JSON.stringify(bad));
+  }
+  const nowCasual = merge({ ...NO_WAGE_EXTRAS, dayOffPattern: pattern }, {}, { ...hospitalityFullTimer, employmentType: "casual" });
+  assert.ok(nowCasual.ok && nowCasual.extras.dayOffPattern === null);
+  const staysPartTime = merge({ ...NO_WAGE_EXTRAS, dayOffPattern: pattern }, {}, { ...hospitalityFullTimer, employmentType: "partTime" });
+  assert.ok(staysPartTime.ok && staysPartTime.extras.dayOffPattern !== null);
 });

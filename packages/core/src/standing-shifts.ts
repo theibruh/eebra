@@ -2,6 +2,7 @@
 // Pure, so the fill route and the browser use the same rules, and it is unit tested.
 import { WEEKDAY_KEYS, type OpeningHours, type StandingShifts, type WeekdayKey } from "./types.ts";
 import { isoWeekday } from "./roster-week.ts";
+import { isDayOffOn, type DayOffPattern } from "./staff-wage-settings.ts";
 
 // Every weekday present and null, for people with no standing shifts yet
 export function emptyStandingShifts(): StandingShifts {
@@ -24,7 +25,7 @@ export function weekdayKeyOf(calendarDate: string): WeekdayKey {
 }
 
 // Why a standing shift was not copied into the week
-export type FillSkipReason = "past" | "closed" | "filled" | "templateRemoved";
+export type FillSkipReason = "past" | "closed" | "dayOff" | "filled" | "templateRemoved";
 
 export interface PlannedShift {
   date: string;
@@ -43,7 +44,8 @@ export interface StandingFillInput {
   today: string;
   // Null means hours are not set, so every day counts as open
   openingHours: OpeningHours | null;
-  staff: Array<{ staffId: string; standingShifts: StandingShifts | null | undefined }>;
+  // dayOffPattern: their rostered days off, only when it counts under the store's award (see dayOffPatternThatCounts)
+  staff: Array<{ staffId: string; standingShifts: StandingShifts | null | undefined; dayOffPattern?: DayOffPattern | null }>;
   // Templates that still exist in the store
   templateIds: ReadonlySet<string>;
   // Cells that already hold a shift, keyed with fillCellKey
@@ -71,6 +73,7 @@ export function planStandingFill(input: StandingFillInput): { add: PlannedShift[
       let reason: FillSkipReason | null = null;
       if (date < input.today) reason = "past";
       else if (input.openingHours && input.openingHours[weekdayKey] === null) reason = "closed";
+      else if (isDayOffOn(member.dayOffPattern ?? null, date)) reason = "dayOff";
       else if (input.filledCells.has(fillCellKey(date, member.staffId))) reason = "filled";
       else if (!input.templateIds.has(templateId)) reason = "templateRemoved";
 

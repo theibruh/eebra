@@ -28,6 +28,7 @@ import {
   apprenticeYearOn,
   classificationForStore,
   isAdultApprentice,
+  isDayOffOn,
   PAY_ARRANGEMENT_LABELS,
   type StaffClassification,
   type StaffWageExtras,
@@ -59,8 +60,9 @@ export interface RosterCostShift {
   extraHoursAgreed?: boolean;
   // The person did not have school that day, so the 1.5 hour school student minimum does not apply
   noSchoolToday?: boolean;
-  // Restaurant and Hospitality, full and part time: the shift is on their rostered day off
-  rosteredDayOff?: boolean;
+  // The shift falls on the person's rostered day off (from their dayOffPattern), but they agreed to move
+  // that day off, so it is costed as a normal day
+  dayOffMoved?: boolean;
 }
 
 export interface RosterCostInput {
@@ -119,7 +121,8 @@ export interface ShiftTickOffers {
   // Retail casual school student, a short shift inside the after school window on a school day,
   // costed with the shorter school day minimum
   schoolDay: { schoolMinimumHours: number; usualMinimumHours: number } | null;
-  // Restaurant and Hospitality full and part time: the shift can be marked as on their rostered day off
+  // Restaurant and Hospitality full and part time: the shift falls on their rostered day off (from the staff
+  // record). It costs this rate unless the day off was moved.
   rosteredDayOff: { percent: number; minimumHours: number } | null;
 }
 
@@ -153,7 +156,12 @@ export function shiftTickOffers(
   }
 
   const dayOffRule = award?.overtime.rosteredDayOff;
-  if (dayOffRule && person.employmentType !== null && dayOffRule.employmentTypes.includes(person.employmentType)) {
+  if (
+    dayOffRule &&
+    person.employmentType !== null &&
+    dayOffRule.employmentTypes.includes(person.employmentType) &&
+    isDayOffOn(person.dayOffPattern, shift.date)
+  ) {
     offers.rosteredDayOff = { percent: dayOffRule.percent, minimumHours: dayOffRule.minimumHours };
   }
 
@@ -207,13 +215,15 @@ function spanExceptionsFor(store: RosterCostStore, awardCode: AwardCode): SpanEx
   return exceptions;
 }
 
-function toEngineShift(shift: RosterCostShift): WeekShiftInput {
+// A shift on the person's rostered day off is costed as one, unless the roster says the day off was moved
+function toEngineShift(shift: RosterCostShift, person: RosterCostPerson): WeekShiftInput {
+  const onDayOff = isDayOffOn(person.dayOffPattern, shift.date) && shift.dayOffMoved !== true;
   return {
     shiftDate: shift.date,
     startTime: shift.startTime,
     endTime: shift.endTime,
     unpaidBreakMinutes: shift.unpaidBreakMinutes,
-    ...(shift.rosteredDayOff ? { rosteredDayOff: true } : {}),
+    ...(onDayOff ? { rosteredDayOff: true } : {}),
   };
 }
 
@@ -259,7 +269,7 @@ function engineInputFor(context: PersonWeekContext, weekStart: CalendarDate, ord
   }
 
   const shifts: WeekShiftInput[] = weekShifts.map((shift) => {
-    const engineShift = toEngineShift(shift);
+    const engineShift = toEngineShift(shift, person);
     if (agreedHoursCap) {
       const dayAgreed = agreedDayMinutes(context, shift.date);
       if (shift.extraHoursAgreed) {
@@ -305,7 +315,7 @@ function engineInputFor(context: PersonWeekContext, weekStart: CalendarDate, ord
     jurisdiction: store.jurisdiction,
     includeRegions: context.regions,
     shifts,
-    previousWeekShifts: previousWeekShifts.map(toEngineShift),
+    previousWeekShifts: previousWeekShifts.map((shift) => toEngineShift(shift, person)),
     // A week with no shifts for them may just not be rostered yet, so it counts as not known.
     // The engine then treats a 6th day as overtime, which never understates.
     previousWeekWorkedDays: knownDays(previousWeekShifts),
@@ -473,7 +483,7 @@ function noticesFor(person: RosterCostPerson, result: WeekCostResult): RosterNot
         add(flag, "Less than 8 hours since overtime ended. The whole shift costs overtime unless they start later");
         break;
       case "rosteredDayOff":
-        add(flag, "Rostered day off: every hour costs double time, at least 4 hours");
+        add(flag, "Working their rostered day off: every hour costs double time, at least 4 hours. If they agreed to move it, tick that on the shift");
         break;
       case "christmasOnWeekend":
         add(flag, "Christmas Day falls on a weekend without a public holiday here. Paid the weekend rate, and a substitute day off is owed");

@@ -154,6 +154,36 @@ export interface StaffRosterCycle {
   firstWeekStart: CalendarDate;
 }
 
+// Restaurant and Hospitality, full and part time: a day off that comes round every few weeks, for example
+// every 4th Friday for someone on 8 hour days. The weekday is firstDate's weekday. A shift on that day costs
+// at the award's rostered day off rate unless the roster says they agreed to move it.
+export interface DayOffPattern {
+  everyWeeks: number;
+  firstDate: CalendarDate;
+}
+
+export const MIN_DAY_OFF_EVERY_WEEKS = 1;
+export const MAX_DAY_OFF_EVERY_WEEKS = 4;
+
+// True when the date is one of the pattern's days off (on or after the first one)
+export function isDayOffOn(pattern: DayOffPattern | null, date: CalendarDate): boolean {
+  if (pattern === null) return false;
+  const gap = daysBetween(pattern.firstDate, date);
+  return gap >= 0 && gap % (7 * pattern.everyWeeks) === 0;
+}
+
+// The pattern only when it means something: the store's award has rostered days off and the person is one
+// of the types they are for. A pattern left from an earlier award or employment type counts as none.
+export function dayOffPatternThatCounts(
+  awardCode: AwardCode | null,
+  employmentType: EmploymentType | null,
+  pattern: DayOffPattern | null,
+): DayOffPattern | null {
+  if (pattern === null || awardCode === null || employmentType === null) return null;
+  const rule = AWARDS.find((candidate) => candidate.code === awardCode)?.overtime.rosteredDayOff ?? null;
+  return rule !== null && rule.employmentTypes.includes(employmentType) ? pattern : null;
+}
+
 export interface StaffWageExtras {
   isShiftworker: boolean;
   isBakingProduction: boolean;
@@ -172,6 +202,8 @@ export interface StaffWageExtras {
   fullTimeDailyMinutes: number | null;
   // Full timers paid outside the award's hourly rates, null for award rates
   payArrangement: PayArrangement | null;
+  // Restaurant and Hospitality full and part timers with rostered days off, null for none
+  dayOffPattern: DayOffPattern | null;
 }
 
 export type StaffWageExtrasPatch = Partial<StaffWageExtras>;
@@ -195,6 +227,7 @@ export const NO_WAGE_EXTRAS: StaffWageExtras = {
   tradeQualified: false,
   fullTimeDailyMinutes: null,
   payArrangement: null,
+  dayOffPattern: null,
 };
 
 export const WAGE_EXTRA_KEYS = Object.keys(NO_WAGE_EXTRAS) as (keyof StaffWageExtras)[];
@@ -219,6 +252,7 @@ export function staffWageExtrasOf(record: Partial<Record<keyof StaffWageExtras, 
     tradeQualified: record.tradeQualified === true,
     fullTimeDailyMinutes: typeof record.fullTimeDailyMinutes === "number" ? record.fullTimeDailyMinutes : null,
     payArrangement: (record.payArrangement as PayArrangement | null | undefined) ?? null,
+    dayOffPattern: (record.dayOffPattern as DayOffPattern | null | undefined) ?? null,
   };
 }
 
@@ -332,6 +366,32 @@ export function readStaffWageExtrasPatch(body: Record<string, unknown>, today: C
     }
   }
 
+  if ("dayOffPattern" in body) {
+    const raw = body.dayOffPattern;
+    if (raw === null) {
+      patch.dayOffPattern = null;
+    } else {
+      if (typeof raw !== "object" || Array.isArray(raw)) {
+        return { ok: false, message: "Rostered day off must be { everyWeeks, firstDate } or null" };
+      }
+      const fields = raw as Record<string, unknown>;
+      const every = fields.everyWeeks;
+      if (
+        typeof every !== "number" ||
+        !Number.isInteger(every) ||
+        every < MIN_DAY_OFF_EVERY_WEEKS ||
+        every > MAX_DAY_OFF_EVERY_WEEKS
+      ) {
+        return { ok: false, message: `A rostered day off comes every ${MIN_DAY_OFF_EVERY_WEEKS} to ${MAX_DAY_OFF_EVERY_WEEKS} weeks` };
+      }
+      const first = fields.firstDate;
+      if (typeof first !== "string" || !DATE_SHAPE.test(first) || !isRealDate(first)) {
+        return { ok: false, message: "The first rostered day off must be a date like 2027-01-08" };
+      }
+      patch.dayOffPattern = { everyWeeks: every, firstDate: first };
+    }
+  }
+
   if ("payArrangement" in body) {
     const raw = body.payArrangement;
     if (raw !== null && (typeof raw !== "string" || !(PAY_ARRANGEMENTS as readonly string[]).includes(raw))) {
@@ -401,6 +461,9 @@ export function mergeStaffWageExtras(
   if (context.employmentType !== "fullTime" && patch.payArrangement === undefined) {
     merged.payArrangement = null;
   }
+  if (context.employmentType !== "fullTime" && context.employmentType !== "partTime" && patch.dayOffPattern === undefined) {
+    merged.dayOffPattern = null;
+  }
 
   if (patch.isShiftworker === true) {
     if (!award) return needsAward();
@@ -442,6 +505,15 @@ export function mergeStaffWageExtras(
     const arranged = award.overtime.triggers.fullTime.triggers.some((trigger) => trigger.kind === "pastArrangedDailyHours");
     if (!arranged) return conflict(`The ${awardName} has no full time day length to set`);
     if (context.employmentType !== "fullTime") return invalid("The normal day length is only for full timers");
+  }
+
+  if (patch.dayOffPattern != null) {
+    if (!award) return needsAward();
+    const rule = award.overtime.rosteredDayOff ?? null;
+    if (rule === null) return conflict(`The ${awardName} has no rostered days off in Eebra`);
+    if (context.employmentType === null || !rule.employmentTypes.includes(context.employmentType)) {
+      return invalid("Rostered days off are only for full and part timers");
+    }
   }
 
   if (patch.payArrangement != null) {

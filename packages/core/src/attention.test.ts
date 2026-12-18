@@ -175,7 +175,7 @@ test("older data without the pay fields adds no pay setup lines", () => {
   assert.deepEqual(result.setup, []);
 });
 
-test("a part timer with no agreed shifts is only listed under Retail and Fast Food", () => {
+test("a part timer with no standing shifts: \"no agreed shifts\" under Retail and Fast Food, \"no guaranteed hours\" elsewhere", () => {
   const partTimer = {
     staffId: "D",
     fullName: "Dee",
@@ -201,4 +201,8 @@ test("a part timer with no agreed shifts is only listed under Retail and Fast Fo
   assert.ok(kinds("MA000004").includes("noAgreedShifts"));
   assert.ok(!kinds("MA000119").includes("noAgreedShifts"));
   assert.ok(!kinds("MA000009").includes("noAgreedShifts"));
+  // Restaurant and Hospitality still need guaranteed hours, worded as such
+  assert.ok(kinds("MA000119").includes("noGuaranteedHours"));
+  assert.ok(kinds("MA000009").includes("noGuaranteedHours"));
+  assert.ok(!kinds("MA000004").includes("noGuaranteedHours"));
 });

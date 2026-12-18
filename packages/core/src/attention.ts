@@ -38,8 +38,8 @@ export interface AttentionStoreInput {
   openingHours: OpeningHours | null;
   // False for a store with no award or state yet. Missing means not known, and the check is skipped.
   hasAward?: boolean;
-  // The store's award. The "no agreed shifts" check only applies under awards where a part
-  // timer's agreed hours decide overtime. Missing means not known, and the check runs.
+  // The store's award. It decides how a part timer with no standing shifts is worded: "no agreed shifts"
+  // where agreed hours decide overtime (or not known), "no guaranteed hours" under Restaurant and Hospitality.
   awardCode?: AwardCode | null;
   staff: AttentionStaff[];
   shifts: AttentionShift[];
@@ -65,6 +65,8 @@ export type AttentionItem =
   | { kind: "noStartDate"; fullNames: string[] }
   // Part timers with no agreed shifts, so every hour they work is costed as overtime
   | { kind: "noAgreedShifts"; fullNames: string[] }
+  // Restaurant and Hospitality: part timers with no guaranteed hours, which the award needs agreed in writing
+  | { kind: "noGuaranteedHours"; fullNames: string[] }
   // Staff with no employment type yet, sorted by name. Wages can't be worked out for them.
   | { kind: "noEmploymentType"; fullNames: string[] }
   // Shifts from today on whose staff member no longer exists. The roster grid hides them.
@@ -173,10 +175,8 @@ export function collectAttention(store: AttentionStoreInput, today: string): Sto
   });
   if (undated.length > 0) setup.push({ kind: "noStartDate", fullNames: undated });
   const agreedShiftsMatter = store.awardCode === undefined || store.awardCode === null || partTimeAgreedHoursMatter(store.awardCode);
-  const unagreed = agreedShiftsMatter
-    ? namesWhere((member) => member.employmentType === "partTime" && member.hasStandingShifts === false)
-    : [];
-  if (unagreed.length > 0) setup.push({ kind: "noAgreedShifts", fullNames: unagreed });
+  const unagreed = namesWhere((member) => member.employmentType === "partTime" && member.hasStandingShifts === false);
+  if (unagreed.length > 0) setup.push({ kind: agreedShiftsMatter ? "noAgreedShifts" : "noGuaranteedHours", fullNames: unagreed });
   for (const weekStart of [thisWeekStart, nextWeekStart]) {
     const count = store.shifts.filter(
       (shift) => !staffIds.has(shift.staffId) && shift.date >= today && isWithinWeek(shift.date, weekStart),

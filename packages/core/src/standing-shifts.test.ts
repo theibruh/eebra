@@ -69,3 +69,11 @@ test("normalize fills in missing days as null", () => {
   });
   assert.deepEqual(normalizeStandingShifts(null)["1"], null);
 });
+
+test("skips a standing shift on the person's rostered day off", () => {
+  // Every 2 weeks on a Friday, starting 11 Dec, so Friday 25 Dec is one
+  const standingShifts = { "1": "OPEN", "2": null, "3": "OPEN", "4": null, "5": "MID", "6": null, "7": null } as const;
+  const plan = planStandingFill(input({ staff: [{ staffId: "A", standingShifts, dayOffPattern: { everyWeeks: 2, firstDate: "2026-12-11" } }] }));
+  assert.deepEqual(plan.add.map((planned) => planned.date), ["2026-12-21", "2026-12-23"]);
+  assert.deepEqual(plan.skipped, [{ date: "2026-12-25", staffId: "A", templateId: "MID", reason: "dayOff" }]);
+});
