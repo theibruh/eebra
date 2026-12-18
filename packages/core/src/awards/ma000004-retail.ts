@@ -101,6 +101,9 @@ export const RETAIL_AWARD: AwardData = {
   junior: {
     ref: { clause: "17.2", variation: "PR813655" },
     adultAge: 21,
+    rounding: "weekly",
+    weeklyRoundToCents: 1,
+    adultRateWhen: { servesAlcohol: false, tradeQualified: false },
     phases: [
       {
         effectiveFrom: "2026-12-01",

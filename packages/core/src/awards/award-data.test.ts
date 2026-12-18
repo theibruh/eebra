@@ -8,9 +8,11 @@ import { test } from "node:test";
 import type { AwardData, Cents } from "./award-types.ts";
 import { FAST_FOOD_AWARD } from "./ma000003-fast-food.ts";
 import { RETAIL_AWARD } from "./ma000004-retail.ts";
+import { HOSPITALITY_AWARD } from "./ma000009-hospitality.ts";
+import { RESTAURANT_AWARD } from "./ma000119-restaurant.ts";
 import { JURISDICTIONS, PUBLIC_HOLIDAYS, publicHolidaysFor, holidaysOn } from "./public-holidays.ts";
 
-const AWARDS: AwardData[] = [RETAIL_AWARD, FAST_FOOD_AWARD];
+const AWARDS: AwardData[] = [RETAIL_AWARD, FAST_FOOD_AWARD, RESTAURANT_AWARD, HOSPITALITY_AWARD];
 const DATE_SHAPE = /^\d{4}-\d{2}-\d{2}$/;
 const TIME_SHAPE = /^(?:[01]\d|2[0-4]):[0-5]\d$/;
 
@@ -106,13 +108,18 @@ for (const award of AWARDS) {
   });
 
   test(`${award.code}: junior phases cover every age bracket`, () => {
-    const expectedCombos = new Set([
-      "under16|any", "16|any", "17|any",
-      "18|sixMonthsOrLess", "18|moreThanSixMonths",
-      "19|sixMonthsOrLess", "19|moreThanSixMonths",
-      "20|sixMonthsOrLess", "20|moreThanSixMonths",
-    ]);
-    for (const phase of award.junior.phases) {
+    // Retail and Fast Food split 18 to 20 by 6 months of service; Restaurant
+    // and Hospitality do not
+    const splitsService = award.junior.phases.some(p => p.value.some(j => j.service !== "any"));
+    const expectedCombos = new Set(splitsService
+      ? [
+        "under16|any", "16|any", "17|any",
+        "18|sixMonthsOrLess", "18|moreThanSixMonths",
+        "19|sixMonthsOrLess", "19|moreThanSixMonths",
+        "20|sixMonthsOrLess", "20|moreThanSixMonths",
+      ]
+      : ["under16|any", "16|any", "17|any", "18|any", "19|any", "20|any"]);
+    for (const phase of [...award.junior.phases, ...(award.junior.officePhases ?? [])]) {
       const seen = new Set(phase.value.map(j => `${j.age}|${j.service}`));
       assert.deepEqual(seen, expectedCombos, `${phase.effectiveFrom} covers every age`);
       for (const j of phase.value) {
@@ -125,7 +132,9 @@ for (const award of AWARDS) {
     for (const penalty of award.penalties) {
       assert.ok(penalty.permanentPercent >= 100, `${penalty.id} permanent at least 100`);
       assert.ok(penalty.casualPercent >= 125, `${penalty.id} casual at least 125`);
-      assert.ok(penalty.casualPercent > penalty.permanentPercent, `${penalty.id} casual above permanent`);
+      // Restaurant casuals at introductory to level 2 get 150 percent on a
+      // Sunday, the same as permanents (24.2(b))
+      assert.ok(penalty.casualPercent >= penalty.permanentPercent, `${penalty.id} casual not below permanent`);
     }
   });
 
@@ -251,6 +260,28 @@ test("no jurisdiction mixes 2026 and 2027 entries at the same date", () => {
     assert.ok(!seen.has(key), `duplicate ${key}`);
     seen.add(key);
   }
+});
+
+test("every flat amount and split shift allowance exists in the allowance tables", () => {
+  for (const award of AWARDS) {
+    for (const entry of award.allowances) {
+      const ids = new Set(entry.value.allowances.map(a => a.id));
+      for (const flat of award.flatTimeAmounts ?? []) {
+        assert.ok(ids.has(flat.allowanceId), `${award.code} ${flat.allowanceId}`);
+        assert.ok(isClockTime(flat.from) && isClockTime(flat.to), `${award.code} ${flat.allowanceId} times`);
+      }
+      const split = award.splitShift;
+      const splitIds = split == null ? [] : split.kind === "perGap" ? split.bands.map(b => b.allowanceId) : [split.allowanceId];
+      for (const id of splitIds) assert.ok(ids.has(id), `${award.code} ${id}`);
+    }
+  }
+});
+
+test("Restaurant and Hospitality flat amounts are $2.95 and $4.42 (10 and 15 percent of $29.45)", () => {
+  const amounts = (award: AwardData) => (award.flatTimeAmounts ?? [])
+    .map(f => award.allowances[0]!.value.allowances.find(a => a.id === f.allowanceId)!.amountCents);
+  assert.deepEqual(amounts(RESTAURANT_AWARD), [295, 442]);
+  assert.deepEqual(amounts(HOSPITALITY_AWARD), [295, 442]);
 });
 
 test("source metadata points at the real amendment", () => {

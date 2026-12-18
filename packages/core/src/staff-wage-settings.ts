@@ -53,7 +53,7 @@ export function readStaffClassification(raw: unknown): ClassificationReading {
   const levelId = body.levelId;
   const award = AWARDS.find((candidate) => candidate.code === awardCode);
   if (!award) {
-    return { ok: false, message: "Classification award must be MA000004 (General Retail) or MA000003 (Fast Food)" };
+    return { ok: false, message: "Classification award must be MA000004 (General Retail), MA000003 (Fast Food), MA000119 (Restaurant) or MA000009 (Hospitality)" };
   }
   if (typeof levelId !== "string" || !isKnownLevel(award.code, levelId)) {
     return { ok: false, message: `That classification level is not in the ${award.name}` };

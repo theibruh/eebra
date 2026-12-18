@@ -22,8 +22,10 @@ import type {
 } from "./award-types.ts";
 import { FAST_FOOD_AWARD } from "./ma000003-fast-food.ts";
 import { RETAIL_AWARD } from "./ma000004-retail.ts";
+import { HOSPITALITY_AWARD } from "./ma000009-hospitality.ts";
+import { RESTAURANT_AWARD } from "./ma000119-restaurant.ts";
 
-export const AWARDS: readonly AwardData[] = [RETAIL_AWARD, FAST_FOOD_AWARD];
+export const AWARDS: readonly AwardData[] = [RETAIL_AWARD, FAST_FOOD_AWARD, RESTAURANT_AWARD, HOSPITALITY_AWARD];
 
 export function awardByCode(code: AwardCode): AwardData {
   const award = AWARDS.find(a => a.code === code);
@@ -49,6 +51,12 @@ export interface BaseRateInput {
   // Retail apprentices (clauses 17.3 and 17.4). Missing or null means not an
   // apprentice. Awards without apprentice rules reject it.
   apprentice?: ApprenticeInput | null;
+  // Restaurant and Hospitality 13.5: a junior who sells, serves or delivers
+  // alcohol is paid the adult rate. Ignored by awards without the rule.
+  servesAlcohol?: boolean;
+  // Restaurant and Hospitality: a junior who completed an apprenticeship is
+  // paid the adult rate of their level. Ignored by awards without the rule.
+  tradeQualified?: boolean;
 }
 
 export interface ApprenticeInput {
@@ -201,10 +209,13 @@ export function resolveBaseRate(input: BaseRateInput): BaseRateResult {
   const adultRate = findClassificationRate(baseEntry, input.classificationId);
 
   const age = input.dateOfBirth != null ? ageOn(input.dateOfBirth, input.shiftDate) : null;
+  const adultRateWhen = award.junior.adultRateWhen;
   const isAdult =
     age == null ||
     age >= award.junior.adultAge ||
-    !classification.juniorRatesApply;
+    !classification.juniorRatesApply ||
+    (adultRateWhen.servesAlcohol && input.servesAlcohol === true) ||
+    (adultRateWhen.tradeQualified && input.tradeQualified === true);
 
   let permanentHourlyCents: Cents;
   let rateType: "adult" | "junior" | "apprentice" = "adult";
@@ -214,7 +225,9 @@ export function resolveBaseRate(input: BaseRateInput): BaseRateResult {
   if (isAdult) {
     permanentHourlyCents = adultRate.hourlyCents;
   } else {
-    const phase = selectDated(award.junior.phases, input.payPeriodStart);
+    const phases = classification.juniorTable === "office" ? award.junior.officePhases : award.junior.phases;
+    if (phases == null) throw new Error(`${award.code} has no junior office table`);
+    const phase = selectDated(phases, input.payPeriodStart);
     if (!phase) {
       throw new Error(`No junior phase effective on or before ${input.payPeriodStart} for ${award.code}`);
     }
@@ -229,8 +242,15 @@ export function resolveBaseRate(input: BaseRateInput): BaseRateResult {
       }
     }
     const row = pickJuniorPercent(phase.value, age!, service);
-    const juniorWeekly = roundCents(adultRate.weeklyCents * row.percent / 100);
-    permanentHourlyCents = roundCents(juniorWeekly / 38);
+    if (award.junior.rounding === "hourly") {
+      // Hospitality: adult hourly x percent, to the cent
+      permanentHourlyCents = roundCents(adultRate.hourlyCents * row.percent / 100);
+    } else {
+      // Junior weekly rate first (Restaurant rounds it to 10 cents), then / 38
+      const step = award.junior.weeklyRoundToCents;
+      const juniorWeekly = roundCents(adultRate.weeklyCents * row.percent / 100 / step) * step;
+      permanentHourlyCents = roundCents(juniorWeekly / 38);
+    }
     rateType = "junior";
     juniorPercent = row.percent;
   }

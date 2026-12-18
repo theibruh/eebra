@@ -950,7 +950,7 @@ function computeOvertimeMealLines(
   const rules = table.overtimeMeal;
   if (rules == null) return lines;
   const first = findAllowance(table, rules.allowanceId);
-  const extra = findAllowance(table, rules.extraAllowanceId);
+  const extra = rules.extraAllowanceId == null ? null : findAllowance(table, rules.extraAllowanceId);
   for (const r of results) {
     if (r.shift.overtimeMealEligible !== true) continue;
     // Only overtime actually worked counts. The Fast Food Sunday minimum top
@@ -963,7 +963,8 @@ function computeOvertimeMealLines(
     if (first != null && first.amountCents != null && employmentTypeAllowed(first, input.employmentType)) {
       lines.push({ id: first.id, label: first.label, cents: first.amountCents, date: r.shift.shiftDate });
     }
-    if (workedOvertime > rules.extraWhenOvertimeMoreThanHours + 1e-9
+    if (rules.extraWhenOvertimeMoreThanHours != null
+      && workedOvertime > rules.extraWhenOvertimeMoreThanHours + 1e-9
       && extra != null && extra.amountCents != null
       && employmentTypeAllowed(extra, input.employmentType)) {
       lines.push({ id: extra.id, label: extra.label, cents: extra.amountCents, date: r.shift.shiftDate });

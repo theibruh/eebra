@@ -37,7 +37,7 @@ test("a classification from the right award with a real level is accepted", () =
 
 test("a level from the other award, an unknown award or a bad shape is refused", () => {
   assert.equal(readStaffClassification({ awardCode: "MA000003", levelId: "L8" }).ok, false);
-  assert.equal(readStaffClassification({ awardCode: "MA000119", levelId: "L1" }).ok, false);
+  assert.equal(readStaffClassification({ awardCode: "MA000058", levelId: "L1" }).ok, false);
   assert.equal(readStaffClassification({ awardCode: "MA000004" }).ok, false);
   assert.equal(readStaffClassification("Level 1").ok, false);
   assert.equal(readStaffClassification(["MA000004", "L1"]).ok, false);

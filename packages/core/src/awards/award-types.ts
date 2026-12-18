@@ -4,7 +4,7 @@
 
 import type { EmploymentType, WeekdayKey } from "../types.ts";
 
-export type AwardCode = "MA000004" | "MA000003";
+export type AwardCode = "MA000004" | "MA000003" | "MA000119" | "MA000009";
 
 // YYYY-MM-DD
 export type CalendarDate = string;
@@ -50,6 +50,9 @@ export interface Classification {
   description: string;
   // True if junior percentages apply to this level
   juniorRatesApply: boolean;
+  // Hospitality junior office employees (clerical and front office) use their
+  // own junior table (MA000009 18.4(b)). Missing means the main table.
+  juniorTable?: "office";
 }
 
 export interface ClassificationRate {
@@ -76,6 +79,18 @@ export interface JuniorRules {
   adultAge: number;
   // One entry per phase. The award publishes several future phases at once.
   phases: Dated<JuniorPercent[]>[];
+  // The junior office table, for classifications marked juniorTable "office"
+  officePhases?: Dated<JuniorPercent[]>[];
+  // How the pay guide gets a junior hourly rate. "weekly": junior weekly rate
+  // (adult weekly x percent, rounded to weeklyRoundToCents), then divided by
+  // 38. "hourly": adult hourly x percent, rounded to the cent (Hospitality).
+  rounding: "weekly" | "hourly";
+  // Restaurant 18.2(b) rounds the junior weekly rate to the nearest 10 cents.
+  // 1 means to the cent.
+  weeklyRoundToCents: 1 | 10;
+  // Juniors paid the adult rate of their level: liquor service employees
+  // (Restaurant and Hospitality 13.5) and trade qualified juniors (pay guide).
+  adultRateWhen: { servesAlcohol: boolean; tradeQualified: boolean };
 }
 
 // Apprentice rates are a percentage of the standard weekly rate
@@ -143,10 +158,16 @@ export type OvertimeTrigger =
   | { kind: "outsideRosterConditions" }
   | { kind: "beforeRosteredStart" }
   | { kind: "afterRosteredFinish" }
-  | { kind: "outsideOrdinaryHours" };
+  | { kind: "outsideOrdinaryHours" }
+  // Hospitality full time (28.2(a)): past the day length of their agreed 15.1
+  // arrangement, set on the staff record. defaultHours when not set, never
+  // above maxHours (15.1(c)(ii)).
+  | { kind: "pastArrangedDailyHours"; defaultHours: number; maxHours: number };
 
 export interface OvertimeTier {
-  on: "mondayToSaturday" | "sunday" | "publicHoliday";
+  // "saturday" tiers, when an award has them, replace the mondayToSaturday
+  // tiers on a Saturday (Restaurant 175% then 200%, Hospitality 200%)
+  on: "mondayToSaturday" | "saturday" | "sunday" | "publicHoliday";
   // Hours of overtime into the day this tier covers. toHour null means no end.
   fromHour: number;
   toHour: number | null;
@@ -162,6 +183,9 @@ export interface OvertimeRules {
   tiers: OvertimeTier[];
   // Sunday overtime not next to ordinary hours is paid for at least this many hours
   sundayMinimum: { hours: number; ref: ClauseRef } | null;
+  // Restaurant 23.2(c): a shift starting less than this many hours after
+  // overtime ended is all overtime
+  restAfterOvertime?: { hours: number; ref: ClauseRef } | null;
 }
 
 export interface OrdinaryHoursRules {
@@ -205,6 +229,10 @@ export interface SpanRules {
 export interface MinimumEngagement {
   hours: number;
   consecutive: boolean;
+  // "shift" tops up each shift on its own. "day" tops up a short day as a
+  // whole (Restaurant and Hospitality full time 6 and part time 3 hours, a
+  // rostering limit costed as a minimum, see sources.md research Q7).
+  per?: "shift" | "day";
   ref: ClauseRef;
 }
 
@@ -221,6 +249,9 @@ export interface MinimumEngagementRules {
   byType: Record<EmploymentType, MinimumEngagement | null>;
   // Casual full time secondary school students only
   schoolStudent: SchoolStudentMinimum | null;
+  // Paid at least this many hours for working on a public holiday
+  // (Restaurant 24.4, Hospitality 29.4)
+  publicHoliday?: { byType: Record<EmploymentType, number>; ref: ClauseRef } | null;
 }
 
 // One row of a break table. Bounds say whether the edge hour is included, because
@@ -244,8 +275,10 @@ export interface BreakRules {
   bands: BreakBand[];
   noBreakInFirstOrLastHour: boolean;
   maxHoursWithoutMealBreak: number;
-  // Neither award states a penalty for a late or missed meal break
-  lateMealBreakPenalty: null;
+  // Restaurant 16.5 and 16.6, Hospitality 16.5 and 16.6: extra percent of the
+  // ordinary rate once the break is late. Not costed on the roster (a planned
+  // shift has its break), only once actual hours exist.
+  lateMealBreakPenalty: { extraPercent: number; afterHours: number; ref: ClauseRef } | null;
 }
 
 export interface RestBetweenShifts {
@@ -294,7 +327,10 @@ export interface ShiftworkRules {
   breaksRef: ClauseRef;
 }
 
-export type AllowanceUnit = "perWeek" | "perShift" | "perHour" | "perKm" | "perEvent" | "reimbursement";
+export type AllowanceUnit =
+  | "perWeek" | "perShift" | "perHour" | "perKm" | "perEvent" | "reimbursement"
+  // Flat amount for each hour or part of an hour worked in a band
+  | "perHourOrPart";
 
 // shift: tied to what happens on a shift. person: tied to who the person is or where they work.
 export type AllowanceKind = "shift" | "person";
@@ -314,19 +350,22 @@ export interface Allowance {
   countsForSuper: boolean;
   // When it is payable, in plain words close to the award
   when: string;
+  // Per shift amounts that stop at a weekly maximum
+  weeklyCapCents?: Cents;
   ref: ClauseRef;
 }
 
 // The overtime meal triggers are structured so the engine can apply them
 export interface OvertimeMealRules {
   allowanceId: string;
-  extraAllowanceId: string;
+  // Null when the award has one meal amount only
+  extraAllowanceId: string | null;
   // Overtime past the usual finish must be more than this many hours
   overtimeMoreThanHours: number;
   // Paid only when notice of the overtime was less than this
   noticeLessThanHours: number;
   // Second amount when the overtime is more than this many hours
-  extraWhenOvertimeMoreThanHours: number;
+  extraWhenOvertimeMoreThanHours: number | null;
   ref: ClauseRef;
 }
 
@@ -335,10 +374,35 @@ export interface AllowanceTable {
   overtimeMeal: OvertimeMealRules;
 }
 
+// A flat amount per hour or part of an hour of ordinary time inside a band,
+// Monday to Friday only (Restaurant 24.2, Hospitality 29.2). The amount sits
+// in the dated allowance table under allowanceId. Not paid on overtime, on a
+// public holiday, or at the weekend. Counted per shift and band: the time
+// worked in the band, any part hour rounded up to one more unit (FWO K600139
+// and K600027).
+export interface FlatTimeAmount {
+  allowanceId: string;
+  days: WeekdayKey[];
+  from: ClockTime;
+  to: ClockTime;
+  ref: ClauseRef;
+}
+
+// Split shift allowance for full and part time staff with a broken day.
+// perGap (Hospitality 26.14): once a day, by the longest gap between work
+// periods. perWorkPeriod (Restaurant 21.3): once for each work period of at
+// least minPeriodHours.
+export type SplitShiftRules =
+  | { kind: "perGap"; bands: { gapFromHours: number; gapToHours: number | null; allowanceId: string }[]; ref: ClauseRef }
+  | { kind: "perWorkPeriod"; minPeriodHours: number; allowanceId: string; ref: ClauseRef };
+
 export interface HigherDutiesRules {
   ref: ClauseRef;
   // More than this many hours of higher duties pays the higher rate for the whole day or shift
   wholeShiftAfterHours: number;
+  // True when exactly that many hours already counts (Restaurant 18.8 and
+  // Hospitality 22.1: "2 or more hours")
+  inclusive?: boolean;
 }
 
 export interface RecallRules {
@@ -362,6 +426,9 @@ export interface AwardData {
   name: string;
   source: AwardSource;
   classifications: Classification[];
+  // Flat late night amounts, empty for awards without them
+  flatTimeAmounts?: FlatTimeAmount[];
+  splitShift?: SplitShiftRules | null;
   // The classification whose hourly rate is the award's "standard rate"
   standardRateClassificationId: string;
   baseRates: Dated<BaseRateTable>[];

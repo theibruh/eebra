@@ -11,6 +11,8 @@ export const AWARD_CODES = ["MA000004", "MA000003"] as const satisfies readonly 
 export const AWARD_LABELS: Record<AwardCode, string> = {
   MA000004: "General Retail Industry Award",
   MA000003: "Fast Food Industry Award",
+  MA000119: "Restaurant Industry Award",
+  MA000009: "Hospitality Industry (General) Award",
 };
 
 // Retail clause 15.2(a) and (b). Late trading (15.2(c)) is not picked here,

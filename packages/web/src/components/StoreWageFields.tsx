@@ -28,6 +28,8 @@ export const STATE_NAMES: Record<Jurisdiction, string> = {
 const SHORT_AWARD_NAMES: Record<AwardCode, string> = {
   MA000004: "General Retail",
   MA000003: "Fast Food",
+  MA000119: "Restaurant",
+  MA000009: "Hospitality",
 };
 
 // What the form holds. An empty string means nothing picked yet.

@@ -73,6 +73,9 @@ export const FAST_FOOD_AWARD: AwardData = {
   junior: {
     ref: { clause: "15.2", variation: "PR813654" },
     adultAge: 21,
+    rounding: "weekly",
+    weeklyRoundToCents: 1,
+    adultRateWhen: { servesAlcohol: false, tradeQualified: false },
     phases: [
       {
         effectiveFrom: "2026-12-01",
