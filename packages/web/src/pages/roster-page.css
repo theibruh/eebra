@@ -791,16 +791,48 @@
   }
 }
 
-/* A day off chip offered on every full and part time shift, kept quiet until it is ticked */
-.rosterChipQuiet {
-  background: transparent;
-  border: 1px dashed var(--border-cool);
-  color: var(--text-secondary);
+/* "Rostered day off?" under a full or part timer's shift cost: looks like a link, works as a button.
+   Sits above the see through select so a click opens the day off box, with an invisible bigger tap area. */
+.rosterDayOffLink {
+  position: relative;
+  z-index: 1;
+  align-self: flex-start;
+  margin-top: 2px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 12px;
   font-weight: 500;
+  color: var(--teal);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
 }
 
-.rosterChipButton.rosterChipQuiet:hover {
-  background: #f3f6f6;
+.rosterDayOffLink::before {
+  content: "";
+  position: absolute;
+  inset: -8px -6px;
+}
+
+.rosterDayOffLink:hover {
+  text-decoration-thickness: 2px;
+}
+
+.rosterDayOffLink:focus-visible {
+  outline: 2px solid var(--teal);
+  outline-offset: 2px;
+}
+
+/* Ticked: amber, so a worked day off stands out on the grid */
+.rosterDayOffLinkOn {
+  color: #6b4e00;
+  font-weight: 600;
+}
+
+.rosterDayOffLinkOn:focus-visible {
+  outline-color: #c7961f;
 }
 
 /* Cost notes from the wage estimate: short minimums, rostered days off and so on */
