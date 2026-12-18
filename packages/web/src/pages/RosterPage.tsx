@@ -5,6 +5,7 @@ import { addDays, isCalendarDate, isoWeekday, weekDates, weekStartFor } from "@e
 import type { DayOpeningHours, OpeningHours, WeekdayKey } from "@eebra/core/types";
 import { checkDayCover, type CoverGap, type DayCover } from "@eebra/core/cover-check";
 import { fillCellKey, planStandingFill, type FillSkipReason, type SkippedShift } from "@eebra/core/standing-shifts";
+import { dayOffPatternThatCounts, isDayOffOn } from "@eebra/core/staff-wage-settings";
 import {
   costRosterWeek,
   shiftKey,
@@ -80,6 +81,7 @@ const SKIP_WORDS: Record<FillSkipReason, string> = {
   closed: "on a closed day",
   past: "on a day already past",
   templateRemoved: "use a deleted shift",
+  dayOff: "on someone's rostered day off",
 };
 
 // "Added 10 shifts. Skipped 2: 1 already filled, 1 on a closed day."
@@ -565,24 +567,30 @@ export function RosterPage() {
     );
   }
 
-  // Desktop: a link under a full or part timer's cost that opens the rostered day off box under the grid.
-  // Amber once ticked, so a worked day off stands out.
+  // True when the date is one of the person's rostered days off, set on their staff record
+  function isPersonDayOff(member: StaffView, date: string): boolean {
+    const pattern = dayOffPatternThatCounts(chosenStore?.awardCode ?? null, member.employmentType, member.dayOffPattern);
+    return isDayOffOn(pattern, date);
+  }
+
+  // Desktop: on a shift that falls on the person's rostered day off, a link that opens the day off box
+  // under the grid. Amber while it costs double time, teal once they agreed to move the day off.
   function renderDayOffLink(member: StaffView, shift: RosterShiftView) {
     if (!rosterCost || !storeCostable || personCostById.get(member.staffId)?.status !== "costed") return null;
     if (!offersFor(member, shift)?.rosteredDayOff) return null;
     const cell = cellKey(shift.staffId, shift.date);
     const open = openTick?.key === weekKey && openTick.cell === cell && openTick.dayOff;
-    const ticked = shift.rosteredDayOff;
+    const moved = shift.dayOffMoved;
     const dayName = formatDay(shift.date, { weekday: "long" });
     return (
       <button
         type="button"
-        className={`rosterDayOffLink${ticked ? " rosterDayOffLinkOn" : ""}`}
+        className={`rosterDayOffLink${moved ? "" : " rosterDayOffLinkOn"}`}
         aria-expanded={open}
-        aria-label={`${ticked ? "Working their rostered day off" : "Rostered day off?"} ${member.fullName} on ${dayName}`}
+        aria-label={`${moved ? "Day off moved" : "Their rostered day off, costs double time"}: ${member.fullName} on ${dayName}`}
         onClick={() => setOpenTick(open ? null : { key: weekKey, cell, dayOff: true })}
       >
-        {ticked ? "Working day off" : "Rostered day off?"}
+        {moved ? "Day off moved" : "Their day off"}
       </button>
     );
   }
@@ -637,12 +645,12 @@ export function RosterPage() {
     } else if (offers.rosteredDayOff) {
       const { percent, minimumHours } = offers.rosteredDayOff;
       const double = percent === 200 ? "double time" : `${percent}%`;
-      intro = shift.rosteredDayOff
-        ? `${member.fullName} is working their rostered day off on ${dayName}: every hour costs ${double}, paid for at least ${minimumHours} hours.`
-        : `Tick only if ${dayName} was meant to be ${member.fullName}'s day off and they're working it anyway. Every hour then costs ${double}, paid for at least ${minimumHours} hours. To give them the day off, delete the shift.`;
-      label = "They're working their rostered day off";
-      checked = shift.rosteredDayOff;
-      change = { rosteredDayOff: !checked };
+      intro = shift.dayOffMoved
+        ? `${dayName} is ${member.fullName}'s rostered day off, but they agreed to move it, so this shift costs as a normal day.`
+        : `${dayName} is ${member.fullName}'s rostered day off, so this shift costs ${double}, paid for at least ${minimumHours} hours. To give them the day off, delete the shift.`;
+      label = "They agreed to move their day off (cost it as a normal day)";
+      checked = shift.dayOffMoved;
+      change = { dayOffMoved: !checked };
     } else {
       const school = offers.schoolDay!;
       intro = shift.noSchoolToday
@@ -691,7 +699,9 @@ export function RosterPage() {
     return (
       <ShiftSelect
         className={className}
-        label={`${member.fullName}, ${formatDay(date, { weekday: "long", day: "numeric", month: "long" })}`}
+        label={`${member.fullName}, ${formatDay(date, { weekday: "long", day: "numeric", month: "long" })}${
+          isPersonDayOff(member, date) ? ", their rostered day off" : ""
+        }`}
         shift={shiftByCell.get(key)}
         templates={team.templates}
         busy={busyCells.includes(`${weekKey}|${key}`)}
@@ -715,6 +725,11 @@ export function RosterPage() {
             {renderShiftCost(member, shift, true)}
             {renderDayOffLink(member, shift)}
           </>
+        ) : isPersonDayOff(member, date) ? (
+          <span aria-hidden="true" className="rosterBlockDayOff">
+            Their day off
+            <span>+ Add</span>
+          </span>
         ) : (
           <span aria-hidden="true">+ Add</span>
         )}
@@ -729,7 +744,11 @@ export function RosterPage() {
         days,
         today,
         openingHours: chosenStore?.openingHours ?? null,
-        staff: team.staff.map((member) => ({ staffId: member.staffId, standingShifts: member.standingShifts })),
+        staff: team.staff.map((member) => ({
+          staffId: member.staffId,
+          standingShifts: member.standingShifts,
+          dayOffPattern: dayOffPatternThatCounts(chosenStore?.awardCode ?? null, member.employmentType, member.dayOffPattern),
+        })),
         templateIds: new Set(team.templates.map((template) => template.templateId)),
         filledCells: new Set(week.shifts.map((shift) => fillCellKey(shift.date, shift.staffId))),
       })
@@ -871,14 +890,15 @@ export function RosterPage() {
       }).length
     );
   }, 0);
-  // Full and part timers under Restaurant or Hospitality can have any shift marked as their rostered day off
-  const dayOffOffered = shifts.some((shift) => {
+  // Shifts this week that fall on someone's rostered day off and still cost double time
+  const dayOffShiftCount = shifts.filter((shift) => {
+    if (shift.dayOffMoved) return false;
     const member = team.staff.find((row) => row.staffId === shift.staffId);
     return !!member && offersFor(member, shift)?.rosteredDayOff != null;
-  });
+  }).length;
 
   // Phone: every tick box for the chosen day sits under the list, no tap needed
-  // A day off can be marked on any full or part timer's shift, so those share one short box
+  // Shifts on someone's rostered day off share one short box
   const dayTickBoxes = team.staff.flatMap((member) => {
     const shift = shiftByCell.get(cellKey(member.staffId, day));
     const offers = shift ? offersFor(member, shift) : null;
@@ -1193,10 +1213,11 @@ export function RosterPage() {
             </details>
           )}
 
-          {ready && hasTeam && dayOffOffered && (
+          {ready && hasTeam && dayOffShiftCount > 0 && (
             <p className="rosterWide bannerNotice rosterTickHint">
-              Full or part timer working their rostered day off? Click "Rostered day off?" under their shift. It costs
-              double time, so only tick it when they're working a day that was meant to be off.
+              {dayOffShiftCount === 1 ? "1 shift falls" : `${dayOffShiftCount} shifts fall`} on someone's rostered day off
+              and {dayOffShiftCount === 1 ? "costs" : "cost"} double time. If they agreed to move it, click "Their day off"
+              on the shift.
             </p>
           )}
 
@@ -1334,7 +1355,9 @@ export function RosterPage() {
                               shift ? (shift.period === "AM" ? " rosterSelectAm" : " rosterSelectPm") : ""
                             }`,
                           )}
-                          <span className="rosterTimes">{shift ? formatTimes(shift) : ""}</span>
+                          <span className="rosterTimes">
+                            {shift ? formatTimes(shift) : isPersonDayOff(member, day) ? "Their rostered day off" : ""}
+                          </span>
                           {shift && renderShiftCost(member, shift, false)}
                         </div>
                       </li>
@@ -1346,9 +1369,9 @@ export function RosterPage() {
                   <div className="rosterTickBox rosterDayOffBox">
                     <p className="rosterTickTitle">Rostered days off</p>
                     <p className="rosterTickIntro">
-                      Tick only if this day was meant to be their day off and they're working it anyway. Every hour then
-                      costs double time, paid for at least {dayOffRows[0]!.minimumHours} hours. To give them the day off,
-                      delete the shift.
+                      This is their rostered day off, so the shift costs double time, paid for at least{" "}
+                      {dayOffRows[0]!.minimumHours} hours. Tick if they agreed to move it. To give them the day off, delete
+                      the shift.
                     </p>
                     {dayOffRows.map(({ member, shift }) => {
                       const inputId = `dayOff-${shift.date}-${shift.staffId}`;
@@ -1358,11 +1381,11 @@ export function RosterPage() {
                           <input
                             id={inputId}
                             type="checkbox"
-                            checked={shift.rosteredDayOff}
+                            checked={shift.dayOffMoved}
                             disabled={busy}
-                            onChange={() => void saveTick(shift, { rosteredDayOff: !shift.rosteredDayOff })}
+                            onChange={() => void saveTick(shift, { dayOffMoved: !shift.dayOffMoved })}
                           />
-                          {member.fullName}
+                          {member.fullName} agreed to move it
                         </label>
                       );
                     })}

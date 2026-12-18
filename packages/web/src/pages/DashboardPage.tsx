@@ -146,6 +146,15 @@ function toLine(storeId: string, item: AttentionItem, isOwner: boolean): Attenti
         to: `/staff?store=${encodeURIComponent(storeId)}&tab=standing`,
         goWords: "Set agreed shifts",
       };
+    case "noGuaranteedHours":
+      return {
+        key: "guaranteed",
+        dot: "attentionDotSetup",
+        text: `${describeNames(item.fullNames)} ${item.fullNames.length === 1 ? "is a part timer" : "are part timers"} with no guaranteed hours`,
+        detail: "The award needs them agreed in writing. Add them as standing shifts",
+        to: `/staff?store=${encodeURIComponent(storeId)}&tab=standing`,
+        goWords: "Set guaranteed hours",
+      };
     case "removedStaffShifts":
       return {
         key: `removed|${item.weekStart}`,

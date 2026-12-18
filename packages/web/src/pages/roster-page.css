@@ -184,6 +184,23 @@
   color: var(--teal);
 }
 
+/* An empty cell on the person's rostered day off says so above the Add */
+.rosterBlockDayOff {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #6b4e00;
+}
+
+.rosterBlockDayOff > span {
+  font-size: 14px;
+  font-weight: 400;
+  color: var(--text-secondary);
+}
+
 .rosterBlockBusy {
   opacity: 0.6;
 }

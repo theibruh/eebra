@@ -3,8 +3,10 @@ import type { AwardCode } from "@eebra/core/awards/award-types";
 import { AWARDS } from "@eebra/core/awards/base-rate";
 import type { EmploymentType } from "@eebra/core/types";
 import {
+  MAX_DAY_OFF_EVERY_WEEKS,
   MAX_FULL_TIME_DAY_MINUTES,
   MAX_ROSTER_CYCLE_WEEKS,
+  MIN_DAY_OFF_EVERY_WEEKS,
   MIN_FULL_TIME_DAY_MINUTES,
   MIN_ROSTER_CYCLE_WEEKS,
   PAY_ARRANGEMENT_LABELS,
@@ -31,6 +33,11 @@ const DAY_LENGTH_CHOICES = [
 ] as const;
 const OTHER_DAY_LENGTH = "other";
 
+const DAY_OFF_CHOICES = Array.from(
+  { length: MAX_DAY_OFF_EVERY_WEEKS - MIN_DAY_OFF_EVERY_WEEKS + 1 },
+  (_unused, index) => MIN_DAY_OFF_EVERY_WEEKS + index,
+);
+
 // What the form holds. Empty strings mean not set.
 export interface PayDraft {
   levelId: string;
@@ -49,6 +56,9 @@ export interface PayDraft {
   dayLength: string;
   dayLengthHours: string;
   payArrangement: PayArrangement | "";
+  // "" for no rostered days off, or how many weeks apart they come, with one of the dates
+  dayOffEvery: string;
+  dayOffDate: string;
   isApprentice: boolean;
   apprenticeSchemeId: string;
   apprenticeStartDate: string;
@@ -79,6 +89,8 @@ export function payDraftFromSaved(saved: SavedPay | null): PayDraft {
     tradeQualified: saved?.tradeQualified ?? false,
     ...dayLengthDraft(saved?.fullTimeDailyMinutes ?? null),
     payArrangement: saved?.payArrangement ?? "",
+    dayOffEvery: saved?.dayOffPattern ? String(saved.dayOffPattern.everyWeeks) : "",
+    dayOffDate: saved?.dayOffPattern?.firstDate ?? "",
     isApprentice: (saved?.apprentice ?? null) !== null,
     apprenticeSchemeId: saved?.apprentice?.schemeId ?? "",
     apprenticeStartDate: saved?.apprentice?.startDate ?? "",
@@ -135,6 +147,9 @@ function visibility(awardCode: AwardCode | null, employmentType: EmploymentType 
       employmentType === "fullTime" &&
       award?.overtime.triggers.fullTime.triggers.some((trigger) => trigger.kind === "pastArrangedDailyHours") === true,
     payArrangement: employmentType === "fullTime" && payArrangementsFor(awardCode).length > 0,
+    // Restaurant and Hospitality full and part timers
+    dayOff:
+      employmentType !== "" && award?.overtime.rosteredDayOff?.employmentTypes.includes(employmentType) === true,
     apprentice: award?.apprentices != null,
     // Retail part timers have no averaging (their hours are agreed per day)
     rosterCycle: award !== null && !(awardCode === "MA000004" && employmentType === "partTime"),
@@ -155,6 +170,9 @@ export function findPayProblem(
   const shown = visibility(awardCode, employmentType, false);
   if (shown.dayLength && dayLengthMinutes(draft) === undefined) {
     return "Type a normal day of 7.6 to 11.5 hours.";
+  }
+  if (shown.dayOff && draft.dayOffEvery !== "" && draft.dayOffDate === "") {
+    return "Add the date of one of their rostered days off.";
   }
   if (shown.apprentice && draft.isApprentice) {
     if (draft.apprenticeSchemeId === "") return "Pick the apprenticeship type.";
@@ -211,6 +229,15 @@ export function payChanges(
             ? null
             : draft.payArrangement
           : (saved?.payArrangement ?? null),
+    // Casuals have none, and the server clears it for them
+    dayOffPattern:
+      employmentType !== "fullTime" && employmentType !== "partTime"
+        ? null
+        : !shown.dayOff
+          ? (saved?.dayOffPattern ?? null)
+          : draft.dayOffEvery === ""
+            ? null
+            : { everyWeeks: Number(draft.dayOffEvery), firstDate: draft.dayOffDate },
     apprentice: !shown.apprentice
       ? (saved?.apprentice ?? null)
       : draft.isApprentice
@@ -244,6 +271,7 @@ export function payChanges(
     tradeQualified: saved?.tradeQualified ?? false,
     fullTimeDailyMinutes: saved?.fullTimeDailyMinutes ?? null,
     payArrangement: saved?.payArrangement ?? null,
+    dayOffPattern: saved?.dayOffPattern ?? null,
     apprentice: saved?.apprentice ?? null,
     rosterCycle: saved?.rosterCycle ?? null,
   };
@@ -400,6 +428,53 @@ export function StaffPayFields(props: StaffPayFieldsProps) {
                 onChange={(event) => set({ dayLengthHours: event.target.value })}
               />
               <p className="fieldHint">7.6 to 11.5 hours.</p>
+            </div>
+          )}
+        </div>
+      )}
+
+      {shown.dayOff && (
+        <div className="staffFormGrid">
+          <div>
+            <label className="fieldLabel" htmlFor="staffDayOffEvery">
+              Rostered days off
+            </label>
+            <select
+              id="staffDayOffEvery"
+              className="textField storePickerSelect"
+              value={draft.dayOffEvery}
+              disabled={disabled}
+              onChange={(event) => set({ dayOffEvery: event.target.value })}
+            >
+              <option value="">None (the usual)</option>
+              {DAY_OFF_CHOICES.map((weeks) => (
+                <option key={weeks} value={weeks}>
+                  {weeks === 1 ? "One every week" : `One every ${weeks} weeks`}
+                </option>
+              ))}
+            </select>
+            <p className="fieldHint">
+              Only if their hours are arranged to build up a day off, like 8 hour days with every 4th Friday off.
+            </p>
+          </div>
+          {draft.dayOffEvery !== "" && (
+            <div>
+              <label className="fieldLabel" htmlFor="staffDayOffDate">
+                One of their days off
+              </label>
+              <input
+                id="staffDayOffDate"
+                className="textField"
+                type="date"
+                value={draft.dayOffDate}
+                disabled={disabled}
+                onChange={(event) => set({ dayOffDate: event.target.value })}
+              />
+              <p className="fieldHint">
+                {draft.dayOffDate === ""
+                  ? "The roster repeats it from this date."
+                  : `Every ${draft.dayOffEvery === "1" ? "" : `${draft.dayOffEvery === "2" ? "second" : draft.dayOffEvery === "3" ? "third" : "fourth"} `}${WEEKDAY_NAMES[isoWeekday(draft.dayOffDate)]} from this date. A shift on one costs double time unless they agree to move it.`}
+              </p>
             </div>
           )}
         </div>
