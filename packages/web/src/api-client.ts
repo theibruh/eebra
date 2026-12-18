@@ -288,6 +288,7 @@ export interface RosterShiftView {
   // Wage estimate ticks, false when never set
   extraHoursAgreed: boolean;
   noSchoolToday: boolean;
+  rosteredDayOff: boolean;
   updatedAt: string;
 }
 
@@ -300,6 +301,7 @@ export interface NearbyShiftView {
   unpaidBreakMinutes: number;
   extraHoursAgreed: boolean;
   noSchoolToday: boolean;
+  rosteredDayOff: boolean;
 }
 
 export interface RosterWeekView {
@@ -339,6 +341,7 @@ export function assignRosterShift(
 export interface ShiftTickChange {
   extraHoursAgreed?: boolean;
   noSchoolToday?: boolean;
+  rosteredDayOff?: boolean;
 }
 
 // Saves a wage estimate tick. updatedAt is the shift as last seen, so a shift changed meanwhile gets a 409.

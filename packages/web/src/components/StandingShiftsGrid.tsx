@@ -2,6 +2,8 @@ import { useRef, useState } from "react";
 import { formatClockTime, formatDuration } from "@eebra/core/shift-math";
 import { WEEKDAY_NAMES } from "@eebra/core/roster-week";
 import type { OpeningHours, WeekdayKey } from "@eebra/core/types";
+import type { AwardCode } from "@eebra/core/awards/award-types";
+import { partTimeAgreedHoursMatter } from "@eebra/core/store-wage-settings";
 import { updateStandingShifts, type ShiftTemplateView, type StaffView } from "../api-client";
 import { EMPLOYMENT_TYPE_LABELS } from "../employment-labels";
 import "../pages/roster-page.css";
@@ -15,6 +17,9 @@ interface StandingShiftsGridProps {
   staff: StaffView[];
   templates: ShiftTemplateView[];
   onSaved: (row: StaffView) => void;
+  // Under Retail and Fast Food a part timer's standing shifts are their agreed hours (past them is
+  // overtime). Under Restaurant and Hospitality they are guaranteed hours, a weekly floor.
+  awardCode: AwardCode | null;
 }
 
 // A day pointing at a deleted template gets its own option, so it shows and can be cleared
@@ -41,7 +46,17 @@ function dayName(dayKey: WeekdayKey): string {
 
 // Each person's usual week, a select per day, laid out like the roster grid. Phones show one day at a time.
 // Every pick saves straight away. Saves for the same person run one after another, so none trips the server's change check.
-export function StandingShiftsGrid({ storeId, weekStartDay, openingHours, staff, templates, onSaved }: StandingShiftsGridProps) {
+export function StandingShiftsGrid({
+  storeId,
+  weekStartDay,
+  openingHours,
+  staff,
+  templates,
+  onSaved,
+  awardCode,
+}: StandingShiftsGridProps) {
+  // A store with no award yet keeps the agreed shifts wording, the stricter reading
+  const agreedHoursMatter = awardCode === null || partTimeAgreedHoursMatter(awardCode);
   const dayKeys = orderedDayKeys(weekStartDay);
   const [chosenDay, setChosenDay] = useState<WeekdayKey>(dayKeys[0] ?? "1");
   // Picks still saving, shown straight away so the grid never jumps back
@@ -96,6 +111,15 @@ export function StandingShiftsGrid({ storeId, weekStartDay, openingHours, staff,
     const overMax = member.maxWeeklyHours !== null && minutes > Math.round(member.maxWeeklyHours * 60);
     const maxNote = overMax ? ` (over their ${member.maxWeeklyHours}h max)` : "";
     // For a part timer the standing shifts are their agreed shifts: the award's agreed hours each day
+    if (member.employmentType === "partTime" && !agreedHoursMatter) {
+      const fullTimeWeek = minutes >= FULL_TIME_WEEK_MINUTES;
+      return (
+        <span className={`standingNote${overMax || fullTimeWeek ? " standingNoteDiffers" : ""}`}>
+          {minutes === 0 ? "Part time, no guaranteed hours yet" : `Part time, guaranteed ${formatDuration(minutes)} a week`}
+          {fullTimeWeek ? " (38h or more is a full time week)" : maxNote}
+        </span>
+      );
+    }
     if (member.employmentType === "partTime") {
       // 38 hours is a full time week under both awards, so a part timer's pattern must stay under it
       const fullTimeWeek = minutes >= FULL_TIME_WEEK_MINUTES;
@@ -175,8 +199,10 @@ export function StandingShiftsGrid({ storeId, weekStartDay, openingHours, staff,
     <>
       <p className="standingIntro">
         Pick each person's usual shift for each day. Changes save straight away. On the Roster page, "Fill from
-        standing shifts" copies this into a week's empty cells. For part timers these are their agreed shifts: hours
-        past them are costed as overtime unless the extra hours were agreed in writing.
+        standing shifts" copies this into a week's empty cells.{" "}
+        {agreedHoursMatter
+          ? "For part timers these are their agreed shifts: hours past them are costed as overtime unless the extra hours were agreed in writing."
+          : "For part timers these are their guaranteed hours, paid each week even when not rostered. Hours rostered past them are paid at normal rates."}
       </p>
 
       {problem && (

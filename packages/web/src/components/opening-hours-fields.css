@@ -202,3 +202,12 @@
   font-weight: 500;
   cursor: pointer;
 }
+
+/* Award pick list hints, one short line each */
+.awardHints {
+  margin-bottom: 0;
+  padding-left: 18px;
+}
+.awardHints li + li {
+  margin-top: 4px;
+}

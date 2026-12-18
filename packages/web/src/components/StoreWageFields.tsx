@@ -3,11 +3,14 @@ import { JURISDICTIONS, type Jurisdiction } from "@eebra/core/awards/public-holi
 import {
   AWARD_CODES,
   AWARD_LABELS,
+  HOSPITALITY_BUSINESS_CHOICES,
+  HOSPITALITY_BUSINESS_LABELS,
   SPAN_EXCEPTION_CHOICES,
   SPAN_EXCEPTION_LABELS,
   defaultHolidayRegion,
   holidayRegionChoices,
   type HolidayRegionId,
+  type HospitalityBusiness,
   type StoreSpanException,
   type StoreWageSettings,
   type StoreWageSettingsPatch,
@@ -39,6 +42,8 @@ export interface WageDraft {
   holidayRegion: HolidayRegionId | "";
   spanException: StoreSpanException | "";
   inBrokenHill: boolean;
+  // Hospitality only: catering company, motel or other
+  hospitalityBusiness: HospitalityBusiness | "";
   // The award the store had when the form opened, to warn before it changes
   savedAwardCode: AwardCode | null;
 }
@@ -50,6 +55,7 @@ export function wageDraftFromSaved(saved: StoreWageSettings | null): WageDraft {
     holidayRegion: saved?.holidayRegion ?? "",
     spanException: saved?.spanException ?? "",
     inBrokenHill: saved?.inBrokenHill ?? false,
+    hospitalityBusiness: saved?.hospitalityBusiness ?? "",
     savedAwardCode: saved?.awardCode ?? null,
   };
 }
@@ -70,6 +76,9 @@ export function findWageProblem(draft: WageDraft, adding: boolean): string | nul
   if (holidayRegionChoices(draft.jurisdiction).length > 0 && draft.holidayRegion === "") {
     return "Pick which part of the state the store is in, for its regional holidays.";
   }
+  if (draft.awardCode === "MA000009" && draft.hospitalityBusiness === "") {
+    return "Pick what kind of hospitality business this is.";
+  }
   return null;
 }
 
@@ -83,6 +92,8 @@ export function wagePayload(draft: WageDraft): StoreWageSettingsPatch | null {
     holidayRegion: hasRegions && draft.holidayRegion !== "" ? draft.holidayRegion : null,
     spanException: draft.awardCode === "MA000004" && draft.spanException !== "" ? draft.spanException : null,
     inBrokenHill: draft.jurisdiction === "NSW" && draft.inBrokenHill,
+    hospitalityBusiness:
+      draft.awardCode === "MA000009" && draft.hospitalityBusiness !== "" ? draft.hospitalityBusiness : null,
   };
 }
 
@@ -127,7 +138,12 @@ export function StoreWageFields({ draft, disabled, onChange }: StoreWageFieldsPr
           disabled={disabled}
           onChange={(event) => {
             const awardCode = event.target.value as AwardCode | "";
-            onChange({ ...draft, awardCode, spanException: awardCode === "MA000004" ? draft.spanException : "" });
+            onChange({
+              ...draft,
+              awardCode,
+              spanException: awardCode === "MA000004" ? draft.spanException : "",
+              hospitalityBusiness: awardCode === "MA000009" ? draft.hospitalityBusiness : "",
+            });
           }}
         >
           <option value="">Pick an award</option>
@@ -143,9 +159,42 @@ export function StoreWageFields({ draft, disabled, onChange }: StoreWageFieldsPr
             new award.
           </p>
         ) : (
-          <p className="fieldHint">Most shops use General Retail. Takeaway and quick service food use Fast Food.</p>
+          <ul className="fieldHint awardHints">
+            <li>Most shops use General Retail. Takeaway and quick service food use Fast Food.</li>
+            <li>Counter café: mostly eat in is Restaurant, mostly takeaway is Fast Food.</li>
+            <li>
+              A café or restaurant inside a hotel, pub or club usually falls under that venue's award, even if you
+              lease the space.
+            </li>
+            <li>A café inside a service station, theme park or bookshop may be under an award Eebra doesn't support yet.</li>
+          </ul>
         )}
       </div>
+
+      {draft.awardCode === "MA000009" && (
+        <div>
+          <label className="fieldLabel" htmlFor="storeBusinessInput">
+            Kind of business
+          </label>
+          <select
+            id="storeBusinessInput"
+            className="textField storePickerSelect"
+            value={draft.hospitalityBusiness}
+            disabled={disabled}
+            onChange={(event) =>
+              onChange({ ...draft, hospitalityBusiness: event.target.value as HospitalityBusiness | "" })
+            }
+          >
+            <option value="">Pick one</option>
+            {HOSPITALITY_BUSINESS_CHOICES.map((choice) => (
+              <option key={choice} value={choice}>
+                {HOSPITALITY_BUSINESS_LABELS[choice]}
+              </option>
+            ))}
+          </select>
+          <p className="fieldHint">Catering companies and motels have set laundry amounts under the award.</p>
+        </div>
+      )}
 
       {draft.awardCode === "MA000004" && (
         <div>

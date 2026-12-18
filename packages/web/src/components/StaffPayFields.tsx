@@ -3,10 +3,16 @@ import type { AwardCode } from "@eebra/core/awards/award-types";
 import { AWARDS } from "@eebra/core/awards/base-rate";
 import type { EmploymentType } from "@eebra/core/types";
 import {
+  MAX_FULL_TIME_DAY_MINUTES,
   MAX_ROSTER_CYCLE_WEEKS,
+  MIN_FULL_TIME_DAY_MINUTES,
   MIN_ROSTER_CYCLE_WEEKS,
+  PAY_ARRANGEMENT_LABELS,
+  apprenticeYearOn,
   classificationLevels,
   isAdultApprentice,
+  payArrangementsFor,
+  type PayArrangement,
   type StaffClassification,
   type StaffWageExtras,
 } from "@eebra/core/staff-wage-settings";
@@ -17,6 +23,13 @@ const CYCLE_CHOICES = Array.from(
   { length: MAX_ROSTER_CYCLE_WEEKS - MIN_ROSTER_CYCLE_WEEKS + 1 },
   (_unused, index) => MIN_ROSTER_CYCLE_WEEKS + index,
 );
+
+// Common ways a Hospitality full timer's 38 hours are arranged. Empty means the usual 7.6 hour day.
+const DAY_LENGTH_CHOICES = [
+  { value: "480", label: "8 hours, with a day off every 4 weeks" },
+  { value: "570", label: "9.5 hours, 4 days a week" },
+] as const;
+const OTHER_DAY_LENGTH = "other";
 
 // What the form holds. Empty strings mean not set.
 export interface PayDraft {
@@ -29,6 +42,13 @@ export interface PayDraft {
   hasFirstAid: boolean;
   hasLiquorLicence: boolean;
   launders: boolean;
+  providesOwnTools: boolean;
+  servesAlcohol: boolean;
+  tradeQualified: boolean;
+  // "" for the usual 7.6 hours, a choice's minutes, or "other" with dayLengthHours typed
+  dayLength: string;
+  dayLengthHours: string;
+  payArrangement: PayArrangement | "";
   isApprentice: boolean;
   apprenticeSchemeId: string;
   apprenticeStartDate: string;
@@ -54,6 +74,11 @@ export function payDraftFromSaved(saved: SavedPay | null): PayDraft {
     hasFirstAid: saved?.personAllowances.hasFirstAid ?? false,
     hasLiquorLicence: saved?.personAllowances.hasLiquorLicence ?? false,
     launders: saved?.personAllowances.launders ?? false,
+    providesOwnTools: saved?.personAllowances.providesOwnTools ?? false,
+    servesAlcohol: saved?.servesAlcohol ?? false,
+    tradeQualified: saved?.tradeQualified ?? false,
+    ...dayLengthDraft(saved?.fullTimeDailyMinutes ?? null),
+    payArrangement: saved?.payArrangement ?? "",
     isApprentice: (saved?.apprentice ?? null) !== null,
     apprenticeSchemeId: saved?.apprentice?.schemeId ?? "",
     apprenticeStartDate: saved?.apprentice?.startDate ?? "",
@@ -63,18 +88,53 @@ export function payDraftFromSaved(saved: SavedPay | null): PayDraft {
   };
 }
 
+function dayLengthDraft(minutes: number | null): { dayLength: string; dayLengthHours: string } {
+  if (minutes === null || minutes === MIN_FULL_TIME_DAY_MINUTES) return { dayLength: "", dayLengthHours: "" };
+  if (DAY_LENGTH_CHOICES.some((choice) => choice.value === String(minutes))) {
+    return { dayLength: String(minutes), dayLengthHours: "" };
+  }
+  return { dayLength: OTHER_DAY_LENGTH, dayLengthHours: String(Math.round((minutes / 60) * 100) / 100) };
+}
+
+// The day length to save in minutes, null for the usual 7.6 hours, or undefined when the typed hours are not valid
+function dayLengthMinutes(draft: PayDraft): number | null | undefined {
+  if (draft.dayLength === "") return null;
+  if (draft.dayLength !== OTHER_DAY_LENGTH) return Number(draft.dayLength);
+  const typed = Number(draft.dayLengthHours.trim());
+  if (draft.dayLengthHours.trim() === "" || !Number.isFinite(typed)) return undefined;
+  const minutes = Math.round(typed * 60);
+  if (minutes < MIN_FULL_TIME_DAY_MINUTES || minutes > MAX_FULL_TIME_DAY_MINUTES) return undefined;
+  return minutes;
+}
+
 function awardOf(code: AwardCode | null) {
   return code === null ? null : (AWARDS.find((award) => award.code === code) ?? null);
 }
 
+// Under 21 on the given day, when junior rates can apply
+function isJuniorOn(dateOfBirth: string, today: string): boolean {
+  if (dateOfBirth === "") return false;
+  return apprenticeYearOn(dateOfBirth, today) - 1 < 21;
+}
+
 // Which settings mean anything under the store's award and for this person
-function visibility(awardCode: AwardCode | null, employmentType: EmploymentType | "") {
+function visibility(awardCode: AwardCode | null, employmentType: EmploymentType | "", junior: boolean) {
   const award = awardOf(awardCode);
+  const allowanceIds = new Set(award ? award.allowances.flatMap((table) => table.value.allowances.map((line) => line.id)) : []);
   return {
     shiftwork: award?.shiftwork != null,
     schoolStudent: award?.minimumEngagement.schoolStudent != null && employmentType === "casual",
     restAgreement: award?.restBetweenShifts?.agreedMinHours != null,
-    retailAllowances: awardCode === "MA000004",
+    firstAid: ["firstAid", "firstAidFullTime", "firstAidPartTimeCasual"].some((id) => allowanceIds.has(id)),
+    liquorLicence: allowanceIds.has("liquorLicence"),
+    ownTools: allowanceIds.has("tools"),
+    // Juniors who serve alcohol get the adult rate; anyone trade qualified gets at least the standard rate
+    servesAlcohol: award?.junior.adultRateWhen.servesAlcohol === true && junior,
+    tradeQualified: award?.junior.adultRateWhen.tradeQualified === true,
+    dayLength:
+      employmentType === "fullTime" &&
+      award?.overtime.triggers.fullTime.triggers.some((trigger) => trigger.kind === "pastArrangedDailyHours") === true,
+    payArrangement: employmentType === "fullTime" && payArrangementsFor(awardCode).length > 0,
     apprentice: award?.apprentices != null,
     // Retail part timers have no averaging (their hours are agreed per day)
     rosterCycle: award !== null && !(awardCode === "MA000004" && employmentType === "partTime"),
@@ -86,8 +146,16 @@ function isoWeekday(date: string): number {
   return jsDay === 0 ? 7 : jsDay;
 }
 
-export function findPayProblem(draft: PayDraft, awardCode: AwardCode | null, weekStartDay: number): string | null {
-  const shown = visibility(awardCode, "casual");
+export function findPayProblem(
+  draft: PayDraft,
+  awardCode: AwardCode | null,
+  weekStartDay: number,
+  employmentType: EmploymentType | "",
+): string | null {
+  const shown = visibility(awardCode, employmentType, false);
+  if (shown.dayLength && dayLengthMinutes(draft) === undefined) {
+    return "Type a normal day of 7.6 to 11.5 hours.";
+  }
   if (shown.apprentice && draft.isApprentice) {
     if (draft.apprenticeSchemeId === "") return "Pick the apprenticeship type.";
     if (draft.apprenticeStartDate === "") return "Add the date the apprenticeship started.";
@@ -108,8 +176,10 @@ export function payChanges(
   saved: SavedPay | null,
   awardCode: AwardCode | null,
   employmentType: EmploymentType | "",
+  dateOfBirth: string,
+  todayIso: string,
 ): Record<string, unknown> {
-  const shown = visibility(awardCode, employmentType);
+  const shown = visibility(awardCode, employmentType, isJuniorOn(dateOfBirth, todayIso));
   const base = payDraftFromSaved(saved);
   const pick = <K extends keyof PayDraft>(key: K, visible: boolean): PayDraft[K] => (visible ? draft[key] : base[key]);
 
@@ -123,10 +193,24 @@ export function payChanges(
     isFullTimeSchoolStudent: employmentType === "casual" && pick("isFullTimeSchoolStudent", shown.schoolStudent),
     hasRestAgreement: pick("hasRestAgreement", shown.restAgreement),
     personAllowances: {
-      hasFirstAid: pick("hasFirstAid", shown.retailAllowances),
-      hasLiquorLicence: pick("hasLiquorLicence", shown.retailAllowances),
+      hasFirstAid: pick("hasFirstAid", shown.firstAid),
+      hasLiquorLicence: pick("hasLiquorLicence", shown.liquorLicence),
       launders: draft.launders,
+      providesOwnTools: pick("providesOwnTools", shown.ownTools),
     },
+    servesAlcohol: pick("servesAlcohol", shown.servesAlcohol),
+    tradeQualified: pick("tradeQualified", shown.tradeQualified),
+    // Only full timers have these, and the server clears them for anyone else
+    fullTimeDailyMinutes:
+      employmentType !== "fullTime" ? null : shown.dayLength ? (dayLengthMinutes(draft) ?? null) : (saved?.fullTimeDailyMinutes ?? null),
+    payArrangement:
+      employmentType !== "fullTime"
+        ? null
+        : shown.payArrangement
+          ? draft.payArrangement === ""
+            ? null
+            : draft.payArrangement
+          : (saved?.payArrangement ?? null),
     apprentice: !shown.apprentice
       ? (saved?.apprentice ?? null)
       : draft.isApprentice
@@ -150,7 +234,16 @@ export function payChanges(
     isBakingProduction: saved?.isBakingProduction ?? false,
     isFullTimeSchoolStudent: saved?.isFullTimeSchoolStudent ?? false,
     hasRestAgreement: saved?.hasRestAgreement ?? false,
-    personAllowances: saved?.personAllowances ?? { hasFirstAid: false, hasLiquorLicence: false, launders: false },
+    personAllowances: saved?.personAllowances ?? {
+      hasFirstAid: false,
+      hasLiquorLicence: false,
+      launders: false,
+      providesOwnTools: false,
+    },
+    servesAlcohol: saved?.servesAlcohol ?? false,
+    tradeQualified: saved?.tradeQualified ?? false,
+    fullTimeDailyMinutes: saved?.fullTimeDailyMinutes ?? null,
+    payArrangement: saved?.payArrangement ?? null,
     apprentice: saved?.apprentice ?? null,
     rosterCycle: saved?.rosterCycle ?? null,
   };
@@ -199,7 +292,7 @@ export function StaffPayFields(props: StaffPayFieldsProps) {
   const award = awardOf(awardCode);
   const levels = awardCode === null ? [] : classificationLevels(awardCode);
   const chosenLevel = levels.find((level) => level.id === draft.levelId);
-  const shown = visibility(awardCode, employmentType);
+  const shown = visibility(awardCode, employmentType, isJuniorOn(props.dateOfBirth, props.todayIso));
   const set = (changes: Partial<PayDraft>) => onChange({ ...draft, ...changes });
   const adultApprentice =
     props.dateOfBirth !== "" &&
@@ -266,6 +359,71 @@ export function StaffPayFields(props: StaffPayFieldsProps) {
         </div>
       </div>
 
+      {shown.dayLength && (
+        <div className="staffFormGrid">
+          <div>
+            <label className="fieldLabel" htmlFor="staffDayLength">
+              Normal working day
+            </label>
+            <select
+              id="staffDayLength"
+              className="textField storePickerSelect"
+              value={draft.dayLength}
+              disabled={disabled}
+              onChange={(event) => set({ dayLength: event.target.value })}
+            >
+              <option value="">7.6 hours, 5 days a week (the usual)</option>
+              {DAY_LENGTH_CHOICES.map((choice) => (
+                <option key={choice.value} value={choice.value}>
+                  {choice.label}
+                </option>
+              ))}
+              <option value={OTHER_DAY_LENGTH}>Another length</option>
+            </select>
+            <p className="fieldHint">How their 38 hours are arranged. Hours past this in a day cost as overtime.</p>
+          </div>
+          {draft.dayLength === OTHER_DAY_LENGTH && (
+            <div>
+              <label className="fieldLabel" htmlFor="staffDayHours">
+                Hours in their normal day
+              </label>
+              <input
+                id="staffDayHours"
+                className="textField"
+                type="number"
+                inputMode="decimal"
+                min={7.6}
+                max={11.5}
+                step={0.1}
+                value={draft.dayLengthHours}
+                disabled={disabled}
+                onChange={(event) => set({ dayLengthHours: event.target.value })}
+              />
+              <p className="fieldHint">7.6 to 11.5 hours.</p>
+            </div>
+          )}
+        </div>
+      )}
+
+      {shown.servesAlcohol && (
+        <Check
+          checked={draft.servesAlcohol}
+          disabled={disabled}
+          onToggle={() => set({ servesAlcohol: !draft.servesAlcohol })}
+          label="Serves or delivers alcohol"
+          hint="Juniors who serve alcohol, even waiters bringing drinks to tables, must be paid adult rates."
+        />
+      )}
+      {shown.tradeQualified && (
+        <Check
+          checked={draft.tradeQualified}
+          disabled={disabled}
+          onToggle={() => set({ tradeQualified: !draft.tradeQualified })}
+          label="Trade qualified (finished an apprenticeship)"
+          hint="Paid at least the award's tradesperson rate, whatever their level or age."
+        />
+      )}
+
       {award && (
         <details className="staffMoreSettings">
           <summary>More pay settings</summary>
@@ -304,28 +462,67 @@ export function StaffPayFields(props: StaffPayFieldsProps) {
                 label="Agreed to a 10 hour break between shifts, instead of 12"
               />
             )}
-            {shown.retailAllowances && (
-              <>
-                <Check
-                  checked={draft.hasFirstAid}
+            {shown.payArrangement && (
+              <div>
+                <label className="fieldLabel" htmlFor="staffPayArrangement">
+                  Pay arrangement
+                </label>
+                <select
+                  id="staffPayArrangement"
+                  className="textField storePickerSelect"
+                  value={draft.payArrangement}
                   disabled={disabled}
-                  onToggle={() => set({ hasFirstAid: !draft.hasFirstAid })}
-                  label="First aid officer (first aid allowance)"
-                />
-                <Check
-                  checked={draft.hasLiquorLicence}
-                  disabled={disabled}
-                  onToggle={() => set({ hasLiquorLicence: !draft.hasLiquorLicence })}
-                  label="Holds the store's liquor licence (liquor licence allowance)"
-                />
-              </>
+                  onChange={(event) => set({ payArrangement: event.target.value as PayArrangement | "" })}
+                >
+                  <option value="">Award hourly rates (the usual)</option>
+                  {payArrangementsFor(awardCode).map((arrangement) => (
+                    <option key={arrangement} value={arrangement}>
+                      {PAY_ARRANGEMENT_LABELS[arrangement]}
+                    </option>
+                  ))}
+                </select>
+                <p className="fieldHint">
+                  Eebra can't estimate these, so their shifts show as not costed.
+                </p>
+              </div>
+            )}
+            {shown.firstAid && (
+              <Check
+                checked={draft.hasFirstAid}
+                disabled={disabled}
+                onToggle={() => set({ hasFirstAid: !draft.hasFirstAid })}
+                label="First aid officer (first aid allowance)"
+              />
+            )}
+            {shown.liquorLicence && (
+              <Check
+                checked={draft.hasLiquorLicence}
+                disabled={disabled}
+                onToggle={() => set({ hasLiquorLicence: !draft.hasLiquorLicence })}
+                label="Holds the store's liquor licence (liquor licence allowance)"
+              />
             )}
             <Check
               checked={draft.launders}
               disabled={disabled}
               onToggle={() => set({ launders: !draft.launders })}
               label="Washes their own work uniform (laundry allowance)"
+              hint={
+                awardCode === "MA000119"
+                  ? "Paid at an amount you agree with them, so it's not in the estimate."
+                  : awardCode === "MA000009"
+                    ? "Catering companies and motels have set amounts. Anywhere else it's an amount you agree, not in the estimate."
+                    : undefined
+              }
             />
+            {shown.ownTools && (
+              <Check
+                checked={draft.providesOwnTools}
+                disabled={disabled}
+                onToggle={() => set({ providesOwnTools: !draft.providesOwnTools })}
+                label="Cook who brings their own tools (tools allowance)"
+              />
+            )}
 
             {shown.apprentice && (
               <>

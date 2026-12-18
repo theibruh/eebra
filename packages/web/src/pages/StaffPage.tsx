@@ -11,6 +11,7 @@ import {
   payDraftFromSaved,
   type PayDraft,
 } from "../components/StaffPayFields";
+import { partTimeAgreedHoursMatter } from "@eebra/core/store-wage-settings";
 import { classificationLevels } from "@eebra/core/staff-wage-settings";
 import { EMPLOYMENT_TYPE_LABELS } from "../employment-labels";
 import { useOwnerStores } from "../hooks/use-owner-stores";
@@ -302,8 +303,6 @@ export function StaffPage() {
     );
   }
 
-  // Part timers with no agreed shifts stay listed until each one has some, so the notice can't be lost
-  const missingAgreed = staffRows.filter((row) => row.employmentType === "partTime" && agreedMinutes(row) === 0);
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
@@ -335,7 +334,8 @@ export function StaffPage() {
     }
 
     const storeAward = chosenStore?.awardCode ?? null;
-    const payProblem = findPayProblem(payDraft, storeAward, chosenStore?.weekStartDay ?? 1);
+    const payProblem = findPayProblem(payDraft, storeAward, chosenStore?.weekStartDay ?? 1, draft.employmentType);
+    const today = new Date().toISOString().slice(0, 10);
     if (payProblem) {
       setFormProblem(payProblem);
       return;
@@ -359,7 +359,7 @@ export function StaffPage() {
       if (formTarget.kind === "editing") {
         const changed = await updateStaffMember(selectedStoreId, formTarget.staffId, {
           ...details,
-          ...payChanges(payDraft, savedRow, storeAward, draft.employmentType),
+          ...payChanges(payDraft, savedRow, storeAward, draft.employmentType, draft.dateOfBirth, today),
         });
         setStaffRows((current) =>
           sortByFullName(current.map((row) => (row.staffId === changed.staffId ? changed : row))),
@@ -367,7 +367,7 @@ export function StaffPage() {
       } else if (formTarget.kind === "adding") {
         const made = await createStaffMember(selectedStoreId, {
           ...details,
-          ...payChanges(payDraft, null, storeAward, draft.employmentType),
+          ...payChanges(payDraft, null, storeAward, draft.employmentType, draft.dateOfBirth, today),
         });
         setStaffRows((current) => sortByFullName([...current, made]));
       }
@@ -396,6 +396,16 @@ export function StaffPage() {
   }
 
   const chosenStore = stores.find((option) => option.storeId === selectedStoreId);
+
+  // Retail and Fast Food (or no award yet): a part timer's standing shifts are their agreed hours, and
+  // hours past them cost as overtime. Restaurant and Hospitality: they are guaranteed hours, a weekly floor.
+  const storeAwardCode = chosenStore?.awardCode ?? null;
+  const agreedHoursMatter = storeAwardCode === null || partTimeAgreedHoursMatter(storeAwardCode);
+
+  // Part timers with no agreed shifts stay listed until each one has some, so the notice can't be lost
+  const missingAgreed = agreedHoursMatter
+    ? staffRows.filter((row) => row.employmentType === "partTime" && agreedMinutes(row) === 0)
+    : [];
 
   // The header line stays quiet while loading, so the page only says "Loading" once, in the body
   let subtitle = "";
@@ -511,6 +521,7 @@ export function StaffPage() {
               staff={staffRows}
               templates={templates}
               onSaved={replaceStaffRow}
+              awardCode={chosenStore?.awardCode ?? null}
             />
           )}
 
@@ -575,9 +586,11 @@ export function StaffPage() {
                         ))}
                       </select>
                       <p className="fieldHint">
-                        {draft.employmentType === "partTime"
-                          ? "Decides casual loading and penalty rates. Their agreed hours are the shifts you give them on the Standing shifts tab."
-                          : "Decides casual loading and penalty rates."}
+                        {draft.employmentType !== "partTime"
+                          ? "Decides casual loading and penalty rates."
+                          : agreedHoursMatter
+                            ? "Decides casual loading and penalty rates. Their agreed hours are the shifts you give them on the Standing shifts tab."
+                            : "Decides casual loading and penalty rates. Their guaranteed hours are the shifts you give them on the Standing shifts tab. Extra rostered hours are paid at normal rates."}
                       </p>
                     </div>
                     <FormField
@@ -696,8 +709,12 @@ export function StaffPage() {
                                     onClick={() => chooseTab("standing")}
                                   >
                                     {agreedMinutes(row) === 0
-                                      ? "Set agreed shifts"
-                                      : `Agreed shifts ${formatDuration(agreedMinutes(row))} a week`}
+                                      ? agreedHoursMatter
+                                        ? "Set agreed shifts"
+                                        : "Set guaranteed hours"
+                                      : agreedHoursMatter
+                                        ? `Agreed shifts ${formatDuration(agreedMinutes(row))} a week`
+                                        : `Guaranteed ${formatDuration(agreedMinutes(row))} a week`}
                                   </button>
                                 )}
                               </div>
