@@ -50,6 +50,9 @@ export interface ShiftCostInput {
   includeRegions?: ReadonlySet<string> | null;
   // Retail apprentices only, see resolveBaseRate
   apprentice?: ApprenticeInput | null;
+  // Restaurant and Hospitality juniors paid the adult rate, see resolveBaseRate
+  servesAlcohol?: boolean;
+  tradeQualified?: boolean;
 }
 
 export interface ShiftSegment {
@@ -227,6 +230,8 @@ export function costShift(input: ShiftCostInput): ShiftCostResult {
     startDate: input.startDate,
     employmentType: input.employmentType,
     apprentice: input.apprentice ?? null,
+    servesAlcohol: input.servesAlcohol,
+    tradeQualified: input.tradeQualified,
   });
   const award = awardByCode(input.awardCode);
 
