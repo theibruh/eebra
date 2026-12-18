@@ -2,7 +2,7 @@
 
 Where every number and rule the engine uses comes from. Push 2 of ticket 7 turns the figures below into typed data.
 
-Rates and rules in this file are the current (01 December 2026) version. The engine must support any number of effective dates: 2026 had two rate changes (01 July and 01 December), not one. We do not backfill older rates; Eebra only ever costs forward-looking rosters.
+Rates and rules for Retail and Fast Food are the current (01 December 2026) version. Restaurant (MA000119) and Hospitality (MA000009) were last varied 01 July 2026, and nothing newer existed on 18 December 2026 (their next change is expected 01 July 2027). The engine must support any number of effective dates: 2026 had two rate changes (01 July and 01 December), not one. We do not backfill older rates; Eebra only ever costs forward-looking rosters.
 
 ## Sources
 
@@ -25,6 +25,25 @@ Rates and rules in this file are the current (01 December 2026) version. The eng
 - Pay guide published: 02 November 2026
 - Award text amendments up to and including: 01 December 2026 (PR813654)
 - Effective: first full pay period starting on or after 01 December 2026
+
+### Restaurant Industry Award 2020 [MA000119]
+
+- Pay guide: https://calculate.fairwork.gov.au/Download/AwardSummary?awardCode=ma000119&fileType=pdf
+- Pay guide DOCX: https://calculate.fairwork.gov.au/Download/AwardSummary?awardCode=ma000119&fileType=docx
+- Award text: https://awards.fairwork.gov.au/MA000119.html
+- Pay guide published: 24 June 2026
+- Award text amendments up to and including: 01 July 2026 (PR799280, PR799399, PR799554)
+- Effective: first full pay period starting on or after 01 July 2026
+
+### Hospitality Industry (General) Award 2020 [MA000009]
+
+- Pay guide: https://calculate.fairwork.gov.au/Download/AwardSummary?awardCode=ma000009&fileType=pdf
+- Pay guide DOCX: https://calculate.fairwork.gov.au/Download/AwardSummary?awardCode=ma000009&fileType=docx
+- Award text: https://awards.fairwork.gov.au/MA000009.html
+- Pay guide published: 20 November 2026 (same 01 July 2026 rates)
+- Award text amendments: wages and wage related allowances PR799290, expense allowances PR799447, junior percentages PR767878 (ppc 31 Dec 2023)
+- Effective: first full pay period starting on or after 01 July 2026
+- Pending: AM2026/10 (vehicle allowances) names this award. It can only change the managerial motor vehicle allowance, which Eebra does not cost.
 
 ### Public holidays
 
@@ -531,6 +550,540 @@ Rules (clause 14.5): no break in the first or last hour of work; rest and meal b
 
 ---
 
+## MA000119 Restaurant Industry Award
+
+Researched 18 December 2026 (push 3B). Two agents extracted the pay guide and two the award text, independently; every figure and clause matched. Raw outputs outside the repo in `eebra-research\push3b\out\` (`ma000119-payguide-A.md`, `-B.md`, `ma000119-award-A.md`, `-B.md`). Rules settled by research agents are in "Push 3B research answers" near the end of this file.
+
+### Coverage (clause 4)
+
+- Restaurants, reception centres, night clubs, cafés and roadhouses, including catering by a restaurant business (4.2).
+- Not a restaurant operated in, or in connection with, a hotel, motel, hostel, boarding establishment or club (4.2, 4.4(d)). Those take the venue's award (Hospitality or Clubs), **even when the restaurant is leased to a separate company** (FWO K600004, K600225).
+- Also excluded: contract caterers, retail, fast food, in flight and aged care catering, hospitals, boarding schools.
+- Where more than one award could apply, the most appropriate classification decides (4.5).
+- Coverage by business type (two agents, 40 types, `coverage-reconciled.md`): table service café, restaurant, standalone nightclub and function centre are Restaurant. A counter café depends on eat in versus takeaway, so the owner picks (mostly eat in: Restaurant; mostly takeaway: Fast Food).
+
+### Classifications (clause 14, Schedule A)
+
+Seven levels, several streams per level. The "standard rate" is the Level 4 rate ($1,119.10 weekly, $29.45 hourly), used for apprentice rates and the flat and split shift amounts.
+
+| Level | Grades | Short description |
+|---|---|---|
+| Introductory | none | New to the industry, not yet at Level 1 competency. Up to 3 months, plus up to 3 more by agreement (A.1). |
+| 1 | F&B attendant grade 1; Kitchen attendant grade 1 | Glass collecting, clearing and setting tables, cleaning, receiving money; kitchen cleaning and pantry. |
+| 2 | F&B attendant grade 2; Cook grade 1; Kitchen attendant grade 2; Clerical grade 1; Storeperson grade 1; Door person/security officer grade 1 | Liquor service, general waiting, snack bar, reservations; breakfasts and snacks. |
+| 3 | F&B attendant grade 3; Cook grade 2; Kitchen attendant grade 3; Clerical grade 2; Storeperson grade 2; Timekeeper/security officer grade 2; Handyperson | Trained waiting and liquor service, helps supervise; trained cook. |
+| 4 | F&B attendant grade 4 (tradesperson); Cook grade 3 (tradesperson); Clerical grade 3; Storeperson grade 3 | Fine dining skilled service; commis chef. |
+| 5 | F&B supervisor; Cook grade 4 (tradesperson); Clerical supervisor | Supervises F&B staff; demi chef. |
+| 6 | Cook grade 5 (tradesperson) | Chef de partie. |
+
+- AQF Certificate III or higher in the work means at least Level 4 (clause 2 note 1). F&B grade 3 needs Certificate II (note 2).
+- **Schedule AA (alternative levels) and Schedule R (170% exemption rate) expired 10 August 2022.** They are still printed. Never offer them.
+
+### Adult full-time and part-time rates (effective ppc 01 Jul 2026, Table 3)
+
+| Level | Weekly rate | Hourly rate |
+|---|---|---|
+| Introductory | $978.10 | $25.74 |
+| 1 | $1,004.90 | $26.44 |
+| 2 | $1,029.10 | $27.08 |
+| 3 | $1,062.90 | $27.97 |
+| 4 | $1,119.10 | $29.45 |
+| 5 | $1,189.40 | $31.30 |
+| 6 | $1,221.10 | $32.13 |
+
+Every hourly rate is the weekly rate / 38, rounded to the cent.
+
+### Adult casual rates
+
+| Level | Casual hourly rate |
+|---|---|
+| Introductory | $32.18 |
+| 1 | $33.05 |
+| 2 | $33.85 |
+| 3 | $34.96 |
+| 4 | $36.81 |
+| 5 | $39.13 |
+| 6 | $40.16 |
+
+### Casual loading
+
+**25%** of the minimum hourly rate for each hour worked (11.1). Built into the casual penalty columns, never added to overtime (see Overtime).
+
+### Junior percentages (clause 18.2, Table 4, ppc 31 Dec 2023)
+
+| Age | Percentage of adult rate |
+|---|---|
+| Under 17 | 50% |
+| 17 | 60% |
+| 18 | 70% |
+| 19 | 85% |
+| 20 | 100% |
+
+- No under 16 band, no 6 month service split, no phase in.
+- **Applies at every level** (18.2(a) has no level limit; the pay guide prints junior rates for every level, Level 6 included).
+- **Adult rate instead** for a junior liquor service employee (13.5): anyone who sells, serves or delivers alcohol, waiters bringing drinks to tables included ([2018] FWCFB 7263 [160] to [165]). Also for a trade qualified junior (completed apprenticeship), adult rate of their own level (pay guide note; the award sets only a floor of the standard rate, 18.3(a)(i)).
+- **Rounding:** the junior weekly rate is rounded to the nearest $0.10 (18.2(b), (c)), and the pay guide's junior hourly = round(adult weekly x % / 38). All 96 junior FT/PT cells match that path; 11 differ by a cent from adult hourly x %. Junior casual = round(junior hourly x 125%). Confirm whether the $0.10 weekly rounding goes before the / 38 when building the data (no printed cell tells them apart so far).
+- Under 18s must not be required to work more than 10 hours in a shift (13.3).
+
+### Junior rates, full-time and part-time (hourly, ppc 01 Jul 2026)
+
+| Level | Under 17 | 17 | 18 | 19 |
+|---|---|---|---|---|
+| Introductory | $12.87 | $15.44 | $18.02 | $21.88 |
+| 1 | $13.22 | $15.87 | $18.51 | $22.48 |
+| 2 | $13.54 | $16.25 | $18.96 | $23.02 |
+| 3 | $13.99 | $16.78 | $19.58 | $23.78 |
+| 4 | $14.73 | $17.67 | $20.62 | $25.03 |
+| 5 | $15.65 | $18.78 | $21.91 | $26.61 |
+| 6 | $16.07 | $19.28 | $22.49 | $27.31 |
+
+Age 20 is paid the adult rate (100%); the guide prints no table for it.
+
+### Junior rates, casual (hourly, ppc 01 Jul 2026)
+
+| Level | Under 17 | 17 | 18 | 19 |
+|---|---|---|---|---|
+| Introductory | $16.09 | $19.30 | $22.53 | $27.35 |
+| 1 | $16.53 | $19.84 | $23.14 | $28.10 |
+| 2 | $16.93 | $20.31 | $23.70 | $28.78 |
+| 3 | $17.49 | $20.98 | $24.48 | $29.73 |
+| 4 | $18.41 | $22.09 | $25.78 | $31.29 |
+| 5 | $19.56 | $23.48 | $27.39 | $33.26 |
+| 6 | $20.09 | $24.10 | $28.11 | $34.14 |
+
+### Apprentice rates (cooking trade only, clauses 18.3 to 18.5)
+
+Percent of the standard weekly rate, / 38 for the hourly rate. Competency stages (apprenticed after 23 Jan 2020) use the same percentages (18.3(b), Table 6).
+
+| Year or stage | % | Weekly | Hourly | Adult apprentice (started on or after 1 Jan 2014) weekly / hourly |
+|---|---|---|---|---|
+| 1 | 55 | $615.51 | $16.20 | $895.28 / $23.56 (80% of standard) |
+| 2 | 65 | $727.42 | $19.14 | $978.10 / $25.74 (lowest Table 3 rate) |
+| 3 | 80 | $895.28 | $23.56 | $978.10 / $25.74 |
+| 4 | 95 | $1,063.15 | $27.98 | $1,063.15 / $27.98 |
+
+- 4th year proficiency (18.4): standard rate ($29.45) after 9 months (attained once), after 6 months (twice), or all year (three times). The pay guide sends proficiency cases to the Pay and Conditions Tool.
+- Adult apprentice who worked for the employer at least 6 months full time or 12 months part time or regular casual keeps their old classification rate (18.5(c), (d)).
+- Under 18 apprentices cannot be required to work overtime (12.5). No casual apprentice table. No Year 12 split (unlike Retail).
+
+### Ordinary hours of work (clauses 9, 10, 11, 15)
+
+- Full time: average 38 a week over no more than 4 weeks (9). At least 6 and at most 11.5 ordinary hours on any day, excluding meal breaks (15.1(a), (b)).
+- Part time: at least 8 and under 38 a week (or that average over the roster cycle) (10.2). Rostered between 3 and 11.5 hours a day, never outside their written availability, 2 days off a week (10.7).
+- Casual: at most 12 hours a day or shift and 38 a week, averaged over a roster cycle of at most 4 weeks (11.2).
+- More than 10 ordinary hours on more than 3 days in a row needs a 48 hour break after (15.1(c)); at most 8 such days in 4 weeks (15.1(d)); at least 8 full days off in 4 weeks (15.1(f)).
+- Rosters show name, start and finish; changes by agreement or 7 days' notice (15.3).
+- No maximum days a week and no maximum days in a row beyond the above.
+
+### Span of ordinary hours
+
+**None.** Ordinary hours can fall at any time on any day; the time only changes the penalty. "Spread of hours" (15.1(g)) is only the 12 hour limit on a split shift ([2018] FWCFB 2559 [14]). So a 9am to 7pm day is not overtime.
+
+### Overtime (clauses 10.13, 11.5, 23)
+
+Triggers:
+- **Full time** (23.1(a)): work outside the rostered hours, past 11.5 ordinary hours a day, past the 38 hour average over the agreed cycle (up to 4 weeks), or past a 12 hour split shift spread.
+- **Part time** (10.13(b)): past 38 a week (averaged over the roster cycle), past 11.5 a day, or past **the rostered hours**. Hours rostered beyond the guaranteed hours with the required notice are ordinary time. **No written agreement test** (unlike Retail 10.6).
+- **Casual** (11.5): past 12 hours a day or shift, or past 38 a week (averaged over a roster cycle of up to 4 weeks).
+- **Any employee, rostered day off** (23.1(d), (e)): 200%, paid at least 4 hours (not if it continues a roster that started the day before).
+- **Any employee, break after overtime** (23.2): if the next rostered start is less than 8 hours after overtime ended and no 8 hour break is had, the whole next shift is at overtime rates until an 8 hour break (the employee may start late without losing pay instead, 23.2(b)).
+- Overtime on each day stands alone (23.3): the first 2 hours tier restarts each day.
+
+Rates (Table 7, % of the minimum hourly rate):
+
+| Overtime worked on | Full time and part time | Casual (no casual loading) |
+|---|---|---|
+| Monday to Friday, first 2 hours | **150%** | **150%** |
+| Monday to Friday, after 2 hours | **200%** | **200%** |
+| Saturday, first 2 hours | **175%** | **175%** |
+| Saturday, after 2 hours | **200%** | **200%** |
+| Sunday | **200%** | **200%** |
+| Rostered day off | **200%** | none printed |
+| Public holiday | **225%** | **250%** |
+
+The public holiday row is not printed in Table 7 (its note points to 24.1); 225% / 250% is the settled reading (see research answers). Casual overtime figures in Schedule B.1.4 and the pay guide equal the full time figures.
+
+Time off instead of overtime (23.5): by written agreement, time off equal to the overtime payment (2 hours at 150% gives 3 hours off), taken within 6 months.
+
+### Penalty rates on ordinary hours (clause 24.2, Table 8)
+
+| Time worked | Full time and part time | Casual, Introductory to Level 2 | Casual, Level 3 to 6 |
+|---|---|---|---|
+| Monday to Friday, 6am to 10pm | 100% | 125% | 125% |
+| Monday to Friday, 10pm to midnight | 100% plus $2.95 | 125% plus $2.95 | 125% plus $2.95 |
+| Monday to Friday, midnight to 6am | 100% plus $4.42 | 125% plus $4.42 | 125% plus $4.42 |
+| Saturday | **125%** | **150%** | **150%** |
+| Sunday | **150%** | **150%** | **175%** |
+| Public holiday | **225%** | **250%** | **250%** |
+
+- Casual columns include the casual loading. **A casual's Sunday rate depends on their level**: 150% at Introductory to Level 2, 175% at Level 3 to 6.
+- No weekday evening percentage (Retail's 6pm rule does not exist here).
+- **Not cumulative** (24.3(a)): where more than one penalty applies, pay only the higher one. The missed meal break penalty is paid on top (24.3(b)).
+
+### Flat late night and early morning amounts (24.2, Schedule C.3)
+
+- **$2.95** (10% of the standard hourly rate) Monday to Friday 10pm to midnight; **$4.42** (15%) Monday to Friday midnight to 6am, "per hour or part of an hour".
+- Counting: the time worked in each band, any part hour rounded up to one more unit. FWO K600139: "Jonnie worked a shift from 5pm to 11.15pm ... worked for 1 hour and 15 minutes after 10pm. Jonnie gets paid the late night additional amount for 2 hours." Each band counted separately. Unpaid breaks inside a band are left out before rounding up (our reading).
+- Ordinary hours only: not on overtime, not on a weekday public holiday, not on Saturday or Sunday. Each hour takes the calendar day it falls on (Friday 11pm earns $2.95; Saturday 1am does not; Monday 1am earns $4.42).
+- Same dollars for every level, age, apprentice and casual; no casual loading on them.
+
+### Minimum engagement
+
+| Who | Minimum | Clause |
+|---|---|---|
+| Casual | 2 consecutive hours paid each time | 11.3 |
+| Part time | 3 hours a day (worded as a rostering limit) | 10.7(b) |
+| Full time | 6 ordinary hours a day (worded as a rostering limit) | 15.1(a) |
+| Anyone on a public holiday | 4 hours full and part time, 2 hours casual | 24.4(a), (b) |
+| Work on a rostered day off | 4 hours | 23.1(e) |
+| School students | No 1.5 hour rule | — |
+
+Engine reading (house rule, never understate): a short full time or part time day is topped up to 6 or 3 hours at the ordinary rate for that time, not counted toward overtime, and flagged on the roster.
+
+### Breaks (clause 16, Table 2)
+
+| Hours worked in a day | Breaks |
+|---|---|
+| Under 5 | None |
+| 5 up to 10 | One unpaid meal break of at least 30 minutes, after the first hour and within the first 6 (6.5 by a 16.4 agreement). If the meal break is rostered later than 5 hours in, one extra 20 minute paid meal break within the first 5 hours. |
+| More than 10 | As above, plus two 20 minute paid rest breaks |
+
+- Extra 20 minute paid rest break after more than 5 continuous hours following a meal break (16.7), and after more than 2 hours of overtime past the roster (16.8).
+- **Late or missed meal break** (16.5, 16.6): 50% of the ordinary hourly rate extra, from when the break was due (or 6 hours in) until it is given or the shift ends, on top of other penalties (24.3(b)). Casuals: 50% of the rate without the casual loading. Juniors: 50% of the rate they are paid. Costed once actual hours exist (Ticket 8); the roster can only warn.
+
+### Rest between shifts
+
+- Full and part time: 10 hours between ordinary hours one day and the next, 8 on a roster changeover (15.1(e)). **No payment for a breach.**
+- After overtime (any employee): the 8 hour rule above (23.2), paid at overtime rates.
+
+### Public holidays (clauses 24.2, 24.4, 30)
+
+- Every hour, ordinary or overtime: **225%** full and part time, **250%** casual.
+- Paid at least 4 hours (full and part time) or 2 hours (casual); continuous hours on the day before or after count toward it (24.4(a) to (c)).
+- Full and part time, by agreement: 125% plus equal paid time off or annual leave instead (24.4(d)).
+- **Christmas Day on a weekend that is not a public holiday** (24.4(f), (g)): full and part time get the higher of 125% and the weekend rate (125% Saturday, 150% Sunday) plus a substitute day off. Casuals get their normal weekend rate.
+- Full timer's rostered day off on a public holiday: an extra day's pay, a day off within 28 days, or an extra day of annual leave (30.3).
+
+### Allowances (clause 21, Schedule C; ppc 01 Jul 2026)
+
+**Event based:**
+
+| Allowance | Amount | Clause |
+|---|---|---|
+| Overtime meal: more than 2 hours of overtime without notice the day before (or a meal is supplied) | $17.42 per occasion | 21.2(a) |
+| Overtime meal: told of overtime, brought a meal, overtime then cancelled or 2 hours or less | $17.42 | 21.2(b) |
+| Split shift, full and part time only, broken working day | $5.60 for each separate work period of 2 hours or more | 21.3(b) |
+| Late night / early morning | $2.95 / $4.42 per hour or part (see above) | 24.2 |
+| Distant work, travel time | minimum hourly rate for travel both ways | 21.6(a) |
+| Distant work, 80 km or more | transport cost both ways | 21.6(b) |
+
+**Person based:**
+
+| Allowance | Amount | Clause |
+|---|---|---|
+| Tools, cooks and apprentice cooks providing their own | $2.03 a day or part day, up to $9.94 a week | 21.4(a) |
+| Laundry of special clothing | weekly amount agreed, or cost reimbursed | 21.5(c) |
+| Higher duties, 2 or more hours in a day | higher level's rate for the whole day (less than 2 hours: for that time) | 18.8 |
+
+No first aid, liquor licence, Broken Hill, cold work, vehicle, late night transport or recall allowance in this award.
+
+### Other rules affecting wage calculation
+
+- **No shiftwork or baking schemes.** No recall clause.
+- **Annualised wage** (clause 20): full time only, at least 25% above the minimum x 52. Not costed by Eebra (shown as "not costed").
+- **Annual leave loading** (25.3): flat 17.5%.
+- **Pay period rule:** rates apply from the first full pay period starting on or after 01 July each year (pay guide).
+- **Adult rate** from age 21 (clause 2).
+
+---
+
+## MA000009 Hospitality Industry (General) Award
+
+Researched 18 December 2026 (push 3B), same method as Restaurant. Award text comparison in `ma000009-award-reconciled.md`: every dollar figure and percentage matched between the two agents; three disagreements were settled against the source (listed below where they matter).
+
+### Coverage (clause 4)
+
+- Hotels, motels, boarding establishments, serviced apartments, caravan parks, ski lodges, hostels, wine bars, taverns, liquor booths, resorts, caterers, casinos, and restaurants and function areas operated in or in connection with those premises (4.2).
+- Excluded: registered clubs (Clubs award), boarding schools, hospitals, councils, restaurants covered by the Fast Food, Clubs or Restaurant awards, petrol sales, theme parks, in flight catering, contract security (4.4(d)).
+- Coverage by business type: pub, hotel, motel, small bar, casino and contract caterer are Hospitality. A restaurant or café inside a hotel takes this award even when leased to another company.
+
+### Classifications (clause 14, 18, Schedule A)
+
+Seven general levels across many streams, plus a separate casino ladder and hotel managers. Standard rate: Level 4 ($1,119.10 weekly, $29.45 hourly).
+
+| Level | Grades (Table 3) |
+|---|---|
+| Introductory | none (new entrant, up to 3 months plus up to 3 by agreement, A.1) |
+| 1 | F&B attendant grade 1; Guest service grade 1; Kitchen attendant grade 1 |
+| 2 | Clerical grade 1; Cook grade 1; Door person/security officer grade 1; F&B attendant grade 2; Front office grade 1; Gardener grade 1; Guest service grade 2; Kitchen attendant grade 2; Leisure attendant grade 1; Storeperson grade 1 |
+| 3 | Clerical grade 2; Cook grade 2; F&B attendant grade 3; Fork-lift driver; Front office grade 2; Gardener grade 2; Guest service grade 3; Handyperson; Kitchen attendant grade 3; Leisure attendant grade 2; Storeperson grade 2; Timekeeper/security officer grade 2 |
+| 4 | Clerical grade 3; Cook (tradesperson) grade 3; F&B attendant (tradesperson) grade 4; Front office grade 3; Gardener grade 3 (tradesperson); Guest service grade 4; Leisure attendant grade 3; Storeperson grade 3 |
+| 5 | Clerical supervisor; Cook (tradesperson) grade 4; F&B supervisor; Front office supervisor; Gardener grade 4 (tradesperson); Guest service supervisor |
+| 6 | Cook (tradesperson) grade 5 |
+
+- Tradesperson grades need a completed apprenticeship or trade test (A.2.1(d), A.2.2(f)), so a junior in one is trade qualified.
+- AQF Certificate III or higher in the work means at least Level 4 (clause 2 note 1).
+- Casino gaming ladder (Table 4) and Managerial staff (Hotels) below.
+
+### Adult full-time and part-time rates (ppc 01 Jul 2026, Table 3)
+
+| Level | Weekly rate | Hourly rate |
+|---|---|---|
+| Introductory | $978.10 | $25.74 |
+| 1 | $1,004.90 | $26.44 |
+| 2 | $1,029.10 | $27.08 |
+| 3 | $1,062.90 | $27.97 |
+| 4 | $1,119.10 | $29.45 |
+| 5 | $1,189.40 | $31.30 |
+| 6 | $1,221.10 | $32.13 |
+
+Casino gaming (Table 4):
+
+| Level | Grades | Weekly | Hourly | Casual hourly |
+|---|---|---|---|---|
+| Introductory | none | $993.00 | $26.13 | $32.66 |
+| 1 | Casino electronic gaming grade 1 | $1,050.20 | $27.64 | $34.55 |
+| 2 | Electronic gaming grade 2; Equipment technician grade 1; Table gaming grade 1; Customer liaison officer; Gaming finance grade 1 | $1,084.10 | $28.53 | $35.66 |
+| 3 | Equipment technician grade 2; Gaming finance grade 2; Security officer grade 1 | $1,119.10 | $29.45 | $36.81 |
+| 3A | Table gaming grade 2 | $1,171.70 | $30.83 | $38.54 |
+| 4 | Equipment technician grade 3; Gaming finance grade 3; Security officer grade 2 | $1,189.40 | $31.30 | $39.13 |
+| 5 | Table gaming grade 3; Gaming finance grade 4 | $1,224.70 | $32.23 | $40.29 |
+| 6 | Table gaming grade 4; Gaming finance grade 5; Surveillance operator | $1,260.00 | $33.16 | $41.45 |
+
+Managerial staff (Hotels) (18.2): minimum $63,617 a year ($1,223.40 a week, $32.19 an hour). On salaries absorption (paid at least 125% of that) overtime, penalties, allowances and breaks do not apply (25.2). **Not costed by Eebra.**
+
+### Adult casual rates
+
+| Level | Casual hourly rate |
+|---|---|
+| Introductory | $32.18 |
+| 1 | $33.05 |
+| 2 | $33.85 |
+| 3 | $34.96 |
+| 4 | $36.81 |
+| 5 | $39.13 |
+| 6 | $40.16 |
+
+### Casual loading
+
+**25%** of the ordinary hourly rate for each hour worked (11.1). The ordinary hourly rate includes all purpose allowances (clause 2), so the loading applies to those too. Built into the casual penalty columns, not added to overtime except on a public holiday.
+
+### Junior percentages (clause 18.4, Tables 5 and 6, ppc 31 Dec 2023)
+
+| Age | Table 5, juniors other than office | Table 6, junior office employees |
+|---|---|---|
+| Under 16 | 50% | 45% |
+| 16 | 50% | 55% |
+| 17 | 60% | 65% |
+| 18 | 70% | 75% |
+| 19 | 85% | 90% |
+| 20 | 100% | 100% |
+
+- Table 5's first band is "under 17" (so 15 and 16 are both 50%); Table 6 splits under 16 and 16.
+- **Junior office employees** use Table 6: clerical and front office grades, as the pay guide lays them out (the term is not defined in the award; medium).
+- **Applies at every level** (18.4(a)), **except**: tradesperson grades (always trade qualified, so adult rate; the pay guide prints no junior rows for them); a trade qualified junior (adult rate of their level); a liquor service employee (13.5, anyone who sells, serves or delivers alcohol, waiters included, adult rate).
+- **Junior casino staff** use Table 5 on the casino ladder; the pay guide prints casino junior rows only at 18 and 19.
+- **Rounding:** junior hourly = round(adult hourly x %) (191 of 191 pay guide cells; unlike Restaurant). Junior casual = round(junior hourly x 125%). The award states no junior rounding.
+- Under 18s must not be required to work more than 10 hours in a shift (13.3).
+
+### Junior rates, other than office (hourly, ppc 01 Jul 2026)
+
+| Level | FT/PT under 17 | FT/PT 17 | FT/PT 18 | FT/PT 19 | Casual under 17 | Casual 17 | Casual 18 | Casual 19 |
+|---|---|---|---|---|---|---|---|---|
+| Introductory | $12.87 | $15.44 | $18.02 | $21.88 | $16.09 | $19.30 | $22.53 | $27.35 |
+| 1 | $13.22 | $15.86 | $18.51 | $22.47 | $16.53 | $19.83 | $23.14 | $28.09 |
+| 2 | $13.54 | $16.25 | $18.96 | $23.02 | $16.93 | $20.31 | $23.70 | $28.78 |
+| 3 | $13.99 | $16.78 | $19.58 | $23.77 | $17.49 | $20.98 | $24.48 | $29.71 |
+| 4 (non trade grades) | $14.73 | $17.67 | $20.62 | $25.03 | $18.41 | $22.09 | $25.78 | $31.29 |
+| 5 (supervisors) | $15.65 | $18.78 | $21.91 | $26.61 | $19.56 | $23.48 | $27.39 | $33.26 |
+
+Casino juniors (18 and 19 only):
+
+| Casino level | FT/PT 18 | FT/PT 19 | Casual 18 | Casual 19 |
+|---|---|---|---|---|
+| Introductory | $18.29 | $22.21 | $22.86 | $27.76 |
+| 1 | $19.35 | $23.49 | $24.19 | $29.36 |
+| 2 | $19.97 | $24.25 | $24.96 | $30.31 |
+| 3 | $20.62 | $25.03 | $25.78 | $31.29 |
+| 3A | $21.58 | $26.21 | $26.98 | $32.76 |
+| 4 | $21.91 | $26.61 | $27.39 | $33.26 |
+| 5 | $22.56 | $27.40 | $28.20 | $34.25 |
+| 6 | $23.21 | $28.19 | $29.01 | $35.24 |
+
+### Junior rates, office employees (hourly, ppc 01 Jul 2026)
+
+| Level | FT/PT under 16 | 16 | 17 | 18 | 19 | Casual under 16 | 16 | 17 | 18 | 19 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Introductory | $11.58 | $14.16 | $16.73 | $19.31 | $23.17 | $14.48 | $17.70 | $20.91 | $24.14 | $28.96 |
+| 2 | $12.19 | $14.89 | $17.60 | $20.31 | $24.37 | $15.24 | $18.61 | $22.00 | $25.39 | $30.46 |
+| 3 | $12.59 | $15.38 | $18.18 | $20.98 | $25.17 | $15.74 | $19.23 | $22.73 | $26.23 | $31.46 |
+| 4 | $13.25 | $16.20 | $19.14 | $22.09 | $26.51 | $16.56 | $20.25 | $23.93 | $27.61 | $33.14 |
+| 5 | $14.09 | $17.22 | $20.35 | $23.48 | $28.17 | $17.61 | $21.53 | $25.44 | $29.35 | $35.21 |
+
+Rounding note: some junior casual penalty cells are computed by Fair Work from the unrounded base (under 17 casual Level 2 public holiday $33.85 = 250% of $13.54, not 200% of $16.93). The engine's per piece rounding may differ by a cent.
+
+### Apprentice rates (clause 19)
+
+Percent of the standard weekly rate, / 38 for the hourly rate.
+
+| Cooking and other trades (Table 7) | % | Weekly | Hourly | Adult apprentice hourly |
+|---|---|---|---|---|
+| 1st year | 55 | $615.51 | $16.20 | $23.56 |
+| 2nd year | 65 | $727.42 | $19.14 | $25.74 |
+| 3rd year | 80 | $895.28 | $23.56 | $25.74 |
+| 4th year | 95 | $1,063.15 | $27.98 | $27.98 |
+
+| Waiting trade (Table 10, 2 years) | How | Weekly | Hourly | Adult apprentice hourly |
+|---|---|---|---|---|
+| 1st 6 months | 70% | $783.37 | $20.62 | $23.56 |
+| 2nd 6 months | 85% | $951.24 | $25.03 | $25.03 |
+| 3rd 6 months | midway between F&B grade 2 and standard | $1,074.10 | $28.27 | $28.27 |
+| 4th 6 months | midway between 3rd 6 months and standard | $1,096.60 | $28.86 | $28.86 |
+
+- Competency stages (after 23 Jan 2020): four year and three year (9 month steps) schemes at 55 / 65 / 80 / 95; two year waiting scheme at the Table 10 steps (19.1(c), 19.2(c)).
+- Proficiency: cooking as Restaurant (19.3); waiting, standard rate in the latter half of the 2nd year (19.4).
+- Adult apprentices (started on or after 1 Jan 2014, 19.5): 1st year the greater of 80% of standard or the junior rate; later years the greater of the lowest Table 3 rate or the junior rate. Existing employees keep their old classification rate.
+- Completed apprentices: at least the standard rate (19.1(a), 19.2(a)). No casual apprentice table.
+
+### Ordinary hours of work (clause 15)
+
+- **Full time** (15.1(b)): average 38 a week in one of these arrangements: 19 day month of 8 hours; 4 x 8 + 1 x 6; 4 x 9.5; 5 x 7h36m; 76 hours per 2 weeks (4 days off per 2 weeks); 152 hours per 4 weeks (8 days off; each day worked past 20 in the 4 weeks is overtime, 15.1(d)); 160 hours per 4 weeks with an accrued day off (15.1(e)); or any combination. Every arrangement: at least 6 and at most 11.5 ordinary hours a day, the 48 hour break after more than 3 days in a row over 10 hours, at most 8 such days in 4 weeks, 12 hour spread for split shifts (15.1(c)).
+- **Part time** (15.2, 10.7): 3 to 11.5 ordinary hours a day, inside written availability, 2 days off each week, same long day and spread limits.
+- **Casual** (11.2): at most 12 hours a day or shift and 38 a week (averaged over a roster cycle of up to 4 weeks).
+- Rosters: name, start and finish; changes by agreement or 7 days' notice (15.5).
+- Remote location catering (15.3) and make up time (15.4) exist; not relevant to Eebra's customers.
+
+### Span of ordinary hours
+
+**None.** Time of day only changes the penalty.
+
+### Overtime (clauses 10.13, 11.4, 28)
+
+Triggers:
+- **Full time** (28.2(a)): time past the ordinary hours of their agreed 15.1 arrangement. Averaging arrangements (76 per 2 weeks, 152 or 160 per 4 weeks) allow days up to 11.5 hours; fixed day arrangements (such as 5 x 7h36m) make time past that day length overtime. Engine reading: needs the full timer's day length as a staff setting; never understate default is the day's standing shift hours, or 7.6 hours when there is none.
+- **Part time** (10.13(b)): past 38 a week (averaged over the roster cycle), past 11.5 a day, or past **the rostered hours**. Extra hours rostered beyond the guaranteed hours are ordinary; **no written agreement test**.
+- **Casual** (11.4): past 12 hours a day or shift, or past 38 a week (averaged over a roster cycle of up to 4 weeks).
+- **Rostered day off or accrued day off**, full and part time: 200%, at least 4 hours (28.2(d) to (f)).
+- **No 8 hour break after overtime rule** (unlike Restaurant).
+- Overtime on each day stands alone (28.3).
+
+Rates (Table 13 and Schedule B, % of the ordinary hourly rate):
+
+| Overtime worked on | Full time and part time | Casual (no casual loading except public holiday) |
+|---|---|---|
+| Monday to Friday, first 2 hours | **150%** | **150%** |
+| Monday to Friday, after 2 hours | **200%** | **200%** |
+| Saturday and Sunday (midnight Friday to midnight Sunday) | **200%** | **200%** |
+| Rostered or accrued day off | **200%** | none printed |
+| Public holiday | **225%** | **250%** |
+
+Weekend overtime is 200% from the first hour. Time off instead of overtime (28.5) is hour for hour.
+
+### Penalty rates on ordinary hours (clause 29, Table 14)
+
+| Time worked | Full time and part time | Casual |
+|---|---|---|
+| Monday to Friday, 7am to 7pm | 100% | 125% |
+| Monday to Friday, 7pm to midnight | 100% plus $2.95 | 125% plus $2.95 |
+| Monday to Friday, midnight to 7am | 100% plus $4.42 | 125% plus $4.42 |
+| Saturday | **125%** | **150%** |
+| Sunday | **150%** | **175%** |
+| Public holiday | **225%** | **250%** |
+
+- Casual column includes the loading. Casual Sunday is 175% at every level (unlike Restaurant).
+- **Not cumulative** (29.3(b)): only the highest applicable penalty. The meal break penalty is paid on top (29.3(c)).
+
+### Flat evening and night amounts (29.2, Schedule C.3)
+
+- **$2.95** Monday to Friday 7pm to midnight; **$4.42** Monday to Friday midnight to 7am, "per hour or part of an hour".
+- Counting as Restaurant: time worked in each band, part hour rounded up. FWO K600027: "Jana worked a shift from 5pm to 9.15pm ... worked for 2 hours and 15 minutes after 7pm. Jana gets paid the evening additional amount for 3 hours." Example: Monday 10pm to Tuesday 2am = 2 x $2.95 + 2 x $4.42 = $14.74.
+- Ordinary hours only, Monday to Friday only, not on a weekday public holiday (29.3(b)). Same dollars for everyone, no casual loading.
+- Loaded rate staff still get them outside 7am to midnight (Schedule I.5.5 example).
+
+### Minimum engagement
+
+| Who | Minimum | Clause |
+|---|---|---|
+| Casual | 2 consecutive hours paid each time | 11.3 |
+| Part time | 3 ordinary hours a day (rostering limit) | 15.2(a) |
+| Full time | 6 ordinary hours a day (rostering limit) | 15.1(c)(i) |
+| Anyone on a public holiday | 4 hours full and part time, 2 hours casual | 29.4(a), (b) |
+| Work on a rostered or accrued day off | 4 hours | 28.2(e) |
+| School students | No 1.5 hour rule | — |
+
+Engine reading: same house rule as Restaurant (top up 6 or 3 hours at the ordinary rate, not counted toward overtime, flagged).
+
+### Breaks (clause 16, Table 2)
+
+| Hours worked in a shift | Breaks |
+|---|---|
+| 5 or less | None |
+| More than 5 up to 6 | Elective unpaid meal break up to 30 minutes, if the employee asks in writing (16.4) |
+| More than 6 up to 8 | Unpaid meal break of at least 30 minutes, after the first 2 hours and within the first 6 |
+| More than 8 up to 10 | As above, plus one 20 minute paid rest break (or two 10 minute) |
+| More than 10 | As above, plus two 20 minute paid rest breaks |
+
+- Extra 20 minute paid rest break after more than 5 continuous hours past the meal break, or more than 2 hours of overtime (16.7).
+- **Meal break not allowed** (16.5, 16.6): on a shift over 6 hours, 50% of the ordinary hourly rate extra from 6 hours in until the break or shift end, on top of penalties (29.3(c)). Award example: Mary, $20 an hour, Sunday: $30 + $10 = $40 an hour. Casuals: 50% of the rate without the loading (FWO K600026). Costed in Ticket 8; the roster warns.
+
+### Rest between shifts
+
+Full and part time: 10 hours between ordinary hours one day and the next, 8 on a roster changeover (15.5(e)). **No payment for a breach.** Warn only.
+
+### Public holidays (clauses 29, 35)
+
+- Every hour, ordinary or overtime: **225%** full and part time, **250%** casual (Table 14, Schedule B).
+- Paid at least 4 hours (full and part time) or 2 hours (casual); continuous hours on the day before or after count (29.4(a) to (c)).
+- Full and part time, by agreement: 125% plus equal paid time off or annual leave (29.4(d), (e)).
+- **Christmas Day on a weekend that is not a public holiday** (29.4(f), (g)): as Restaurant, the higher of 125% and the weekend rate, plus a substitute day off.
+- Full timer's rostered or accrued day off on a public holiday: extra day's pay, alternative day, or extra annual leave day (35.3).
+- Part timer rostered on a public holiday may be absent and still be paid the ordinary hours (35.4).
+
+### Allowances (clause 26, Schedule C; ppc 01 Jul 2026)
+
+**All purpose** (added to the rate before penalties, overtime and casual loading, 26.2): fork-lift driver $0.44 an hour (26.3(a)); airport catering supervisory $22.38 to $58.19 a week by team size (26.13; the pay guide prints them hourly, $0.59 to $1.53; the award governs).
+
+**Event based:**
+
+| Allowance | Amount | Clause |
+|---|---|---|
+| Split shift, full and part time only, gap of 2 to 3 hours | $3.69 a day | 26.14(b)(i) |
+| Split shift, full and part time only, gap of more than 3 hours | $5.60 a day | 26.14(b)(ii) |
+| Overtime meal, full and part time: more than 2 hours of overtime without notice the day before | $17.42 per occasion (or a meal supplied) | 26.4 |
+| Evening / night | $2.95 / $4.42 per hour or part (see above) | 29.2 |
+| Working late or early, no regular transport | reasonable transport cost | 26.8, 26.9 |
+| Working more than 80 km away | fares | 26.10 |
+| Airport catering travel | $8.65 a day | 26.11 |
+| Overnight stay | $67.15 plus 150% for work over 1 hour; not hours worked. **Out of scope** (not a roster shift) | 26.15 |
+
+**Person based:**
+
+| Allowance | Amount | Clause |
+|---|---|---|
+| First aid, full time | $13.43 a week | 26.12 |
+| First aid, part time or casual | $2.69 a day, up to $13.43 a week | 26.12 |
+| Fork-lift, legacy (part time or casual employed before 23 Jan 2020) | $3.36 a day up to $16.79 a week, all purpose. **Not costed** (per day all purpose amount has no hourly form) | 26.3(b) |
+| Tools, cooks and apprentice cooks | $2.03 a day up to $9.94 a week | 26.5(a) |
+| Laundry, catering employer | $6.16 a week full time; $2.10 per uniform part time or casual | 26.6(d) |
+| Laundry, motel | $2.46 per uniform up to $7.65 a week | 26.6(e) |
+| Laundry, others | agreed weekly amount or cost | 26.6(c) |
+| Managerial staff vehicle | $1.01 per km | 26.7 |
+| Higher duties, 2 or more hours in a day | higher rate for the whole day (less: for that time). **Not for F&B attendant grades 2 and 3** | 22 |
+
+No liquor licence, cold work, Broken Hill or recall allowance in this award.
+
+### Other rules affecting wage calculation
+
+- **No shiftwork or baking schemes.** No recall clause.
+- **Loaded rate arrangements** (Schedule I): full time adults at Level 3 and above, 110.20% to 131.05% replacing most overtime and penalties within set limits (Level 3 Monday to Friday 40 hours is its own 110.30% column, $30.85). **Not costed by Eebra.**
+- **Annualised wage** (clause 24): full time only. **Not costed.**
+- **Waiting more than 15 minutes for cash or cheque pay**: overtime rate for the wait (23.4). Not a roster cost.
+- **Accommodation and meal deductions** (clause 37): allowed with consent. Not a roster cost.
+- **Pay period rule:** rates apply from the first full pay period starting on or after 01 July each year.
+- **Adult rate** from age 21 (clause 2).
+
+---
+
 ## Public holidays
 
 Each store picks its state. Part-day public holidays (Christmas Eve evening in some states, New Year's Eve evening in NT and SA) apply only during the declared window and attract the public holiday penalty rate during that window.
@@ -936,8 +1489,26 @@ Both agents read the consolidated award HTML independently and agreed on every p
 
 Proposed for push 3 step 3, to agree with Ibrahim: a part timer's standing shift for a weekday is their guaranteed hours that day (`agreedShiftHours` = that template's paid hours, 0 with no standing shift). A shift ticked "extra hours agreed in writing" takes its own paid hours as agreed. The weekly agreed figure handed to the engine is the sum of the week's agreed day hours, kept below 38 for Retail and capped by the 38 hour trigger for Fast Food.
 
+### Push 3B research answers (18 Dec 2026, Restaurant and Hospitality, two agents each, agreed on every question)
+
+Raw outputs in `eebra-research\push3b\out\research-g1-*`, `-g2-*`, `-g3-*` (the `-reconciled.md` files compare them).
+
+- **Q1. Overtime on a public holiday. Both awards: 225% full and part time, 250% casual, every hour.** Hospitality Schedule B prints it (high). Restaurant prints no rate (medium); "highest penalty only" and never understate give the same answer.
+- **Q2. Christmas Day on a weekend that is not a public holiday. Higher of 125% and the weekend rate** (125% Saturday, 150% Sunday) for full and part time, plus a substitute day off. Casuals outside the clause. Medium. Cannot happen in 2026 or 2027 (every state keeps 25 Dec 2027 as a holiday and adds Monday 27th); build it for later years.
+- **Q3. Flat $2.95 and $4.42. Count time worked in each band, round a part hour up.** High, from FWO K600139 (Restaurant) and K600027 (Hospitality), quoted in the award sections. Not on weekday public holidays, not on overtime, same dollars for juniors, apprentices and casuals. Open edge: an unpaid break inside a band is left out before rounding up (our reading).
+- **Q4. Part timer hours past the guarantee are ordinary time when rostered.** Both awards. No written agreement needed. Overtime is time past the roster, past 38 a week averaged, or past 11.5 a day. Guaranteed hours (standing shifts) are a weekly paid floor. High (FWO K700267 Zac example, [2017] FWCFB 3541, PR598473 and PR598487). So for these awards the "extra hours agreed in writing" tick is not offered, and a part timer with no standing shifts is not costed as all overtime.
+- **Q5. Full timer overtime.** Restaurant: no span; overtime past 11.5 a day, past a 38 average over the agreed cycle, or outside the roster (high on the span, medium on the average). Hospitality: past the agreed 15.1 arrangement's day length; needs a staff setting, default the day's standing shift hours or 7.6 hours (medium).
+- **Q6. Break after overtime. Restaurant 23.2(c) only:** less than 8 hours after overtime ended, the whole next shift is at overtime rates by the day it falls on, tiers restarting each day (medium; 200% throughout would be the never understate extreme). Hospitality has no such rule (high).
+- **Q7. Daily minimums.** Casual 2 hours is a paid minimum (high). Full time 6 and part time 3 are worded as roster limits (low that they are paid minimums). House rule: top up to 6 or 3 at the ordinary rate, not counted toward overtime, flagged on the roster.
+- **Q8. Juniors.** Percentages apply at every level in both awards. Hospitality tradesperson grades have no junior rate. Restaurant tradesperson grades can be reached by "appropriate level of training", so juniors there get junior rates unless marked trade qualified. Trade qualified juniors: adult rate of their level (medium, pay guide line). Liquor service: any junior who sells, serves or delivers alcohol, waiters too (Restaurant high, [2018] FWCFB 7263; Hospitality medium). Junior office (Hospitality Table 6): clerical and front office grades as the pay guide does (medium). Not taken: paying the higher of Tables 5 and 6 (only differs under 16).
+- **Q9. Meal break not allowed (50% extra).** Casuals: 50% of the rate without the loading (Hospitality high, Restaurant medium). Paid on top of overtime and penalty rates. Juniors: 50% of what they are paid. Worked examples: casual Level 2, Sunday 10am to 6pm with no break: Restaurant $352.04, Hospitality $406.20. Costed in Ticket 8; the roster warns.
+- **Coverage.** Two agents, 40 business types, no disagreement (see each award's Coverage). A café or restaurant inside a hotel or club takes the venue's award even when leased. Takeaway bakery: Retail or Fast Food, the owner picks.
+- **Settled against the source** (`ma000009-award-reconciled.md`): the Hospitality legacy daily fork-lift allowance is all purpose (not costed); overnight stays are out of scope; the Hospitality loaded rate Level 3 $30.85 is right (110.30% of $27.97).
+
+Not costed in either award (show "not costed" with the reason): annualised wage staff, Hospitality loaded rate staff, hotel managers on salaries absorption, the legacy daily fork-lift allowance.
+
 ---
 
 ## Next
 
-Push 2 (the engine and its audit gate) is done. Push 3 puts wages in the app: award and state on the store, classification as a pick list, the staff fields the engine reads (start date, shiftworker, apprentice, school student, person allowances, per day agreed hours), then cost per shift, person, day and week on the roster. Rerun the audit gate before any later push that changes wage maths.
+Push 2 (the engine and its audit gate) and push 3 (wages in the app) are done. Push 3B adds Restaurant and Hospitality: agree the data shapes with Ibrahim (store award choice, staff "serves alcohol", "trade qualified", junior office or casino grade, Hospitality full timer day length; engine data for flat amounts, casual Sunday by level, casual overtime without loading, split shift allowances, junior rounding per award, part time "roster is the agreement", 6 and 3 hour top ups), then build the data files and engine changes and rerun the full audit gate for each award.
