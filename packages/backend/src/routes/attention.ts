@@ -78,6 +78,7 @@ async function loadStore(store: StoreRecord, today: string): Promise<AttentionSt
     weekStartDay,
     openingHours: store.openingHours ?? null,
     hasAward: (store.awardCode ?? null) !== null && (store.jurisdiction ?? null) !== null,
+    awardCode: store.awardCode ?? null,
     staff,
     shifts,
   };
