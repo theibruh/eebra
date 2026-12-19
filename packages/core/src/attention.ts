@@ -6,6 +6,7 @@ import { addDays, isWithinWeek, isoWeekday, weekDates, weekStartFor } from "./ro
 import { checkDayCover, type CoverGap } from "./cover-check.ts";
 import type { AwardCode } from "./awards/award-types.ts";
 import { partTimeAgreedHoursMatter } from "./store-wage-settings.ts";
+import { checkRosterRules, type RosterRuleKind, type RosterRuleSeverity } from "./roster-rules.ts";
 
 export interface AttentionStaff {
   staffId: string;
@@ -20,6 +21,8 @@ export interface AttentionStaff {
   startDate?: string | null;
   // True when at least one weekday has a standing shift (a part timer's agreed shifts)
   hasStandingShifts?: boolean;
+  // Retail shiftworkers have paid meal breaks. Missing reads as false.
+  isShiftworker?: boolean;
 }
 
 export interface AttentionShift {
@@ -30,7 +33,8 @@ export interface AttentionShift {
   unpaidBreakMinutes: number;
 }
 
-// What the /attention route returns per store. Shifts run from the day before this week to the end of next week.
+// What the /attention route returns per store. Shifts run from three weeks before this week to the end of the
+// week after next, the same history the roster page reads for its rule warnings.
 export interface AttentionStoreInput {
   storeId: string;
   name: string;
@@ -69,6 +73,18 @@ export type AttentionItem =
   | { kind: "noGuaranteedHours"; fullNames: string[] }
   // Staff with no employment type yet, sorted by name. Wages can't be worked out for them.
   | { kind: "noEmploymentType"; fullNames: string[] }
+  // An award rule about how someone is rostered (meal break, rest, days off), as on the roster page.
+  // date is null for a note about the whole week.
+  | {
+      kind: "rosterRule";
+      weekStart: string;
+      staffId: string;
+      fullName: string;
+      date: string | null;
+      severity: RosterRuleSeverity;
+      rule: RosterRuleKind;
+      text: string;
+    }
   // Shifts from today on whose staff member no longer exists. The roster grid hides them.
   | { kind: "removedStaffShifts"; weekStart: string; count: number };
 
@@ -132,6 +148,40 @@ function weekItems(
         fullName: member.fullName,
         paidMinutes,
         maxWeeklyHours: member.maxWeeklyHours,
+      });
+    }
+  }
+
+  // The roster page's rule warnings. Past days are skipped like cover; week notes stay while any day is left.
+  if (store.awardCode) {
+    const names = new Map(store.staff.map((member) => [member.staffId, member.fullName]));
+    const warnings = checkRosterRules({
+      awardCode: store.awardCode,
+      weekStart,
+      people: store.staff.flatMap((member) =>
+        member.dateOfBirth === undefined
+          ? []
+          : [{
+              staffId: member.staffId,
+              dateOfBirth: member.dateOfBirth,
+              employmentType: member.employmentType,
+              isShiftworker: member.isShiftworker ?? false,
+            }],
+      ),
+      shifts: knownShifts,
+      fromDate: today,
+    });
+    for (const warning of warnings) {
+      if (warning.date !== null && warning.date < today) continue;
+      items.push({
+        kind: "rosterRule",
+        weekStart,
+        staffId: warning.staffId,
+        fullName: names.get(warning.staffId) ?? "",
+        date: warning.date,
+        severity: warning.severity,
+        rule: warning.kind,
+        text: warning.text,
       });
     }
   }

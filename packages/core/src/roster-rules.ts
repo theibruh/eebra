@@ -66,6 +66,9 @@ export interface RosterRulesInput {
   // Every shift from three weeks before weekStart to the end of the week after it, the same range
   // the roster page loads for the wage estimate
   shifts: RosterRulesShift[];
+  // Optional: a run of days in a row is flagged on its first day on or after this date, so the Dashboard
+  // (which skips past days) still shows a run that began earlier in the week. The roster page leaves it out.
+  fromDate?: CalendarDate;
 }
 
 const RETAIL: AwardCode = "MA000004";
@@ -183,13 +186,14 @@ export function checkRosterRules(input: RosterRulesInput): RosterWarning[] {
       checkRestBetweenShifts(awardCode, person, days, shift, add);
     }
 
-    if (awardCode === RETAIL) checkRetailDays(days, weekStart, thisWeek, add);
+    const fromDate = input.fromDate ?? weekStart;
+    if (awardCode === RETAIL) checkRetailDays(days, weekStart, thisWeek, fromDate, add);
     if (awardCode === RESTAURANT || awardCode === HOSPITALITY) {
       checkPartTimeTwoDaysOff(awardCode, person, days, thisWeek, add);
       checkLongDays(awardCode, person, days, weekStart, thisWeek, add);
       if (awardCode === RESTAURANT) checkEightDaysOff(days, weekStart, add);
       if (awardCode === HOSPITALITY && person.employmentType === "fullTime") {
-        checkHospitalityFullTimeDays(days, weekStart, add);
+        checkHospitalityFullTimeDays(days, weekStart, fromDate, add);
       }
     }
   }
@@ -304,7 +308,13 @@ function checkPartTimeTwoDaysOff(
 }
 
 // Retail 15.7 and 15.8. The award says "an employee", so these are checked for every employment type.
-function checkRetailDays(days: PersonDays, weekStart: CalendarDate, thisWeek: CalendarDate[], add: Add): void {
+function checkRetailDays(
+  days: PersonDays,
+  weekStart: CalendarDate,
+  thisWeek: CalendarDate[],
+  fromDate: CalendarDate,
+  add: Add,
+): void {
   const weekBefore = datesFrom(addDays(weekStart, -7), 7);
   const weekAfter = datesFrom(addDays(weekStart, 7), 7);
   const nextWeekRostered = days.hasAnyShift(weekAfter);
@@ -314,7 +324,7 @@ function checkRetailDays(days: PersonDays, weekStart: CalendarDate, thisWeek: Ca
   let flagged = false;
   for (const date of datesFrom(addDays(weekStart, -21), 35)) {
     run = days.worked(date) ? run + 1 : 0;
-    if (!flagged && run > 6 && isWithinWeek(date, weekStart)) {
+    if (!flagged && run > 6 && isWithinWeek(date, weekStart) && date >= fromDate) {
       flagged = true;
       add({
         date,
@@ -458,7 +468,7 @@ function checkEightDaysOff(days: PersonDays, weekStart: CalendarDate, add: Add):
 // least 8 days off in 4 weeks ((i) a 19 day month, (ii) to (iv) 4 or 5 days a week, (v) 4 days off per
 // 2 weeks, (vi) and (vii) 8 days off per 4 weeks). The 152 and 160 hour arrangements also cap a run at 10
 // days in a row (15.1(d)(i), (e)(i)); a run past 10 is flagged with that named.
-function checkHospitalityFullTimeDays(days: PersonDays, weekStart: CalendarDate, add: Add): void {
+function checkHospitalityFullTimeDays(days: PersonDays, weekStart: CalendarDate, fromDate: CalendarDate, add: Add): void {
   const fourWeeks = datesFrom(addDays(weekStart, -21), FOUR_WEEKS_DAYS);
   const daysOff = fourWeeks.filter((date) => days.fullDayOff(date)).length;
   if (daysOff < 8) {
@@ -475,7 +485,7 @@ function checkHospitalityFullTimeDays(days: PersonDays, weekStart: CalendarDate,
   let flagged = false;
   for (const date of datesFrom(addDays(weekStart, -21), 35)) {
     run = days.worked(date) ? run + 1 : 0;
-    if (!flagged && run > 10 && isWithinWeek(date, weekStart)) {
+    if (!flagged && run > 10 && isWithinWeek(date, weekStart) && date >= fromDate) {
       flagged = true;
       add({
         date,

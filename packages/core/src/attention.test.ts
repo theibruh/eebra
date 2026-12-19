@@ -206,3 +206,70 @@ test("a part timer with no standing shifts: \"no agreed shifts\" under Retail an
   assert.ok(kinds("MA000009").includes("noGuaranteedHours"));
   assert.ok(!kinds("MA000004").includes("noGuaranteedHours"));
 });
+
+// Roster rule warnings (Ticket 7 push 4, on the Dashboard)
+
+function rulesStore(shifts: AttentionShift[], overrides: Partial<AttentionStoreInput> = {}): AttentionStoreInput {
+  return store({
+    awardCode: "MA000003",
+    staff: [{ staffId: "A", fullName: "Alex", maxWeeklyHours: null, employmentType: "casual", dateOfBirth: "1990-01-01" }],
+    shifts,
+    ...overrides,
+  });
+}
+
+test("a roster rule warning shows under its week, with the person, day and severity", () => {
+  // Fast Food: an 8 hour shift with no unpaid break needs a meal break. Friday 18 Dec this week, Tuesday 22 Dec next week.
+  const result = collectAttention(rulesStore([shift("A", "2026-12-18"), shift("A", "2026-12-22")]), TODAY);
+  const rule = (items: typeof result.thisWeek) => items.filter((item) => item.kind === "rosterRule");
+  assert.equal(rule(result.thisWeek).length, 1);
+  assert.equal(rule(result.nextWeek).length, 1);
+  const first = rule(result.thisWeek)[0];
+  assert.ok(first?.kind === "rosterRule");
+  assert.equal(first.fullName, "Alex");
+  assert.equal(first.date, "2026-12-18");
+  assert.equal(first.severity, "check");
+  assert.equal(first.rule, "mealBreak");
+});
+
+test("roster rule warnings on days already past are skipped", () => {
+  // Monday 14 Dec is before today (Wednesday 16 Dec)
+  const result = collectAttention(rulesStore([shift("A", "2026-12-14")]), TODAY);
+  assert.equal(result.thisWeek.filter((item) => item.kind === "rosterRule").length, 0);
+});
+
+test("a week note stays even when the run started before today", () => {
+  // Hospitality part timer on Monday to Saturday this week: only 1 day off, a week note
+  const result = collectAttention(
+    rulesStore(dailyShifts("A", "2026-12-14", "2026-12-19").map((item) => ({ ...item, endTime: "13:00" })), {
+      awardCode: "MA000009",
+      staff: [{ staffId: "A", fullName: "Alex", maxWeeklyHours: null, employmentType: "partTime", dateOfBirth: "1990-01-01" }],
+    }),
+    TODAY,
+  );
+  const notes = result.thisWeek.filter((item) => item.kind === "rosterRule");
+  assert.equal(notes.length, 1);
+  assert.ok(notes[0]?.kind === "rosterRule" && notes[0].date === null && notes[0].severity === "mustFix");
+  assert.equal(result.total, result.thisWeek.length + result.nextWeek.length + result.setup.length);
+});
+
+test("no rule warnings without an award, or for older data with no date of birth", () => {
+  const shifts = [shift("A", "2026-12-18")];
+  const noAward = collectAttention(rulesStore(shifts, { awardCode: null }), TODAY);
+  assert.equal(noAward.thisWeek.filter((item) => item.kind === "rosterRule").length, 0);
+  const noBirthday = collectAttention(
+    rulesStore(shifts, { staff: [{ staffId: "A", fullName: "Alex", maxWeeklyHours: null, employmentType: "casual" }] }),
+    TODAY,
+  );
+  assert.equal(noBirthday.thisWeek.filter((item) => item.kind === "rosterRule").length, 0);
+});
+
+test("shifts from 3 weeks back count toward this week's rules", () => {
+  // Retail: worked every day from Monday 30 Nov, so this Wednesday 16 Dec is well past 6 days in a row
+  const result = collectAttention(
+    rulesStore(dailyShifts("A", "2026-11-30", "2026-12-16").map((item) => ({ ...item, endTime: "13:00" })), { awardCode: "MA000004" }),
+    TODAY,
+  );
+  const rules = result.thisWeek.flatMap((item) => (item.kind === "rosterRule" ? [item.rule] : []));
+  assert.ok(rules.includes("tooManyDaysInARow"));
+});

@@ -325,3 +325,15 @@ test("Hospitality full time day rules don't apply to part timers or casuals, or 
   const restaurant = run("MA000119", [person("fullTime")], shifts);
   assert.ok(!kinds(restaurant).includes("fullTimeDaysInARow"));
 });
+
+test("fromDate moves a days in a row flag to the first day on or after it", () => {
+  const shifts = shortShifts(addDays(WEEK, -7), 12);
+  const flagged = (fromDate?: string) =>
+    checkRosterRules({ awardCode: "MA000004", weekStart: WEEK, people: [person()], shifts, fromDate })
+      .filter((warning) => warning.kind === "tooManyDaysInARow")
+      .map((warning) => warning.date);
+  assert.deepEqual(flagged(), [WEEK]);
+  assert.deepEqual(flagged(addDays(WEEK, 3)), [addDays(WEEK, 3)]);
+  // The run ends Friday, so from Saturday on there is nothing to flag
+  assert.deepEqual(flagged(addDays(WEEK, 5)), []);
+});
