@@ -155,6 +155,19 @@ function toLine(storeId: string, item: AttentionItem, isOwner: boolean): Attenti
         to: `/staff?store=${encodeURIComponent(storeId)}&tab=standing`,
         goWords: "Set guaranteed hours",
       };
+    case "rosterRule":
+      // Red for a rule the award says must not be broken, amber for one that can be fine by agreement
+      return {
+        key: `rule|${item.weekStart}|${item.staffId}|${item.date ?? "week"}|${item.rule}`,
+        dot: item.severity === "mustFix" ? "attentionDotNone" : "attentionDotShort",
+        text: `${item.fullName}: ${item.text}`,
+        detail:
+          item.date === null
+            ? `Week of ${formatDay(item.weekStart, { day: "numeric", month: "short" })}`
+            : formatDay(item.date, { weekday: "short", day: "numeric", month: "short" }),
+        to: item.date === null ? rosterLink(storeId, "week", item.weekStart) : rosterLink(storeId, "day", item.date),
+        goWords: "Open roster",
+      };
     case "removedStaffShifts":
       return {
         key: `removed|${item.weekStart}`,
@@ -228,7 +241,7 @@ function StoreCard({ store, isOwner, ownerEmail }: StoreCardProps) {
         </span>
       </div>
       {store.total === 0 ? (
-        <p className="attentionClearRow">Every open day this week and next has enough people</p>
+        <p className="attentionClearRow">Every open day this week and next has enough people, and no roster rules to check</p>
       ) : (
         <>
           <AttentionGroup
