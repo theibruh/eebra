@@ -26,7 +26,8 @@ async function queryAll<Item>(input: QueryCommandInput): Promise<Item[]> {
   return items;
 }
 
-// Raw data for one store: staff, and every shift from the day before this week to the end of next week
+// Raw data for one store: staff, and every shift from three weeks before this week to the end of the week after
+// next. Cover needs the day before this week; the roster rule warnings need the same history the roster page reads.
 async function loadStore(store: StoreRecord, today: string): Promise<AttentionStoreInput> {
   const weekStartDay = store.weekStartDay ?? DEFAULT_WEEK_START_DAY;
   const thisWeekStart = weekStartFor(today, weekStartDay);
@@ -38,15 +39,15 @@ async function loadStore(store: StoreRecord, today: string): Promise<AttentionSt
       KeyConditionExpression: "PK = :storePartition AND begins_with(SK, :staffPrefix)",
       ExpressionAttributeValues: { ":storePartition": storePartition, ":staffPrefix": "STAFF#" },
     }),
-    // One key range across both weeks. It starts at the last day of the previous week, which sits under that
-    // week's key, and "$" sorts straight after "#", so it ends after every key of next week.
+    // One key range across six weeks. It starts at the first key of the week three weeks back, and "$" sorts
+    // straight after "#", so it ends after every key of the week after next.
     queryAll<RosterShiftRecord>({
       TableName: attentionTableName,
       KeyConditionExpression: "PK = :storePartition AND SK BETWEEN :fromKey AND :toKey",
       ExpressionAttributeValues: {
         ":storePartition": storePartition,
-        ":fromKey": `ROSTER#${addDays(thisWeekStart, -7)}#SHIFT#${addDays(thisWeekStart, -1)}`,
-        ":toKey": `ROSTER#${addDays(thisWeekStart, 7)}$`,
+        ":fromKey": `ROSTER#${addDays(thisWeekStart, -21)}`,
+        ":toKey": `ROSTER#${addDays(thisWeekStart, 14)}$`,
       },
     }),
   ]);
@@ -59,6 +60,7 @@ async function loadStore(store: StoreRecord, today: string): Promise<AttentionSt
     hasClassification: classificationForStore(member.classification, store.awardCode ?? null) !== null,
     dateOfBirth: member.dateOfBirth,
     startDate: member.startDate ?? null,
+    isShiftworker: member.isShiftworker === true,
     hasStandingShifts: Object.values(normalizeStandingShifts(member.standingShifts)).some((templateId) => templateId !== null),
   }));
   // Week headers sit in the same range but have no staffId
