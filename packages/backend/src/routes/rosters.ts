@@ -9,6 +9,7 @@ import {
   type QueryCommandInput,
 } from "@aws-sdk/lib-dynamodb";
 import type {
+  PublishHistoryRecord,
   RosterRecord,
   RosterShiftRecord,
   ShiftTemplateRecord,
@@ -18,7 +19,12 @@ import { measureShift } from "@eebra/core/shift-math";
 import { WEEKDAY_NAMES, addDays, isCalendarDate, isWithinWeek, isoWeekday, weekDates } from "@eebra/core/roster-week";
 import { fillCellKey, planStandingFill, type SkippedShift } from "@eebra/core/standing-shifts";
 import { dayOffPatternThatCounts, staffWageExtrasOf } from "@eebra/core/staff-wage-settings";
-import { publishedChanges, toPublishedShift } from "@eebra/core/roster-lifecycle";
+import {
+  PUBLISH_HISTORY_PAGE_SIZE,
+  buildPublishHistoryEntry,
+  publishedChanges,
+  toPublishedShift,
+} from "@eebra/core/roster-lifecycle";
 import { requireStoreAccess, readGatedStore } from "../middleware/store-gate";
 import { readBrowserToday } from "../browser-today";
 
@@ -32,6 +38,15 @@ const DEFAULT_WEEK_START_DAY = 1;
 function rosterHeaderKey(weekStart: string): string {
   return `ROSTER#${weekStart}`;
 }
+
+// One per publish. Outside the ROSTER# keys, so the week load, the Dashboard and the week start day lock
+// never read it. The ISO time sorts in order, so the newest is last.
+function publishHistoryPrefix(weekStart: string): string {
+  return `PUBLISH#${weekStart}#`;
+}
+
+// The exact shape of new Date().toISOString(), used as the "show older" cursor
+const ISO_STAMP_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
 function rosterShiftKey(weekStart: string, date: string, staffId: string): string {
   return `ROSTER#${weekStart}#SHIFT#${date}#${staffId}`;
@@ -695,6 +710,20 @@ rostersRouter.post("/:weekStart/publish", async (req, res) => {
     return;
   }
 
+  // Names as they are now, kept on the history record so a person removed later still reads by name.
+  // Only read when something changed, since a first publish lists no changes.
+  const changedSincePublish = header?.published ? publishedChanges(header.published.shifts, shifts) : [];
+  const staffNames = new Map<string, string>();
+  if (changedSincePublish.length > 0) {
+    const staffRecords = await queryEvery<Pick<StaffRecord, "staffId" | "fullName">>({
+      TableName: rosterTableName,
+      KeyConditionExpression: "PK = :storePartition AND begins_with(SK, :staffPrefix)",
+      ExpressionAttributeValues: { ":storePartition": storePartition, ":staffPrefix": "STAFF#" },
+      ProjectionExpression: "staffId, fullName",
+    });
+    for (const record of staffRecords) staffNames.set(record.staffId, record.fullName);
+  }
+
   const stamp = new Date().toISOString();
   const copy = {
     at: stamp,
@@ -720,30 +749,139 @@ rostersRouter.post("/:weekStart/publish", async (req, res) => {
     values[":locked"] = "locked";
   }
 
+  const history: PublishHistoryRecord = {
+    PK: storePartition,
+    SK: `${publishHistoryPrefix(weekStart)}${stamp}`,
+    orgId: req.auth!.orgId,
+    storeId: store.storeId,
+    weekStart,
+    ...buildPublishHistoryEntry({
+      previous: header?.published?.shifts ?? null,
+      current: copy.shifts,
+      at: stamp,
+      byUserId: req.auth!.userId,
+      byEmail: req.auth!.email,
+      nameOf: (staffId) => staffNames.get(staffId) ?? null,
+    }),
+  };
+
+  // The header and its history record are written together or not at all, so every publish staff
+  // could see has a record, and a refused publish leaves none
   try {
-    const saved = await rosterDocClient.send(
-      new UpdateCommand({
-        TableName: rosterTableName,
-        Key: { PK: storePartition, SK: rosterHeaderKey(weekStart) },
-        UpdateExpression:
-          "SET #rosterStatus = :published, published = :copy, updatedAt = :stamp, orgId = if_not_exists(orgId, :orgId), " +
-          "storeId = if_not_exists(storeId, :storeId), weekStart = if_not_exists(weekStart, :weekStart), " +
-          "createdAt = if_not_exists(createdAt, :stamp)",
-        ConditionExpression: condition,
-        ExpressionAttributeNames: STATUS_NAME,
-        ExpressionAttributeValues: values,
-        ReturnValues: "ALL_NEW",
+    await rosterDocClient.send(
+      new TransactWriteCommand({
+        TransactItems: [
+          {
+            Update: {
+              TableName: rosterTableName,
+              Key: { PK: storePartition, SK: rosterHeaderKey(weekStart) },
+              UpdateExpression:
+                "SET #rosterStatus = :published, published = :copy, updatedAt = :stamp, orgId = if_not_exists(orgId, :orgId), " +
+                "storeId = if_not_exists(storeId, :storeId), weekStart = if_not_exists(weekStart, :weekStart), " +
+                "createdAt = if_not_exists(createdAt, :stamp)",
+              ConditionExpression: condition,
+              ExpressionAttributeNames: STATUS_NAME,
+              ExpressionAttributeValues: values,
+            },
+          },
+          {
+            Put: {
+              TableName: rosterTableName,
+              Item: history,
+              // Two publishes in the same millisecond would share a key; the second is refused, never overwritten
+              ConditionExpression: "attribute_not_exists(PK)",
+            },
+          },
+        ],
       }),
     );
-    res.json(toWeekStatusView(saved.Attributes as RosterRecord));
   } catch (caught) {
     // A shift added, changed or cleared between the read and this write moves updatedAt, so it lands here
-    if (caught instanceof ConditionalCheckFailedException) {
+    if (conditionFailedAt(caught, 0)) {
       res.status(409).json({ error: CHANGED_MESSAGE });
+      return;
+    }
+    if (conditionFailedAt(caught, 1) || isTransactionClash(caught)) {
+      res.status(409).json({ error: CLASH_MESSAGE });
       return;
     }
     throw caught;
   }
+
+  // A transaction can't hand back the saved item. The week was not locked (the condition above), and
+  // unlocking removes the lock fields, so this is exactly what was saved.
+  res.json({ status: "published", updatedAt: stamp, published: copy, lockedAt: null, lockedByEmail: null });
+});
+
+// One publish as the browser sees it
+function toPublishHistoryView(record: PublishHistoryRecord) {
+  return {
+    at: record.at,
+    byEmail: record.byEmail,
+    firstPublish: record.firstPublish === true,
+    shiftCount: record.shiftCount ?? 0,
+    changeCount: record.changeCount ?? 0,
+    changes: record.changes ?? [],
+    names: record.names ?? {},
+  };
+}
+
+// The week's publishes, newest first, PUBLISH_HISTORY_PAGE_SIZE at a time. ?before=<at> gives the ones
+// older than that publish. nextBefore is set when older ones exist. Owners and managers can read it.
+rostersRouter.get("/:weekStart/history", async (req, res) => {
+  const weekStart = checkWeekStart(req.params.weekStart, res);
+  if (!weekStart) return;
+  const unknownKey = Object.keys(req.query).find((key) => key !== "before");
+  if (unknownKey !== undefined) {
+    res.status(400).json({ error: `Unknown field: ${unknownKey}` });
+    return;
+  }
+  const rawBefore = req.query.before;
+  let before: string | null = null;
+  if (rawBefore !== undefined) {
+    if (typeof rawBefore !== "string" || !ISO_STAMP_PATTERN.test(rawBefore) || Number.isNaN(Date.parse(rawBefore))) {
+      res.status(400).json({ error: "before must be the time of a publish, like 2026-12-20T04:04:00.000Z" });
+      return;
+    }
+    before = rawBefore;
+  }
+
+  const storePartition = `STORE#${readGatedStore(res).storeId}`;
+  const prefix = publishHistoryPrefix(weekStart);
+  const input: QueryCommandInput =
+    before === null
+      ? {
+          TableName: rosterTableName,
+          KeyConditionExpression: "PK = :storePartition AND begins_with(SK, :prefix)",
+          ExpressionAttributeValues: { ":storePartition": storePartition, ":prefix": prefix },
+        }
+      : {
+          TableName: rosterTableName,
+          // BETWEEN includes the cursor's own record, which is dropped below
+          KeyConditionExpression: "PK = :storePartition AND SK BETWEEN :prefix AND :cursorKey",
+          ExpressionAttributeValues: { ":storePartition": storePartition, ":prefix": prefix, ":cursorKey": `${prefix}${before}` },
+        };
+
+  // Newest first. One more than a page is read to know whether older ones exist.
+  const wanted = PUBLISH_HISTORY_PAGE_SIZE + 1;
+  const records: PublishHistoryRecord[] = [];
+  let resumeKey: Record<string, unknown> | undefined;
+  do {
+    const page = await rosterDocClient.send(
+      new QueryCommand({ ...input, ScanIndexForward: false, Limit: wanted + 1, ExclusiveStartKey: resumeKey }),
+    );
+    for (const item of (page.Items ?? []) as PublishHistoryRecord[]) {
+      if (item.at !== before) records.push(item);
+    }
+    resumeKey = page.LastEvaluatedKey;
+  } while (resumeKey && records.length < wanted);
+
+  const entries = records.slice(0, PUBLISH_HISTORY_PAGE_SIZE);
+  const hasOlder = records.length > PUBLISH_HISTORY_PAGE_SIZE;
+  res.json({
+    entries: entries.map(toPublishHistoryView),
+    nextBefore: hasOlder ? entries[entries.length - 1]!.at : null,
+  });
 });
 
 // Locks a published week so nothing in it can change. Refused while it has unpublished changes, so the

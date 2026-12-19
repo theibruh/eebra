@@ -93,14 +93,14 @@ flowchart TB
   managers -- "AdminCreateUser, AdminGetUser, AdminDeleteUser" --> pool["Cognito user pool"]
 
   gate --> templates["/stores/:storeId/shift-templates"]
-  gate --> rosters["/stores/:storeId/rosters<br/>load a week with nearby weeks, assign and clear a cell,<br/>save wage ticks on a shift, fill empty cells from standing shifts,<br/>publish, lock and unlock a week (locked weeks refuse every edit)"]
+  gate --> rosters["/stores/:storeId/rosters<br/>load a week with nearby weeks, assign and clear a cell,<br/>save wage ticks on a shift, fill empty cells from standing shifts,<br/>publish (with a history record per publish), lock and unlock a week<br/>(locked weeks refuse every edit), list a week's publish history"]
   staffGate --> staff["/stores/:storeId/staff"]
   guard --> stores["/stores<br/>list: owners every store, managers their storeIds<br/>create, edit, delete: owners only<br/>delete blocked while the STORE# partition has items"]
   owners -. "on create, edit, delete" .-> stores
 
   core["@eebra/core<br/>types, shift-math, roster-week, cover-check,<br/>standing-shifts, roster-cost, awards, constants"]
   templates -. "measureShift" .-> core
-  rosters -. "measureShift, week dates, planStandingFill, publishedChanges" .-> core
+  rosters -. "measureShift, week dates, planStandingFill, publishedChanges, buildPublishHistoryEntry" .-> core
   staff -. "types" .-> core
   stores -. "types" .-> core
   attention -. "week dates" .-> core
@@ -273,6 +273,40 @@ Each roster week is a draft, published or locked. A draft is never shown to staf
 
 No new AWS resources. The header grows by about 120 bytes per published shift (DynamoDB's item limit is 400 KB, publish is refused past 2,000 shifts). Edits are now transactions, which cost two write units instead of one, a fraction of a cent.
 
+### Publish history
+
+The header only keeps the latest published copy, so each publish also writes a history record that is never changed afterwards: when, who, and what changed since the last publish (old and new times per person). The staff portal (Ticket 7B) will list these as a person's "Changes", and the roster change notices (Ticket 8) will use them.
+
+```
+ BROWSER                              AWS ap-southeast-2
++--------------------------+  (1)   +---------------------------+  (2)  +---------------------------+
+| Roster page              |------->| POST .../publish          |------>| ROSTER#<week> header      |
+| status box: Publish      |<-------| [changing]                |       | published copy [built]    |
+|                          |        | one transaction:          |  (2)  +---------------------------+
+|                          |        | header + history record   |------>| PUBLISH#<week>#<at> [new] |
+|                          |  (4)   +---------------------------+       | when, who, changes, names |
+| status box: History      |------->| GET .../history [new]     |------>|                           |
+| list, expand a publish   |<-------| newest first, 10 a page   |  (5)  +---------------------------+
+| [new]                    |        +-------------+-------------+
++--------------------------+                      | (3)
+                                    +-------------v-------------+
+                                    | @eebra/core               |
+                                    | buildPublishHistoryEntry  |
+                                    | publishHistorySummary     |
+                                    | [new]                     |
+                                    +---------------------------+
+```
+
+1. Publish works as before: the browser sends the week's `updatedAt` as it loaded it.
+2. The header update and a new `PUBLISH#<weekStart>#<at>` record go in one DynamoDB transaction, so they land together or not at all. A refused publish (week changed, locked, or another publish in the same millisecond) leaves no record.
+3. `buildPublishHistoryEntry` compares the previous published copy with the shifts going out. A first publish records only the shift count. A later one records each change (added, removed, changed, with old and new times), capped at 300 per record so it always fits in one item, plus the true count. Names of the people in the changes are copied from the staff records at that moment, so someone removed later still reads by name.
+4. `GET /stores/:storeId/rosters/:weekStart/history` returns `{ entries, nextBefore }`, newest first, 10 at a time. `?before=<at>` gives the older ones. Owners and managers can read it.
+5. The Roster status box has a History link that lists the publishes ("20 Dec, 3:04 pm by owner@example.com: 2 changes") and opens each one to its changes.
+
+The key starts with `PUBLISH#`, not `ROSTER#`, on purpose: the week load, the Dashboard's `/attention`, the week start day lock and the staff page all read `ROSTER#` key ranges, and none of them should see history. Store delete still counts it, so a store with history can't be deleted.
+
+No new AWS resources. Each publish writes one extra item of usually under 2 KB (at most about 190 KB), a fraction of a cent. Reading history is one Query of up to 11 items.
+
 ## Data model
 
 One DynamoDB table, keys `PK` and `SK`, plus index `gsi1` on `GSI1PK` and `GSI1SK`. IDs are ULIDs.
@@ -286,6 +320,7 @@ One DynamoDB table, keys `PK` and `SK`, plus index `gsi1` on `GSI1PK` and `GSI1S
 | Shift template | `STORE#<storeId>` | `TEMPLATE#<templateId>` | `/stores/:storeId/shift-templates` |
 | Roster week | `STORE#<storeId>` | `ROSTER#<weekStart>` | `/stores/:storeId/rosters`, created on the first assign or publish. Holds `status`, the `published` copy and `lockedAt` |
 | Roster shift | `STORE#<storeId>` | `ROSTER#<weekStart>#SHIFT#<date>#<staffId>` | `/stores/:storeId/rosters`, including the fill |
+| Publish history | `STORE#<storeId>` | `PUBLISH#<weekStart>#<at>` | the publish route, one per publish, never changed |
 
 A roster shift keeps a copy of the template's name, times and break taken at assign time, so editing a template never changes an existing roster. It can also hold two wage ticks, `extraHoursAgreed` and `noSchoolToday` (missing reads as false). Paid hours are calculated with `measureShift` on read. Loading a week is one Query over the key range from three weeks before to the week after, which returns the header, every shift of the week and the nearby shifts the wage estimate needs. There is one shift per staff member per day.
 
