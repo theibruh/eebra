@@ -1186,3 +1186,21 @@
   outline: 2px solid var(--teal);
   outline-offset: 2px;
 }
+
+/* Undo with someone covering: asks whether to remove the cover shift too */
+.rosterAbsenceConfirm {
+  margin-top: 4px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--cream-pale);
+  border: 1px solid var(--border-cool);
+}
+
+.rosterAbsenceConfirm p {
+  margin: 0;
+  font-weight: 600;
+}
+
+.rosterAbsenceConfirm .linkButton {
+  min-height: var(--touch-min);
+}

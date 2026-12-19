@@ -312,6 +312,8 @@ interface AbsenceBoxState {
   key: string;
   cell: string;
   editing: boolean;
+  // Undo was asked for while someone covers the shift, so the box asks whether to remove their shift too
+  confirmUndo: boolean;
   reason: AbsenceReason;
   note: string;
   paidLeave: boolean;
@@ -639,7 +641,8 @@ export function RosterPage() {
     }
     if (templateId === ABSENCE_UNDO) {
       const shift = shiftByCell.get(key);
-      if (shift && (await saveTick(shift, { absence: null }))) setAbsenceBox(null);
+      const member = team.staff.find((row) => row.staffId === staffId);
+      if (shift && member) await askUndoAbsence(member, shift);
       return;
     }
     const savingFor = weekKey;
@@ -733,10 +736,30 @@ export function RosterPage() {
       key: weekKey,
       cell: cellKey(shift.staffId, shift.date),
       editing: !saved,
+      confirmUndo: false,
       reason,
       note: saved?.note ?? "",
       paidLeave: saved ? saved.paidLeave : canBePaidLeave(member, reason) && defaultPaidLeave(reason),
     });
+  }
+
+  // Undoes a sick call. When someone covers the shift, the box first asks whether to remove their shift too,
+  // so nobody is left paying two people for one shift by forgetting it.
+  async function askUndoAbsence(member: StaffView, shift: RosterShiftView) {
+    if (coverFor(shift)) {
+      openAbsenceBox(member, shift);
+      setAbsenceBox((current) => (current ? { ...current, confirmUndo: true } : current));
+      return;
+    }
+    if (await saveTick(shift, { absence: null })) setAbsenceBox(null);
+  }
+
+  // Answers the box's question: undo the sick call, and remove the cover shift when asked to
+  async function undoAbsence(shift: RosterShiftView, removeCover: boolean) {
+    const cover = coverFor(shift);
+    if (!(await saveTick(shift, { absence: null }))) return;
+    setAbsenceBox(null);
+    if (removeCover && cover) await pickShift(cover.staffId, cover.date, "");
   }
 
   async function saveAbsence(member: StaffView, shift: RosterShiftView, box: AbsenceBoxState) {
@@ -931,20 +954,39 @@ export function RosterPage() {
         <p className="rosterAbsenceHint">
           Recorded by {absence.recordedByEmail}, {formatStamp(absence.recordedAt)}
         </p>
-        {!weekLocked && (
-          <div className="rosterAbsenceActions">
-            <button type="button" className="secondaryButton" disabled={busy} onClick={() => setAbsenceBox({ ...box, editing: true })}>
-              Change
-            </button>
-            <button
-              type="button"
-              className="secondaryButton"
-              disabled={busy}
-              onClick={() => void saveTick(shift, { absence: null }).then((saved) => saved && close())}
-            >
-              Undo sick call
-            </button>
+        {!weekLocked && box.confirmUndo && cover && coverName ? (
+          <div className="rosterAbsenceConfirm" role="group" aria-label="Undo sick call">
+            <p>
+              {coverName} is covering this shift. Remove {coverName}'s shift too?
+            </p>
+            <div className="rosterAbsenceActions">
+              <button type="button" className="primaryButton" disabled={busy} onClick={() => void undoAbsence(shift, true)}>
+                Yes, remove it
+              </button>
+              <button type="button" className="secondaryButton" disabled={busy} onClick={() => void undoAbsence(shift, false)}>
+                Keep {coverName}'s shift
+              </button>
+              <button type="button" className="linkButton" disabled={busy} onClick={() => setAbsenceBox({ ...box, confirmUndo: false })}>
+                Don't undo
+              </button>
+            </div>
           </div>
+        ) : (
+          !weekLocked && (
+            <div className="rosterAbsenceActions">
+              <button type="button" className="secondaryButton" disabled={busy} onClick={() => setAbsenceBox({ ...box, editing: true })}>
+                Change
+              </button>
+              <button
+                type="button"
+                className="secondaryButton"
+                disabled={busy}
+                onClick={() => void askUndoAbsence(member, shift)}
+              >
+                Undo sick call
+              </button>
+            </div>
+          )
         )}
 
         <div className="rosterAbsenceCover">
