@@ -1204,3 +1204,26 @@
 .rosterAbsenceConfirm .linkButton {
   min-height: var(--touch-min);
 }
+
+/* Three dots in a shift's top right corner, so the block reads as clickable. Clicks pass through to the
+   see through select laid over the block. Darker on hover and keyboard focus. */
+.rosterBlockHasMore {
+  padding-right: 20px;
+}
+
+.rosterBlockMore {
+  position: absolute;
+  top: 5px;
+  right: 4px;
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+.rosterBlockHasMore:hover .rosterBlockMore,
+.rosterBlockHasMore:focus-within .rosterBlockMore {
+  opacity: 1;
+}
+
+.rosterBlockHasMore:hover {
+  box-shadow: 0 1px 4px rgba(29, 31, 42, 0.18);
+}

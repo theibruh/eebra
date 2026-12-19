@@ -1267,7 +1267,19 @@ export function RosterPage() {
     }
     const covering = shift ? coveringName(shift) : null;
     return (
-      <div className={`rosterBlock ${tone}${busy ? " rosterBlockBusy" : ""}${weekLocked ? " rosterBlockLocked" : ""}`}>
+      <div
+        className={`rosterBlock ${tone}${busy ? " rosterBlockBusy" : ""}${weekLocked ? " rosterBlockLocked" : ""}${
+          shift && !weekLocked ? " rosterBlockHasMore" : ""
+        }`}
+      >
+        {/* Three dots so a shift reads as something to click. Only a picture: the select under it takes the click. */}
+        {shift && !weekLocked && (
+          <svg className="rosterBlockMore" width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+            <circle cx="7" cy="2.5" r="1.4" fill="currentColor" />
+            <circle cx="7" cy="7" r="1.4" fill="currentColor" />
+            <circle cx="7" cy="11.5" r="1.4" fill="currentColor" />
+          </svg>
+        )}
         {shift?.absence ? (
           <>
             <span className="rosterBlockName">{shift.templateName}</span>
