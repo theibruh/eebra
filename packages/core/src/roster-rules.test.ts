@@ -291,3 +291,37 @@ test("warnings come in date order with week notes last, and each names the perso
     [`B|${addDays(WEEK, 2)}|mealBreak`, "A|week|partTimeTwoDaysOff"],
   );
 });
+
+// Hospitality full timers
+
+test("Hospitality full timer: fewer than 8 days off in 4 weeks and 11 days in a row are checks", () => {
+  // Worked every day from 3 weeks back to Thursday this week: Friday to Sunday off (3 days)
+  const shifts = shortShifts(addDays(WEEK, -21), 25);
+  const warnings = run("MA000009", [person("fullTime")], shifts);
+  const fullTime = warnings.filter((warning) => warning.kind === "fullTimeDaysOff" || warning.kind === "fullTimeDaysInARow");
+  assert.deepEqual(fullTime.map((warning) => warning.kind).sort(), ["fullTimeDaysInARow", "fullTimeDaysOff"]);
+  assert.ok(fullTime.every((warning) => warning.severity === "check"));
+  // The 11th day in a row was 3 weeks back plus 10 days, last week, so this week flags Monday as day 22
+  assert.equal(fullTime.find((warning) => warning.kind === "fullTimeDaysInARow")?.date, WEEK);
+});
+
+test("Hospitality full timer: 10 days in a row with 8 days off in 4 weeks is fine", () => {
+  // Off Mon and Tue 3 weeks back, then Wed to the next Fri (10 days), then off Sat to Tue, then work again
+  const shifts = [
+    ...shortShifts(addDays(WEEK, -19), 10),
+    ...shortShifts(addDays(WEEK, -5), 10),
+  ];
+  const warnings = run("MA000009", [person("fullTime")], shifts);
+  assert.ok(!kinds(warnings).includes("fullTimeDaysInARow"));
+  assert.ok(!kinds(warnings).includes("fullTimeDaysOff"));
+});
+
+test("Hospitality full time day rules don't apply to part timers or casuals, or to Restaurant", () => {
+  const shifts = shortShifts(addDays(WEEK, -21), 25);
+  for (const type of ["partTime", "casual"] as const) {
+    const warnings = run("MA000009", [person(type)], shifts);
+    assert.ok(!kinds(warnings).includes("fullTimeDaysOff") && !kinds(warnings).includes("fullTimeDaysInARow"));
+  }
+  const restaurant = run("MA000119", [person("fullTime")], shifts);
+  assert.ok(!kinds(restaurant).includes("fullTimeDaysInARow"));
+});

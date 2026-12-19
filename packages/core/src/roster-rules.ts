@@ -26,7 +26,9 @@ export type RosterRuleKind =
   | "sundayWorkerWeekendOff"
   | "eightDaysOffInFourWeeks"
   | "breakAfterLongDays"
-  | "tooManyLongDays";
+  | "tooManyLongDays"
+  | "fullTimeDaysOff"
+  | "fullTimeDaysInARow";
 
 export type RosterRuleSeverity = "mustFix" | "check";
 
@@ -186,6 +188,9 @@ export function checkRosterRules(input: RosterRulesInput): RosterWarning[] {
       checkPartTimeTwoDaysOff(awardCode, person, days, thisWeek, add);
       checkLongDays(awardCode, person, days, weekStart, thisWeek, add);
       if (awardCode === RESTAURANT) checkEightDaysOff(days, weekStart, add);
+      if (awardCode === HOSPITALITY && person.employmentType === "fullTime") {
+        checkHospitalityFullTimeDays(days, weekStart, add);
+      }
     }
   }
 
@@ -446,4 +451,39 @@ function checkEightDaysOff(days: PersonDays, weekStart: CalendarDate, add: Add):
     text: `Only ${daysOff} full ${daysOff === 1 ? "day" : "days"} off in the 4 weeks up to this one. They need at least 8`,
     clause: "MA000119 15.1(f)",
   });
+}
+
+// Hospitality 15.1(b): a full timer works 38 hours a week in an agreed arrangement. Eebra doesn't store
+// which one, so only what holds for them all is checked, as a "check": every listed arrangement gives at
+// least 8 days off in 4 weeks ((i) a 19 day month, (ii) to (iv) 4 or 5 days a week, (v) 4 days off per
+// 2 weeks, (vi) and (vii) 8 days off per 4 weeks). The 152 and 160 hour arrangements also cap a run at 10
+// days in a row (15.1(d)(i), (e)(i)); a run past 10 is flagged with that named.
+function checkHospitalityFullTimeDays(days: PersonDays, weekStart: CalendarDate, add: Add): void {
+  const fourWeeks = datesFrom(addDays(weekStart, -21), FOUR_WEEKS_DAYS);
+  const daysOff = fourWeeks.filter((date) => days.fullDayOff(date)).length;
+  if (daysOff < 8) {
+    add({
+      date: null,
+      kind: "fullTimeDaysOff",
+      severity: "check",
+      text: `Only ${daysOff} full ${daysOff === 1 ? "day" : "days"} off in the 4 weeks up to this one. Every full time arrangement in this award gives at least 8`,
+      clause: "MA000009 15.1(b)",
+    });
+  }
+
+  let run = 0;
+  let flagged = false;
+  for (const date of datesFrom(addDays(weekStart, -21), 35)) {
+    run = days.worked(date) ? run + 1 : 0;
+    if (!flagged && run > 10 && isWithinWeek(date, weekStart)) {
+      flagged = true;
+      add({
+        date,
+        kind: "fullTimeDaysInARow",
+        severity: "check",
+        text: `${shortDay(date)} is day ${run} in a row. On a 152 or 160 hour arrangement nobody works more than 10 days in a row without a day off`,
+        clause: "MA000009 15.1(d)(i), (e)(i)",
+      });
+    }
+  }
 }
