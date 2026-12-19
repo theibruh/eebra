@@ -307,3 +307,23 @@ test("a store with no staff gets no publish lines", () => {
   const result = collectAttention(store({ staff: [], shifts: [], openingHours: null, weeks: [] }), TODAY);
   assert.deepEqual([...result.thisWeek, ...result.nextWeek], []);
 });
+
+test("a shift someone called in sick for doesn't cover the day, and their hours don't count", () => {
+  const shifts = store().shifts.map((item) => (item.date === "2026-12-23" ? { ...item, absent: true } : item));
+  const result = collectAttention(store({ shifts }), TODAY);
+  assert.deepEqual(
+    result.nextWeek.map((item) => (item.kind === "cover" ? [item.date, item.level] : [item.kind])),
+    [["2026-12-23", "none"]],
+  );
+  // Next week has a shift every day, 56 hours. One of them sick leaves 48, under a 50 hour limit
+  const limited = collectAttention(
+    store({ shifts, staff: [{ staffId: "A", fullName: "Alex", maxWeeklyHours: 50, employmentType: "casual" }] }),
+    TODAY,
+  );
+  assert.equal(limited.nextWeek.some((item) => item.kind === "overHours"), false);
+  const worked = collectAttention(
+    store({ staff: [{ staffId: "A", fullName: "Alex", maxWeeklyHours: 50, employmentType: "casual" }] }),
+    TODAY,
+  );
+  assert.equal(worked.nextWeek.some((item) => item.kind === "overHours"), true);
+});

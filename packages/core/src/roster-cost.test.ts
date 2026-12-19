@@ -421,3 +421,148 @@ test("the list of awards where part timers' agreed hours matter matches the awar
     assert.equal(partTimeAgreedHoursMatter(awardCode), partTimeAgreedHoursCapOvertime(awardCode), awardCode);
   }
 });
+
+// Sick calls and other absences (push 5 step 3)
+const MONDAY = WEEK;
+const SUNDAY = addDays(WEEK, 6);
+const sick = { reason: "sick" as const, paidLeave: true };
+
+function fullTimer() {
+  return person({ employmentType: "fullTime" });
+}
+
+test("a casual who calls in sick costs nothing for that shift, and their other shifts cost as if it wasn't there", () => {
+  const withSick = costRosterWeek(
+    input({ shifts: [shift(MONDAY, "09:00", "13:00"), shift(TUESDAY, "09:00", "13:00", { absence: sick })] }),
+  );
+  const mondayOnly = costRosterWeek(input({ shifts: [shift(MONDAY, "09:00", "13:00")] }));
+  assert.deepEqual(withSick.absences.get(shiftKey(TUESDAY, "P1")), {
+    paid: false,
+    publicHoliday: false,
+    unpaidBecause: "casual",
+    leaveHours: 0,
+    leaveCents: 0,
+    superCents: 0,
+  });
+  assert.equal(withSick.shifts.has(shiftKey(TUESDAY, "P1")), false);
+  assert.equal(costed(withSick).totalCents, costed(mondayOnly).totalCents);
+  assert.equal(withSick.weekCents, mondayOnly.weekCents);
+  assert.equal(withSick.dayCents.get(TUESDAY) ?? 0, 0);
+});
+
+test("a full timer's paid sick day is their base rate for the shift's ordinary hours, plus super", () => {
+  const shifts = [
+    shift(MONDAY, "09:00", "17:30", { unpaidBreakMinutes: 30 }),
+    shift(TUESDAY, "09:00", "17:30", { unpaidBreakMinutes: 30, absence: sick }),
+  ];
+  const result = costRosterWeek(input({ people: [fullTimer()], shifts }));
+  const asRostered = costRosterWeek(input({ people: [fullTimer()], shifts: shifts.map((entry) => ({ ...entry, absence: null })) }));
+  const workedTuesday = asRostered.shifts.get(shiftKey(TUESDAY, "P1"))!;
+  const absence = result.absences.get(shiftKey(TUESDAY, "P1"))!;
+  assert.equal(absence.paid, true);
+  assert.equal(absence.leaveHours, 8);
+  // Fast Food Level 1 adult, base rate only, the same rate the worked shift pays on a weekday
+  assert.equal(absence.leaveCents, workedTuesday.totalCents);
+  assert.equal(absence.superCents, Math.round((absence.leaveCents * 12) / 100));
+  assert.equal(result.dayCents.get(TUESDAY), absence.leaveCents);
+  // A weekday sick day costs the same as working it, and the guaranteed hours aren't paid twice
+  assert.equal(result.weekCents, asRostered.weekCents);
+});
+
+test("a paid sick Sunday is paid at the base rate, without the Sunday penalty", () => {
+  const shifts = [shift(SUNDAY, "09:00", "17:30", { unpaidBreakMinutes: 30, absence: sick })];
+  const result = costRosterWeek(input({ people: [fullTimer()], shifts }));
+  const worked = costRosterWeek(input({ people: [fullTimer()], shifts: [{ ...shifts[0]!, absence: null }] }));
+  const leave = result.absences.get(shiftKey(SUNDAY, "P1"))!;
+  const workedSunday = worked.shifts.get(shiftKey(SUNDAY, "P1"))!;
+  assert.equal(leave.leaveHours, 8);
+  assert.ok(leave.leaveCents < workedSunday.totalCents, `${leave.leaveCents} should be under ${workedSunday.totalCents}`);
+  const weekday = costRosterWeek(
+    input({ people: [fullTimer()], shifts: [shift(TUESDAY, "09:00", "17:30", { unpaidBreakMinutes: 30 })] }),
+  );
+  assert.equal(leave.leaveCents, weekday.shifts.get(shiftKey(TUESDAY, "P1"))!.totalCents);
+});
+
+test("unpaid leave costs nothing, and the missed hours are not paid again as guaranteed hours", () => {
+  const shifts = [
+    shift(MONDAY, "09:00", "17:30", { unpaidBreakMinutes: 30 }),
+    shift(TUESDAY, "09:00", "17:30", { unpaidBreakMinutes: 30, absence: { reason: "sick", paidLeave: false } }),
+  ];
+  const result = costRosterWeek(input({ people: [fullTimer()], shifts }));
+  const absence = result.absences.get(shiftKey(TUESDAY, "P1"))!;
+  assert.deepEqual(absence, { paid: false, publicHoliday: false, unpaidBecause: "unpaidLeave", leaveHours: 8, leaveCents: 0, superCents: 0 });
+  const paidVersion = costRosterWeek(
+    input({ people: [fullTimer()], shifts: [shifts[0]!, { ...shifts[1]!, absence: sick }] }),
+  );
+  const paidLeave = paidVersion.absences.get(shiftKey(TUESDAY, "P1"))!;
+  // Exactly the leave less: the guaranteed hours shortfall stays the same either way
+  assert.equal(result.weekCents, paidVersion.weekCents - paidLeave.leaveCents);
+  assert.equal(result.superCents, paidVersion.superCents - paidLeave.superCents);
+});
+
+test("a no show costs nothing for a full timer", () => {
+  const result = costRosterWeek(
+    input({
+      people: [fullTimer()],
+      shifts: [shift(TUESDAY, "09:00", "13:00", { absence: { reason: "noShow", paidLeave: false } })],
+    }),
+  );
+  assert.equal(result.absences.get(shiftKey(TUESDAY, "P1"))?.leaveCents, 0);
+});
+
+test("only the ordinary hours of an absent shift are paid as leave, never the overtime part", () => {
+  // Fast Food full time: past 11.5 hours a day is overtime, so a 13 hour shift has 1.5 hours that wouldn't be ordinary
+  const shifts = [shift(TUESDAY, "06:00", "19:00", { absence: sick })];
+  const result = costRosterWeek(input({ people: [fullTimer()], shifts }));
+  const worked = costRosterWeek(input({ people: [fullTimer()], shifts: [{ ...shifts[0]!, absence: null }] }));
+  const workedShift = worked.shifts.get(shiftKey(TUESDAY, "P1"))!;
+  const leave = result.absences.get(shiftKey(TUESDAY, "P1"))!;
+  assert.ok(workedShift.overtimeHours > 0, "the worked shift should have overtime");
+  assert.equal(leave.leaveHours, workedShift.ordinaryHours);
+});
+
+test("an absent shift doesn't make the next shift a rest breach or a 6th day", () => {
+  // Retail full time: a shift ending at 11pm, then one at 7am is under the 12 hour rest. Absent, it doesn't count.
+  const retail = { ...input().store, awardCode: "MA000004" as const };
+  const retailPerson = person({ employmentType: "fullTime", classification: { awardCode: "MA000004", levelId: "L1" } });
+  const late = shift(MONDAY, "15:00", "23:00");
+  const early = shift(TUESDAY, "07:00", "15:00");
+  const breach = costRosterWeek(input({ store: retail, people: [retailPerson], shifts: [late, early] }));
+  const sickLate = costRosterWeek(input({ store: retail, people: [retailPerson], shifts: [{ ...late, absence: sick }, early] }));
+  const earlyAlone = costRosterWeek(input({ store: retail, people: [retailPerson], shifts: [early] }));
+  assert.ok(breach.shifts.get(shiftKey(TUESDAY, "P1"))!.totalCents > earlyAlone.shifts.get(shiftKey(TUESDAY, "P1"))!.totalCents);
+  assert.equal(sickLate.shifts.get(shiftKey(TUESDAY, "P1"))!.totalCents, earlyAlone.shifts.get(shiftKey(TUESDAY, "P1"))!.totalCents);
+});
+
+test("absences in nearby weeks are left out too, and only this week's absences are listed", () => {
+  const lastWeek = addDays(TUESDAY, -7);
+  const result = costRosterWeek(input({ shifts: [shift(lastWeek, "09:00", "13:00", { absence: sick }), shift(TUESDAY, "09:00", "13:00")] }));
+  assert.equal(result.absences.size, 0);
+  assert.equal(result.weekCents, costRosterWeek(input()).weekCents);
+});
+
+test("sick on a public holiday is paid as holiday pay even with no leave left, at the base rate", () => {
+  // Monday 26 April 2027, the ANZAC Day substitute holiday in NSW
+  const holidayWeek = "2027-04-26";
+  const holidayShift: RosterCostShift = {
+    staffId: "P1",
+    date: holidayWeek,
+    startTime: "09:00",
+    endTime: "17:30",
+    unpaidBreakMinutes: 30,
+    absence: { reason: "sick", paidLeave: false },
+  };
+  const result = costRosterWeek(input({ weekStart: holidayWeek, people: [fullTimer()], shifts: [holidayShift] }));
+  const absence = result.absences.get(shiftKey(holidayWeek, "P1"))!;
+  assert.equal(absence.publicHoliday, true);
+  assert.equal(absence.paid, true);
+  const weekday = costRosterWeek(
+    input({ weekStart: holidayWeek, people: [fullTimer()], shifts: [{ ...holidayShift, date: addDays(holidayWeek, 1), absence: null }] }),
+  );
+  assert.equal(absence.leaveCents, weekday.shifts.get(shiftKey(addDays(holidayWeek, 1), "P1"))!.totalCents);
+  // A no show on the holiday is still unpaid
+  const noShow = costRosterWeek(
+    input({ weekStart: holidayWeek, people: [fullTimer()], shifts: [{ ...holidayShift, absence: { reason: "noShow", paidLeave: false } }] }),
+  );
+  assert.equal(noShow.absences.get(shiftKey(holidayWeek, "P1"))!.leaveCents, 0);
+});

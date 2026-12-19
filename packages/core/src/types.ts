@@ -4,6 +4,7 @@ import type { Jurisdiction } from "./awards/public-holidays.ts";
 import type { HolidayRegionId, HospitalityBusiness, StoreSpanException } from "./store-wage-settings.ts";
 import type { StaffClassification, StaffWageExtras } from "./staff-wage-settings.ts";
 import type { PublishHistoryEntry } from "./roster-lifecycle.ts";
+import type { ShiftAbsence } from "./shift-absence.ts";
 
 export interface OrgRecord {
   PK: string;
@@ -247,6 +248,11 @@ export interface RosterShiftRecord {
   // Restaurant and Hospitality: the shift falls on the person's rostered day off, but they agreed to move it,
   // so it costs as a normal day. Older records may carry rosteredDayOff, which is no longer read.
   dayOffMoved?: boolean;
+  // The person didn't work this shift (sick, caring, no show or other). Missing means they worked it.
+  // Cleared by a new assign, which writes a fresh record.
+  absence?: ShiftAbsence;
+  // This shift covers for someone absent the same day (their staffId). Reference only, for the label.
+  coversStaffId?: string;
   createdAt: string;
   updatedAt: string;
 }

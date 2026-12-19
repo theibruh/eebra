@@ -15,11 +15,30 @@
 // past their guaranteed hours at ordinary rates, so there the standing shifts
 // are only a weekly paid floor and the "extra hours agreed in writing" tick is
 // never offered (push 3B, see sources.md).
+//
+// Absences (sick calls, push 5 step 3, research 20 Dec 2026 in sources.md "Personal leave"): a shift the
+// person didn't work is left out of the engine, so it adds no hours, overtime, rest breach or 6th day.
+// A full or part timer on paid leave is paid their base rate (no casual loading, penalties, allowances or
+// overtime) for the hours of that shift that would have been ordinary hours (Fair Work Act s.99, s.16),
+// found by costing the week once as rostered. Minimum engagement top ups are not paid on leave. Super is
+// paid on it. Casuals, no shows and unpaid leave cost nothing. The guaranteed hours check uses the week as
+// rostered, so an absent day is never paid a second time as "guaranteed hours not rostered".
+// A full or part timer away sick or caring on a whole day public holiday is paid holiday pay for it, at the
+// same base rate, even with no leave left (s.98(1), s.116). The Act pays that only on a day they would
+// normally work; Eebra can't tell, so it is costed as paid, which never understates.
 
 import type { AwardCode, AwardData, CalendarDate, SpanExceptionId } from "./awards/award-types.ts";
 import { AWARDS } from "./awards/base-rate.ts";
-import type { Jurisdiction } from "./awards/public-holidays.ts";
-import { costWeek, type WeekCostInput, type WeekCostResult, type WeekFlag, type WeekShiftInput } from "./awards/week-cost.ts";
+import { holidaysOn, type Jurisdiction } from "./awards/public-holidays.ts";
+import {
+  costWeek,
+  SUPER_PERCENT,
+  type WeekCostInput,
+  type WeekCostResult,
+  type WeekFlag,
+  type WeekShiftInput,
+} from "./awards/week-cost.ts";
+import { isWorkedShift, type AbsenceReason } from "./shift-absence.ts";
 import { addDays, isoWeekday, isWithinWeek } from "./roster-week.ts";
 import { isSchoolDay } from "./school-terms.ts";
 import { measureShift } from "./shift-math.ts";
@@ -63,6 +82,8 @@ export interface RosterCostShift {
   // The shift falls on the person's rostered day off (from their dayOffPattern), but they agreed to move
   // that day off, so it is costed as a normal day
   dayOffMoved?: boolean;
+  // They didn't work it. paidLeave: a full or part timer is paid leave for it (casuals never are).
+  absence?: { reason: AbsenceReason; paidLeave: boolean } | null;
 }
 
 export interface RosterCostInput {
@@ -99,10 +120,25 @@ export interface ShiftCost {
   overtimeHours: number;
 }
 
+// What a shift someone didn't work costs. paid false: nothing (a casual, a no show, or unpaid leave).
+export interface AbsenceCost {
+  paid: boolean;
+  // Paid as public holiday pay, not from their leave
+  publicHoliday: boolean;
+  // Why it costs nothing, for the label: casual, or not paid leave
+  unpaidBecause: "casual" | "unpaidLeave" | null;
+  // The ordinary hours they would have worked, paid at their base rate when paid
+  leaveHours: number;
+  leaveCents: number;
+  superCents: number;
+}
+
 export interface RosterCost {
   people: PersonCost[];
-  // Keyed `${date}|${staffId}`
+  // Keyed `${date}|${staffId}`. Worked shifts only.
   shifts: Map<string, ShiftCost>;
+  // Keyed `${date}|${staffId}`. Shifts this week someone didn't work, for people who could be costed.
+  absences: Map<string, AbsenceCost>;
   // Shift pay by date, for people who could be costed
   dayCents: Map<CalendarDate, number>;
   // Wages for everyone costed: shifts, allowances and guaranteed hours not rostered. Super is separate.
@@ -369,6 +405,7 @@ export function costRosterWeek(input: RosterCostInput): RosterCost {
   const cost: RosterCost = {
     people: [],
     shifts: new Map(),
+    absences: new Map(),
     dayCents: new Map(),
     weekCents: 0,
     superCents: 0,
@@ -409,12 +446,56 @@ export function costRosterWeek(input: RosterCostInput): RosterCost {
       regions,
       spanExceptions: spanExceptionsFor(store, store.awardCode),
       templatePaidMinutes: input.templatePaidMinutes,
-      personShifts: input.shifts.filter((shift) => shift.staffId === person.staffId),
+      // Only shifts they work go to the engine
+      personShifts: input.shifts.filter((shift) => shift.staffId === person.staffId && isWorkedShift(shift)),
     };
+    const absentThisWeek = input.shifts.filter(
+      (shift) => shift.staffId === person.staffId && !isWorkedShift(shift) && isWithinWeek(shift.date, weekStart),
+    );
 
     let result: WeekCostResult;
+    const absenceCosts: { shift: RosterCostShift; cost: AbsenceCost }[] = [];
     try {
       result = costPerson(context, weekStart);
+      if (absentThisWeek.length > 0) {
+        if (person.employmentType === "casual") {
+          for (const shift of absentThisWeek) {
+            absenceCosts.push({
+              shift,
+              cost: { paid: false, publicHoliday: false, unpaidBecause: "casual", leaveHours: 0, leaveCents: 0, superCents: 0 },
+            });
+          }
+        } else {
+          // The week as rostered: which hours of each absent shift would have been ordinary, at what base rate,
+          // and how many guaranteed hours the roster covers (an absent day is not "not rostered")
+          const asRostered = costPerson(
+            { ...context, personShifts: input.shifts.filter((shift) => shift.staffId === person.staffId) },
+            weekStart,
+          );
+          for (const shift of absentThisWeek) {
+            const planned = asRostered.shifts.find((entry) => entry.shift.shiftDate === shift.date);
+            const leaveHours = planned?.ordinaryHours ?? 0;
+            const reason = shift.absence?.reason;
+            const publicHoliday =
+              (reason === "sick" || reason === "carer") &&
+              holidaysOn(shift.date, store.jurisdiction, regions).some((holiday) => holiday.partDay === undefined);
+            const paid = shift.absence?.paidLeave === true || publicHoliday;
+            const leaveCents = paid && planned ? Math.round(planned.base.permanentHourlyCents * leaveHours) : 0;
+            absenceCosts.push({
+              shift,
+              cost: {
+                paid,
+                publicHoliday,
+                unpaidBecause: paid ? null : "unpaidLeave",
+                leaveHours,
+                leaveCents,
+                superCents: Math.round((leaveCents * SUPER_PERCENT) / 100),
+              },
+            });
+          }
+          result = { ...result, guaranteedHoursShortfall: asRostered.guaranteedHoursShortfall };
+        }
+      }
     } catch (caught) {
       cost.people.push({
         staffId: person.staffId,
@@ -426,8 +507,10 @@ export function costRosterWeek(input: RosterCostInput): RosterCost {
     }
 
     const shortfall = result.guaranteedHoursShortfall;
-    const totalCents = result.grandTotalCents + (shortfall?.cents ?? 0);
-    const superCents = result.superCents + (shortfall?.superCents ?? 0);
+    const leaveCents = absenceCosts.reduce((sum, entry) => sum + entry.cost.leaveCents, 0);
+    const leaveSuperCents = absenceCosts.reduce((sum, entry) => sum + entry.cost.superCents, 0);
+    const totalCents = result.grandTotalCents + (shortfall?.cents ?? 0) + leaveCents;
+    const superCents = result.superCents + (shortfall?.superCents ?? 0) + leaveSuperCents;
     cost.people.push({ staffId: person.staffId, status: "costed", result, totalCents, superCents });
     cost.weekCents += totalCents;
     cost.superCents += superCents;
@@ -439,6 +522,10 @@ export function costRosterWeek(input: RosterCostInput): RosterCost {
         overtimeHours: shiftCost.overtimeHours,
       });
       cost.dayCents.set(date, (cost.dayCents.get(date) ?? 0) + shiftCost.totalCents);
+    }
+    for (const { shift, cost: absenceCost } of absenceCosts) {
+      cost.absences.set(shiftKey(shift.date, person.staffId), absenceCost);
+      cost.dayCents.set(shift.date, (cost.dayCents.get(shift.date) ?? 0) + absenceCost.leaveCents);
     }
     cost.notices.push(...noticesFor(person, result));
   }

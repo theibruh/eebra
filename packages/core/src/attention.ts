@@ -31,6 +31,8 @@ export interface AttentionShift {
   startTime: string;
   endTime: string;
   unpaidBreakMinutes: number;
+  // The person didn't work it (sick, caring, no show). Missing reads as worked.
+  absent?: boolean;
 }
 
 // What the /attention route returns per store. Shifts run from three weeks before this week to the end of the
@@ -118,6 +120,7 @@ function weekItems(
   weekStart: string,
   today: string,
   knownShifts: AttentionShift[],
+  workedShifts: AttentionShift[],
 ): AttentionItem[] {
   const items: AttentionItem[] = [];
 
@@ -143,8 +146,8 @@ function weekItems(
       const previousDate = addDays(date, -1);
       const cover = checkDayCover(
         hours,
-        knownShifts.filter((shift) => shift.date === date),
-        knownShifts.filter((shift) => shift.date === previousDate),
+        workedShifts.filter((shift) => shift.date === date),
+        workedShifts.filter((shift) => shift.date === previousDate),
       );
       if (cover.status === "uncovered" || cover.status === "short") {
         items.push({
@@ -162,7 +165,7 @@ function weekItems(
   // Hours count the whole week, past days included, because the limit is weekly
   for (const member of store.staff) {
     if (member.maxWeeklyHours === null) continue;
-    const paidMinutes = knownShifts
+    const paidMinutes = workedShifts
       .filter((shift) => shift.staffId === member.staffId && isWithinWeek(shift.date, weekStart))
       .reduce(
         (total, shift) => total + measureShift(shift.startTime, shift.endTime, shift.unpaidBreakMinutes).paidMinutes,
@@ -196,7 +199,7 @@ function weekItems(
               isShiftworker: member.isShiftworker ?? false,
             }],
       ),
-      shifts: knownShifts,
+      shifts: workedShifts,
       fromDate: today,
     });
     for (const warning of warnings) {
@@ -229,6 +232,9 @@ export function collectAttention(store: AttentionStoreInput, today: string): Sto
   // Matches the roster page: shifts of removed staff never count toward cover or hours
   const staffIds = new Set(store.staff.map((member) => member.staffId));
   const knownShifts = store.shifts.filter((shift) => staffIds.has(shift.staffId));
+  // Cover, hours and roster rules count only shifts someone works. An absent shift still counts as rostered
+  // for the "not published yet" line, since it is on the roster staff were given.
+  const workedShifts = knownShifts.filter((shift) => shift.absent !== true);
 
   const setup: AttentionItem[] = [];
   if (!store.openingHours) setup.push({ kind: "noOpeningHours" });
@@ -262,8 +268,8 @@ export function collectAttention(store: AttentionStoreInput, today: string): Sto
     if (count > 0) setup.push({ kind: "removedStaffShifts", weekStart, count });
   }
 
-  const thisWeek = weekItems(store, thisWeekStart, today, knownShifts);
-  const nextWeek = weekItems(store, nextWeekStart, today, knownShifts);
+  const thisWeek = weekItems(store, thisWeekStart, today, knownShifts, workedShifts);
+  const nextWeek = weekItems(store, nextWeekStart, today, knownShifts, workedShifts);
   return {
     storeId: store.storeId,
     name: store.name,

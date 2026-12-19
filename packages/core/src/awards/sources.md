@@ -1585,3 +1585,20 @@ Not built yet (need inputs Eebra doesn't have):
 ## Next
 
 Push 2 (the engine and its audit gate) and push 3 (wages in the app) are done. Push 3B adds Restaurant and Hospitality: agree the data shapes with Ibrahim (store award choice, staff "serves alcohol", "trade qualified", junior office or casino grade, Hospitality full timer day length; engine data for flat amounts, casual Sunday by level, casual overtime without loading, split shift allowances, junior rounding per award, part time "roster is the agreement", 6 and 3 hour top ups), then build the data files and engine changes and rerun the full audit gate for each award.
+
+## Personal leave on a rostered shift (sick calls, push 5 step 3)
+
+Researched 20 Dec 2026 by two independent agents (`C:\Users\dr402\eebra-research\push5\out\sick-A.md` and `sick-B.md`, pages saved under `push5\web\`). Both agree on every point below. Sources: Fair Work Act 2009 compilation of 7 July 2026 (legislation.gov.au), Fair Work Ombudsman leave pages, ATO qualifying earnings page (updated 2 Sep 2026), and the four award texts. None of the four awards changes the NES: each says personal and compassionate leave are "provided for in the NES" (Retail 29, Fast Food 23, Restaurant and Hospitality likewise).
+
+| Who | Sick | Caring for family | No show | Other |
+| --- | --- | --- | --- | --- |
+| Full and part time | Base rate x the shift's ordinary hours (s.99, s.16): no casual loading, penalties, allowances or overtime; junior or apprentice base where it applies. $0 when no leave is left. | Same, same balance (s.96). No balance: unpaid carer's leave (s.102), $0 | $0. Notice may come after the shift (s.107(2)(a)), so a later reason can turn it into sick or carer's leave | Compassionate leave: base rate (s.106), not from the sick balance. Family and domestic violence leave: full rate including penalties (s.106BA), and confidential (s.106C). Other unpaid leave: $0 |
+| Casual | $0 (s.95) | $0 (unpaid carer's leave) | $0 | Compassionate $0. Family and domestic violence leave: full rate for rostered hours |
+
+- Ordinary hours only: the Ombudsman's example leaves overtime hours unpaid. Minimum engagement top ups are not worked hours and are not paid on leave (no source says otherwise). Eebra takes the ordinary hours from costing the week as rostered.
+- Part timers: Retail and Fast Food hours past the agreed pattern count only when agreed in writing (else overtime); Restaurant and Hospitality rostered hours count unless overtime. The engine's ordinary hours already follow this.
+- Public holiday: s.98(1) (not s.89, which is annual leave). A full or part timer is not on personal leave on a public holiday and is paid holiday pay at the base rate for ordinary hours (s.116), even with no leave left. The Ombudsman says this holds only on a day they normally work; Eebra can't tell, so it costs it as paid (never understates). Part day holidays are not treated this way.
+- Super: paid on paid sick, carer's, compassionate and family and domestic violence leave (ATO qualifying earnings; SGR 2009/2 withdrawn 1 July 2026 with Payday Super, the ATO page says OTE has not changed). All four awards also say super is paid "while the employee is on any paid leave".
+- Eebra does not track leave balances, so the manager says whether the day is paid: on by default for sick and caring, off for other (tick for compassionate leave), never for a no show. Casuals are never paid.
+- Known gap: family and domestic violence leave is paid at the full rate including penalties. Eebra does not offer it as a reason (it must be confidential); recorded as "Other, paid" it costs the base rate, which understates penalties.
+- Whoever covers is paid normally on top, so a permanent's sick day costs that day twice.
