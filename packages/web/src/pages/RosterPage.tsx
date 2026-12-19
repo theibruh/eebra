@@ -807,7 +807,7 @@ export function RosterPage() {
     const busy = busyCells.includes(`${weekKey}|${key}`);
     const tone = shift ? (shift.period === "AM" ? "rosterBlockAm" : "rosterBlockPm") : "rosterBlockAdd";
     return (
-      <div className={`rosterBlock ${tone}${busy ? " rosterBlockBusy" : ""}`}>
+      <div className={`rosterBlock ${tone}${busy ? " rosterBlockBusy" : ""}${weekLocked ? " rosterBlockLocked" : ""}`}>
         {shift ? (
           <>
             <span className="rosterBlockName">{shift.templateName}</span>
@@ -819,10 +819,11 @@ export function RosterPage() {
         ) : isPersonDayOff(member, date) ? (
           <span aria-hidden="true" className="rosterBlockDayOff">
             Their day off
-            <span>+ Add</span>
+            {!weekLocked && <span>+ Add</span>}
           </span>
         ) : (
-          <span aria-hidden="true">+ Add</span>
+          // A locked week can't take a new shift, so its empty cells say nothing
+          <span aria-hidden="true">{weekLocked ? "" : "+ Add"}</span>
         )}
         {renderSelect(member, date, "storePickerSelect rosterBlockSelect")}
       </div>

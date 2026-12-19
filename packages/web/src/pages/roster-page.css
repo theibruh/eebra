@@ -205,6 +205,20 @@
   opacity: 0.6;
 }
 
+/* A locked week: shifts fade a little, empty cells lose their dashed Add box, and nothing reacts to hover */
+.rosterBlockLocked {
+  opacity: 0.7;
+  cursor: not-allowed;
+}
+
+.rosterBlockLocked.rosterBlockAdd {
+  border-color: transparent;
+}
+
+.rosterBlockLocked select {
+  cursor: not-allowed;
+}
+
 .rosterBlockName {
   overflow-wrap: anywhere;
 }
