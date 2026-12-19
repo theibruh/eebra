@@ -20,6 +20,7 @@ import { changeNoticeRule } from "@eebra/core/roster-lifecycle";
 import { AppFrame } from "../components/AppFrame";
 import { OwnerContact } from "../components/OwnerContact";
 import { RosterStatusBar } from "../components/RosterStatusBar";
+import { EMPLOYMENT_TYPE_LABELS } from "../employment-labels";
 import { StorePicker } from "../components/StorePicker";
 import { useOwnerStores } from "../hooks/use-owner-stores";
 import {
@@ -1260,6 +1261,10 @@ export function RosterPage() {
                   team.staff.find((member) => member.staffId === staffId)?.employmentType ?? null,
                 )
               }
+              typeLabelFor={(staffId) => {
+                const type = team.staff.find((member) => member.staffId === staffId)?.employmentType;
+                return type ? EMPLOYMENT_TYPE_LABELS[type].toLowerCase() : null;
+              }}
               isOwner={isOwner}
               onLifecycle={(next) =>
                 setWeek((current) => (current.key !== weekKey ? current : { ...current, lifecycle: next }))

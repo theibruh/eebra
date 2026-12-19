@@ -31,6 +31,8 @@ interface RosterStatusBarProps {
   staffNames: Map<string, string>;
   // The award's notice rule for a person, from the store's award and their employment type
   noticeRuleFor: (staffId: string) => ChangeNoticeRule | null;
+  // "full time", "part time" or "casual", or null when not set, so the notice box can say why someone is listed
+  typeLabelFor: (staffId: string) => string | null;
   isOwner: boolean;
   onLifecycle: (next: RosterWeekStatusView) => void;
   // The week was loaded again before publishing, so the grid shows exactly what goes out
@@ -47,6 +49,8 @@ interface PublishCheck {
   shiftCount: number;
   changes: PublishedChange[];
   needsNotice: NoticeNeeded[];
+  // People changed less than 7 days ahead whose award sets no notice, named so nobody wonders why they're missing
+  noNoticeNeeded: string[];
 }
 
 // What each award rule asks, in plain words, shown above the changes it covers
@@ -124,6 +128,7 @@ export function RosterStatusBar({
   shifts,
   staffNames,
   noticeRuleFor,
+  typeLabelFor,
   isOwner,
   onLifecycle,
   onReloaded,
@@ -136,6 +141,21 @@ export function RosterStatusBar({
   const status = lifecycle.status ?? "draft";
   const published = lifecycle.published;
   const pending = published ? publishedChanges(published.shifts, shifts) : [];
+
+  // "Sam (full time)", so the notice box shows why each person is listed
+  const typedNames = new Map(
+    [...staffNames].map(([staffId, name]) => {
+      const type = typeLabelFor(staffId);
+      return [staffId, type ? `${name} (${type})` : name];
+    }),
+  );
+
+  // Changes under 7 days away that the award sets no notice for, one entry per person
+  function peopleWithoutNotice(changes: PublishedChange[]): string[] {
+    const listed = new Set(changesNeedingNotice(changes, today, () => "sevenDaysOrAgreement").map((item) => item.change.staffId));
+    const exempt = [...listed].filter((staffId) => noticeRuleFor(staffId) === null);
+    return exempt.map((staffId) => typedNames.get(staffId) ?? "Removed staff member").sort((left, right) => left.localeCompare(right));
+  }
 
   // Loads the week again, so the confirm box lists what will really go out, then opens it
   async function openPublishCheck(note = "") {
@@ -152,6 +172,7 @@ export function RosterStatusBar({
         changes,
         // Notice matters for changes to a roster staff were already given, and only where the award asks for it
         needsNotice: fresh.published ? changesNeedingNotice(changes, today, noticeRuleFor) : [],
+        noNoticeNeeded: fresh.published ? peopleWithoutNotice(changes) : [],
       });
       if (fresh.status === "locked") {
         setCheck(null);
@@ -283,11 +304,18 @@ export function RosterStatusBar({
                 return (
                   <div key={rule} className="rosterStatusNoticeGroup">
                     <p>{NOTICE_WORDS[rule]}</p>
-                    <ChangeList changes={covered} staffNames={staffNames} />
+                    <ChangeList changes={covered} staffNames={typedNames} />
                   </div>
                 );
               })}
             </div>
+          )}
+
+          {check.noNoticeNeeded.length > 0 && (
+            <p className="rosterStatusQuiet">
+              Not listed: {check.noNoticeNeeded.join(", ")}. Under this store's award their shifts can change without
+              notice.
+            </p>
           )}
 
           <div className="rosterStatusButtons">
