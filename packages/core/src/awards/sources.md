@@ -1528,6 +1528,36 @@ Not costed in either award (show "not costed" with the reason): annualised wage 
 - Left, needs inputs not yet stored: 4th year apprentice proficiency payments (Restaurant 18.4, Hospitality 19.3, 19.4, about $1.47 an hour when the employer certifies proficiency); Hospitality 152 hours in 4 weeks arrangement (a 21st day in the cycle is overtime).
 ---
 
+## Roster rules (Ticket 7 push 4, 19 Dec 2026)
+
+Warnings on the roster, never a cost. Built in `roster-rules.ts` from the award text fetched 19 Dec 2026 (Retail and Fast Food from awards.fairwork.gov.au, Restaurant and Hospitality from the push 3B copies). Rules the engine already costs and notes (Retail 16.6 rest breach, minimum shift lengths, Restaurant 23.2 eight hours after overtime, part time overtime) are not repeated.
+
+| Rule | Award and clause | Who | Shown as |
+|---|---|---|---|
+| Meal break: more than 5 hours worked needs a 30 minute unpaid break, 10 hours or more needs two | Retail Table 3, 16.5(c) | everyone except shiftworkers (paid breaks, Note 2) | check |
+| Meal break from 5 hours worked | Fast Food Table 2, 14.5(c); Restaurant Table 2 | everyone | check |
+| Meal break past 6 hours worked | Hospitality Table 2, 16.5 | everyone | check |
+| Under 18 more than 10 hours in a shift | Restaurant 13.3, Hospitality 13.3 | under 18 on the shift date | must fix |
+| 10 hours between one day's finish and the next day's start, 8 on a roster changeover (under 8 must fix, 8 to 10 check) | Restaurant 15.1(e) (not casuals), Hospitality 15.5(e) (full and part time) | as stated | both |
+| Part timer 2 days off each week | Restaurant 10.7(c), Hospitality 10.7(b) | part time | must fix |
+| At most 6 days in a row | Retail 15.7(e) | everyone | must fix |
+| Ordinary hours on at most 5 days a week, 6 in one week of a 2 week cycle when the other week has 4 or fewer | Retail 15.7(b), (c) | everyone | check |
+| 2 days off in a row each week or 3 in a row per 2 weeks, unless varied at the employee's written request | Retail 15.7(d) | everyone | check |
+| Regular Sunday workers: 3 days off in a row including a Saturday and Sunday per 4 weeks, unless varied at their written request | Retail 15.8 | worked 3 of the last 4 Sundays and this Sunday | check |
+| More than 10 ordinary hours on more than 3 days in a row needs a 48 hour break after | Restaurant 15.1(c) (everyone); Hospitality 15.1(c)(iii), 15.2(c) (full and part time) | as stated | must fix |
+| At most 8 days over 10 ordinary hours in 4 weeks | Restaurant 15.1(d); Hospitality 15.1(c)(iv), 15.2(d) | as above | must fix |
+| At least 8 full days off in 4 weeks | Restaurant 15.1(f) | everyone | must fix |
+
+Readings (house rules, chosen to warn rather than miss):
+- Worked hours (shift length less the unpaid break) stand in for "ordinary hours". A week is the store's roster week. "4 weeks" is this week and the 3 before it, the range the roster page already loads. A full day off is a day with no shift starting and none running into it from the night before.
+- The Retail 15.7 and 15.8 rules say "an employee", so casuals are checked too. Not confirmed by research agents; if Fair Work's reading is full and part time only, casuals get a warning they don't strictly need.
+- Retail 15.7(c) and (d): the fortnight can be the week before or the week after. A week after with no shifts yet is not counted, so an unrostered week can't hide a problem.
+- Retail 15.8 "regularly works Sundays" is read as at least 3 of the last 4 Sundays, and only flagged in a week they work Sunday.
+- Hospitality full timers' arrangement rules (19 day month, 4 days off per 2 weeks, 8 per 4 weeks, at most 10 days in a row on the 152 and 160 hour arrangements) need the arrangement, which Eebra does not store. Not checked.
+- Hospitality 25.3 (8 days off per 4 weeks) is for salaried hotel managers only, who are not costed. Not checked.
+- Fast Food states no rest between shifts and no days off rules. Its 6th day rule is already costed as overtime.
+- Not checked yet, needs data Eebra will have later: part timer availability (Restaurant and Hospitality 10.7(a), Ticket 7B), 7 days' notice of a roster change (push 5 publish), split shift spread of 12 hours (the roster holds one shift per person per day).
+
 ## Next
 
 Push 2 (the engine and its audit gate) and push 3 (wages in the app) are done. Push 3B adds Restaurant and Hospitality: agree the data shapes with Ibrahim (store award choice, staff "serves alcohol", "trade qualified", junior office or casino grade, Hospitality full timer day length; engine data for flat amounts, casual Sunday by level, casual overtime without loading, split shift allowances, junior rounding per award, part time "roster is the agreement", 6 and 3 hour top ups), then build the data files and engine changes and rerun the full audit gate for each award.
