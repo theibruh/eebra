@@ -1,8 +1,10 @@
 import { useRef, useState } from "react";
 import { formatClockTime } from "@eebra/core/shift-math";
 import {
+  canLockWeek,
   changesNeedingNotice,
   publishHistorySummary,
+  weekLastDay,
   publishedChanges,
   type ChangeNoticeRule,
   type NoticeNeeded,
@@ -376,7 +378,7 @@ export function RosterStatusBar({
     setBusy(true);
     setProblem("");
     try {
-      const next = action === "lock" ? await lockRosterWeek(storeId, weekStart) : await unlockRosterWeek(storeId, weekStart);
+      const next = action === "lock" ? await lockRosterWeek(storeId, weekStart, today) : await unlockRosterWeek(storeId, weekStart);
       setConfirmLock(false);
       onLifecycle(next);
     } catch (caught) {
@@ -397,9 +399,13 @@ export function RosterStatusBar({
       tone = "rosterStatusPending";
       line = `${plural(pending.length, "unpublished change", "unpublished changes")}. Staff still see the version published ${formatMoment(published.at)}.`;
       action = { label: "Publish changes", run: () => void openPublishCheck() };
-    } else {
+    } else if (canLockWeek(weekStart, today)) {
       line = `Published ${formatMoment(published.at)} by ${published.byEmail}.`;
       action = { label: "Lock week", run: () => setConfirmLock(true) };
+    } else {
+      // Locking is for a finished week, so sick calls and replacements can still be recorded while it runs
+      line = `Published ${formatMoment(published.at)} by ${published.byEmail}. You can lock this week once it ends on ${formatShortDay(weekLastDay(weekStart))}.`;
+      action = null;
     }
   } else if (status === "locked") {
     pill = "Locked";

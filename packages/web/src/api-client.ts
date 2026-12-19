@@ -409,9 +409,10 @@ export function fetchPublishHistory(storeId: string, weekStart: string, before: 
   return callApi<PublishHistoryPage>(`${rosterRoute(storeId, weekStart)}/history${query}`);
 }
 
-// Locks a published week with no unpublished changes, so nothing in it can change
-export function lockRosterWeek(storeId: string, weekStart: string): Promise<RosterWeekStatusView> {
-  return callApi<RosterWeekStatusView>(`${rosterRoute(storeId, weekStart)}/lock`, "POST", {});
+// Locks a published week with no unpublished changes once it has ended, so nothing in it can change.
+// today is this device's date (the server refuses a week that hasn't ended).
+export function lockRosterWeek(storeId: string, weekStart: string, today: string): Promise<RosterWeekStatusView> {
+  return callApi<RosterWeekStatusView>(`${rosterRoute(storeId, weekStart)}/lock`, "POST", { today });
 }
 
 // Owners only: puts a locked week back to published
