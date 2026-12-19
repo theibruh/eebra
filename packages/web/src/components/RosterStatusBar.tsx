@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { formatClockTime } from "@eebra/core/shift-math";
 import {
   changesNeedingNotice,
+  publishHistorySummary,
   publishedChanges,
   type ChangeNoticeRule,
   type NoticeNeeded,
@@ -10,10 +11,12 @@ import {
 import type { PublishedShift } from "@eebra/core/types";
 import {
   ApiRejection,
+  fetchPublishHistory,
   fetchRosterWeek,
   lockRosterWeek,
   publishRosterWeek,
   unlockRosterWeek,
+  type PublishHistoryEntryView,
   type RosterShiftView,
   type RosterWeekStatusView,
   type RosterWeekView,
@@ -107,15 +110,137 @@ function plural(count: number, one: string, many: string): string {
   return count === 1 ? `1 ${one}` : `${count} ${many}`;
 }
 
-function ChangeList({ changes, staffNames }: { changes: PublishedChange[]; staffNames: Map<string, string> }) {
-  const hidden = changes.length - CHANGES_SHOWN;
+function ChangeList({
+  changes,
+  staffNames,
+  limit = CHANGES_SHOWN,
+}: {
+  changes: PublishedChange[];
+  staffNames: Map<string, string>;
+  limit?: number;
+}) {
+  const hidden = changes.length - limit;
   return (
     <ul className="rosterStatusChanges">
-      {changes.slice(0, CHANGES_SHOWN).map((change) => (
+      {changes.slice(0, limit).map((change) => (
         <li key={`${change.date}|${change.staffId}`}>{describeChange(change, staffNames)}</li>
       ))}
       {hidden > 0 && <li>and {hidden} more</li>}
     </ul>
+  );
+}
+
+interface HistoryState {
+  // Null while the first page loads
+  entries: PublishHistoryEntryView[] | null;
+  nextBefore: string | null;
+  loadingOlder: boolean;
+  problem: string;
+}
+
+// Every past publish of the week, newest first, each one opening to its changes
+function PublishHistory({
+  history,
+  staffNames,
+  onShowOlder,
+  onClose,
+}: {
+  history: HistoryState;
+  staffNames: Map<string, string>;
+  onShowOlder: () => void;
+  onClose: () => void;
+}) {
+  const [opened, setOpened] = useState<Set<string>>(new Set());
+  const { entries } = history;
+  const oldest = entries && entries.length > 0 ? entries[entries.length - 1]! : null;
+
+  function toggle(at: string) {
+    setOpened((current) => {
+      const next = new Set(current);
+      if (next.has(at)) next.delete(at);
+      else next.add(at);
+      return next;
+    });
+  }
+
+  return (
+    <div className="rosterStatusConfirm">
+      <p className="rosterStatusNoticeTitle">Publish history</p>
+
+      {entries === null && !history.problem && <p>Loading the history</p>}
+
+      {entries !== null && entries.length === 0 && (
+        <p className="rosterStatusQuiet">This week was published before Eebra kept a history of publishes.</p>
+      )}
+
+      {entries !== null && entries.length > 0 && (
+        <ul className="rosterHistoryList">
+          {entries.map((entry) => {
+            const heading = `${formatMoment(entry.at)} by ${entry.byEmail}: ${publishHistorySummary(entry)}`;
+            if (entry.changes.length === 0) {
+              return (
+                <li key={entry.at}>
+                  <p className="rosterHistoryHeading">{heading}</p>
+                </li>
+              );
+            }
+            const isOpen = opened.has(entry.at);
+            // Today's name first, then the name kept when it was published, for people since removed
+            const names = new Map([...Object.entries(entry.names), ...staffNames]);
+            const notKept = entry.changeCount - entry.changes.length;
+            return (
+              <li key={entry.at}>
+                <button
+                  type="button"
+                  className="rosterHistoryToggle"
+                  aria-expanded={isOpen}
+                  onClick={() => toggle(entry.at)}
+                >
+                  <span>{heading}</span>
+                  <span className="rosterHistoryChevron" aria-hidden="true">
+                    {isOpen ? "▲" : "▼"}
+                  </span>
+                </button>
+                {isOpen && (
+                  <>
+                    <ChangeList changes={entry.changes} staffNames={names} limit={entry.changes.length} />
+                    {notKept > 0 && (
+                      <p className="rosterStatusQuiet">
+                        {plural(notKept, "more change wasn't", "more changes weren't")} kept, only the first{" "}
+                        {entry.changes.length} are.
+                      </p>
+                    )}
+                  </>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      {oldest && !history.nextBefore && !oldest.firstPublish && (
+        <p className="rosterStatusQuiet">
+          Publishes before {formatMoment(oldest.at)} weren't recorded. They happened before Eebra kept a history.
+        </p>
+      )}
+
+      {history.problem && (
+        <p className="bannerProblem" role="alert">
+          {history.problem}
+        </p>
+      )}
+
+      <div className="rosterStatusButtons">
+        {history.nextBefore && (
+          <button type="button" className="secondaryButton" disabled={history.loadingOlder} onClick={onShowOlder}>
+            {history.loadingOlder ? "Loading" : "Show older"}
+          </button>
+        )}
+        <button type="button" className="secondaryButton" onClick={onClose}>
+          Close
+        </button>
+      </div>
+    </div>
   );
 }
 
@@ -137,6 +262,10 @@ export function RosterStatusBar({
   const [problem, setProblem] = useState("");
   const [check, setCheck] = useState<PublishCheck | null>(null);
   const [confirmLock, setConfirmLock] = useState(false);
+  // Null while the history is closed
+  const [history, setHistory] = useState<HistoryState | null>(null);
+  // Counts history loads, so a slow reply from an older load never overwrites a newer one
+  const historyLoad = useRef(0);
 
   const status = lifecycle.status ?? "draft";
   const published = lifecycle.published;
@@ -186,6 +315,40 @@ export function RosterStatusBar({
     }
   }
 
+  // Loads the newest page, or the page older than `before`, which is added to the end of the list
+  async function loadHistory(before: string | null) {
+    const ticket = ++historyLoad.current;
+    setHistory((current) =>
+      before === null
+        ? { entries: null, nextBefore: null, loadingOlder: false, problem: "" }
+        : { ...(current ?? { entries: [], nextBefore: null }), loadingOlder: true, problem: "" },
+    );
+    try {
+      const page = await fetchPublishHistory(storeId, weekStart, before);
+      if (ticket !== historyLoad.current) return;
+      setHistory((current) => {
+        if (current === null) return null;
+        const shown = before === null ? [] : (current.entries ?? []);
+        const seen = new Set(shown.map((entry) => entry.at));
+        return {
+          entries: [...shown, ...page.entries.filter((entry) => !seen.has(entry.at))],
+          nextBefore: page.nextBefore,
+          loadingOlder: false,
+          problem: "",
+        };
+      });
+    } catch (caught) {
+      if (ticket !== historyLoad.current) return;
+      setHistory((current) => (current === null ? null : { ...current, loadingOlder: false, problem: describeFailure(caught) }));
+    }
+  }
+
+  function closeHistory() {
+    // Any reply still on its way is ignored
+    historyLoad.current++;
+    setHistory(null);
+  }
+
   async function publish() {
     if (!check) return;
     setBusy(true);
@@ -194,6 +357,8 @@ export function RosterStatusBar({
       const next = await publishRosterWeek(storeId, weekStart, check.seen);
       setCheck(null);
       onLifecycle(next);
+      // The open history gains this publish at the top
+      if (history !== null) void loadHistory(null);
     } catch (caught) {
       setBusy(false);
       // Someone changed the week meanwhile: load it again and show the new list
@@ -250,6 +415,11 @@ export function RosterStatusBar({
       <div className="rosterStatusRow">
         <span className="rosterStatusPill">{pill}</span>
         <p className="rosterStatusLine">{line}</p>
+        {published && history === null && (
+          <button type="button" className="linkButton" onClick={() => void loadHistory(null)}>
+            History
+          </button>
+        )}
         {action && !check && !confirmLock && (
           <button
             type="button"
@@ -329,6 +499,17 @@ export function RosterStatusBar({
             </button>
           </div>
         </div>
+      )}
+
+      {history && (
+        <PublishHistory
+          history={history}
+          staffNames={staffNames}
+          onShowOlder={() => {
+            if (history.nextBefore) void loadHistory(history.nextBefore);
+          }}
+          onClose={closeHistory}
+        />
       )}
 
       {problem && (

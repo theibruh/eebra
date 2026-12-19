@@ -130,6 +130,58 @@
   gap: var(--gap-sm);
 }
 
+/* Publish history: one row per publish, thin dividers, each opening to its changes */
+.rosterHistoryList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rosterHistoryList > li {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 0;
+}
+
+.rosterHistoryList > li + li {
+  border-top: 1px solid var(--border-hairline);
+}
+
+.rosterHistoryHeading {
+  display: flex;
+  align-items: center;
+  min-height: var(--touch-min);
+  overflow-wrap: anywhere;
+}
+
+.rosterHistoryToggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap-sm);
+  width: 100%;
+  min-height: var(--touch-min);
+  padding: 0;
+  background: none;
+  border: none;
+  color: var(--text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.rosterHistoryToggle:hover span:first-child {
+  color: var(--teal);
+}
+
+.rosterHistoryChevron {
+  flex: none;
+  font-size: 12px;
+  color: var(--teal);
+}
+
 @media (max-width: 640px) {
   .rosterStatusRow .primaryButton,
   .rosterStatusRow .secondaryButton,

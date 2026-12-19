@@ -2,6 +2,7 @@ import { fetchAuthSession } from "aws-amplify/auth";
 import type { EmploymentType, OpeningHours, PublishedCopy, RosterStatus, StandingShifts } from "@eebra/core/types";
 import type { SkippedShift } from "@eebra/core/standing-shifts";
 import type { AttentionStoreInput } from "@eebra/core/attention";
+import type { PublishedChange } from "@eebra/core/roster-lifecycle";
 import type { StoreWageSettings, StoreWageSettingsPatch } from "@eebra/core/store-wage-settings";
 import type { StaffClassification, StaffWageExtras } from "@eebra/core/staff-wage-settings";
 
@@ -379,6 +380,33 @@ export async function clearRosterShift(
 // (null for a week never started); a week changed since then gets a 409.
 export function publishRosterWeek(storeId: string, weekStart: string, updatedAt: string | null): Promise<RosterWeekStatusView> {
   return callApi<RosterWeekStatusView>(`${rosterRoute(storeId, weekStart)}/publish`, "POST", { updatedAt });
+}
+
+// One publish of a week, as the history list shows it
+export interface PublishHistoryEntryView {
+  at: string;
+  byEmail: string;
+  // Nothing was published before, so no changes are listed
+  firstPublish: boolean;
+  shiftCount: number;
+  // Every change in that publish; changes holds at most 300 of them
+  changeCount: number;
+  changes: PublishedChange[];
+  // Names at publish time, for people since removed from the store
+  names: Record<string, string>;
+}
+
+export interface PublishHistoryPage {
+  // Newest first
+  entries: PublishHistoryEntryView[];
+  // Pass back as before to load older publishes, null when there are none
+  nextBefore: string | null;
+}
+
+// A week's publishes, newest first, a page at a time
+export function fetchPublishHistory(storeId: string, weekStart: string, before: string | null = null): Promise<PublishHistoryPage> {
+  const query = before === null ? "" : `?before=${encodeURIComponent(before)}`;
+  return callApi<PublishHistoryPage>(`${rosterRoute(storeId, weekStart)}/history${query}`);
 }
 
 // Locks a published week with no unpublished changes, so nothing in it can change
