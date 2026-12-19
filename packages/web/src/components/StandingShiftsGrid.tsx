@@ -174,7 +174,15 @@ export function StandingShiftsGrid({
         ? "standingBlockRemoved"
         : "rosterBlockAdd";
     return (
-      <div className={`rosterBlock ${tone}${busy ? " rosterBlockBusy" : ""}`}>
+      <div className={`rosterBlock ${tone}${busy ? " rosterBlockBusy" : ""}${value ? " rosterBlockHasMore" : ""}`}>
+        {/* Three dots so a filled cell reads as clickable, as on the roster. The select under it takes the click. */}
+        {value && (
+          <svg className="rosterBlockMore" width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+            <circle cx="7" cy="2.5" r="1.4" fill="currentColor" />
+            <circle cx="7" cy="7" r="1.4" fill="currentColor" />
+            <circle cx="7" cy="11.5" r="1.4" fill="currentColor" />
+          </svg>
+        )}
         {template ? (
           <>
             <span className="rosterBlockName">{template.name}</span>
