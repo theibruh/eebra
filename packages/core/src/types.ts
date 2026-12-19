@@ -3,6 +3,7 @@ import type { AwardCode } from "./awards/award-types.ts";
 import type { Jurisdiction } from "./awards/public-holidays.ts";
 import type { HolidayRegionId, HospitalityBusiness, StoreSpanException } from "./store-wage-settings.ts";
 import type { StaffClassification, StaffWageExtras } from "./staff-wage-settings.ts";
+import type { PublishHistoryEntry } from "./roster-lifecycle.ts";
 
 export interface OrgRecord {
   PK: string;
@@ -210,6 +211,16 @@ export interface RosterRecord {
   createdAt: string;
   // Moves on every shift added, changed or cleared, so a publish can tell the week changed since it was loaded
   updatedAt: string;
+}
+
+// Stored as PK STORE#<storeId>, SK PUBLISH#<weekStart>#<at>, one per publish, never changed afterwards.
+// Kept outside the ROSTER# keys on purpose, so no roster read ever picks it up. It still blocks a store delete.
+export interface PublishHistoryRecord extends PublishHistoryEntry {
+  PK: string;
+  SK: string;
+  orgId: string;
+  storeId: string;
+  weekStart: string;
 }
 
 // Stored as PK STORE#<storeId>, SK ROSTER#<weekStart>#SHIFT#<date>#<staffId>

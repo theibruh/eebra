@@ -124,3 +124,74 @@ export function changesNeedingNotice(
   }
   return needed;
 }
+
+// A history record keeps at most this many changes, so it always fits in one DynamoDB item (400 KB cap).
+// At most about 610 bytes a change with the longest names allowed, so 300 stays under 190 KB, and a page
+// of history stays well inside Lambda's 6 MB reply. More than 300 changes in one publish is a whole roster
+// rewritten, and the count still says how many there were.
+export const PUBLISH_HISTORY_CHANGE_CEILING = 300;
+
+// How many publishes one history request returns, newest first. Older ones load on request.
+export const PUBLISH_HISTORY_PAGE_SIZE = 10;
+
+// One publish of a week, kept for good. Never changed after it is written.
+export interface PublishHistoryEntry {
+  at: string;
+  byUserId: string;
+  byEmail: string;
+  // The week had never been published before, so there is nothing to compare and no changes are listed
+  firstPublish: boolean;
+  // Shifts in the week once published
+  shiftCount: number;
+  // Every change since the last publish, even ones past the ceiling
+  changeCount: number;
+  // The first PUBLISH_HISTORY_CHANGE_CEILING changes, sorted by date then person
+  changes: PublishedChange[];
+  // Names at publish time of the people in the changes, so a person removed later still reads by name
+  names: Record<string, string>;
+}
+
+export interface PublishHistoryInput {
+  // The copy staff saw before this publish, null when the week was never published
+  previous: readonly PublishedShift[] | null;
+  // The shifts going out now
+  current: readonly PublishedShift[];
+  at: string;
+  byUserId: string;
+  byEmail: string;
+  // The person's name today, or null when they were removed from the store
+  nameOf: (staffId: string) => string | null;
+}
+
+// Builds the history record for one publish
+export function buildPublishHistoryEntry(input: PublishHistoryInput): PublishHistoryEntry {
+  const firstPublish = input.previous === null;
+  const allChanges = firstPublish ? [] : publishedChanges(input.previous!, input.current);
+  const changes = allChanges.slice(0, PUBLISH_HISTORY_CHANGE_CEILING);
+  const names: Record<string, string> = {};
+  for (const change of changes) {
+    if (change.staffId in names) continue;
+    const name = input.nameOf(change.staffId);
+    if (name !== null) names[change.staffId] = name;
+  }
+  return {
+    at: input.at,
+    byUserId: input.byUserId,
+    byEmail: input.byEmail,
+    firstPublish,
+    shiftCount: input.current.length,
+    changeCount: allChanges.length,
+    changes,
+    names,
+  };
+}
+
+// The short line for one publish in the history list, like "Published 12 shifts" or "2 changes"
+export function publishHistorySummary(entry: Pick<PublishHistoryEntry, "firstPublish" | "shiftCount" | "changeCount">): string {
+  if (entry.firstPublish) {
+    if (entry.shiftCount === 0) return "Published with no shifts";
+    return entry.shiftCount === 1 ? "Published 1 shift" : `Published ${entry.shiftCount} shifts`;
+  }
+  if (entry.changeCount === 0) return "Published again, no changes";
+  return entry.changeCount === 1 ? "1 change" : `${entry.changeCount} changes`;
+}

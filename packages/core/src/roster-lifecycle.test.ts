@@ -1,6 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { changeNoticeRule, changesNeedingNotice, publishedChanges, shortNoticeChanges } from "./roster-lifecycle.ts";
+import {
+  PUBLISH_HISTORY_CHANGE_CEILING,
+  PUBLISH_HISTORY_PAGE_SIZE,
+  buildPublishHistoryEntry,
+  changeNoticeRule,
+  changesNeedingNotice,
+  publishHistorySummary,
+  publishedChanges,
+  shortNoticeChanges,
+} from "./roster-lifecycle.ts";
 import type { PublishedShift } from "./types.ts";
 
 function shift(date: string, staffId: string, overrides: Partial<PublishedShift> = {}): PublishedShift {
@@ -96,4 +105,91 @@ test("changes needing notice: under 7 days for most rules, any future day for a 
     needed.map((item) => [item.change.staffId, item.change.date, item.rule]),
     [["A", "2026-12-22", "sevenDaysOrAgreement"], ["B", "2027-01-10", "fastFoodPartTime"]],
   );
+});
+
+function entryInput(previous: PublishedShift[] | null, current: PublishedShift[], names: Record<string, string> = {}) {
+  return {
+    previous,
+    current,
+    at: "2026-12-20T04:04:00.000Z",
+    byUserId: "U1",
+    byEmail: "owner@example.com",
+    nameOf: (staffId: string) => names[staffId] ?? null,
+  };
+}
+
+test("history: a first publish records the shift count and no changes", () => {
+  const entry = buildPublishHistoryEntry(entryInput(null, [shift("2026-12-21", "A"), shift("2026-12-22", "B")], { A: "Sam" }));
+  assert.equal(entry.firstPublish, true);
+  assert.equal(entry.shiftCount, 2);
+  assert.equal(entry.changeCount, 0);
+  assert.deepEqual(entry.changes, []);
+  assert.deepEqual(entry.names, {});
+  assert.equal(entry.byEmail, "owner@example.com");
+  assert.equal(entry.at, "2026-12-20T04:04:00.000Z");
+});
+
+test("history: a first publish of an empty week is still a first publish", () => {
+  const entry = buildPublishHistoryEntry(entryInput(null, []));
+  assert.equal(entry.firstPublish, true);
+  assert.equal(publishHistorySummary(entry), "Published with no shifts");
+});
+
+test("history: a later publish records each change with old and new times, and names at that moment", () => {
+  const previous = [shift("2026-12-21", "A"), shift("2026-12-23", "B")];
+  const current = [shift("2026-12-21", "A", { startTime: "11:00", endTime: "19:00" }), shift("2026-12-22", "C")];
+  const entry = buildPublishHistoryEntry(entryInput(previous, current, { A: "Sam", B: "Alex" }));
+  assert.equal(entry.firstPublish, false);
+  assert.equal(entry.shiftCount, 2);
+  assert.equal(entry.changeCount, 3);
+  assert.deepEqual(entry.changes.map((change) => [change.staffId, change.kind]), [["A", "changed"], ["C", "added"], ["B", "removed"]]);
+  assert.equal(entry.changes[0]!.before!.startTime, "09:00");
+  assert.equal(entry.changes[0]!.after!.startTime, "11:00");
+  // C was removed from the store before this publish, so no name is kept and the screen says so
+  assert.deepEqual(entry.names, { A: "Sam", B: "Alex" });
+});
+
+test("history: publishing again with nothing changed is recorded as no changes", () => {
+  const week = [shift("2026-12-21", "A")];
+  const entry = buildPublishHistoryEntry(entryInput(week, week));
+  assert.equal(entry.firstPublish, false);
+  assert.equal(entry.changeCount, 0);
+  assert.equal(publishHistorySummary(entry), "Published again, no changes");
+});
+
+test("history: past the ceiling the count stays true and the kept list is cut", () => {
+  const current: PublishedShift[] = [];
+  for (let index = 0; index < PUBLISH_HISTORY_CHANGE_CEILING + 20; index++) {
+    current.push(shift("2026-12-21", `S${String(index).padStart(4, "0")}`));
+  }
+  const entry = buildPublishHistoryEntry(entryInput([], current));
+  assert.equal(entry.changeCount, PUBLISH_HISTORY_CHANGE_CEILING + 20);
+  assert.equal(entry.changes.length, PUBLISH_HISTORY_CHANGE_CEILING);
+});
+
+test("history: a record at the ceiling with long names fits well inside DynamoDB's 400 KB item cap", () => {
+  const longName = "N".repeat(60);
+  const previous: PublishedShift[] = [];
+  const current: PublishedShift[] = [];
+  const names: Record<string, string> = {};
+  for (let index = 0; index < PUBLISH_HISTORY_CHANGE_CEILING; index++) {
+    // ULID length ids, every change a "changed" one (the biggest kind, with old and new copies)
+    const staffId = `01JF${String(index).padStart(22, "0")}`;
+    previous.push(shift("2026-12-21", staffId, { templateName: longName }));
+    current.push(shift("2026-12-21", staffId, { templateName: longName.toLowerCase(), unpaidBreakMinutes: 120 }));
+    names[staffId] = "M".repeat(80);
+  }
+  const entry = buildPublishHistoryEntry(entryInput(previous, current, names));
+  assert.equal(entry.changes.length, PUBLISH_HISTORY_CHANGE_CEILING);
+  // JSON is a little larger than DynamoDB's own count, so this is a safe upper bound. A full page of these
+  // must also stay inside Lambda's 6 MB reply.
+  assert.ok(JSON.stringify(entry).length < 200_000, `history record is ${JSON.stringify(entry).length} bytes`);
+  assert.ok(JSON.stringify(entry).length * PUBLISH_HISTORY_PAGE_SIZE < 4_000_000);
+});
+
+test("history summary wording", () => {
+  assert.equal(publishHistorySummary({ firstPublish: true, shiftCount: 1, changeCount: 0 }), "Published 1 shift");
+  assert.equal(publishHistorySummary({ firstPublish: true, shiftCount: 12, changeCount: 0 }), "Published 12 shifts");
+  assert.equal(publishHistorySummary({ firstPublish: false, shiftCount: 12, changeCount: 1 }), "1 change");
+  assert.equal(publishHistorySummary({ firstPublish: false, shiftCount: 12, changeCount: 4 }), "4 changes");
 });
