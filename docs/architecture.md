@@ -93,14 +93,14 @@ flowchart TB
   managers -- "AdminCreateUser, AdminGetUser, AdminDeleteUser" --> pool["Cognito user pool"]
 
   gate --> templates["/stores/:storeId/shift-templates"]
-  gate --> rosters["/stores/:storeId/rosters<br/>load a week with nearby weeks, assign and clear a cell,<br/>save wage ticks on a shift, fill empty cells from standing shifts"]
+  gate --> rosters["/stores/:storeId/rosters<br/>load a week with nearby weeks, assign and clear a cell,<br/>save wage ticks on a shift, fill empty cells from standing shifts,<br/>publish, lock and unlock a week (locked weeks refuse every edit)"]
   staffGate --> staff["/stores/:storeId/staff"]
   guard --> stores["/stores<br/>list: owners every store, managers their storeIds<br/>create, edit, delete: owners only<br/>delete blocked while the STORE# partition has items"]
   owners -. "on create, edit, delete" .-> stores
 
   core["@eebra/core<br/>types, shift-math, roster-week, cover-check,<br/>standing-shifts, roster-cost, awards, constants"]
   templates -. "measureShift" .-> core
-  rosters -. "measureShift, week dates, planStandingFill" .-> core
+  rosters -. "measureShift, week dates, planStandingFill, publishedChanges" .-> core
   staff -. "types" .-> core
   stores -. "types" .-> core
   attention -. "week dates" .-> core
@@ -243,6 +243,36 @@ The Roster page shows an estimated wage cost per shift, person, day and week. Th
 
 No new AWS resources. A week load reads about five weeks of shift items instead of one, still a single Lambda run.
 
+### Roster lifecycle
+
+Each roster week is a draft, published or locked. A draft is never shown to staff. Publishing saves a copy of every shift on the week header, and that copy is what staff will see in the staff portal. Managers can keep editing a published week; the edits are "unpublished changes" until someone presses Publish changes, which saves a fresh copy. A locked week refuses every edit until an owner unlocks it, which puts it back to published. A published week never goes back to draft, because staff may have seen it.
+
+```
+ BROWSER                              AWS ap-southeast-2
++--------------------------+  (1)   +---------------------------+  (2)  +-----------------------+
+| Roster page              |------->| EebraApi assign, clear,   |------>| ROSTER#<week> header  |
+| assign, clear, tick, fill|<-------| tick, fill [changing]     |       | status draft,         |
+|                          |        | refused when locked       |       | published, locked     |
+|                          |  (3)   +---------------------------+  (4)  | published copy [new]  |
+| Publish, Lock [step 2]   |------->| POST publish, lock,       |------>| lockedAt [new]        |
+|                          |<-------| unlock [new]              |       +-----------------------+
++--------------------------+  (5)   +-------------+-------------+
+                                                  | (6)
+                                    +-------------v-------------+
+                                    | @eebra/core               |
+                                    | publishedChanges [new]    |
+                                    +---------------------------+
+```
+
+1. The Roster page assigns, clears, ticks and fills shifts as before.
+2. Each of those writes checks the week header in the same DynamoDB transaction and is refused with 409 when the week is locked. Assigning, clearing and filling also move the header's `updatedAt`. Ticks don't, because they change the wage estimate, not what staff see.
+3. `POST /stores/:storeId/rosters/:weekStart/publish` with `{ updatedAt }` (the header's `updatedAt` as the browser loaded it, or null for a week never started), `POST .../lock` and `POST .../unlock` (no body).
+4. Publish saves `published` `{ at, byUserId, byEmail, shifts }` on the header, only if `updatedAt` still matches (409 otherwise), so nobody publishes a roster they haven't seen. Lock is refused for a draft and while there are unpublished changes. Unlock is owners only and puts the week back to published.
+5. The week GET and the three routes return `status`, `updatedAt`, `published`, `lockedAt` and `lockedByEmail`.
+6. `publishedChanges` compares the published copy with the week's shifts (added, removed, changed), and `shortNoticeChanges` picks the ones under 7 days away, which the awards say need 7 days' notice or the person's agreement. The lock route uses the first; the Roster page will use both.
+
+No new AWS resources. The header grows by about 120 bytes per published shift (DynamoDB's item limit is 400 KB, publish is refused past 2,000 shifts). Edits are now transactions, which cost two write units instead of one, a fraction of a cent.
+
 ## Data model
 
 One DynamoDB table, keys `PK` and `SK`, plus index `gsi1` on `GSI1PK` and `GSI1SK`. IDs are ULIDs.
@@ -254,7 +284,7 @@ One DynamoDB table, keys `PK` and `SK`, plus index `gsi1` on `GSI1PK` and `GSI1S
 | Store | `ORG#<orgId>` | `STORE#<storeId>` | `/stores`, includes optional `openingHours` |
 | Staff | `STORE#<storeId>` | `STAFF#<staffId>` | `/stores/:storeId/staff`, includes optional `standingShifts` |
 | Shift template | `STORE#<storeId>` | `TEMPLATE#<templateId>` | `/stores/:storeId/shift-templates` |
-| Roster week | `STORE#<storeId>` | `ROSTER#<weekStart>` | `/stores/:storeId/rosters`, created on the first assign |
+| Roster week | `STORE#<storeId>` | `ROSTER#<weekStart>` | `/stores/:storeId/rosters`, created on the first assign or publish. Holds `status`, the `published` copy and `lockedAt` |
 | Roster shift | `STORE#<storeId>` | `ROSTER#<weekStart>#SHIFT#<date>#<staffId>` | `/stores/:storeId/rosters`, including the fill |
 
 A roster shift keeps a copy of the template's name, times and break taken at assign time, so editing a template never changes an existing roster. It can also hold two wage ticks, `extraHoursAgreed` and `noSchoolToday` (missing reads as false). Paid hours are calculated with `measureShift` on read. Loading a week is one Query over the key range from three weeks before to the week after, which returns the header, every shift of the week and the nearby shifts the wage estimate needs. There is one shift per staff member per day.

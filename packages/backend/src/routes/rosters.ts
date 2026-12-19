@@ -1,11 +1,9 @@
 import { Router, type Response } from "express";
-import { ConditionalCheckFailedException, DynamoDBClient } from "@aws-sdk/client-dynamodb";
+import { ConditionalCheckFailedException, DynamoDBClient, TransactionCanceledException } from "@aws-sdk/client-dynamodb";
 import {
   DynamoDBDocumentClient,
   GetCommand,
-  PutCommand,
   QueryCommand,
-  DeleteCommand,
   TransactWriteCommand,
   UpdateCommand,
   type QueryCommandInput,
@@ -20,6 +18,7 @@ import { measureShift } from "@eebra/core/shift-math";
 import { WEEKDAY_NAMES, addDays, isCalendarDate, isWithinWeek, isoWeekday, weekDates } from "@eebra/core/roster-week";
 import { fillCellKey, planStandingFill, type SkippedShift } from "@eebra/core/standing-shifts";
 import { dayOffPatternThatCounts, staffWageExtrasOf } from "@eebra/core/staff-wage-settings";
+import { publishedChanges, toPublishedShift } from "@eebra/core/roster-lifecycle";
 import { requireStoreAccess, readGatedStore } from "../middleware/store-gate";
 import { readBrowserToday } from "../browser-today";
 
@@ -38,11 +37,25 @@ function rosterShiftKey(weekStart: string, date: string, staffId: string): strin
   return `ROSTER#${weekStart}#SHIFT#${date}#${staffId}`;
 }
 
-// Creates the week header on the first shift of a week, and after that only moves its updatedAt
+const LOCKED_MESSAGE = "This week is locked. Ask the owner to unlock it before changing it";
+const CHANGED_MESSAGE = "This week changed since you loaded it. Reload and check it before publishing";
+const CLASH_MESSAGE = "Someone else changed this week at the same moment. Try again";
+// "status" is a DynamoDB reserved word, so every expression that reads it uses this alias
+const STATUS_NAME = { "#rosterStatus": "status" };
+// True when the week has no header yet or is not locked
+const NOT_LOCKED = "(attribute_not_exists(#rosterStatus) OR #rosterStatus <> :locked)";
+
+// A published copy is saved on the week header, which DynamoDB caps at 400 KB. About 120 bytes a shift,
+// so this leaves plenty of room (over 280 people a day in one store).
+const PUBLISH_SHIFT_CEILING = 2000;
+
+// Creates the week header on the first shift of a week, and after that only moves its updatedAt.
+// Refused when the week is locked.
 function headerTouch(storePartition: string, weekStart: string, orgId: string, storeId: string, stamp: string) {
   return {
     TableName: rosterTableName,
     Key: { PK: storePartition, SK: rosterHeaderKey(weekStart) },
+    ConditionExpression: NOT_LOCKED,
     UpdateExpression:
       "SET #rosterStatus = if_not_exists(#rosterStatus, :draft), orgId = if_not_exists(orgId, :orgId), " +
       "storeId = if_not_exists(storeId, :storeId), weekStart = if_not_exists(weekStart, :weekStart), " +
@@ -51,11 +64,41 @@ function headerTouch(storePartition: string, weekStart: string, orgId: string, s
     ExpressionAttributeNames: { "#rosterStatus": "status" },
     ExpressionAttributeValues: {
       ":draft": "draft",
+      ":locked": "locked",
       ":orgId": orgId,
       ":storeId": storeId,
       ":weekStart": weekStart,
       ":stamp": stamp,
     },
+  };
+}
+
+// When a transaction was refused, says whether the item at this position failed its condition, and whether
+// that item existed. Null when it was refused for another reason or the error is something else.
+function conditionFailedAt(caught: unknown, position: number): { existed: boolean } | null {
+  if (!(caught instanceof TransactionCanceledException)) return null;
+  const reason = caught.CancellationReasons?.[position];
+  if (reason?.Code !== "ConditionalCheckFailed") return null;
+  return { existed: reason.Item !== undefined };
+}
+
+// Two writes to the same items at the same moment make DynamoDB refuse one of them
+function isTransactionClash(caught: unknown): boolean {
+  return (
+    caught instanceof TransactionCanceledException &&
+    (caught.CancellationReasons ?? []).some((reason) => reason.Code === "TransactionConflict")
+  );
+}
+
+// The week's lifecycle fields as the browser sees them. Null status means no shift was ever added.
+function toWeekStatusView(header: RosterRecord | undefined) {
+  return {
+    status: header?.status ?? null,
+    // The browser sends this back when publishing, so a week changed meanwhile is never published unseen
+    updatedAt: header?.updatedAt ?? null,
+    published: header?.published ?? null,
+    lockedAt: header?.lockedAt ?? null,
+    lockedByEmail: header?.lockedByEmail ?? null,
   };
 }
 
@@ -73,6 +116,8 @@ async function queryEvery<T>(input: QueryCommandInput): Promise<T[]> {
 
 // How many shift writes run at once during a fill
 const FILL_WRITE_BATCH = 10;
+// How many times one fill write is tried when another edit to the week lands at the same moment
+const FILL_CLASH_ATTEMPTS = 3;
 
 function toShiftView(record: RosterShiftRecord) {
   const span = measureShift(record.startTime, record.endTime, record.unpaidBreakMinutes);
@@ -214,8 +259,8 @@ rostersRouter.get("/:weekStart", async (req, res) => {
     weekStart,
     weekStartDay: store.weekStartDay ?? DEFAULT_WEEK_START_DAY,
     days: weekDates(weekStart),
-    // Null until the first shift is assigned in this week
-    status: header?.status ?? null,
+    // Status is null until the first shift is assigned in this week
+    ...toWeekStatusView(header),
     shifts: shifts.map(toShiftView),
     // Shifts from the day before that run past midnight, for the first morning's cover.
     // Kept apart from shifts so they never count toward this week's hours.
@@ -282,14 +327,26 @@ rostersRouter.put("/:weekStart/shifts/:date/:staffId", async (req, res) => {
   };
 
   // A Put on the shift replaces whatever the cell held before
-  await rosterDocClient.send(
-    new TransactWriteCommand({
-      TransactItems: [
-        { Update: headerTouch(storePartition, weekStart, req.auth!.orgId, store.storeId, stamp) },
-        { Put: { TableName: rosterTableName, Item: shiftRecord } },
-      ],
-    }),
-  );
+  try {
+    await rosterDocClient.send(
+      new TransactWriteCommand({
+        TransactItems: [
+          { Update: headerTouch(storePartition, weekStart, req.auth!.orgId, store.storeId, stamp) },
+          { Put: { TableName: rosterTableName, Item: shiftRecord } },
+        ],
+      }),
+    );
+  } catch (caught) {
+    if (conditionFailedAt(caught, 0)) {
+      res.status(409).json({ error: LOCKED_MESSAGE });
+      return;
+    }
+    if (isTransactionClash(caught)) {
+      res.status(409).json({ error: CLASH_MESSAGE });
+      return;
+    }
+    throw caught;
+  }
 
   res.json(toShiftView(shiftRecord));
 });
@@ -315,34 +372,61 @@ rostersRouter.patch("/:weekStart/shifts/:date/:staffId", async (req, res) => {
     valueMap[`:${key}`] = value;
   }
 
+  const storePartition = `STORE#${readGatedStore(res).storeId}`;
+  const shiftKey = { PK: storePartition, SK: rosterShiftKey(weekStart, shiftPath.date, shiftPath.staffId) };
+  // Ticks change the wage estimate, not what staff see, so they do not move the week's updatedAt.
+  // They are still refused in a locked week.
   try {
-    const changed = await rosterDocClient.send(
-      new UpdateCommand({
-        TableName: rosterTableName,
-        Key: {
-          PK: `STORE#${readGatedStore(res).storeId}`,
-          SK: rosterShiftKey(weekStart, shiftPath.date, shiftPath.staffId),
-        },
-        UpdateExpression: `SET ${setClauses.join(", ")}`,
-        ExpressionAttributeValues: valueMap,
-        ConditionExpression: "attribute_exists(PK) AND updatedAt = :seenStamp",
-        // On a failed check this hands back the saved shift, which tells changed apart from gone
-        ReturnValuesOnConditionCheckFailure: "ALL_OLD",
-        ReturnValues: "ALL_NEW",
+    await rosterDocClient.send(
+      new TransactWriteCommand({
+        TransactItems: [
+          {
+            Update: {
+              TableName: rosterTableName,
+              Key: shiftKey,
+              UpdateExpression: `SET ${setClauses.join(", ")}`,
+              ExpressionAttributeValues: valueMap,
+              ConditionExpression: "attribute_exists(PK) AND updatedAt = :seenStamp",
+              // On a failed check this hands back the saved shift, which tells changed apart from gone
+              ReturnValuesOnConditionCheckFailure: "ALL_OLD",
+            },
+          },
+          {
+            ConditionCheck: {
+              TableName: rosterTableName,
+              Key: { PK: storePartition, SK: rosterHeaderKey(weekStart) },
+              ConditionExpression: NOT_LOCKED,
+              ExpressionAttributeNames: STATUS_NAME,
+              ExpressionAttributeValues: { ":locked": "locked" },
+            },
+          },
+        ],
       }),
     );
-    res.json(toShiftView(changed.Attributes as RosterShiftRecord));
   } catch (caught) {
-    if (caught instanceof ConditionalCheckFailedException) {
-      if (caught.Item) {
+    if (conditionFailedAt(caught, 1)) {
+      res.status(409).json({ error: LOCKED_MESSAGE });
+      return;
+    }
+    const shiftFailure = conditionFailedAt(caught, 0);
+    if (shiftFailure) {
+      if (shiftFailure.existed) {
         res.status(409).json({ error: "This shift was just changed somewhere else. Reload and try again" });
         return;
       }
       res.status(404).json({ error: "There is no shift in this cell" });
       return;
     }
+    if (isTransactionClash(caught)) {
+      res.status(409).json({ error: CLASH_MESSAGE });
+      return;
+    }
     throw caught;
   }
+
+  // A transaction cannot hand back the new item, so read it once more
+  const saved = await rosterDocClient.send(new GetCommand({ TableName: rosterTableName, Key: shiftKey, ConsistentRead: true }));
+  res.json(toShiftView(saved.Item as RosterShiftRecord));
 });
 
 rostersRouter.delete("/:weekStart/shifts/:date/:staffId", async (req, res) => {
@@ -351,18 +435,88 @@ rostersRouter.delete("/:weekStart/shifts/:date/:staffId", async (req, res) => {
   const shiftPath = checkShiftPath(req.params.date, req.params.staffId, weekStart, res);
   if (!shiftPath) return;
 
-  // Clearing an empty cell is not an error, so the grid can retry safely
-  await rosterDocClient.send(
-    new DeleteCommand({
-      TableName: rosterTableName,
-      Key: {
-        PK: `STORE#${readGatedStore(res).storeId}`,
-        SK: rosterShiftKey(weekStart, shiftPath.date, shiftPath.staffId),
-      },
-    }),
-  );
+  const storePartition = `STORE#${readGatedStore(res).storeId}`;
+  // Clearing a shift moves the week's updatedAt, so a publish can tell the week changed. Clearing an
+  // empty cell is not an error, so the grid can retry safely, and it leaves the week untouched.
+  try {
+    await rosterDocClient.send(
+      new TransactWriteCommand({
+        TransactItems: [
+          {
+            Update: {
+              TableName: rosterTableName,
+              Key: { PK: storePartition, SK: rosterHeaderKey(weekStart) },
+              UpdateExpression: "SET updatedAt = :stamp",
+              ConditionExpression: "attribute_exists(PK) AND #rosterStatus <> :locked",
+              ExpressionAttributeNames: STATUS_NAME,
+              ExpressionAttributeValues: { ":stamp": new Date().toISOString(), ":locked": "locked" },
+              // Tells a locked week apart from a week with no header (and so no shifts)
+              ReturnValuesOnConditionCheckFailure: "ALL_OLD",
+            },
+          },
+          {
+            Delete: {
+              TableName: rosterTableName,
+              Key: { PK: storePartition, SK: rosterShiftKey(weekStart, shiftPath.date, shiftPath.staffId) },
+              ConditionExpression: "attribute_exists(PK)",
+            },
+          },
+        ],
+      }),
+    );
+  } catch (caught) {
+    if (conditionFailedAt(caught, 0)?.existed) {
+      res.status(409).json({ error: LOCKED_MESSAGE });
+      return;
+    }
+    if (conditionFailedAt(caught, 0) || conditionFailedAt(caught, 1)) {
+      res.status(204).end();
+      return;
+    }
+    if (isTransactionClash(caught)) {
+      res.status(409).json({ error: CLASH_MESSAGE });
+      return;
+    }
+    throw caught;
+  }
   res.status(204).end();
 });
+
+// Writes one filled shift only while the cell is empty and the week is not locked. Another edit to the week
+// at the same moment can make DynamoDB refuse the write, so that is tried again a couple of times.
+async function writeFilledShift(
+  storePartition: string,
+  weekStart: string,
+  shiftRecord: RosterShiftRecord,
+): Promise<"added" | "filled" | "locked"> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      await rosterDocClient.send(
+        new TransactWriteCommand({
+          TransactItems: [
+            {
+              ConditionCheck: {
+                TableName: rosterTableName,
+                Key: { PK: storePartition, SK: rosterHeaderKey(weekStart) },
+                ConditionExpression: NOT_LOCKED,
+                ExpressionAttributeNames: STATUS_NAME,
+                ExpressionAttributeValues: { ":locked": "locked" },
+              },
+            },
+            { Put: { TableName: rosterTableName, Item: shiftRecord, ConditionExpression: "attribute_not_exists(PK)" } },
+          ],
+        }),
+      );
+      return "added";
+    } catch (caught) {
+      if (conditionFailedAt(caught, 0)) return "locked";
+      // A shift assigned to this cell meanwhile is kept as it is
+      if (conditionFailedAt(caught, 1)) return "filled";
+      if (isTransactionClash(caught) && attempt < FILL_CLASH_ATTEMPTS) continue;
+      throw caught;
+    }
+  }
+}
 
 // Copies each person's standing shifts into the week's empty cells. Shifts already there are never replaced,
 // and closed days, past days and deleted templates are skipped. Returns what was added and what was skipped.
@@ -380,7 +534,10 @@ rostersRouter.post("/:weekStart/fill", async (req, res) => {
 
   const store = readGatedStore(res);
   const storePartition = `STORE#${store.storeId}`;
-  const [staffItems, templateItems, weekShifts] = await Promise.all([
+  const [headerLookup, staffItems, templateItems, weekShifts] = await Promise.all([
+    rosterDocClient.send(
+      new GetCommand({ TableName: rosterTableName, Key: { PK: storePartition, SK: rosterHeaderKey(weekStart) } }),
+    ),
     queryEvery<StaffRecord>({
       TableName: rosterTableName,
       KeyConditionExpression: "PK = :storePartition AND begins_with(SK, :prefix)",
@@ -397,6 +554,11 @@ rostersRouter.post("/:weekStart/fill", async (req, res) => {
       ExpressionAttributeValues: { ":storePartition": storePartition, ":prefix": `${rosterHeaderKey(weekStart)}#SHIFT#` },
     }),
   ]);
+
+  if ((headerLookup.Item as RosterRecord | undefined)?.status === "locked") {
+    res.status(409).json({ error: LOCKED_MESSAGE });
+    return;
+  }
 
   const templates = new Map(templateItems.map((template) => [template.templateId, template]));
   const plan = planStandingFill({
@@ -419,14 +581,25 @@ rostersRouter.post("/:weekStart/fill", async (req, res) => {
 
   const skipped: SkippedShift[] = [...plan.skipped];
   const added: RosterShiftRecord[] = [];
+  // Set when the week is locked part way through a fill, which stops the rest
+  let lockedPartWay = false;
   if (plan.add.length > 0) {
     const stamp = new Date().toISOString();
-    await rosterDocClient.send(
-      new UpdateCommand(headerTouch(storePartition, weekStart, req.auth!.orgId, store.storeId, stamp)),
-    );
+    try {
+      await rosterDocClient.send(
+        new UpdateCommand(headerTouch(storePartition, weekStart, req.auth!.orgId, store.storeId, stamp)),
+      );
+    } catch (caught) {
+      if (caught instanceof ConditionalCheckFailedException) {
+        res.status(409).json({ error: LOCKED_MESSAGE });
+        return;
+      }
+      throw caught;
+    }
 
-    // A few writes at a time. Each only lands if the cell is still empty, so a shift assigned meanwhile is kept.
-    for (let start = 0; start < plan.add.length; start += FILL_WRITE_BATCH) {
+    // A few writes at a time. Each only lands if the cell is still empty, so a shift assigned meanwhile is kept,
+    // and only while the week is not locked.
+    for (let start = 0; start < plan.add.length && !lockedPartWay; start += FILL_WRITE_BATCH) {
       const batch = plan.add.slice(start, start + FILL_WRITE_BATCH);
       await Promise.all(
         batch.map(async (planned) => {
@@ -447,26 +620,227 @@ rostersRouter.post("/:weekStart/fill", async (req, res) => {
             createdAt: stamp,
             updatedAt: stamp,
           };
-          try {
-            await rosterDocClient.send(
-              new PutCommand({
-                TableName: rosterTableName,
-                Item: shiftRecord,
-                ConditionExpression: "attribute_not_exists(PK)",
-              }),
-            );
-            added.push(shiftRecord);
-          } catch (caught) {
-            if (caught instanceof ConditionalCheckFailedException) {
-              skipped.push({ ...planned, reason: "filled" });
-              return;
-            }
-            throw caught;
-          }
+          const outcome = await writeFilledShift(storePartition, weekStart, shiftRecord);
+          if (outcome === "added") added.push(shiftRecord);
+          else if (outcome === "locked") lockedPartWay = true;
+          else skipped.push({ ...planned, reason: "filled" });
         }),
       );
     }
   }
 
+  if (lockedPartWay) {
+    res.status(409).json({
+      error: `This week was locked during the fill, after ${added.length} shifts were added. Reload to see them`,
+    });
+    return;
+  }
   res.json({ added: added.map(toShiftView), skipped });
+});
+
+// Reads the week header and the week's shifts in one Query (the header key starts every shift key)
+async function readWeek(storePartition: string, weekStart: string) {
+  const headerKey = rosterHeaderKey(weekStart);
+  const items = await queryEvery<RosterRecord | RosterShiftRecord>({
+    TableName: rosterTableName,
+    KeyConditionExpression: "PK = :storePartition AND begins_with(SK, :weekKey)",
+    ExpressionAttributeValues: { ":storePartition": storePartition, ":weekKey": headerKey },
+    ConsistentRead: true,
+  });
+  const header = items.find((item): item is RosterRecord => item.SK === headerKey);
+  const shifts = items.filter((item): item is RosterShiftRecord => item.SK.startsWith(`${headerKey}#SHIFT#`));
+  return { header, shifts };
+}
+
+// Reads { updatedAt } from a publish: the week's updatedAt as the browser saw it, null for a week never started
+function readSeenWeekStamp(body: unknown): { ok: true; seen: string | null } | { ok: false; message: string } {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) {
+    return { ok: false, message: "Send the week's updatedAt, or null for a week with no shifts yet" };
+  }
+  const fields = body as Record<string, unknown>;
+  const unknownKey = Object.keys(fields).find((key) => key !== "updatedAt");
+  if (unknownKey !== undefined) return { ok: false, message: `Unknown field: ${unknownKey}` };
+  if (fields.updatedAt === null) return { ok: true, seen: null };
+  if (typeof fields.updatedAt !== "string" || fields.updatedAt.length === 0) {
+    return { ok: false, message: "updatedAt must be the week's updatedAt, or null for a week with no shifts yet" };
+  }
+  return { ok: true, seen: fields.updatedAt };
+}
+
+// Publishes the week, or publishes the changes made since it was last published. Saves a copy of every
+// shift as it is now, which is what staff will see. Refused if the week changed since the browser loaded it,
+// so nobody publishes a roster they have not seen. Owners and managers can publish.
+rostersRouter.post("/:weekStart/publish", async (req, res) => {
+  const weekStart = checkWeekStart(req.params.weekStart, res);
+  if (!weekStart) return;
+  const seenReading = readSeenWeekStamp(req.body);
+  if (!seenReading.ok) {
+    res.status(400).json({ error: seenReading.message });
+    return;
+  }
+
+  const store = readGatedStore(res);
+  const storePartition = `STORE#${store.storeId}`;
+  const { header, shifts } = await readWeek(storePartition, weekStart);
+  if (header?.status === "locked") {
+    res.status(409).json({ error: LOCKED_MESSAGE });
+    return;
+  }
+  if ((header?.updatedAt ?? null) !== seenReading.seen) {
+    res.status(409).json({ error: CHANGED_MESSAGE });
+    return;
+  }
+  if (shifts.length > PUBLISH_SHIFT_CEILING) {
+    res.status(400).json({ error: `A week can hold at most ${PUBLISH_SHIFT_CEILING} shifts to publish` });
+    return;
+  }
+
+  const stamp = new Date().toISOString();
+  const copy = {
+    at: stamp,
+    byUserId: req.auth!.userId,
+    byEmail: req.auth!.email,
+    shifts: shifts
+      .map(toPublishedShift)
+      .sort((left, right) => (left.date === right.date ? left.staffId.localeCompare(right.staffId) : left.date.localeCompare(right.date))),
+  };
+  // A week with no shifts can be published too (for example a week the store is shut), so the header may be new
+  const values: Record<string, unknown> = {
+    ":published": "published",
+    ":copy": copy,
+    ":stamp": stamp,
+    ":orgId": req.auth!.orgId,
+    ":storeId": store.storeId,
+    ":weekStart": weekStart,
+  };
+  let condition = "attribute_not_exists(PK)";
+  if (seenReading.seen !== null) {
+    condition = "updatedAt = :seen AND #rosterStatus <> :locked";
+    values[":seen"] = seenReading.seen;
+    values[":locked"] = "locked";
+  }
+
+  try {
+    const saved = await rosterDocClient.send(
+      new UpdateCommand({
+        TableName: rosterTableName,
+        Key: { PK: storePartition, SK: rosterHeaderKey(weekStart) },
+        UpdateExpression:
+          "SET #rosterStatus = :published, published = :copy, updatedAt = :stamp, orgId = if_not_exists(orgId, :orgId), " +
+          "storeId = if_not_exists(storeId, :storeId), weekStart = if_not_exists(weekStart, :weekStart), " +
+          "createdAt = if_not_exists(createdAt, :stamp)",
+        ConditionExpression: condition,
+        ExpressionAttributeNames: STATUS_NAME,
+        ExpressionAttributeValues: values,
+        ReturnValues: "ALL_NEW",
+      }),
+    );
+    res.json(toWeekStatusView(saved.Attributes as RosterRecord));
+  } catch (caught) {
+    // A shift added, changed or cleared between the read and this write moves updatedAt, so it lands here
+    if (caught instanceof ConditionalCheckFailedException) {
+      res.status(409).json({ error: CHANGED_MESSAGE });
+      return;
+    }
+    throw caught;
+  }
+});
+
+// Locks a published week so nothing in it can change. Refused while it has unpublished changes, so the
+// locked week is always the one staff saw. Owners and managers can lock. Locking twice is fine.
+rostersRouter.post("/:weekStart/lock", async (req, res) => {
+  const weekStart = checkWeekStart(req.params.weekStart, res);
+  if (!weekStart) return;
+
+  const storePartition = `STORE#${readGatedStore(res).storeId}`;
+  const { header, shifts } = await readWeek(storePartition, weekStart);
+  if (!header || header.status === "draft") {
+    res.status(409).json({ error: "Publish this week before locking it" });
+    return;
+  }
+  if (header.status === "locked") {
+    res.json(toWeekStatusView(header));
+    return;
+  }
+  const changes = publishedChanges(header.published?.shifts ?? [], shifts);
+  if (changes.length > 0) {
+    const count = changes.length === 1 ? "1 unpublished change" : `${changes.length} unpublished changes`;
+    res.status(409).json({ error: `This week has ${count}. Publish them before locking it` });
+    return;
+  }
+
+  const stamp = new Date().toISOString();
+  try {
+    const saved = await rosterDocClient.send(
+      new UpdateCommand({
+        TableName: rosterTableName,
+        Key: { PK: storePartition, SK: rosterHeaderKey(weekStart) },
+        UpdateExpression: "SET #rosterStatus = :locked, lockedAt = :stamp, lockedByEmail = :email, updatedAt = :stamp",
+        // Only if nothing changed since the read above
+        ConditionExpression: "updatedAt = :seen AND #rosterStatus = :published",
+        ExpressionAttributeNames: STATUS_NAME,
+        ExpressionAttributeValues: {
+          ":locked": "locked",
+          ":published": "published",
+          ":stamp": stamp,
+          ":email": req.auth!.email,
+          ":seen": header.updatedAt,
+        },
+        ReturnValues: "ALL_NEW",
+      }),
+    );
+    res.json(toWeekStatusView(saved.Attributes as RosterRecord));
+  } catch (caught) {
+    if (caught instanceof ConditionalCheckFailedException) {
+      res.status(409).json({ error: "This week changed while locking. Reload and try again" });
+      return;
+    }
+    throw caught;
+  }
+});
+
+// Unlocks a locked week, which puts it back to published. Owners only. Unlocking a published week is fine.
+rostersRouter.post("/:weekStart/unlock", async (req, res) => {
+  const weekStart = checkWeekStart(req.params.weekStart, res);
+  if (!weekStart) return;
+  if (req.auth!.role !== "owner") {
+    res.status(403).json({ error: "Only the owner can unlock a week" });
+    return;
+  }
+
+  const storePartition = `STORE#${readGatedStore(res).storeId}`;
+  const headerKey = { PK: storePartition, SK: rosterHeaderKey(weekStart) };
+  const lookup = await rosterDocClient.send(new GetCommand({ TableName: rosterTableName, Key: headerKey, ConsistentRead: true }));
+  const header = lookup.Item as RosterRecord | undefined;
+  if (header?.status === "published") {
+    res.json(toWeekStatusView(header));
+    return;
+  }
+  if (header?.status !== "locked") {
+    res.status(409).json({ error: "This week isn't locked" });
+    return;
+  }
+
+  try {
+    const saved = await rosterDocClient.send(
+      new UpdateCommand({
+        TableName: rosterTableName,
+        Key: headerKey,
+        UpdateExpression: "SET #rosterStatus = :published, updatedAt = :stamp REMOVE lockedAt, lockedByEmail",
+        ConditionExpression: "#rosterStatus = :locked",
+        ExpressionAttributeNames: STATUS_NAME,
+        ExpressionAttributeValues: { ":published": "published", ":locked": "locked", ":stamp": new Date().toISOString() },
+        ReturnValues: "ALL_NEW",
+      }),
+    );
+    res.json(toWeekStatusView(saved.Attributes as RosterRecord));
+  } catch (caught) {
+    // Someone else unlocked it at the same moment
+    if (caught instanceof ConditionalCheckFailedException) {
+      const again = await rosterDocClient.send(new GetCommand({ TableName: rosterTableName, Key: headerKey, ConsistentRead: true }));
+      res.json(toWeekStatusView(again.Item as RosterRecord | undefined));
+      return;
+    }
+    throw caught;
+  }
 });
