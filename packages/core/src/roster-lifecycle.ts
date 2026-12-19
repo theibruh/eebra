@@ -195,3 +195,13 @@ export function publishHistorySummary(entry: Pick<PublishHistoryEntry, "firstPub
   if (entry.changeCount === 0) return "Published again, no changes";
   return entry.changeCount === 1 ? "1 change" : `${entry.changeCount} changes`;
 }
+
+// A week is locked once it is over and ready for pay, so it can only be locked from the day after its last day.
+// Locking earlier would stop a manager from recording a sick call or a replacement (only owners can unlock).
+export function weekLastDay(weekStart: string): string {
+  return addDays(weekStart, 6);
+}
+
+export function canLockWeek(weekStart: string, today: string): boolean {
+  return today > weekLastDay(weekStart);
+}

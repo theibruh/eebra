@@ -4,6 +4,7 @@ import {
   PUBLISH_HISTORY_CHANGE_CEILING,
   PUBLISH_HISTORY_PAGE_SIZE,
   buildPublishHistoryEntry,
+  canLockWeek,
   changeNoticeRule,
   changesNeedingNotice,
   publishHistorySummary,
@@ -192,4 +193,16 @@ test("history summary wording", () => {
   assert.equal(publishHistorySummary({ firstPublish: true, shiftCount: 12, changeCount: 0 }), "Published 12 shifts");
   assert.equal(publishHistorySummary({ firstPublish: false, shiftCount: 12, changeCount: 1 }), "1 change");
   assert.equal(publishHistorySummary({ firstPublish: false, shiftCount: 12, changeCount: 4 }), "4 changes");
+});
+
+test("a week can be locked only once its last day has passed", () => {
+  // Week Monday 21 Dec to Sunday 27 Dec 2026
+  assert.equal(canLockWeek("2026-12-21", "2026-12-20"), false);
+  assert.equal(canLockWeek("2026-12-21", "2026-12-21"), false);
+  assert.equal(canLockWeek("2026-12-21", "2026-12-27"), false);
+  assert.equal(canLockWeek("2026-12-21", "2026-12-28"), true);
+  assert.equal(canLockWeek("2026-12-21", "2027-03-01"), true);
+  // A week across the year end, starting on a Thursday
+  assert.equal(canLockWeek("2026-12-31", "2027-01-06"), false);
+  assert.equal(canLockWeek("2026-12-31", "2027-01-07"), true);
 });
