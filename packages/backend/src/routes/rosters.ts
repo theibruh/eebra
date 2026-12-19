@@ -26,6 +26,7 @@ import {
   publishedChanges,
   toPublishedShift,
 } from "@eebra/core/roster-lifecycle";
+import { readAbsenceDraft, type AbsenceDraft, type ShiftAbsence } from "@eebra/core/shift-absence";
 import { requireStoreAccess, readGatedStore } from "../middleware/store-gate";
 import { readBrowserToday } from "../browser-today";
 
@@ -153,6 +154,10 @@ function toShiftView(record: RosterShiftRecord) {
     extraHoursAgreed: record.extraHoursAgreed === true,
     noSchoolToday: record.noSchoolToday === true,
     dayOffMoved: record.dayOffMoved === true,
+    // Null when they worked it (or will)
+    absence: record.absence ?? null,
+    // The person this shift covers for, null for an ordinary shift
+    coversStaffId: record.coversStaffId ?? null,
     updatedAt: record.updatedAt,
   };
 }
@@ -160,28 +165,69 @@ function toShiftView(record: RosterShiftRecord) {
 const SHIFT_TICK_KEYS = ["extraHoursAgreed", "noSchoolToday", "dayOffMoved"] as const;
 type ShiftTicks = Partial<Record<(typeof SHIFT_TICK_KEYS)[number], boolean>>;
 
-// Reads a tick change: the shift's updatedAt as the browser saw it, plus at least one tick
-function readTickChange(body: unknown): { ok: true; seenStamp: string; ticks: ShiftTicks } | { ok: false; message: string } {
+interface ShiftChange {
+  seenStamp: string;
+  ticks: ShiftTicks;
+  // Undefined: unchanged. Null: cleared.
+  absence?: AbsenceDraft | null;
+  coversStaffId?: string | null;
+}
+
+// Reads { coversStaffId }: a staff id other than the shift's own person, or null to clear the link
+function readCoversStaffId(raw: unknown, ownStaffId: string): { ok: true; value: string | null } | { ok: false; message: string } {
+  if (raw === null) return { ok: true, value: null };
+  if (typeof raw !== "string" || !ULID_PATTERN.test(raw)) return { ok: false, message: "coversStaffId must be a staff id or null" };
+  if (raw === ownStaffId) return { ok: false, message: "A shift can't cover for its own person" };
+  return { ok: true, value: raw };
+}
+
+// Reads a shift change: the shift's updatedAt as the browser saw it, plus at least one tick, an absence or a cover link
+function readShiftChange(body: unknown, ownStaffId: string): { ok: true; change: ShiftChange } | { ok: false; message: string } {
   if (typeof body !== "object" || body === null || Array.isArray(body)) {
-    return { ok: false, message: "Send the shift's updatedAt and at least one tick" };
+    return { ok: false, message: "Send the shift's updatedAt and at least one change" };
   }
   const fields = body as Record<string, unknown>;
-  const allowed = new Set<string>(["updatedAt", ...SHIFT_TICK_KEYS]);
+  const allowed = new Set<string>(["updatedAt", "absence", "coversStaffId", ...SHIFT_TICK_KEYS]);
   const unknownKey = Object.keys(fields).find((key) => !allowed.has(key));
   if (unknownKey !== undefined) return { ok: false, message: `Unknown field: ${unknownKey}` };
   if (typeof fields.updatedAt !== "string" || fields.updatedAt.length === 0) {
     return { ok: false, message: "updatedAt is required" };
   }
-  const ticks: ShiftTicks = {};
+  const change: ShiftChange = { seenStamp: fields.updatedAt, ticks: {} };
   for (const key of SHIFT_TICK_KEYS) {
     const value = fields[key];
     if (value === undefined) continue;
     if (typeof value !== "boolean") return { ok: false, message: `${key} must be true or false` };
-    ticks[key] = value;
+    change.ticks[key] = value;
   }
-  if (Object.keys(ticks).length === 0) return { ok: false, message: "Send at least one tick" };
-  return { ok: true, seenStamp: fields.updatedAt, ticks };
+  if ("absence" in fields) {
+    const reading = readAbsenceDraft(fields.absence);
+    if (!reading.ok) return { ok: false, message: reading.message };
+    change.absence = reading.draft;
+  }
+  if ("coversStaffId" in fields) {
+    const reading = readCoversStaffId(fields.coversStaffId, ownStaffId);
+    if (!reading.ok) return { ok: false, message: reading.message };
+    change.coversStaffId = reading.value;
+  }
+  if (Object.keys(change.ticks).length === 0 && change.absence === undefined && change.coversStaffId === undefined) {
+    return { ok: false, message: "Send at least one change" };
+  }
+  return { ok: true, change };
 }
+
+// A cover link is only kept while the person covered for is marked absent that day
+function coveredShiftCheck(storePartition: string, weekStart: string, date: string, coveredStaffId: string) {
+  return {
+    ConditionCheck: {
+      TableName: rosterTableName,
+      Key: { PK: storePartition, SK: rosterShiftKey(weekStart, date, coveredStaffId) },
+      ConditionExpression: "attribute_exists(absence)",
+    },
+  };
+}
+
+const NOT_ABSENT_MESSAGE = "The person being covered isn't marked as away that day. Reload and try again";
 
 // Plain Request types a param as string or string[], so keep only a real string
 function textParam(raw: unknown): string | undefined {
@@ -237,6 +283,8 @@ function toNearbyShift(record: RosterShiftRecord) {
     extraHoursAgreed: record.extraHoursAgreed === true,
     noSchoolToday: record.noSchoolToday === true,
     dayOffMoved: record.dayOffMoved === true,
+    // A shift they didn't work is left out of rest, days worked and cover; the note stays private to its week
+    absence: record.absence ? { reason: record.absence.reason, paidLeave: record.absence.paidLeave === true } : null,
   };
 }
 
@@ -289,6 +337,8 @@ rostersRouter.get("/:weekStart", async (req, res) => {
   });
 });
 
+// Assigns a template to one cell. With coversStaffId the cell must be empty and the covered person's
+// shift that day must be marked absent, both checked in the same transaction.
 rostersRouter.put("/:weekStart/shifts/:date/:staffId", async (req, res) => {
   const weekStart = checkWeekStart(req.params.weekStart, res);
   if (!weekStart) return;
@@ -296,11 +346,27 @@ rostersRouter.put("/:weekStart/shifts/:date/:staffId", async (req, res) => {
   if (!shiftPath) return;
 
   const body: unknown = req.body;
-  const templateId =
-    typeof body === "object" && body !== null ? (body as Record<string, unknown>).templateId : undefined;
+  const fields = typeof body === "object" && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+  const templateId = fields.templateId;
   if (typeof templateId !== "string" || !ULID_PATTERN.test(templateId)) {
     res.status(400).json({ error: "A valid template id is required" });
     return;
+  }
+  const unknownKey = Object.keys(fields).find((key) => key !== "templateId" && key !== "coversStaffId");
+  if (unknownKey !== undefined) {
+    res.status(400).json({ error: `Unknown field: ${unknownKey}` });
+    return;
+  }
+  // Optional: this new shift covers for someone away that day. Then the cell must be empty, so cover
+  // never silently replaces a shift added meanwhile.
+  let coversStaffId: string | null = null;
+  if (fields.coversStaffId !== undefined) {
+    const reading = readCoversStaffId(fields.coversStaffId, shiftPath.staffId);
+    if (!reading.ok) {
+      res.status(400).json({ error: reading.message });
+      return;
+    }
+    coversStaffId = reading.value;
   }
 
   const store = readGatedStore(res);
@@ -338,23 +404,40 @@ rostersRouter.put("/:weekStart/shifts/:date/:staffId", async (req, res) => {
     startTime: template.startTime,
     endTime: template.endTime,
     unpaidBreakMinutes: template.unpaidBreakMinutes,
+    ...(coversStaffId !== null ? { coversStaffId } : {}),
     createdAt: stamp,
     updatedAt: stamp,
   };
 
-  // A Put on the shift replaces whatever the cell held before
+  // A Put on the shift replaces whatever the cell held before (and so clears any absence or ticks),
+  // except a cover shift, which needs the cell empty and the covered person still away
   try {
     await rosterDocClient.send(
       new TransactWriteCommand({
         TransactItems: [
           { Update: headerTouch(storePartition, weekStart, req.auth!.orgId, store.storeId, stamp) },
-          { Put: { TableName: rosterTableName, Item: shiftRecord } },
+          {
+            Put: {
+              TableName: rosterTableName,
+              Item: shiftRecord,
+              ...(coversStaffId !== null ? { ConditionExpression: "attribute_not_exists(PK)" } : {}),
+            },
+          },
+          ...(coversStaffId !== null ? [coveredShiftCheck(storePartition, weekStart, shiftPath.date, coversStaffId)] : []),
         ],
       }),
     );
   } catch (caught) {
     if (conditionFailedAt(caught, 0)) {
       res.status(409).json({ error: LOCKED_MESSAGE });
+      return;
+    }
+    if (conditionFailedAt(caught, 1)) {
+      res.status(409).json({ error: `${staffMember.fullName} already has a shift that day. Reload to see it` });
+      return;
+    }
+    if (conditionFailedAt(caught, 2)) {
+      res.status(409).json({ error: NOT_ABSENT_MESSAGE });
       return;
     }
     if (isTransactionClash(caught)) {
@@ -367,26 +450,43 @@ rostersRouter.put("/:weekStart/shifts/:date/:staffId", async (req, res) => {
   res.json(toShiftView(shiftRecord));
 });
 
-// Saves the wage estimate ticks on one shift. Locked on updatedAt, so a cell changed or cleared
-// meanwhile is never ticked by mistake. The ticks are kept whatever the person's type; the cost ignores
-// a tick that does not apply to them.
+// Saves changes on one shift that keep its times: the wage estimate ticks, a sick call (absence, or null
+// to undo it) and the "covering for" link. Locked on updatedAt, so a cell changed or cleared meanwhile is
+// never changed by mistake. None of these move the week's updatedAt, so they never count as a roster
+// change needing a publish. The ticks are kept whatever the person's type; the cost ignores a tick that
+// does not apply to them.
 rostersRouter.patch("/:weekStart/shifts/:date/:staffId", async (req, res) => {
   const weekStart = checkWeekStart(req.params.weekStart, res);
   if (!weekStart) return;
   const shiftPath = checkShiftPath(req.params.date, req.params.staffId, weekStart, res);
   if (!shiftPath) return;
-  const change = readTickChange(req.body);
-  if (!change.ok) {
-    res.status(400).json({ error: change.message });
+  const reading = readShiftChange(req.body, shiftPath.staffId);
+  if (!reading.ok) {
+    res.status(400).json({ error: reading.message });
     return;
   }
+  const change = reading.change;
 
+  const editStamp = new Date().toISOString();
   const setClauses = ["updatedAt = :editStamp"];
-  const valueMap: Record<string, unknown> = { ":editStamp": new Date().toISOString(), ":seenStamp": change.seenStamp };
+  const removeClauses: string[] = [];
+  const valueMap: Record<string, unknown> = { ":editStamp": editStamp, ":seenStamp": change.seenStamp };
   for (const [key, value] of Object.entries(change.ticks)) {
     setClauses.push(`${key} = :${key}`);
     valueMap[`:${key}`] = value;
   }
+  if (change.absence === null) removeClauses.push("absence");
+  else if (change.absence !== undefined) {
+    const absence: ShiftAbsence = { ...change.absence, recordedAt: editStamp, recordedByEmail: req.auth!.email };
+    setClauses.push("absence = :absence");
+    valueMap[":absence"] = absence;
+  }
+  if (change.coversStaffId === null) removeClauses.push("coversStaffId");
+  else if (change.coversStaffId !== undefined) {
+    setClauses.push("coversStaffId = :coversStaffId");
+    valueMap[":coversStaffId"] = change.coversStaffId;
+  }
+  const updateExpression = `SET ${setClauses.join(", ")}${removeClauses.length > 0 ? ` REMOVE ${removeClauses.join(", ")}` : ""}`;
 
   const storePartition = `STORE#${readGatedStore(res).storeId}`;
   const shiftKey = { PK: storePartition, SK: rosterShiftKey(weekStart, shiftPath.date, shiftPath.staffId) };
@@ -400,7 +500,7 @@ rostersRouter.patch("/:weekStart/shifts/:date/:staffId", async (req, res) => {
             Update: {
               TableName: rosterTableName,
               Key: shiftKey,
-              UpdateExpression: `SET ${setClauses.join(", ")}`,
+              UpdateExpression: updateExpression,
               ExpressionAttributeValues: valueMap,
               ConditionExpression: "attribute_exists(PK) AND updatedAt = :seenStamp",
               // On a failed check this hands back the saved shift, which tells changed apart from gone
@@ -416,12 +516,19 @@ rostersRouter.patch("/:weekStart/shifts/:date/:staffId", async (req, res) => {
               ExpressionAttributeValues: { ":locked": "locked" },
             },
           },
+          ...(typeof change.coversStaffId === "string"
+            ? [coveredShiftCheck(storePartition, weekStart, shiftPath.date, change.coversStaffId)]
+            : []),
         ],
       }),
     );
   } catch (caught) {
     if (conditionFailedAt(caught, 1)) {
       res.status(409).json({ error: LOCKED_MESSAGE });
+      return;
+    }
+    if (conditionFailedAt(caught, 2)) {
+      res.status(409).json({ error: NOT_ABSENT_MESSAGE });
       return;
     }
     const shiftFailure = conditionFailedAt(caught, 0);

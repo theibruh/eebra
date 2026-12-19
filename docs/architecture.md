@@ -93,7 +93,7 @@ flowchart TB
   managers -- "AdminCreateUser, AdminGetUser, AdminDeleteUser" --> pool["Cognito user pool"]
 
   gate --> templates["/stores/:storeId/shift-templates"]
-  gate --> rosters["/stores/:storeId/rosters<br/>load a week with nearby weeks, assign and clear a cell,<br/>save wage ticks on a shift, fill empty cells from standing shifts,<br/>publish (with a history record per publish), lock and unlock a week<br/>(locked weeks refuse every edit), list a week's publish history"]
+  gate --> rosters["/stores/:storeId/rosters<br/>load a week with nearby weeks, assign and clear a cell,<br/>save wage ticks and sick calls on a shift, fill empty cells from standing shifts,<br/>publish (with a history record per publish), lock and unlock a week<br/>(locked weeks refuse every edit), list a week's publish history"]
   staffGate --> staff["/stores/:storeId/staff"]
   guard --> stores["/stores<br/>list: owners every store, managers their storeIds<br/>create, edit, delete: owners only<br/>delete blocked while the STORE# partition has items"]
   owners -. "on create, edit, delete" .-> stores
@@ -307,6 +307,35 @@ The key starts with `PUBLISH#`, not `ROSTER#`, on purpose: the week load, the Da
 
 No new AWS resources. Each publish writes one extra item of usually under 2 KB (at most about 190 KB), a fraction of a cent. Reading history is one Query of up to 11 items.
 
+### Sick calls and replacements
+
+When someone can't come in, the manager marks their shift instead of deleting it, so the roster keeps a record of who was meant to work, why they didn't, and who covered.
+
+```
+ BROWSER (Roster page)                    AWS (EebraApi Lambda)                  DynamoDB
++------------------------------+       +------------------------------+       +---------------------------+
+| tap Sam's shift,             |  (1)  | PATCH shift                  |  (2)  | Sam's shift item          |
+| "Called in sick..."          |------>| { updatedAt, absence }       |------>|  absence [new]            |
+| reason, note, paid tick      |       | locked week refused          |       |  { reason, note,          |
+|                              |       +------------------------------+       |    paidLeave, recordedAt, |
+| "Who's covering?" pick Alex  |  (3)  | PUT Alex's cell              |  (4)  |    recordedByEmail }      |
+|                              |------>| { templateId, coversStaffId }|------>| Alex's shift item         |
+|                              |       | cell empty + Sam absent,     |       |  coversStaffId [new]      |
+|                              |       | checked in one transaction   |       +---------------------------+
+| costRosterWeek [changing]    |  (5)  |                              |
+| leave at base rate, cover,   |<------| week GET returns absence and |
+| hours and rules skip absent  |       | coversStaffId [changing]     |
++------------------------------+       +------------------------------+
+```
+
+1. Picking "Called in sick..." in the shift picker opens a box under the grid: reason (sick, caring for family, didn't show up, other), an optional note of at most 100 characters ("No medical details needed") and, for full and part timers, a paid leave tick.
+2. `PATCH /stores/:storeId/rosters/:weekStart/shifts/:date/:staffId` with `{ updatedAt, absence }` saves it on the shift, only if `updatedAt` still matches. The server adds who recorded it and when. `absence: null` undoes it. A sick call doesn't move the week's `updatedAt`, so it is not a roster change needing a publish, and a locked week refuses it like any edit.
+3. "Who's covering?" lists people with nothing on that day. Picking one sends `PUT` for their cell with the absent shift's template and `coversStaffId`.
+4. The transaction checks that the cell is still empty and that the covered shift is still marked absent (409 otherwise). The cover shift is a normal shift, so it shows as a change in the next publish and in the notice box. `PATCH` with `coversStaffId: null` removes the link only.
+5. In the browser an absent shift drops out of the cover check, weekly hours, roster rules and the Dashboard. The wage estimate costs it as personal leave: the base rate (no casual loading, penalties or overtime) for the shift's ordinary hours, plus super. Casuals, no shows and leave marked unpaid cost nothing, except that a permanent worker off on a public holiday is still paid for it. Rules and sources in `packages/core/src/awards/sources.md` ("Personal leave on a rostered shift").
+
+No new AWS resources and no new routes. Two optional fields on an existing item.
+
 ## Data model
 
 One DynamoDB table, keys `PK` and `SK`, plus index `gsi1` on `GSI1PK` and `GSI1SK`. IDs are ULIDs.
@@ -322,7 +351,7 @@ One DynamoDB table, keys `PK` and `SK`, plus index `gsi1` on `GSI1PK` and `GSI1S
 | Roster shift | `STORE#<storeId>` | `ROSTER#<weekStart>#SHIFT#<date>#<staffId>` | `/stores/:storeId/rosters`, including the fill |
 | Publish history | `STORE#<storeId>` | `PUBLISH#<weekStart>#<at>` | the publish route, one per publish, never changed |
 
-A roster shift keeps a copy of the template's name, times and break taken at assign time, so editing a template never changes an existing roster. It can also hold two wage ticks, `extraHoursAgreed` and `noSchoolToday` (missing reads as false). Paid hours are calculated with `measureShift` on read. Loading a week is one Query over the key range from three weeks before to the week after, which returns the header, every shift of the week and the nearby shifts the wage estimate needs. There is one shift per staff member per day.
+A roster shift keeps a copy of the template's name, times and break taken at assign time, so editing a template never changes an existing roster. It can also hold two wage ticks, `extraHoursAgreed` and `noSchoolToday` (missing reads as false). A sick call is saved on the shift as `absence` `{ reason, note, paidLeave, recordedAt, recordedByEmail }`, and a replacement shift can carry `coversStaffId`, the person it covers for. Paid hours are calculated with `measureShift` on read. Loading a week is one Query over the key range from three weeks before to the week after, which returns the header, every shift of the week and the nearby shifts the wage estimate needs. There is one shift per staff member per day.
 
 A store can hold `openingHours`, a map keyed `"1"` (Monday) to `"7"` (Sunday). Each day is `null` for closed or `{ open, close, minStaff }` with `HH:MM` times, close after open on the same day (`24:00` allowed for midnight) and `minStaff` from 1 to 20. A store without the field has no hours set, and the cover check is skipped for it.
 

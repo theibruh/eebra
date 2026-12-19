@@ -73,6 +73,7 @@ async function loadStore(store: StoreRecord, today: string): Promise<AttentionSt
       startTime: item.startTime,
       endTime: item.endTime,
       unpaidBreakMinutes: item.unpaidBreakMinutes,
+      ...(item.absence ? { absent: true } : {}),
     }));
 
   // This week and next week's status, and how many changes staff can't see yet. A week never started has no header.
