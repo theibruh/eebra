@@ -895,3 +895,53 @@
 .rosterDayOffBox {
   margin-top: 12px;
 }
+
+/* Roster rule warnings (meal breaks, rest, days off): the cost notes box with an amber strip, red when
+   something breaks a rule. Each line has a dot in its colour. */
+.rosterRules {
+  border-left-color: var(--warning);
+}
+
+.rosterRulesMust {
+  border-left-color: var(--danger);
+}
+
+.rosterRulesList {
+  list-style: none;
+  padding-left: 0;
+}
+
+.rosterRulesList li {
+  position: relative;
+  padding-left: 16px;
+}
+
+.rosterRulesList li::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0.45em;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.rosterRuleMust::before {
+  background: var(--danger);
+}
+
+.rosterRuleCheck::before {
+  background: var(--warning);
+}
+
+/* The short line on a shift with a rule warning */
+.rosterRuleMark {
+  margin-top: 2px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #6b4e00;
+}
+
+.rosterRuleMarkMust {
+  color: var(--danger-text);
+}

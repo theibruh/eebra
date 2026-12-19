@@ -15,6 +15,7 @@ import {
   type ShiftCost,
   type ShiftTickOffers,
 } from "@eebra/core/roster-cost";
+import { checkRosterRules, type RosterWarning } from "@eebra/core/roster-rules";
 import { AppFrame } from "../components/AppFrame";
 import { OwnerContact } from "../components/OwnerContact";
 import { StorePicker } from "../components/StorePicker";
@@ -215,6 +216,9 @@ function notCostedReason(name: string, entry: PersonCost): string {
 
 // Cost notes start folded when there are more than this many
 const NOTES_OPEN_UP_TO = 4;
+
+// A roster rule warning with the person's name, for the lists above the grid and under the phone day list
+type RosterRuleLine = RosterWarning & { fullName: string };
 
 // Shown under the grid on a wide screen, so the people beyond the first few stay one tap away
 const NOT_COSTED_SHOWN = 3;
@@ -446,6 +450,60 @@ export function RosterPage() {
         return fullName ? [{ ...notice, fullName }] : [];
       })
     : [];
+
+  // Award rules about how people may be rostered (meal breaks, rest, days off). Warnings only, never a cost.
+  const ruleWarnings: RosterRuleLine[] = useMemo(() => {
+    if (!ready || !chosenStore?.awardCode) return [];
+    const names = new Map(team.staff.map((member) => [member.staffId, member.fullName]));
+    return checkRosterRules({
+      awardCode: chosenStore.awardCode,
+      weekStart,
+      people: team.staff,
+      shifts: [...week.shifts, ...week.nearbyShifts],
+    }).flatMap((warning) => {
+      const fullName = names.get(warning.staffId);
+      return fullName ? [{ ...warning, fullName }] : [];
+    });
+  }, [ready, chosenStore, weekStart, team.staff, week.shifts, week.nearbyShifts]);
+  const ruleCellSeverity = new Map<string, RosterWarning["severity"]>();
+  for (const warning of ruleWarnings) {
+    if (warning.date === null) continue;
+    const key = cellKey(warning.staffId, warning.date);
+    if (ruleCellSeverity.get(key) !== "mustFix") ruleCellSeverity.set(key, warning.severity);
+  }
+
+  // A short line on a shift that has a rule warning, so the list above the grid can be matched to it
+  function renderRuleMark(staffId: string, date: string) {
+    const severity = ruleCellSeverity.get(cellKey(staffId, date));
+    if (!severity) return null;
+    return (
+      <span className={`rosterRuleMark${severity === "mustFix" ? " rosterRuleMarkMust" : ""}`}>
+        {severity === "mustFix" ? "Breaks a rule" : "Check a rule"}
+      </span>
+    );
+  }
+
+  function renderRuleList(shown: RosterRuleLine[], withDates: boolean) {
+    return (
+      <ul className="rosterNotesList rosterRulesList">
+        {shown.map((warning, index) => (
+          <li
+            key={`${warning.staffId}|${warning.date ?? "week"}|${warning.kind}|${index}`}
+            className={warning.severity === "mustFix" ? "rosterRuleMust" : "rosterRuleCheck"}
+          >
+            <span className="visuallyHidden">{warning.severity === "mustFix" ? "Breaks a rule: " : "Check: "}</span>
+            <span className="rosterNotesWho">
+              {warning.fullName}
+              {withDates || warning.date === null
+                ? `, ${warning.date === null ? "this week" : formatDay(warning.date, { weekday: "short", day: "numeric", month: "short" })}`
+                : ""}
+            </span>{" "}
+            {warning.text}.
+          </li>
+        ))}
+      </ul>
+    );
+  }
 
   function dayCents(date: string): number {
     return rosterCost?.dayCents.get(date) ?? 0;
@@ -724,6 +782,7 @@ export function RosterPage() {
             <span className="rosterBlockTimes">{formatTimes(shift)}</span>
             {renderShiftCost(member, shift, true)}
             {renderDayOffLink(member, shift)}
+            {renderRuleMark(member.staffId, date)}
           </>
         ) : isPersonDayOff(member, date) ? (
           <span aria-hidden="true" className="rosterBlockDayOff">
@@ -911,6 +970,7 @@ export function RosterPage() {
     return shift && offers?.rosteredDayOff ? [{ member, shift, minimumHours: offers.rosteredDayOff.minimumHours }] : [];
   });
   const dayNotices = notices.filter((notice) => notice.date === day || notice.date === null);
+  const dayRuleWarnings = ruleWarnings.filter((warning) => warning.date === day || warning.date === null);
 
   function renderNoticeList(shown: typeof notices, withDates: boolean) {
     return (
@@ -1204,6 +1264,18 @@ export function RosterPage() {
             </div>
           )}
 
+          {ready && hasTeam && ruleWarnings.length > 0 && (
+            <details
+              className={`rosterWide rosterNotes rosterRules${ruleWarnings.some((warning) => warning.severity === "mustFix") ? " rosterRulesMust" : ""}`}
+              open={ruleWarnings.length <= NOTES_OPEN_UP_TO}
+            >
+              <summary>
+                {ruleWarnings.length === 1 ? "1 roster rule to check" : `${ruleWarnings.length} roster rules to check`} this week
+              </summary>
+              {renderRuleList(ruleWarnings, true)}
+            </details>
+          )}
+
           {ready && hasTeam && notices.length > 0 && (
             <details className="rosterWide rosterNotes" open={notices.length <= NOTES_OPEN_UP_TO}>
               <summary>
@@ -1359,6 +1431,7 @@ export function RosterPage() {
                             {shift ? formatTimes(shift) : isPersonDayOff(member, day) ? "Their rostered day off" : ""}
                           </span>
                           {shift && renderShiftCost(member, shift, false)}
+                          {shift && renderRuleMark(member.staffId, day)}
                         </div>
                       </li>
                     );
@@ -1389,6 +1462,14 @@ export function RosterPage() {
                         </label>
                       );
                     })}
+                  </div>
+                )}
+                {dayRuleWarnings.length > 0 && (
+                  <div
+                    className={`rosterNotes rosterNotesDay rosterRules${dayRuleWarnings.some((warning) => warning.severity === "mustFix") ? " rosterRulesMust" : ""}`}
+                  >
+                    <p className="rosterNotesTitle">Roster rules</p>
+                    {renderRuleList(dayRuleWarnings, false)}
                   </div>
                 )}
                 {dayNotices.length > 0 && (
