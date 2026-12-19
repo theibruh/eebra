@@ -1559,6 +1559,29 @@ Readings (house rules, chosen to warn rather than miss):
 - Fast Food states no rest between shifts and no days off rules. Its 6th day rule is already costed as overtime.
 - Not checked yet, needs data Eebra will have later: part timer availability (Restaurant and Hospitality 10.7(a), Ticket 7B), 7 days' notice of a roster change (push 5 publish), split shift spread of 12 hours (the roster holds one shift per person per day).
 
+## Roster change notice (Ticket 7 push 5, 20 Dec 2026)
+
+Two research agents read the four award texts independently (copies fetched 18 and 19 Dec 2026) and agreed on every point; full answers in `eebra-research/push5/out/notice-A.md` and `notice-B.md`. Checked by hand: Retail 15.9 and Hospitality 15.5, 15.6. Used by `changeNoticeRule` and `changesNeedingNotice` in `roster-lifecycle.ts`, shown when "Publish changes" is pressed. Warnings only, never a cost.
+
+| Award | Full time | Part time | Casual |
+|---|---|---|---|
+| Retail MA000004 | 15.9(e): permanent change needs at least 7 days' written notice, 14 in total if they disagree. 15.9(d): with less, only by mutual agreement before they arrive for work, for unexpected operational requirements | 10.10(a): pattern changes on 7 days' written notice, 48 hours in an emergency (not defined). 10.6 Note 3: guaranteed hours and their days change only by written agreement. 10.10(b): not week to week or to avoid entitlements | as full time: 15.9 says "employees other than part-time employees" |
+| Fast Food MA000003 | no notice rule | no notice period; the agreed pattern changes only by written agreement (10.5 to 10.7), unrecorded extra hours are overtime | no rule |
+| Restaurant MA000119 | 15.3(d): 7 days' notice or mutual agreement, not stated to be written | same, plus only inside availability (10.7(a)) | none: 15.3(a) covers full and part time only |
+| Hospitality MA000009 | 15.5(d), 15.6(a): 7 days' notice or mutual consent | same, plus availability (10.7(a)) | none: 15.5(a) covers full and part time, and 15.6(a) amends that roster |
+
+Readings (house rules, chosen to warn rather than miss):
+- A change under 7 days away is listed, except a Fast Food part timer's change, which is listed however far ahead. Past days are never listed.
+- A person whose employment type is not set is read the strictest way (Retail full time, Fast Food part time, Restaurant and Hospitality covered).
+- A store with no award gets a general "most awards need 7 days' notice" line.
+- Every award's consultation clause (Retail 35, Fast Food 29, Restaurant 33, Hospitality 39) asks the employer to explain a change to a regular roster and consider the employee's views. It sets no notice period, so it is not shown.
+
+Not built yet (need inputs Eebra doesn't have):
+- Retail 15.9(g), (h): a one-off change for one week, not an emergency, that reverts the next week pays overtime for extra time worked because of it. Eebra can't tell one-off from permanent yet.
+- Retail 15.9(i): a change made to avoid penalty rates is paid as if it hadn't happened.
+- Restaurant 23.1 and Fast Food 20.2, 20.3: time outside rostered hours as overtime, against a published roster. Needs actual hours (Ticket 8).
+- Restaurant and Hospitality: 2 weeks' notice of rostered days off where practicable (15.6(b)).
+
 ## Next
 
 Push 2 (the engine and its audit gate) and push 3 (wages in the app) are done. Push 3B adds Restaurant and Hospitality: agree the data shapes with Ibrahim (store award choice, staff "serves alcohol", "trade qualified", junior office or casino grade, Hospitality full timer day length; engine data for flat amounts, casual Sunday by level, casual overtime without loading, split shift allowances, junior rounding per award, part time "roster is the agreement", 6 and 3 hour top ups), then build the data files and engine changes and rerun the full audit gate for each award.

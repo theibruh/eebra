@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { publishedChanges, shortNoticeChanges } from "./roster-lifecycle.ts";
+import { changeNoticeRule, changesNeedingNotice, publishedChanges, shortNoticeChanges } from "./roster-lifecycle.ts";
 import type { PublishedShift } from "./types.ts";
 
 function shift(date: string, staffId: string, overrides: Partial<PublishedShift> = {}): PublishedShift {
@@ -56,4 +56,44 @@ test("short notice counts across a month and year end", () => {
   const changes = publishedChanges([shift("2027-01-02", "A")], []);
   assert.equal(shortNoticeChanges(changes, "2026-12-28").length, 1);
   assert.equal(shortNoticeChanges(changes, "2026-12-26").length, 0);
+});
+
+test("the notice rule depends on the award and the person's type", () => {
+  assert.equal(changeNoticeRule("MA000004", "partTime"), "retailPartTime");
+  assert.equal(changeNoticeRule("MA000004", "fullTime"), "retailOther");
+  // Retail 15.9 says "employees other than part-time employees", so casuals are in
+  assert.equal(changeNoticeRule("MA000004", "casual"), "retailOther");
+  assert.equal(changeNoticeRule("MA000004", null), "retailOther");
+  assert.equal(changeNoticeRule("MA000003", "partTime"), "fastFoodPartTime");
+  assert.equal(changeNoticeRule("MA000003", "fullTime"), null);
+  assert.equal(changeNoticeRule("MA000003", "casual"), null);
+  assert.equal(changeNoticeRule("MA000003", null), "fastFoodPartTime");
+  for (const award of ["MA000119", "MA000009"] as const) {
+    assert.equal(changeNoticeRule(award, "fullTime"), "sevenDaysOrAgreement");
+    assert.equal(changeNoticeRule(award, "partTime"), "sevenDaysOrAgreement");
+    assert.equal(changeNoticeRule(award, null), "sevenDaysOrAgreement");
+    assert.equal(changeNoticeRule(award, "casual"), null);
+  }
+  assert.equal(changeNoticeRule(null, "casual"), "noAward");
+});
+
+test("changes needing notice: under 7 days for most rules, any future day for a Fast Food part timer, never past days", () => {
+  // Today Sunday 20 Dec 2026. A and B are listed under different rules, C has none.
+  const rules: Record<string, ReturnType<typeof changeNoticeRule>> = { A: "sevenDaysOrAgreement", B: "fastFoodPartTime", C: null };
+  const changes = publishedChanges(
+    [],
+    [
+      shift("2026-12-19", "A"),
+      shift("2026-12-22", "A"),
+      shift("2026-12-28", "A"),
+      shift("2026-12-19", "B"),
+      shift("2027-01-10", "B"),
+      shift("2026-12-21", "C"),
+    ],
+  );
+  const needed = changesNeedingNotice(changes, "2026-12-20", (staffId) => rules[staffId] ?? null);
+  assert.deepEqual(
+    needed.map((item) => [item.change.staffId, item.change.date, item.rule]),
+    [["A", "2026-12-22", "sevenDaysOrAgreement"], ["B", "2027-01-10", "fastFoodPartTime"]],
+  );
 });

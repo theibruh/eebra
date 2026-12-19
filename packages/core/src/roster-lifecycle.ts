@@ -1,4 +1,5 @@
-import type { PublishedShift } from "./types.ts";
+import type { EmploymentType, PublishedShift } from "./types.ts";
+import type { AwardCode } from "./awards/award-types.ts";
 import { addDays } from "./roster-week.ts";
 
 // The awards ask for 7 days' notice of a roster change, unless the person agrees
@@ -71,4 +72,55 @@ export function publishedChanges(published: readonly PublishedShift[], current: 
 export function shortNoticeChanges(changes: readonly PublishedChange[], today: string): PublishedChange[] {
   const firstFullNoticeDay = addDays(today, ROSTER_CHANGE_NOTICE_DAYS);
   return changes.filter((change) => change.date >= today && change.date < firstFullNoticeDay);
+}
+
+// Which award rule a change to a published roster falls under, for one person. Research 20 Dec 2026, two agents
+// agreed, written up under "Roster change notice" in sources.md.
+// retailPartTime: Retail 10.10(a), 10.6 Note 3. 7 days' written notice of a pattern change, 48 hours in an
+//   emergency; guaranteed hours change only by written agreement.
+// retailOther: Retail 15.9(d), (e). Full timers and casuals: 7 days' written notice of a permanent change
+//   (14 days if they disagree); with less only by agreement before they start, for an unexpected need.
+// fastFoodPartTime: Fast Food 10.5 to 10.7. No notice period; the agreed pattern changes only by written agreement.
+// sevenDaysOrAgreement: Restaurant 15.3(d), Hospitality 15.5(d) and 15.6(a), full and part time.
+// noAward: the store has no award yet, so the rule is not known.
+export type ChangeNoticeRule = "retailPartTime" | "retailOther" | "fastFoodPartTime" | "sevenDaysOrAgreement" | "noAward";
+
+// The rule for this person, or null when their award sets none (Fast Food full timers and casuals, Restaurant and
+// Hospitality casuals). A type not set yet is read as the strictest choice, so nothing is missed.
+export function changeNoticeRule(awardCode: AwardCode | null, employmentType: EmploymentType | null): ChangeNoticeRule | null {
+  switch (awardCode) {
+    case null:
+      return "noAward";
+    case "MA000004":
+      return employmentType === "partTime" ? "retailPartTime" : "retailOther";
+    case "MA000003":
+      return employmentType === "partTime" || employmentType === null ? "fastFoodPartTime" : null;
+    case "MA000119":
+    case "MA000009":
+      return employmentType === "casual" ? null : "sevenDaysOrAgreement";
+  }
+}
+
+export interface NoticeNeeded {
+  change: PublishedChange;
+  rule: ChangeNoticeRule;
+}
+
+// The changes that need notice or the person's agreement if published today. Notice rules count from today, so
+// only changes under 7 days away are listed; a Fast Food part timer's agreed pattern needs written agreement
+// however far ahead. Days already past are left out (a correction to a past day changes nothing ahead).
+export function changesNeedingNotice(
+  changes: readonly PublishedChange[],
+  today: string,
+  ruleFor: (staffId: string) => ChangeNoticeRule | null,
+): NoticeNeeded[] {
+  const firstFullNoticeDay = addDays(today, ROSTER_CHANGE_NOTICE_DAYS);
+  const needed: NoticeNeeded[] = [];
+  for (const change of changes) {
+    if (change.date < today) continue;
+    const rule = ruleFor(change.staffId);
+    if (rule === null) continue;
+    if (rule === "fastFoodPartTime" || change.date < firstFullNoticeDay) needed.push({ change, rule });
+  }
+  return needed;
 }
