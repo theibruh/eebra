@@ -273,3 +273,37 @@ test("shifts from 3 weeks back count toward this week's rules", () => {
   const rules = result.thisWeek.flatMap((item) => (item.kind === "rosterRule" ? [item.rule] : []));
   assert.ok(rules.includes("tooManyDaysInARow"));
 });
+
+test("without week statuses, no publish lines show (older answers)", () => {
+  assert.equal(collectAttention(store(), TODAY).total, 0);
+});
+
+test("next week never started or still a draft asks to publish it; this week too while shifts are to come", () => {
+  const result = collectAttention(store({ weeks: [] }), TODAY);
+  assert.deepEqual(result.thisWeek, [{ kind: "notPublished", weekStart: "2026-12-14" }]);
+  assert.deepEqual(result.nextWeek, [{ kind: "notPublished", weekStart: "2026-12-21" }]);
+});
+
+test("a draft this week with no shifts left to come is not listed, next week still is", () => {
+  const shifts = store().shifts.filter((item) => item.date >= "2026-12-21");
+  const result = collectAttention(store({ shifts, openingHours: null, weeks: [] }), TODAY);
+  assert.deepEqual(result.thisWeek, []);
+  assert.deepEqual(result.nextWeek, [{ kind: "notPublished", weekStart: "2026-12-21" }]);
+});
+
+test("published weeks show only their unpublished changes, locked weeks show nothing", () => {
+  const weeks = [
+    { weekStart: "2026-12-14", status: "locked" as const, unpublishedChanges: 0 },
+    { weekStart: "2026-12-21", status: "published" as const, unpublishedChanges: 3 },
+  ];
+  const result = collectAttention(store({ weeks }), TODAY);
+  assert.deepEqual(result.thisWeek, []);
+  assert.deepEqual(result.nextWeek, [{ kind: "unpublishedChanges", weekStart: "2026-12-21", count: 3 }]);
+  const clean = collectAttention(store({ weeks: [{ ...weeks[1]!, unpublishedChanges: 0 }, weeks[0]!] }), TODAY);
+  assert.equal(clean.total, 0);
+});
+
+test("a store with no staff gets no publish lines", () => {
+  const result = collectAttention(store({ staff: [], shifts: [], openingHours: null, weeks: [] }), TODAY);
+  assert.deepEqual([...result.thisWeek, ...result.nextWeek], []);
+});

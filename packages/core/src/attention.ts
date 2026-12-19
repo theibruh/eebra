@@ -1,6 +1,6 @@
 // Turns one store's hours, staff and shifts into the Dashboard's "Needs attention" list.
 // Pure, so it runs in the browser with the browser's own date and is easy to test. Nothing here is stored.
-import type { EmploymentType, OpeningHours, WeekdayKey } from "./types.ts";
+import type { EmploymentType, OpeningHours, RosterStatus, WeekdayKey } from "./types.ts";
 import { measureShift } from "./shift-math.ts";
 import { addDays, isWithinWeek, isoWeekday, weekDates, weekStartFor } from "./roster-week.ts";
 import { checkDayCover, type CoverGap } from "./cover-check.ts";
@@ -47,6 +47,16 @@ export interface AttentionStoreInput {
   awardCode?: AwardCode | null;
   staff: AttentionStaff[];
   shifts: AttentionShift[];
+  // This week and next week's roster status. A week with no entry was never started (a draft).
+  // Missing altogether means not known (older answers), and the publish lines are skipped.
+  weeks?: AttentionWeekStatus[];
+}
+
+export interface AttentionWeekStatus {
+  weekStart: string;
+  status: RosterStatus;
+  // Shifts added, changed or removed since it was last published
+  unpublishedChanges: number;
 }
 
 export type AttentionItem =
@@ -85,6 +95,10 @@ export type AttentionItem =
       rule: RosterRuleKind;
       text: string;
     }
+  // The week's roster is still a draft, so staff can't see it
+  | { kind: "notPublished"; weekStart: string }
+  // The week is published but has changes staff can't see yet
+  | { kind: "unpublishedChanges"; weekStart: string; count: number }
   // Shifts from today on whose staff member no longer exists. The roster grid hides them.
   | { kind: "removedStaffShifts"; weekStart: string; count: number };
 
@@ -106,6 +120,20 @@ function weekItems(
   knownShifts: AttentionShift[],
 ): AttentionItem[] {
   const items: AttentionItem[] = [];
+
+  // Publishing comes first in the week's list. A locked week needs nothing.
+  if (store.weeks && store.staff.length > 0) {
+    const entry = store.weeks.find((week) => week.weekStart === weekStart);
+    const status = entry?.status ?? "draft";
+    // This week only matters while it still has shifts to come; next week always needs publishing
+    const isThisWeek = weekStart === weekStartFor(today, store.weekStartDay);
+    const shiftsToCome = knownShifts.some((shift) => isWithinWeek(shift.date, weekStart) && shift.date >= today);
+    if (status === "draft" && (!isThisWeek || shiftsToCome)) {
+      items.push({ kind: "notPublished", weekStart });
+    } else if (status === "published" && entry && entry.unpublishedChanges > 0) {
+      items.push({ kind: "unpublishedChanges", weekStart, count: entry.unpublishedChanges });
+    }
+  }
 
   // Days already past can't be fixed, so they are skipped
   if (store.openingHours) {
