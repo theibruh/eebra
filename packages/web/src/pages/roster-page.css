@@ -959,3 +959,230 @@
 .rosterRuleMarkMust {
   color: var(--danger-text);
 }
+
+/* Sick calls. An absent shift stays on the grid, greyed and hatched, with the times struck through. */
+.rosterBlockAbsent {
+  background: repeating-linear-gradient(135deg, #efede6 0 6px, #f8f6f0 6px 12px);
+  color: #4a4740;
+  border-left: 5px solid #9a958a;
+}
+
+.rosterBlockAbsent .rosterBlockTimes s,
+.rosterTimes s {
+  text-decoration-thickness: 1px;
+}
+
+.rosterAbsenceTag {
+  align-self: flex-start;
+  margin-top: 2px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 1px solid #9a958a;
+  font-size: 12px;
+  font-weight: 600;
+  color: #4a4740;
+}
+
+.rosterAbsenceCost {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.rosterNeedsCover {
+  margin-top: 2px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #6b4e00;
+}
+
+.rosterCoveredBy,
+.rosterCoveringFor {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--teal-ink);
+}
+
+/* Phone picker for an absent shift */
+.rosterSelectAbsent {
+  font-weight: 600;
+  border-left-width: 5px;
+  border-left-color: #9a958a;
+  background: #f3f1ea;
+  color: #4a4740;
+}
+
+/* The slot under the grid or day list stays empty until the sick call box opens */
+.rosterAbsenceSlot:not(:empty) {
+  margin-top: 12px;
+}
+
+.rosterAbsenceBox {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.rosterAbsenceReasons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap-sm);
+  margin: 4px 0 0;
+  padding: 0;
+  border: 0;
+}
+
+.rosterAbsenceReasons legend {
+  width: 100%;
+  margin: 0 0 4px;
+  padding: 0;
+}
+
+/* Reasons look like chips but are radio buttons, so keyboards and screen readers treat them as one choice */
+.rosterAbsenceReason {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--touch-min);
+  padding: 0 12px;
+  border: 1px solid var(--border-input);
+  border-radius: 999px;
+  background: #ffffff;
+  cursor: pointer;
+}
+
+.rosterAbsenceReason:has(input:checked) {
+  border-color: var(--teal);
+  background: #e3f1ef;
+  color: var(--teal-ink);
+  font-weight: 600;
+}
+
+.rosterAbsenceReason input {
+  margin: 0;
+  accent-color: var(--teal);
+}
+
+.rosterAbsenceReason:focus-within {
+  outline: 2px solid var(--teal);
+  outline-offset: 2px;
+}
+
+.rosterAbsenceNoteLabel {
+  margin-top: 4px;
+  font-weight: 600;
+}
+
+.rosterAbsenceNote {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.rosterAbsenceHint {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.rosterAbsenceSummary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.rosterAbsenceSummary .rosterAbsenceTag {
+  margin-top: 0;
+}
+
+.rosterAbsenceActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap-sm);
+  margin-top: 4px;
+}
+
+.rosterAbsenceCover {
+  margin-top: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-hairline);
+}
+
+.rosterAbsenceCover p {
+  margin: 0 0 6px;
+}
+
+.rosterAbsenceGap {
+  color: var(--danger-text);
+  font-weight: 600;
+}
+
+.rosterCoverPeople {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rosterCoverPerson {
+  display: flex;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  width: 100%;
+  min-height: var(--touch-min);
+  text-align: left;
+}
+
+.rosterCoverPersonName {
+  font-weight: 600;
+}
+
+.rosterCoverPersonOver {
+  flex-basis: 100%;
+  font-size: 12px;
+  color: #6b4e00;
+}
+
+/* First time tip: a teal hint line with "Got it", remembered on the device */
+.rosterTip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap-sm);
+  padding: 6px 6px 6px 12px;
+  border-radius: 4px;
+  background: #e3f1ef;
+  border-left: var(--strip-width) solid var(--teal);
+  color: var(--teal-ink);
+}
+
+.rosterTip p {
+  margin: 0;
+  flex: 1 1 220px;
+}
+
+.rosterTipDismiss {
+  min-height: var(--touch-min);
+  padding: 0 14px;
+  border: 1px solid var(--teal);
+  border-radius: var(--radius-sm);
+  background: #ffffff;
+  color: var(--teal);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.rosterTipDismiss:focus-visible {
+  outline: 2px solid var(--teal);
+  outline-offset: 2px;
+}

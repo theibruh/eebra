@@ -17,6 +17,15 @@ import {
 } from "@eebra/core/roster-cost";
 import { checkRosterRules, type RosterWarning } from "@eebra/core/roster-rules";
 import { changeNoticeRule } from "@eebra/core/roster-lifecycle";
+import {
+  ABSENCE_NOTE_CEILING,
+  ABSENCE_REASONS,
+  ABSENCE_REASON_LABELS,
+  defaultPaidLeave,
+  isWorkedShift,
+  type AbsenceReason,
+} from "@eebra/core/shift-absence";
+import type { AbsenceCost } from "@eebra/core/roster-cost";
 import { AppFrame } from "../components/AppFrame";
 import { OwnerContact } from "../components/OwnerContact";
 import { RosterStatusBar } from "../components/RosterStatusBar";
@@ -101,6 +110,38 @@ const NO_WEEK: WeekData = {
 
 // The cell's copy of a shift no longer matches any template, so it needs its own option in the list
 const SAVED_COPY = "saved";
+// Picker options for sick calls. Template ids are ULIDs, so these can never clash with one.
+const ABSENCE_NEW = "absence:new";
+const ABSENCE_SHOWN = "absence:shown";
+const ABSENCE_DETAILS = "absence:details";
+const ABSENCE_UNDO = "absence:undo";
+
+// Remembered on this device once the manager taps "Got it" (Ticket 10C moves tips onto a shared system)
+const SICK_CALL_TIP_KEY = "eebra.tip.sickCall";
+
+function readTipSeen(key: string): boolean {
+  try {
+    return window.localStorage.getItem(key) === "seen";
+  } catch {
+    // Storage can be switched off (private browsing on some phones); the tip then shows each visit
+    return false;
+  }
+}
+
+function rememberTipSeen(key: string) {
+  try {
+    window.localStorage.setItem(key, "seen");
+  } catch {
+    // Nothing to do: the tip is hidden for this visit anyway
+  }
+}
+
+// What an absent shift costs, in a few words for the block and the box
+function absenceCostText(cost: AbsenceCost): string {
+  if (cost.publicHoliday) return `Public holiday pay ${formatCents(cost.leaveCents)}`;
+  if (cost.paid) return `Paid leave ${formatCents(cost.leaveCents)}`;
+  return cost.unpaidBecause === "casual" ? "Casual, unpaid" : "Unpaid";
+}
 
 function describeFailure(caught: unknown): string {
   return caught instanceof Error ? caught.message : "Something went wrong.";
@@ -136,6 +177,13 @@ function formatDay(calendarDate: string, options: Intl.DateTimeFormatOptions): s
   return new Intl.DateTimeFormat("en-AU", { ...options, timeZone: "UTC" }).format(
     new Date(`${calendarDate}T00:00:00Z`),
   );
+}
+
+// When something was saved, like "20 Dec, 3:04 pm", on this device's clock
+function formatStamp(iso: string): string {
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return "";
+  return new Intl.DateTimeFormat("en-AU", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }).format(at);
 }
 
 // Whole weeks from one week start to another, both YYYY-MM-DD
@@ -260,16 +308,27 @@ type RosterRuleLine = RosterWarning & { fullName: string };
 // Shown under the grid on a wide screen, so the people beyond the first few stay one tap away
 const NOT_COSTED_SHOWN = 3;
 
+interface AbsenceBoxState {
+  key: string;
+  cell: string;
+  editing: boolean;
+  reason: AbsenceReason;
+  note: string;
+  paidLeave: boolean;
+}
+
 interface ShiftSelectProps {
   className: string;
   label: string;
+  // Shown on hover on a wide screen
+  title?: string;
   shift: RosterShiftView | undefined;
   templates: ShiftTemplateView[];
   busy: boolean;
   onPick: (templateId: string) => void;
 }
 
-function ShiftSelect({ className, label, shift, templates, busy, onPick }: ShiftSelectProps) {
+function ShiftSelect({ className, label, title, shift, templates, busy, onPick }: ShiftSelectProps) {
   const current = shift && templates.find((option) => option.templateId === shift.templateId);
   const matchesTemplate =
     !!shift &&
@@ -278,23 +337,29 @@ function ShiftSelect({ className, label, shift, templates, busy, onPick }: Shift
     current.startTime === shift.startTime &&
     current.endTime === shift.endTime &&
     current.unpaidBreakMinutes === shift.unpaidBreakMinutes;
-  const value = !shift ? "" : matchesTemplate ? shift.templateId : SAVED_COPY;
+  const absence = shift?.absence ?? null;
+  const value = !shift ? "" : absence ? ABSENCE_SHOWN : matchesTemplate ? shift.templateId : SAVED_COPY;
 
   return (
     <select
       className={className}
       aria-label={label}
+      title={title}
       value={value}
       disabled={busy}
       onChange={(event) => onPick(event.target.value)}
     >
       <option value="">Off</option>
-      {shift && !matchesTemplate && <option value={SAVED_COPY}>{shift.templateName} (saved)</option>}
+      {absence && <option value={ABSENCE_SHOWN}>Away: {ABSENCE_REASON_LABELS[absence.reason]}</option>}
+      {absence && <option value={ABSENCE_DETAILS}>Sick call and cover...</option>}
+      {absence && <option value={ABSENCE_UNDO}>Coming in after all</option>}
+      {shift && !absence && !matchesTemplate && <option value={SAVED_COPY}>{shift.templateName} (saved)</option>}
       {templates.map((option) => (
         <option key={option.templateId} value={option.templateId}>
           {option.name}
         </option>
       ))}
+      {shift && !absence && <option value={ABSENCE_NEW}>Called in sick...</option>}
     </select>
   );
 }
@@ -332,6 +397,23 @@ export function RosterPage() {
   // dayOff says whether it was opened from the "Rostered day off?" link or from a chip
   const [openTick, setOpenTick] = useState<{ key: string; cell: string; dayOff: boolean } | null>(null);
   const wideTickRef = useRef<HTMLDivElement>(null);
+  // The sick call box under the grid (and under the phone day list). editing is true while the form shows;
+  // once saved the box shows the sick call and who can cover. Remembered with its week, like openTick.
+  const [absenceBox, setAbsenceBox] = useState<AbsenceBoxState | null>(null);
+  const wideAbsenceRef = useRef<HTMLDivElement>(null);
+  const narrowAbsenceRef = useRef<HTMLDivElement>(null);
+  const [sickTipSeen, setSickTipSeen] = useState(() => readTipSeen(SICK_CALL_TIP_KEY));
+
+  // Bring the sick call box into view when it opens, on whichever layout is showing
+  const absenceBoxCell = absenceBox ? `${absenceBox.key}|${absenceBox.cell}|${absenceBox.editing}` : "";
+  useEffect(() => {
+    if (!absenceBoxCell) return;
+    const box = [wideAbsenceRef.current, narrowAbsenceRef.current].find((element) => element && element.offsetParent !== null);
+    if (!box) return;
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    box.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "center" });
+    box.querySelector<HTMLElement>("input:checked, button")?.focus({ preventScroll: true });
+  }, [absenceBoxCell]);
 
   // The box opens under a tall grid, often below the screen, so bring it into view and put the cursor on its tick
   useEffect(() => {
@@ -432,9 +514,14 @@ export function RosterPage() {
   const shifts = ready ? week.shifts.filter((shift) => staffIds.has(shift.staffId)) : [];
   const orphanCount = ready ? week.shifts.length - shifts.length : 0;
   const shiftByCell = new Map(shifts.map((shift) => [cellKey(shift.staffId, shift.date), shift]));
+  // Shifts someone is actually coming in for. A sick call keeps the shift on the grid, but it no longer
+  // counts toward cover, hours or roster rules.
+  const workedShifts = shifts.filter(isWorkedShift);
   // Cover also counts last week's final night. Hours and the grid use this week's shifts only.
-  const overnightBefore = ready ? week.previousOvernight.filter((shift) => staffIds.has(shift.staffId)) : [];
-  const coverShifts = [...overnightBefore, ...shifts];
+  const overnightBefore = ready
+    ? week.previousOvernight.filter((shift) => staffIds.has(shift.staffId) && isWorkedShift(shift))
+    : [];
+  const coverShifts = [...overnightBefore, ...workedShifts];
 
   // The wage estimate, worked out in the browser on every change. Nothing about money is stored.
   const templatePaidMinutes = useMemo(
@@ -467,6 +554,8 @@ export function RosterPage() {
 
   // Tick boxes only show for people who can be costed, since the box explains a cost
   function offersFor(member: StaffView, shift: RosterShiftView): ShiftTickOffers | null {
+    // Someone not coming in has no extra hours, school day or day off to tick
+    if (shift.absence) return null;
     if (!chosenStore || personCostById.get(member.staffId)?.status !== "costed") return null;
     const offers = shiftTickOffers(chosenStore, member, shift, templatePaidMinutes);
     return offers.extraHours || offers.schoolDay || offers.rosteredDayOff ? offers : null;
@@ -489,7 +578,7 @@ export function RosterPage() {
       awardCode: chosenStore.awardCode,
       weekStart,
       people: team.staff,
-      shifts: [...week.shifts, ...week.nearbyShifts],
+      shifts: [...week.shifts, ...week.nearbyShifts].filter(isWorkedShift),
     }).flatMap((warning) => {
       const fullName = names.get(warning.staffId);
       return fullName ? [{ ...warning, fullName }] : [];
@@ -540,8 +629,19 @@ export function RosterPage() {
   }
 
   async function pickShift(staffId: string, date: string, templateId: string) {
-    if (templateId === SAVED_COPY) return;
+    if (templateId === SAVED_COPY || templateId === ABSENCE_SHOWN) return;
     const key = cellKey(staffId, date);
+    if (templateId === ABSENCE_NEW || templateId === ABSENCE_DETAILS) {
+      const shift = shiftByCell.get(key);
+      const member = team.staff.find((row) => row.staffId === staffId);
+      if (shift && member) openAbsenceBox(member, shift);
+      return;
+    }
+    if (templateId === ABSENCE_UNDO) {
+      const shift = shiftByCell.get(key);
+      if (shift && (await saveTick(shift, { absence: null }))) setAbsenceBox(null);
+      return;
+    }
     const savingFor = weekKey;
     const busyId = `${savingFor}|${key}`;
     setBusyCells((current) => [...current, busyId]);
@@ -576,7 +676,8 @@ export function RosterPage() {
     }
   }
 
-  async function saveTick(shift: RosterShiftView, change: ShiftTickChange) {
+  // Saves ticks, a sick call or a cover link change on one shift. True when it saved.
+  async function saveTick(shift: RosterShiftView, change: ShiftTickChange): Promise<boolean> {
     const key = cellKey(shift.staffId, shift.date);
     const savingFor = weekKey;
     const savingWeek = weekStart;
@@ -591,25 +692,316 @@ export function RosterPage() {
         const others = current.shifts.filter((row) => cellKey(row.staffId, row.date) !== key);
         return { ...current, shifts: [...others, saved] };
       });
+      return true;
     } catch (caught) {
-      if (shownWeekKey.current !== savingFor) return;
+      if (shownWeekKey.current !== savingFor) return false;
       // Someone changed or cleared the shift meanwhile, so load the week again and say why
       if (caught instanceof ApiRejection && (caught.statusCode === 409 || caught.statusCode === 404)) {
         try {
           const fetched = await fetchRosterWeek(selectedStoreId, savingWeek);
           setWeek((current) => (current.key !== savingFor ? current : { ...current, ...weekPartsOf(fetched) }));
           if (shownWeekKey.current === savingFor) {
-            setSaveProblem("That shift was changed somewhere else, so the roster was reloaded. Check it and tick again.");
+            setSaveProblem(
+              caught.statusCode === 409 && !caught.message.startsWith("This shift was just changed")
+                ? caught.message
+                : "That shift was changed somewhere else, so the roster was reloaded. Check it and try again.",
+            );
           }
-          return;
+          return false;
         } catch {
           // Fall through to the original message
         }
       }
       if (shownWeekKey.current === savingFor) setSaveProblem(describeFailure(caught));
+      return false;
     } finally {
       setBusyCells((current) => current.filter((id) => id !== busyId));
     }
+  }
+
+  // Only permanent staff can be paid leave; a casual's sick call is never paid
+  function canBePaidLeave(member: StaffView, reason: AbsenceReason): boolean {
+    return member.employmentType !== "casual" && reason !== "noShow";
+  }
+
+  // Opens the sick call box: the form for a new one, or the saved sick call with the cover list
+  function openAbsenceBox(member: StaffView, shift: RosterShiftView) {
+    setOpenTick(null);
+    const saved = shift.absence;
+    const reason = saved?.reason ?? "sick";
+    setAbsenceBox({
+      key: weekKey,
+      cell: cellKey(shift.staffId, shift.date),
+      editing: !saved,
+      reason,
+      note: saved?.note ?? "",
+      paidLeave: saved ? saved.paidLeave : canBePaidLeave(member, reason) && defaultPaidLeave(reason),
+    });
+  }
+
+  async function saveAbsence(member: StaffView, shift: RosterShiftView, box: AbsenceBoxState) {
+    const note = box.note.trim();
+    const saved = await saveTick(shift, {
+      absence: {
+        reason: box.reason,
+        note: note.length > 0 ? note : null,
+        paidLeave: canBePaidLeave(member, box.reason) && box.paidLeave,
+      },
+    });
+    if (saved) setAbsenceBox((current) => (current && current.cell === box.cell ? { ...current, editing: false } : current));
+  }
+
+  // Puts the cover person on the absent shift's pattern, linked back to the person they cover for
+  async function assignCover(coverId: string, absentShift: RosterShiftView) {
+    const date = absentShift.date;
+    const key = cellKey(coverId, date);
+    const savingFor = weekKey;
+    const busyId = `${savingFor}|${key}`;
+    setBusyCells((current) => [...current, busyId]);
+    setSaveProblem("");
+    try {
+      const saved = await assignRosterShift(selectedStoreId, weekStart, date, coverId, absentShift.templateId, absentShift.staffId);
+      setWeek((current) => {
+        if (current.key !== savingFor) return current;
+        const others = current.shifts.filter((shift) => cellKey(shift.staffId, shift.date) !== key);
+        return { ...current, shifts: [...others, saved] };
+      });
+    } catch (caught) {
+      if (shownWeekKey.current !== savingFor) return;
+      setSaveProblem(describeFailure(caught));
+      // The cell filled or the sick call was undone somewhere else: show the week as it is now
+      if (caught instanceof ApiRejection && (caught.statusCode === 409 || caught.statusCode === 404)) {
+        await reloadWeekQuietly(savingFor);
+      }
+    } finally {
+      setBusyCells((current) => current.filter((id) => id !== busyId));
+    }
+  }
+
+  // The worked shift that covers for this absent one, if someone was linked to it
+  function coverFor(absentShift: RosterShiftView): RosterShiftView | undefined {
+    return workedShifts.find((shift) => shift.date === absentShift.date && shift.coversStaffId === absentShift.staffId);
+  }
+
+  // "Covering for Sam", only while Sam is still marked away that day
+  function coveringName(shift: RosterShiftView): string | null {
+    if (!shift.coversStaffId || shift.absence) return null;
+    const covered = shiftByCell.get(cellKey(shift.coversStaffId, shift.date));
+    if (!covered?.absence) return null;
+    return staffNames.get(shift.coversStaffId) ?? null;
+  }
+
+  function absenceCostOf(shift: RosterShiftView): AbsenceCost | undefined {
+    if (!storeCostable) return undefined;
+    return rosterCost?.absences.get(shiftKey(shift.date, shift.staffId));
+  }
+
+  // The sick call box. idPrefix keeps ids unique between the wide and phone views, which are both on the page.
+  function renderAbsenceBox(idPrefix: string) {
+    if (!absenceBox || absenceBox.key !== weekKey) return null;
+    const box = absenceBox;
+    const shift = shiftByCell.get(box.cell);
+    const member = shift && team.staff.find((row) => row.staffId === shift.staffId);
+    if (!shift || !member) return null;
+    // Undone or replaced somewhere else while the box showed it
+    if (!box.editing && !shift.absence) return null;
+    const busy = busyCells.includes(`${weekKey}|tick|${box.cell}`);
+    const dayShort = formatDay(shift.date, { weekday: "short", day: "numeric", month: "short" });
+    const dayName = formatDay(shift.date, { weekday: "long" });
+    const title = `${member.fullName} can't work ${dayShort}, ${formatTimes(shift)}`;
+    const close = () => setAbsenceBox(null);
+
+    if (box.editing) {
+      const noteId = `${idPrefix}-absenceNote`;
+      const paidId = `${idPrefix}-absencePaid`;
+      const showPaid = canBePaidLeave(member, box.reason);
+      return (
+        <div className="rosterTickBox rosterAbsenceBox">
+          <div className="rosterTickHead">
+            <p className="rosterTickTitle">{title}</p>
+          </div>
+          <fieldset className="rosterAbsenceReasons" disabled={busy || weekLocked}>
+            <legend className="rosterTickIntro">Reason</legend>
+            {ABSENCE_REASONS.map((reason) => (
+              <label key={reason} className="rosterAbsenceReason">
+                <input
+                  type="radio"
+                  name={`${idPrefix}-absenceReason`}
+                  value={reason}
+                  checked={box.reason === reason}
+                  onChange={() =>
+                    setAbsenceBox({ ...box, reason, paidLeave: canBePaidLeave(member, reason) && defaultPaidLeave(reason) })
+                  }
+                />
+                {ABSENCE_REASON_LABELS[reason]}
+              </label>
+            ))}
+          </fieldset>
+          <label className="rosterAbsenceNoteLabel" htmlFor={noteId}>
+            Note (optional)
+          </label>
+          <input
+            id={noteId}
+            className="textField rosterAbsenceNote"
+            type="text"
+            maxLength={ABSENCE_NOTE_CEILING}
+            value={box.note}
+            disabled={busy || weekLocked}
+            aria-describedby={`${noteId}-hint`}
+            onChange={(event) => setAbsenceBox({ ...box, note: event.target.value.replace(/[\u0000-\u001f\u007f]/g, "") })}
+          />
+          <p className="rosterAbsenceHint" id={`${noteId}-hint`}>
+            No medical details needed. {box.note.length} of {ABSENCE_NOTE_CEILING} characters
+          </p>
+          {showPaid ? (
+            <label className="rosterTickLabel" htmlFor={paidId}>
+              <input
+                id={paidId}
+                type="checkbox"
+                checked={box.paidLeave}
+                disabled={busy || weekLocked}
+                onChange={() => setAbsenceBox({ ...box, paidLeave: !box.paidLeave })}
+              />
+              {box.reason === "other"
+                ? "Paid leave, for example compassionate leave"
+                : "Paid personal leave (untick if they have none left)"}
+            </label>
+          ) : (
+            <p className="rosterAbsenceHint">
+              {member.employmentType === "casual"
+                ? "Casuals aren't paid for shifts they don't work."
+                : "A shift they didn't turn up for isn't paid."}
+            </p>
+          )}
+          <div className="rosterAbsenceActions">
+            <button
+              type="button"
+              className="primaryButton"
+              disabled={busy || weekLocked}
+              onClick={() => void saveAbsence(member, shift, box)}
+            >
+              {busy ? "Saving" : "Save"}
+            </button>
+            <button
+              type="button"
+              className="secondaryButton"
+              onClick={() => (shift.absence ? setAbsenceBox({ ...box, editing: false }) : close())}
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    const absence = shift.absence!;
+    const cost = absenceCostOf(shift);
+    const cover = coverFor(shift);
+    const coverName = cover ? staffNames.get(cover.staffId) ?? "Someone" : null;
+    const template = team.templates.find((option) => option.templateId === shift.templateId);
+    const dayCover = coverByDate.get(shift.date)?.cover;
+    const gapLine = dayCover && dayCover.gaps.length > 0 ? `${dayName}: ${coverLine(dayCover)}.` : null;
+    // People free that day: nobody with a shift in their cell, the absent person included
+    const free = team.staff
+      .filter((row) => row.staffId !== member.staffId && !shiftByCell.has(cellKey(row.staffId, shift.date)))
+      .map((row) => {
+        const weekMinutes = sumMinutes(workedShifts.filter((worked) => worked.staffId === row.staffId));
+        const overLimit =
+          row.maxWeeklyHours !== null && template !== undefined && weekMinutes + template.paidMinutes > row.maxWeeklyHours * 60;
+        return { row, weekMinutes, overLimit, dayOff: isPersonDayOff(row, shift.date) };
+      })
+      .sort((left, right) => left.weekMinutes - right.weekMinutes || left.row.fullName.localeCompare(right.row.fullName));
+
+    return (
+      <div className="rosterTickBox rosterAbsenceBox">
+        <div className="rosterTickHead">
+          <p className="rosterTickTitle">{title}</p>
+          <button type="button" className="secondaryButton rosterTickClose" onClick={close}>
+            Close
+          </button>
+        </div>
+        <p className="rosterAbsenceSummary">
+          <span className="rosterAbsenceTag">{ABSENCE_REASON_LABELS[absence.reason]}</span>
+          {absence.note ? ` ${absence.note}` : ""}
+        </p>
+        {cost && <p className="rosterTickResult">{absenceCostText(cost)}</p>}
+        {cost?.publicHoliday && !absence.paidLeave && (
+          <p className="rosterAbsenceHint">It's a public holiday, so they're paid for it even without leave.</p>
+        )}
+        <p className="rosterAbsenceHint">
+          Recorded by {absence.recordedByEmail}, {formatStamp(absence.recordedAt)}
+        </p>
+        {!weekLocked && (
+          <div className="rosterAbsenceActions">
+            <button type="button" className="secondaryButton" disabled={busy} onClick={() => setAbsenceBox({ ...box, editing: true })}>
+              Change
+            </button>
+            <button
+              type="button"
+              className="secondaryButton"
+              disabled={busy}
+              onClick={() => void saveTick(shift, { absence: null }).then((saved) => saved && close())}
+            >
+              Undo sick call
+            </button>
+          </div>
+        )}
+
+        <div className="rosterAbsenceCover">
+          {cover && coverName ? (
+            <p>
+              {coverName} is covering {member.fullName}'s shift.
+              {week.lifecycle.published
+                ? ` ${coverName}'s new shift is a change to publish, and ${coverName} must agree to it.`
+                : ""}
+            </p>
+          ) : weekLocked ? (
+            <p className="rosterAbsenceHint">Nobody was linked as covering this shift.</p>
+          ) : (
+            <>
+              <p className="rosterTickTitle">Who's covering?</p>
+              {gapLine && <p className="rosterAbsenceGap">{gapLine}</p>}
+              {!template ? (
+                <p className="rosterAbsenceHint">
+                  The {shift.templateName} shift pattern was deleted, so pick a shift for the person covering in their
+                  own cell.
+                </p>
+              ) : free.length === 0 ? (
+                <p className="rosterAbsenceHint">Everyone else already has a shift on {dayName}.</p>
+              ) : (
+                <>
+                  <p className="rosterAbsenceHint">
+                    They get the {template.name} shift, {formatClockTime(template.startTime)} to {formatClockTime(template.endTime)}.
+                  </p>
+                  <ul className="rosterCoverPeople">
+                    {free.map(({ row, weekMinutes, overLimit, dayOff }) => {
+                      const coverBusy = busyCells.includes(`${weekKey}|${cellKey(row.staffId, shift.date)}`);
+                      return (
+                        <li key={row.staffId}>
+                          <button
+                            type="button"
+                            className="secondaryButton rosterCoverPerson"
+                            disabled={coverBusy}
+                            onClick={() => void assignCover(row.staffId, shift)}
+                          >
+                            <span className="rosterCoverPersonName">{row.fullName}</span>
+                            <span>
+                              free, {formatDuration(weekMinutes)} this week
+                              {dayOff ? ", their rostered day off" : ""}
+                            </span>
+                            {overLimit && <span className="rosterCoverPersonOver">Goes over their {row.maxWeeklyHours}h limit</span>}
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+    );
   }
 
   // The amber overtime chip, or for a shift with a tick box, a chip that opens it on a wide screen
@@ -702,6 +1094,16 @@ export function RosterPage() {
     );
   }
 
+  // Under an absent shift: what the day off costs, or "Not costed" when the person can't be costed
+  function renderAbsenceCost(member: StaffView, shift: RosterShiftView) {
+    if (!rosterCost || !storeCostable) return null;
+    if (personCostById.get(member.staffId)?.status !== "costed") {
+      return <span className="rosterCostLine rosterCostMissing">Not costed</span>;
+    }
+    const cost = absenceCostOf(shift);
+    return cost ? <span className="rosterCostLine rosterAbsenceCost">{absenceCostText(cost)}</span> : null;
+  }
+
   // A person's week: their cost, or "Not costed" when they have shifts and can't be costed
   function personWeekCost(member: StaffView): string {
     if (!rosterCost || !storeCostable) return "";
@@ -786,11 +1188,12 @@ export function RosterPage() {
     );
   }
 
-  function renderSelect(member: StaffView, date: string, className: string) {
+  function renderSelect(member: StaffView, date: string, className: string, title?: string) {
     const key = cellKey(member.staffId, date);
     return (
       <ShiftSelect
         className={className}
+        title={title}
         label={`${member.fullName}, ${formatDay(date, { weekday: "long", day: "numeric", month: "long" })}${
           isPersonDayOff(member, date) ? ", their rostered day off" : ""
         }`}
@@ -807,13 +1210,41 @@ export function RosterPage() {
     const key = cellKey(member.staffId, date);
     const shift = shiftByCell.get(key);
     const busy = busyCells.includes(`${weekKey}|${key}`);
-    const tone = shift ? (shift.period === "AM" ? "rosterBlockAm" : "rosterBlockPm") : "rosterBlockAdd";
+    const tone = !shift
+      ? "rosterBlockAdd"
+      : shift.absence
+        ? "rosterBlockAbsent"
+        : shift.period === "AM"
+          ? "rosterBlockAm"
+          : "rosterBlockPm";
+    let hover: string | undefined;
+    if (shift && !weekLocked) {
+      hover = shift.absence
+        ? "Click for the sick call and who's covering"
+        : "Click to change the shift, or to record a sick call";
+    }
+    const covering = shift ? coveringName(shift) : null;
     return (
       <div className={`rosterBlock ${tone}${busy ? " rosterBlockBusy" : ""}${weekLocked ? " rosterBlockLocked" : ""}`}>
-        {shift ? (
+        {shift?.absence ? (
+          <>
+            <span className="rosterBlockName">{shift.templateName}</span>
+            <span className="rosterBlockTimes">
+              <s>{formatTimes(shift)}</s>
+              <span className="visuallyHidden">, not coming in</span>
+            </span>
+            <span className="rosterAbsenceTag">{ABSENCE_REASON_LABELS[shift.absence.reason]}</span>
+            {renderAbsenceCost(member, shift)}
+            {!weekLocked && !coverFor(shift) && <span className="rosterNeedsCover">Needs cover</span>}
+            {coverFor(shift) && (
+              <span className="rosterCoveredBy">Covered by {staffNames.get(coverFor(shift)!.staffId) ?? "someone"}</span>
+            )}
+          </>
+        ) : shift ? (
           <>
             <span className="rosterBlockName">{shift.templateName}</span>
             <span className="rosterBlockTimes">{formatTimes(shift)}</span>
+            {covering && <span className="rosterCoveringFor">Covering for {covering}</span>}
             {renderShiftCost(member, shift, true)}
             {renderDayOffLink(member, shift)}
             {renderRuleMark(member.staffId, date)}
@@ -827,7 +1258,7 @@ export function RosterPage() {
           // A locked week can't take a new shift, so its empty cells say nothing
           <span aria-hidden="true">{weekLocked ? "" : "+ Add"}</span>
         )}
-        {renderSelect(member, date, "storePickerSelect rosterBlockSelect")}
+        {renderSelect(member, date, "storePickerSelect rosterBlockSelect", hover)}
       </div>
     );
   }
@@ -891,7 +1322,7 @@ export function RosterPage() {
   } else if (phase === "ready" && stores.length === 0) {
     subtitle = "No stores yet";
   } else if (phase === "ready" && chosenStore && ready) {
-    subtitle = `${formatDuration(sumMinutes(shifts))} rostered at ${chosenStore.name}`;
+    subtitle = `${formatDuration(sumMinutes(workedShifts))} rostered at ${chosenStore.name}`;
   }
 
   const hasTeam = team.staff.length > 0 && team.templates.length > 0;
@@ -908,7 +1339,7 @@ export function RosterPage() {
       const previousDate = addDays(date, -1);
       const cover = checkDayCover(
         hours,
-        shifts.filter((shift) => shift.date === date),
+        workedShifts.filter((shift) => shift.date === date),
         coverShifts.filter((shift) => shift.date === previousDate),
       );
       coverByDate.set(date, { cover, hours });
@@ -1051,7 +1482,7 @@ export function RosterPage() {
     const nameOf = new Map(team.staff.map((member) => [member.staffId, member.fullName]));
     const previousDate = addDays(date, -1);
     const lanes = [
-      ...shifts
+      ...workedShifts
         .filter((shift) => shift.date === date)
         .map((shift) => {
           const from = minuteOfDay(shift.startTime);
@@ -1333,6 +1764,24 @@ export function RosterPage() {
             </div>
           )}
 
+          {ready && hasTeam && !weekLocked && !sickTipSeen && shifts.length > 0 && (
+            <div className="rosterTip" role="note">
+              <p>
+                Someone can't come in? Tap their shift and pick "Called in sick"
+              </p>
+              <button
+                type="button"
+                className="rosterTipDismiss"
+                onClick={() => {
+                  rememberTipSeen(SICK_CALL_TIP_KEY);
+                  setSickTipSeen(true);
+                }}
+              >
+                Got it
+              </button>
+            </div>
+          )}
+
           {ready && hasTeam && ruleWarnings.length > 0 && (
             <details
               className={`rosterWide rosterNotes rosterRules${ruleWarnings.some((warning) => warning.severity === "mustFix") ? " rosterRulesMust" : ""}`}
@@ -1393,7 +1842,7 @@ export function RosterPage() {
                         <th scope="row">
                           <span className="rosterRowName">{member.fullName}</span>
                           <HoursLine
-                            minutes={sumMinutes(shifts.filter((shift) => shift.staffId === member.staffId))}
+                            minutes={sumMinutes(workedShifts.filter((shift) => shift.staffId === member.staffId))}
                             maxHours={member.maxWeeklyHours}
                           />
                           <span
@@ -1423,12 +1872,12 @@ export function RosterPage() {
                     <tr>
                       <th scope="row">
                         Day total
-                        <span className="rosterFootWeek">Week {formatDuration(sumMinutes(shifts))}</span>
+                        <span className="rosterFootWeek">Week {formatDuration(sumMinutes(workedShifts))}</span>
                       </th>
                       {days.map((date) => (
                         <td key={date}>
                           <span className="rosterFootHours">
-                            {formatDuration(sumMinutes(shifts.filter((shift) => shift.date === date)))}
+                            {formatDuration(sumMinutes(workedShifts.filter((shift) => shift.date === date)))}
                           </span>
                           {rosterCost && storeCostable && <span>{formatCents(dayCents(date))}</span>}
                         </td>
@@ -1442,6 +1891,9 @@ export function RosterPage() {
                   {openTickBox}
                 </div>
               )}
+              <div className="rosterWide rosterTickWide rosterAbsenceSlot" ref={wideAbsenceRef}>
+                {renderAbsenceBox("wideAbsence")}
+              </div>
 
               <div className="rosterNarrow">
                 <div className="rosterDayTabs" role="group" aria-label="Day">
@@ -1460,7 +1912,7 @@ export function RosterPage() {
                 </div>
                 <div className="rosterDayHead">
                   <h2>{formatDay(day, { weekday: "long", day: "numeric", month: "short" })}</h2>
-                  <span>{formatDuration(sumMinutes(shifts.filter((shift) => shift.date === day)))}</span>
+                  <span>{formatDuration(sumMinutes(workedShifts.filter((shift) => shift.date === day)))}</span>
                 </div>
                 {rosterCost && storeCostable && (
                   <p className="rosterDayCost">
@@ -1477,7 +1929,7 @@ export function RosterPage() {
                         <div className="rosterPerson">
                           <span className="rosterPersonName">{member.fullName}</span>
                           <HoursLine
-                            minutes={sumMinutes(shifts.filter((row) => row.staffId === member.staffId))}
+                            minutes={sumMinutes(workedShifts.filter((row) => row.staffId === member.staffId))}
                             maxHours={member.maxWeeklyHours}
                           />
                           {personWeekCost(member) && (
@@ -1493,19 +1945,46 @@ export function RosterPage() {
                             member,
                             day,
                             `textField storePickerSelect rosterSelect${
-                              shift ? (shift.period === "AM" ? " rosterSelectAm" : " rosterSelectPm") : ""
+                              !shift
+                                ? ""
+                                : shift.absence
+                                  ? " rosterSelectAbsent"
+                                  : shift.period === "AM"
+                                    ? " rosterSelectAm"
+                                    : " rosterSelectPm"
                             }`,
                           )}
                           <span className="rosterTimes">
-                            {shift ? formatTimes(shift) : isPersonDayOff(member, day) ? "Their rostered day off" : ""}
+                            {shift?.absence ? (
+                              <>
+                                <s>{formatTimes(shift)}</s>
+                                <span className="visuallyHidden">, not coming in</span>
+                              </>
+                            ) : shift ? (
+                              formatTimes(shift)
+                            ) : isPersonDayOff(member, day) ? (
+                              "Their rostered day off"
+                            ) : (
+                              ""
+                            )}
                           </span>
-                          {shift && renderShiftCost(member, shift, false)}
+                          {shift && !shift.absence && coveringName(shift) && (
+                            <span className="rosterCoveringFor">Covering for {coveringName(shift)}</span>
+                          )}
+                          {shift?.absence && renderAbsenceCost(member, shift)}
+                          {shift?.absence && !weekLocked && !coverFor(shift) && (
+                            <span className="rosterNeedsCover">Needs cover</span>
+                          )}
+                          {shift && !shift.absence && renderShiftCost(member, shift, false)}
                           {shift && renderRuleMark(member.staffId, day)}
                         </div>
                       </li>
                     );
                   })}
                 </ul>
+                <div className="rosterTickWide rosterAbsenceSlot" ref={narrowAbsenceRef}>
+                  {absenceBox && absenceBox.cell.endsWith(`|${day}`) && renderAbsenceBox("dayAbsence")}
+                </div>
                 {dayTickBoxes.length > 0 && <div className="rosterDayTicks">{dayTickBoxes}</div>}
                 {dayOffRows.length > 0 && (
                   <div className="rosterTickBox rosterDayOffBox">

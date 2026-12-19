@@ -3,6 +3,7 @@ import type { EmploymentType, OpeningHours, PublishedCopy, RosterStatus, Standin
 import type { SkippedShift } from "@eebra/core/standing-shifts";
 import type { AttentionStoreInput } from "@eebra/core/attention";
 import type { PublishedChange } from "@eebra/core/roster-lifecycle";
+import type { AbsenceDraft, AbsenceReason, ShiftAbsence } from "@eebra/core/shift-absence";
 import type { StoreWageSettings, StoreWageSettingsPatch } from "@eebra/core/store-wage-settings";
 import type { StaffClassification, StaffWageExtras } from "@eebra/core/staff-wage-settings";
 
@@ -290,6 +291,10 @@ export interface RosterShiftView {
   extraHoursAgreed: boolean;
   noSchoolToday: boolean;
   dayOffMoved: boolean;
+  // A sick call or other absence, null while they are coming in
+  absence: ShiftAbsence | null;
+  // On a replacement shift, the person it covers for
+  coversStaffId: string | null;
   updatedAt: string;
 }
 
@@ -303,6 +308,7 @@ export interface NearbyShiftView {
   extraHoursAgreed: boolean;
   noSchoolToday: boolean;
   dayOffMoved: boolean;
+  absence: { reason: AbsenceReason; paidLeave: boolean } | null;
 }
 
 // Where a roster week is in its life. Status is null until the first shift is added or the week is published.
@@ -345,17 +351,28 @@ export function assignRosterShift(
   date: string,
   staffId: string,
   templateId: string,
+  // Set when this shift covers for someone marked absent that day; the cell must still be empty
+  coversStaffId?: string,
 ): Promise<RosterShiftView> {
-  return callApi<RosterShiftView>(rosterShiftRoute(storeId, weekStart, date, staffId), "PUT", { templateId });
+  return callApi<RosterShiftView>(
+    rosterShiftRoute(storeId, weekStart, date, staffId),
+    "PUT",
+    coversStaffId ? { templateId, coversStaffId } : { templateId },
+  );
 }
 
 export interface ShiftTickChange {
   extraHoursAgreed?: boolean;
   noSchoolToday?: boolean;
   dayOffMoved?: boolean;
+  // A sick call to save, or null to undo it
+  absence?: AbsenceDraft | null;
+  // null removes the "covering for" link
+  coversStaffId?: null;
 }
 
-// Saves a wage estimate tick. updatedAt is the shift as last seen, so a shift changed meanwhile gets a 409.
+// Saves a wage estimate tick, a sick call or a cover link change. updatedAt is the shift as last seen,
+// so a shift changed meanwhile gets a 409.
 export function tickRosterShift(
   storeId: string,
   weekStart: string,
