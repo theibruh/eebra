@@ -168,6 +168,24 @@ function toLine(storeId: string, item: AttentionItem, isOwner: boolean): Attenti
         to: item.date === null ? rosterLink(storeId, "week", item.weekStart) : rosterLink(storeId, "day", item.date),
         goWords: "Open roster",
       };
+    case "notPublished":
+      return {
+        key: `publish|${item.weekStart}`,
+        dot: "attentionDotShort",
+        text: "Roster isn't published yet, so staff can't see it",
+        detail: `Week of ${formatDay(item.weekStart, { day: "numeric", month: "short" })}`,
+        to: rosterLink(storeId, "week", item.weekStart),
+        goWords: "Open roster",
+      };
+    case "unpublishedChanges":
+      return {
+        key: `changes|${item.weekStart}`,
+        dot: "attentionDotShort",
+        text: `${item.count === 1 ? "1 roster change isn't" : `${item.count} roster changes aren't`} published yet`,
+        detail: `Week of ${formatDay(item.weekStart, { day: "numeric", month: "short" })}`,
+        to: rosterLink(storeId, "week", item.weekStart),
+        goWords: "Open roster",
+      };
     case "removedStaffShifts":
       return {
         key: `removed|${item.weekStart}`,
@@ -241,7 +259,7 @@ function StoreCard({ store, isOwner, ownerEmail }: StoreCardProps) {
         </span>
       </div>
       {store.total === 0 ? (
-        <p className="attentionClearRow">Every open day this week and next has enough people, and no roster rules to check</p>
+        <p className="attentionClearRow">Every open day this week and next has enough people, no roster rules to check, and the rosters are published</p>
       ) : (
         <>
           <AttentionGroup
