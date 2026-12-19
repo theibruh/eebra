@@ -171,8 +171,27 @@ export interface ShiftTemplateDraft {
   unpaidBreakMinutes: number;
 }
 
-// Published and locked arrive with the roster lifecycle in Phase 3
-export type RosterStatus = "draft";
+// Draft: staff never see it. Published: staff see the published copy, edits wait for "Publish changes".
+// Locked: nothing in the week can change until an owner unlocks it, which puts it back to published.
+export type RosterStatus = "draft" | "published" | "locked";
+
+// One shift as it was when the week was published, the copy staff see
+export interface PublishedShift {
+  date: string;
+  staffId: string;
+  templateName: string;
+  startTime: string;
+  endTime: string;
+  unpaidBreakMinutes: number;
+}
+
+// Saved on the week header each time it is published
+export interface PublishedCopy {
+  at: string;
+  byUserId: string;
+  byEmail: string;
+  shifts: PublishedShift[];
+}
 
 // Stored as PK STORE#<storeId>, SK ROSTER#<weekStart>
 export interface RosterRecord {
@@ -183,7 +202,13 @@ export interface RosterRecord {
   // YYYY-MM-DD, always falls on the store's weekStartDay
   weekStart: string;
   status: RosterStatus;
+  // Missing until the week is first published
+  published?: PublishedCopy;
+  // Set while locked, removed on unlock
+  lockedAt?: string;
+  lockedByEmail?: string;
   createdAt: string;
+  // Moves on every shift added, changed or cleared, so a publish can tell the week changed since it was loaded
   updatedAt: string;
 }
 
