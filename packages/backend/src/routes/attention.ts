@@ -1,8 +1,9 @@
 import { Router } from "express";
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient, QueryCommand, type QueryCommandInput } from "@aws-sdk/lib-dynamodb";
-import type { RosterShiftRecord, StaffRecord, StoreRecord } from "@eebra/core/types";
-import type { AttentionShift, AttentionStaff, AttentionStoreInput } from "@eebra/core/attention";
+import type { RosterRecord, RosterShiftRecord, StaffRecord, StoreRecord } from "@eebra/core/types";
+import type { AttentionShift, AttentionStaff, AttentionStoreInput, AttentionWeekStatus } from "@eebra/core/attention";
+import { publishedChanges } from "@eebra/core/roster-lifecycle";
 import { addDays, weekStartFor } from "@eebra/core/roster-week";
 import { classificationForStore } from "@eebra/core/staff-wage-settings";
 import { normalizeStandingShifts } from "@eebra/core/standing-shifts";
@@ -41,7 +42,7 @@ async function loadStore(store: StoreRecord, today: string): Promise<AttentionSt
     }),
     // One key range across six weeks. It starts at the first key of the week three weeks back, and "$" sorts
     // straight after "#", so it ends after every key of the week after next.
-    queryAll<RosterShiftRecord>({
+    queryAll<RosterShiftRecord | RosterRecord>({
       TableName: attentionTableName,
       KeyConditionExpression: "PK = :storePartition AND SK BETWEEN :fromKey AND :toKey",
       ExpressionAttributeValues: {
@@ -64,8 +65,8 @@ async function loadStore(store: StoreRecord, today: string): Promise<AttentionSt
     hasStandingShifts: Object.values(normalizeStandingShifts(member.standingShifts)).some((templateId) => templateId !== null),
   }));
   // Week headers sit in the same range but have no staffId
-  const shifts: AttentionShift[] = rosterItems
-    .filter((item) => typeof item.staffId === "string")
+  const shiftRecords = rosterItems.filter((item): item is RosterShiftRecord => "staffId" in item && typeof item.staffId === "string");
+  const shifts: AttentionShift[] = shiftRecords
     .map((item) => ({
       staffId: item.staffId,
       date: item.date,
@@ -74,10 +75,24 @@ async function loadStore(store: StoreRecord, today: string): Promise<AttentionSt
       unpaidBreakMinutes: item.unpaidBreakMinutes,
     }));
 
+  // This week and next week's status, and how many changes staff can't see yet. A week never started has no header.
+  const weeks: AttentionWeekStatus[] = [];
+  for (const weekStart of [thisWeekStart, addDays(thisWeekStart, 7)]) {
+    const header = rosterItems.find((item): item is RosterRecord => item.SK === `ROSTER#${weekStart}`);
+    if (!header) continue;
+    const weekShifts = shiftRecords.filter((item) => item.weekStart === weekStart);
+    weeks.push({
+      weekStart,
+      status: header.status,
+      unpublishedChanges: header.published ? publishedChanges(header.published.shifts, weekShifts).length : 0,
+    });
+  }
+
   return {
     storeId: store.storeId,
     name: store.name,
     weekStartDay,
+    weeks,
     openingHours: store.openingHours ?? null,
     hasAward: (store.awardCode ?? null) !== null && (store.jurisdiction ?? null) !== null,
     awardCode: store.awardCode ?? null,
