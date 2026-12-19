@@ -16,6 +16,7 @@ import {
   type ShiftTickOffers,
 } from "@eebra/core/roster-cost";
 import { checkRosterRules, type RosterWarning } from "@eebra/core/roster-rules";
+import { changeNoticeRule } from "@eebra/core/roster-lifecycle";
 import { AppFrame } from "../components/AppFrame";
 import { OwnerContact } from "../components/OwnerContact";
 import { RosterStatusBar } from "../components/RosterStatusBar";
@@ -1253,6 +1254,12 @@ export function RosterPage() {
               lifecycle={week.lifecycle}
               shifts={week.shifts}
               staffNames={staffNames}
+              noticeRuleFor={(staffId) =>
+                changeNoticeRule(
+                  chosenStore?.awardCode ?? null,
+                  team.staff.find((member) => member.staffId === staffId)?.employmentType ?? null,
+                )
+              }
               isOwner={isOwner}
               onLifecycle={(next) =>
                 setWeek((current) => (current.key !== weekKey ? current : { ...current, lifecycle: next }))

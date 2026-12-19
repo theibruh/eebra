@@ -104,6 +104,21 @@
   border-radius: 4px;
 }
 
+.rosterStatusNoticeTitle {
+  font-weight: 600;
+}
+
+.rosterStatusNoticeGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.rosterStatusNoticeGroup + .rosterStatusNoticeGroup {
+  padding-top: 6px;
+  border-top: 1px solid var(--border-hairline);
+}
+
 .rosterStatusButtons {
   display: flex;
   flex-wrap: wrap;

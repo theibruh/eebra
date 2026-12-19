@@ -1,6 +1,12 @@
 import { useState } from "react";
 import { formatClockTime } from "@eebra/core/shift-math";
-import { publishedChanges, shortNoticeChanges, ROSTER_CHANGE_NOTICE_DAYS, type PublishedChange } from "@eebra/core/roster-lifecycle";
+import {
+  changesNeedingNotice,
+  publishedChanges,
+  type ChangeNoticeRule,
+  type NoticeNeeded,
+  type PublishedChange,
+} from "@eebra/core/roster-lifecycle";
 import type { PublishedShift } from "@eebra/core/types";
 import {
   ApiRejection,
@@ -23,6 +29,8 @@ interface RosterStatusBarProps {
   // Every shift in the week as the page holds it, the same set the server publishes
   shifts: RosterShiftView[];
   staffNames: Map<string, string>;
+  // The award's notice rule for a person, from the store's award and their employment type
+  noticeRuleFor: (staffId: string) => ChangeNoticeRule | null;
   isOwner: boolean;
   onLifecycle: (next: RosterWeekStatusView) => void;
   // The week was loaded again before publishing, so the grid shows exactly what goes out
@@ -38,8 +46,22 @@ interface PublishCheck {
   firstPublish: boolean;
   shiftCount: number;
   changes: PublishedChange[];
-  shortNotice: PublishedChange[];
+  needsNotice: NoticeNeeded[];
 }
+
+// What each award rule asks, in plain words, shown above the changes it covers
+const NOTICE_WORDS: Record<ChangeNoticeRule, string> = {
+  retailPartTime:
+    "Part timers need 7 days' written notice of a change to their shifts, or 48 hours in an emergency. Their guaranteed hours can only change if they agree in writing.",
+  retailOther:
+    "Needs 7 days' written notice, or 14 days if they disagree with a permanent change. With less notice, only if they agree before starting work because of an unexpected need.",
+  fastFoodPartTime:
+    "A part timer's agreed shifts can only change if they agree in writing. Without that, extra hours cost overtime.",
+  sevenDaysOrAgreement: "Needs 7 days' notice, unless they agree to the change.",
+  noAward: "This store has no award set, so Eebra can't check the notice rules. Most awards need 7 days' notice.",
+};
+
+const NOTICE_ORDER: ChangeNoticeRule[] = ["retailPartTime", "retailOther", "fastFoodPartTime", "sevenDaysOrAgreement", "noAward"];
 
 function describeFailure(caught: unknown): string {
   return caught instanceof Error ? caught.message : "Something went wrong.";
@@ -101,6 +123,7 @@ export function RosterStatusBar({
   lifecycle,
   shifts,
   staffNames,
+  noticeRuleFor,
   isOwner,
   onLifecycle,
   onReloaded,
@@ -127,8 +150,8 @@ export function RosterStatusBar({
         firstPublish: !fresh.published,
         shiftCount: fresh.shifts.length,
         changes,
-        // Notice matters for changes to a roster staff were already given
-        shortNotice: fresh.published ? shortNoticeChanges(changes, today) : [],
+        // Notice matters for changes to a roster staff were already given, and only where the award asks for it
+        needsNotice: fresh.published ? changesNeedingNotice(changes, today, noticeRuleFor) : [],
       });
       if (fresh.status === "locked") {
         setCheck(null);
@@ -248,14 +271,22 @@ export function RosterStatusBar({
             </>
           )}
 
-          {check.shortNotice.length > 0 && (
+          {check.needsNotice.length > 0 && (
             <div className="rosterStatusNotice" role="status">
-              <p>
-                {plural(check.shortNotice.length, "change is", "changes are")} less than {ROSTER_CHANGE_NOTICE_DAYS} days
-                away. The award needs {ROSTER_CHANGE_NOTICE_DAYS} days' notice of a roster change, unless the person
-                agrees. Check with them first.
+              <p className="rosterStatusNoticeTitle">
+                {plural(check.needsNotice.length, "change needs", "changes need")} notice or the person's agreement.
+                Check with them first.
               </p>
-              <ChangeList changes={check.shortNotice} staffNames={staffNames} />
+              {NOTICE_ORDER.map((rule) => {
+                const covered = check.needsNotice.filter((item) => item.rule === rule).map((item) => item.change);
+                if (covered.length === 0) return null;
+                return (
+                  <div key={rule} className="rosterStatusNoticeGroup">
+                    <p>{NOTICE_WORDS[rule]}</p>
+                    <ChangeList changes={covered} staffNames={staffNames} />
+                  </div>
+                );
+              })}
             </div>
           )}
 
