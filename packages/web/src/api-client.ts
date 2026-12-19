@@ -1,5 +1,5 @@
 import { fetchAuthSession } from "aws-amplify/auth";
-import type { EmploymentType, OpeningHours, StandingShifts } from "@eebra/core/types";
+import type { EmploymentType, OpeningHours, PublishedCopy, RosterStatus, StandingShifts } from "@eebra/core/types";
 import type { SkippedShift } from "@eebra/core/standing-shifts";
 import type { AttentionStoreInput } from "@eebra/core/attention";
 import type { StoreWageSettings, StoreWageSettingsPatch } from "@eebra/core/store-wage-settings";
@@ -304,11 +304,21 @@ export interface NearbyShiftView {
   dayOffMoved: boolean;
 }
 
-export interface RosterWeekView {
+// Where a roster week is in its life. Status is null until the first shift is added or the week is published.
+export interface RosterWeekStatusView {
+  status: RosterStatus | null;
+  // Sent back when publishing, so a week changed meanwhile is never published unseen
+  updatedAt: string | null;
+  // The copy staff see, null until first published
+  published: PublishedCopy | null;
+  lockedAt: string | null;
+  lockedByEmail: string | null;
+}
+
+export interface RosterWeekView extends RosterWeekStatusView {
   weekStart: string;
   weekStartDay: number;
   days: string[];
-  status: "draft" | null;
   shifts: RosterShiftView[];
   // Shifts from the day before the week that run past midnight, used only for cover
   previousOvernight: RosterShiftView[];
@@ -363,6 +373,22 @@ export async function clearRosterShift(
   staffId: string,
 ): Promise<void> {
   await callApi<void>(rosterShiftRoute(storeId, weekStart, date, staffId), "DELETE");
+}
+
+// Publishes the week, or the changes since it was last published. updatedAt is the week as last loaded
+// (null for a week never started); a week changed since then gets a 409.
+export function publishRosterWeek(storeId: string, weekStart: string, updatedAt: string | null): Promise<RosterWeekStatusView> {
+  return callApi<RosterWeekStatusView>(`${rosterRoute(storeId, weekStart)}/publish`, "POST", { updatedAt });
+}
+
+// Locks a published week with no unpublished changes, so nothing in it can change
+export function lockRosterWeek(storeId: string, weekStart: string): Promise<RosterWeekStatusView> {
+  return callApi<RosterWeekStatusView>(`${rosterRoute(storeId, weekStart)}/lock`, "POST", {});
+}
+
+// Owners only: puts a locked week back to published
+export function unlockRosterWeek(storeId: string, weekStart: string): Promise<RosterWeekStatusView> {
+  return callApi<RosterWeekStatusView>(`${rosterRoute(storeId, weekStart)}/unlock`, "POST", {});
 }
 
 export interface RosterFillResult {

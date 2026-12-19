@@ -18,6 +18,7 @@ import {
 import { checkRosterRules, type RosterWarning } from "@eebra/core/roster-rules";
 import { AppFrame } from "../components/AppFrame";
 import { OwnerContact } from "../components/OwnerContact";
+import { RosterStatusBar } from "../components/RosterStatusBar";
 import { StorePicker } from "../components/StorePicker";
 import { useOwnerStores } from "../hooks/use-owner-stores";
 import {
@@ -31,6 +32,8 @@ import {
   fetchStaff,
   type NearbyShiftView,
   type RosterShiftView,
+  type RosterWeekStatusView,
+  type RosterWeekView,
   type ShiftTemplateView,
   type ShiftTickChange,
   type StaffView,
@@ -57,10 +60,42 @@ interface WeekData {
   previousOvernight: RosterShiftView[];
   // Shifts from three weeks before to the week after, for the wage estimate only
   nearbyShifts: NearbyShiftView[];
+  // Draft, published or locked, with the published copy
+  lifecycle: RosterWeekStatusView;
+}
+
+const NO_LIFECYCLE: RosterWeekStatusView = { status: null, updatedAt: null, published: null, lockedAt: null, lockedByEmail: null };
+
+function lifecycleOf(fetched: RosterWeekStatusView): RosterWeekStatusView {
+  return {
+    status: fetched.status,
+    updatedAt: fetched.updatedAt,
+    published: fetched.published,
+    lockedAt: fetched.lockedAt,
+    lockedByEmail: fetched.lockedByEmail,
+  };
+}
+
+// The parts of a loaded week the page keeps
+function weekPartsOf(fetched: RosterWeekView) {
+  return {
+    shifts: fetched.shifts,
+    previousOvernight: fetched.previousOvernight,
+    nearbyShifts: fetched.nearbyShifts,
+    lifecycle: lifecycleOf(fetched),
+  };
 }
 
 const NO_TEAM: TeamData = { storeId: "", phase: "loading", failure: "", staff: [], templates: [] };
-const NO_WEEK: WeekData = { key: "", phase: "loading", failure: "", shifts: [], previousOvernight: [], nearbyShifts: [] };
+const NO_WEEK: WeekData = {
+  key: "",
+  phase: "loading",
+  failure: "",
+  shifts: [],
+  previousOvernight: [],
+  nearbyShifts: [],
+  lifecycle: NO_LIFECYCLE,
+};
 
 // The cell's copy of a shift no longer matches any template, so it needs its own option in the list
 const SAVED_COPY = "saved";
@@ -374,14 +409,7 @@ export function RosterPage() {
     fetchRosterWeek(selectedStoreId, weekStart)
       .then((fetched) => {
         if (abandoned) return;
-        setWeek({
-          key,
-          phase: "ready",
-          failure: "",
-          shifts: fetched.shifts,
-          previousOvernight: fetched.previousOvernight,
-          nearbyShifts: fetched.nearbyShifts,
-        });
+        setWeek({ key, phase: "ready", failure: "", ...weekPartsOf(fetched) });
       })
       .catch((caught: unknown) => {
         if (abandoned) return;
@@ -527,9 +555,22 @@ export function RosterPage() {
         return { ...current, shifts: saved ? [...others, saved] : others };
       });
     } catch (caught) {
-      if (shownWeekKey.current === savingFor) setSaveProblem(describeFailure(caught));
+      if (shownWeekKey.current !== savingFor) return;
+      setSaveProblem(describeFailure(caught));
+      // Locked somewhere else meanwhile: load the week again so the page shows it locked
+      if (caught instanceof ApiRejection && caught.statusCode === 409) await reloadWeekQuietly(savingFor);
     } finally {
       setBusyCells((current) => current.filter((id) => id !== busyId));
+    }
+  }
+
+  // Loads the week again after the server refused a change, keeping any message on screen
+  async function reloadWeekQuietly(loadedFor: string) {
+    try {
+      const fetched = await fetchRosterWeek(selectedStoreId, weekStart);
+      setWeek((current) => (current.key !== loadedFor ? current : { ...current, ...weekPartsOf(fetched) }));
+    } catch {
+      // The message already on screen is enough
     }
   }
 
@@ -554,16 +595,7 @@ export function RosterPage() {
       if (caught instanceof ApiRejection && (caught.statusCode === 409 || caught.statusCode === 404)) {
         try {
           const fetched = await fetchRosterWeek(selectedStoreId, savingWeek);
-          setWeek((current) =>
-            current.key !== savingFor
-              ? current
-              : {
-                  ...current,
-                  shifts: fetched.shifts,
-                  previousOvernight: fetched.previousOvernight,
-                  nearbyShifts: fetched.nearbyShifts,
-                },
-          );
+          setWeek((current) => (current.key !== savingFor ? current : { ...current, ...weekPartsOf(fetched) }));
           if (shownWeekKey.current === savingFor) {
             setSaveProblem("That shift was changed somewhere else, so the roster was reloaded. Check it and tick again.");
           }
@@ -737,7 +769,7 @@ export function RosterPage() {
             id={inputId}
             type="checkbox"
             checked={checked}
-            disabled={busy}
+            disabled={busy || weekLocked}
             onChange={() => void saveTick(shift, change)}
           />
           {label}
@@ -762,7 +794,7 @@ export function RosterPage() {
         }`}
         shift={shiftByCell.get(key)}
         templates={team.templates}
-        busy={busyCells.includes(`${weekKey}|${key}`)}
+        busy={weekLocked || busyCells.includes(`${weekKey}|${key}`)}
         onPick={(templateId) => void pickShift(member.staffId, date, templateId)}
       />
     );
@@ -830,7 +862,9 @@ export function RosterPage() {
         setFillResult({ key: fillingFor, text: describeFill(result.added.length, result.skipped) });
       }
     } catch (caught) {
-      if (shownWeekKey.current === fillingFor) setSaveProblem(describeFailure(caught));
+      if (shownWeekKey.current !== fillingFor) return;
+      setSaveProblem(describeFailure(caught));
+      if (caught instanceof ApiRejection && caught.statusCode === 409) await reloadWeekQuietly(fillingFor);
     } finally {
       setFilling(false);
     }
@@ -858,6 +892,9 @@ export function RosterPage() {
   }
 
   const hasTeam = team.staff.length > 0 && team.templates.length > 0;
+  // A locked week refuses every change, so its cells, ticks and Fill are switched off
+  const weekLocked = ready && week.lifecycle.status === "locked";
+  const staffNames = new Map(team.staff.map((member) => [member.staffId, member.fullName]));
   const openingHours = chosenStore?.openingHours;
 
   // Cover per day, or nothing when the store has no opening hours yet.
@@ -1206,7 +1243,26 @@ export function RosterPage() {
             </p>
           )}
 
-          {ready && hasTeam && fillPlan.add.length > 0 && (
+          {ready && hasTeam && (
+            <RosterStatusBar
+              key={weekKey}
+              storeId={selectedStoreId}
+              weekStart={weekStart}
+              today={today}
+              lifecycle={week.lifecycle}
+              shifts={week.shifts}
+              staffNames={staffNames}
+              isOwner={isOwner}
+              onLifecycle={(next) =>
+                setWeek((current) => (current.key !== weekKey ? current : { ...current, lifecycle: next }))
+              }
+              onReloaded={(fetched) =>
+                setWeek((current) => (current.key !== weekKey ? current : { ...current, ...weekPartsOf(fetched) }))
+              }
+            />
+          )}
+
+          {ready && hasTeam && !weekLocked && fillPlan.add.length > 0 && (
             <div className="rosterFillBanner">
               <p>
                 Standing shifts can fill{" "}
@@ -1455,7 +1511,7 @@ export function RosterPage() {
                             id={inputId}
                             type="checkbox"
                             checked={shift.dayOffMoved}
-                            disabled={busy}
+                            disabled={busy || weekLocked}
                             onChange={() => void saveTick(shift, { dayOffMoved: !shift.dayOffMoved })}
                           />
                           {member.fullName} agreed to move it
