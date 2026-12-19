@@ -22,6 +22,7 @@ import { dayOffPatternThatCounts, staffWageExtrasOf } from "@eebra/core/staff-wa
 import {
   PUBLISH_HISTORY_PAGE_SIZE,
   buildPublishHistoryEntry,
+  canLockWeek,
   publishedChanges,
   toPublishedShift,
 } from "@eebra/core/roster-lifecycle";
@@ -885,10 +886,26 @@ rostersRouter.get("/:weekStart/history", async (req, res) => {
 });
 
 // Locks a published week so nothing in it can change. Refused while it has unpublished changes, so the
-// locked week is always the one staff saw. Owners and managers can lock. Locking twice is fine.
+// locked week is always the one staff saw, and until the week is over, so a sick call or a replacement can
+// still be recorded while it runs. Owners and managers can lock. Locking twice is fine. Body { today }.
 rostersRouter.post("/:weekStart/lock", async (req, res) => {
   const weekStart = checkWeekStart(req.params.weekStart, res);
   if (!weekStart) return;
+  const body: unknown = req.body;
+  if (typeof body !== "object" || body === null || Array.isArray(body)) {
+    res.status(400).json({ error: "Send today's date as today" });
+    return;
+  }
+  const unknownKey = Object.keys(body).find((key) => key !== "today");
+  if (unknownKey !== undefined) {
+    res.status(400).json({ error: `Unknown field: ${unknownKey}` });
+    return;
+  }
+  const todayReading = readBrowserToday((body as { today?: unknown }).today);
+  if ("error" in todayReading) {
+    res.status(400).json({ error: todayReading.error });
+    return;
+  }
 
   const storePartition = `STORE#${readGatedStore(res).storeId}`;
   const { header, shifts } = await readWeek(storePartition, weekStart);
@@ -898,6 +915,10 @@ rostersRouter.post("/:weekStart/lock", async (req, res) => {
   }
   if (header.status === "locked") {
     res.json(toWeekStatusView(header));
+    return;
+  }
+  if (!canLockWeek(weekStart, todayReading.today)) {
+    res.status(409).json({ error: `This week can be locked once it has ended, after ${addDays(weekStart, 6)}` });
     return;
   }
   const changes = publishedChanges(header.published?.shifts ?? [], shifts);
