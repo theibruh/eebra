@@ -109,6 +109,30 @@ describe("rosters", () => {
       assert.deepEqual(Object.keys(first).sort(), ["endDate", "kind", "requestId", "shortNotice", "staffId", "startDate", "status"]);
     });
 
+    it("sends the approved availability in force for the week, and nothing else", async () => {
+      const days = { "1": null, "2": null, "3": null, "4": null, "5": null, "6": null, "7": null };
+      const put = (id: string, from: string, status: string, who = staffId) =>
+        dynamo.put({
+          PK: `STORE#${storeId}`, SK: `AVAIL#${who}#${from}#${id}`, orgId: org.orgId, storeId, availabilityId: id, staffId: who,
+          days, effectiveFrom: from, note: "private", status, daysGiven: 20, daysRequired: 14, shortNotice: false, createdAt: "x",
+          createdByUserId: "u", createdByEmail: "e@example.com", createdByManager: false, updatedAt: "x",
+        });
+      put("01ARZ3NDEKTSV4RRFFQ69G5FB1", addDaysTo(pastWeek, -60), "approved");
+      put("01ARZ3NDEKTSV4RRFFQ69G5FB2", addDaysTo(pastWeek, -20), "approved");
+      put("01ARZ3NDEKTSV4RRFFQ69G5FB3", addDaysTo(pastWeek, 3), "approved");
+      put("01ARZ3NDEKTSV4RRFFQ69G5FB4", addDaysTo(pastWeek, 7), "approved");
+      put("01ARZ3NDEKTSV4RRFFQ69G5FB5", addDaysTo(pastWeek, -5), "pending");
+      put("01ARZ3NDEKTSV4RRFFQ69G5FB6", addDaysTo(pastWeek, -5), "rejected", otherStaff);
+      const reply = await call("GET", week(pastWeek), { token });
+      assert.equal(reply.status, 200, reply.text);
+      assert.deepEqual(
+        reply.body.availability.map((item: { effectiveFrom: string }) => item.effectiveFrom).sort(),
+        [addDaysTo(pastWeek, -20), addDaysTo(pastWeek, 3)].sort(),
+        "the pattern in force and the one that starts mid week",
+      );
+      assert.ok(!JSON.stringify(reply.body.availability).includes("private"));
+    });
+
     it("sends an empty time off list for a quiet week", async () => {
       const reply = await call("GET", week(pastWeek), { token });
       assert.deepEqual(reply.body.timeOff, []);

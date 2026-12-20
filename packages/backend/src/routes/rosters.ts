@@ -1,3 +1,4 @@
+import type { AvailabilityRecord } from "@eebra/core/staff-availability";
 import { isActiveStatus, type StaffRequestRecord } from "@eebra/core/staff-requests";
 import { Router, type Response } from "express";
 import { ConditionalCheckFailedException, DynamoDBClient, TransactionCanceledException } from "@aws-sdk/client-dynamodb";
@@ -305,7 +306,7 @@ rostersRouter.get("/:weekStart", async (req, res) => {
   // One Query over every week from firstWeek to lastWeek. The week start day is locked once rosters exist,
   // so every week key in this range is one of those weeks. "~" sorts after "#", so the last week's shifts are in.
   const weekEnd = addDays(weekStart, 6);
-  const [items, requestItems] = await Promise.all([
+  const [items, requestItems, availabilityItems] = await Promise.all([
     queryEvery<RosterRecord | RosterShiftRecord>({
       TableName: rosterTableName,
       KeyConditionExpression: "PK = :storePartition AND SK BETWEEN :fromKey AND :toKey",
@@ -325,7 +326,32 @@ rostersRouter.get("/:weekStart", async (req, res) => {
         ":toKey": `REQUEST#${weekEnd}#~`,
       },
     }),
+    // Approved weekly availability. Pending and closed changes don't count for the roster.
+    queryEvery<AvailabilityRecord>({
+      TableName: rosterTableName,
+      KeyConditionExpression: "PK = :storePartition AND SK BETWEEN :fromKey AND :toKey",
+      ExpressionAttributeValues: {
+        ":storePartition": `STORE#${store.storeId}`,
+        ":fromKey": "AVAIL#",
+        ":toKey": "AVAIL#~",
+      },
+    }),
   ]);
+  // Per person, the pattern in force at the start of the week plus any that start during it
+  const inForceFrom = new Map<string, string>();
+  for (const record of availabilityItems) {
+    if (record.status !== "approved" || record.effectiveFrom > weekStart) continue;
+    const best = inForceFrom.get(record.staffId);
+    if (best === undefined || record.effectiveFrom > best) inForceFrom.set(record.staffId, record.effectiveFrom);
+  }
+  const availability = availabilityItems
+    .filter(
+      (record) =>
+        record.status === "approved" &&
+        record.effectiveFrom <= weekEnd &&
+        (record.effectiveFrom > weekStart || inForceFrom.get(record.staffId) === record.effectiveFrom),
+    )
+    .map((record) => ({ staffId: record.staffId, effectiveFrom: record.effectiveFrom, days: record.days }));
   // Waiting and approved requests show on the grid. Rejected and cancelled ones are over.
   const timeOff = requestItems
     .filter((request) => isActiveStatus(request.status) && request.endDate >= weekStart)
@@ -362,6 +388,8 @@ rostersRouter.get("/:weekStart", async (req, res) => {
     nearbyShifts: otherShifts.map(toNearbyShift),
     // Approved and waiting time off that touches this week, for the blocked days on the grid
     timeOff,
+    // Approved availability patterns in force this week, for the roster's outside availability warnings
+    availability,
   });
 });
 
