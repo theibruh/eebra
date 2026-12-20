@@ -32,6 +32,9 @@ export const handler = async (event: PostConfirmationConfirmSignUpTriggerEvent) 
               orgId,
               name: `${email}'s Organisation`,
               plan: "free",
+              // Saved here so managers' "ask the owner" lines need one read
+              ownerEmail: email,
+              staffAccountCount: 0,
               createdAt: timestamp,
             },
             ConditionExpression: "attribute_not_exists(PK)",

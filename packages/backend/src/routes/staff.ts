@@ -7,7 +7,14 @@ import {
   PutCommand,
   UpdateCommand,
   DeleteCommand,
+  TransactWriteCommand,
 } from "@aws-sdk/lib-dynamodb";
+import {
+  LimitExceededException,
+  TooManyRequestsException,
+  UnsupportedUserStateException,
+  UsernameExistsException,
+} from "@aws-sdk/client-cognito-identity-provider";
 import { ulid } from "ulid";
 import {
   EMPLOYMENT_TYPES,
@@ -34,6 +41,25 @@ import {
   type StaffWageExtrasPatch,
 } from "@eebra/core/staff-wage-settings";
 import type { AwardCode } from "@eebra/core/awards/award-types";
+import { normalizeInviteEmail, planStaffInvite } from "@eebra/core/staff-access";
+import { STAFF_ACCOUNT_CEILING, SUPPORT_EMAIL } from "@eebra/core/constants";
+import type { StaffLink, UserRecord } from "@eebra/core/types";
+import {
+  NO_ACCESS,
+  accessViewOf,
+  createCognitoLogin,
+  deleteCognitoLogin,
+  findLoginByEmail,
+  isTransactionRefusal,
+  readLinkedLogins,
+  readLogin,
+  refusedAt,
+  removeStaffAccess,
+  resendCognitoInvite,
+  staffLinkUpdate,
+  toLoginSummary,
+  type StaffAccessView,
+} from "../staff-logins";
 
 const staffDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 const staffTableName = process.env.EEBRA_TABLE_NAME!;
@@ -76,7 +102,7 @@ function fail(message: string): ParseOutcome {
 }
 
 // A saved level from an award the store no longer pays under reads as not set
-function toStaffView(record: StaffRecord, storeAwardCode: AwardCode | null) {
+function toStaffView(record: StaffRecord, storeAwardCode: AwardCode | null, access: StaffAccessView) {
   return {
     staffId: record.staffId,
     storeId: record.storeId,
@@ -94,9 +120,17 @@ function toStaffView(record: StaffRecord, storeAwardCode: AwardCode | null) {
     ...staffWageExtrasOf(record),
     contactEmail: record.contactEmail,
     contactPhone: record.contactPhone,
+    // Whether they can sign in: none, invited (not signed in yet) or active
+    access,
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,
   };
+}
+
+// The access of one saved entry, reading its login only when it has one
+async function accessOfRecord(orgId: string, record: StaffRecord): Promise<StaffAccessView> {
+  if (!record.userId) return NO_ACCESS;
+  return accessViewOf(await readLogin(orgId, record.userId));
 }
 
 function readOptionalText(raw: unknown, ceiling: number, label: string): TextReading {
@@ -395,7 +429,7 @@ export const staffRouter = Router({ mergeParams: true });
 staffRouter.use(gateStoreAccess);
 
 // One store has a modest roster, so a single Query page is enough for now
-staffRouter.get("/", async (_req, res) => {
+staffRouter.get("/", async (req, res) => {
   const found = await staffDocClient.send(
     new QueryCommand({
       TableName: staffTableName,
@@ -407,7 +441,12 @@ staffRouter.get("/", async (_req, res) => {
     }),
   );
   const records = (found.Items ?? []) as StaffRecord[];
-  res.json({ staff: records.map((record) => toStaffView(record, storeAwardFrom(res))) });
+  const logins = await readLinkedLogins(req.auth!.orgId, records);
+  res.json({
+    staff: records.map((record) =>
+      toStaffView(record, storeAwardFrom(res), record.userId ? accessViewOf(logins.get(record.userId)) : NO_ACCESS),
+    ),
+  });
 });
 
 staffRouter.post("/", async (req, res) => {
@@ -479,7 +518,7 @@ staffRouter.post("/", async (req, res) => {
       ConditionExpression: "attribute_not_exists(PK)",
     }),
   );
-  res.status(201).json(toStaffView(freshRecord, storeAwardFrom(res)));
+  res.status(201).json(toStaffView(freshRecord, storeAwardFrom(res), NO_ACCESS));
 });
 
 staffRouter.patch("/:staffId", async (req, res) => {
@@ -591,7 +630,8 @@ staffRouter.patch("/:staffId", async (req, res) => {
         ReturnValues: "ALL_NEW",
       }),
     );
-    res.json(toStaffView(changed.Attributes as StaffRecord, storeAwardFrom(res)));
+    const changedRecord = changed.Attributes as StaffRecord;
+    res.json(toStaffView(changedRecord, storeAwardFrom(res), await accessOfRecord(req.auth!.orgId, changedRecord)));
   } catch (caught) {
     if (caught instanceof ConditionalCheckFailedException) {
       // Having just read the record, a failed check means someone changed or deleted it meanwhile
@@ -623,20 +663,295 @@ staffRouter.delete("/:staffId", async (req, res) => {
     return;
   }
 
+  // Their sign in goes first, so a deleted person can never still sign in
+  const savedLookup = await staffDocClient.send(
+    new GetCommand({
+      TableName: staffTableName,
+      Key: { PK: `STORE#${storeIdFrom(res)}`, SK: `STAFF#${staffId}` },
+      ConsistentRead: true,
+    }),
+  );
+  const saved = savedLookup.Item as StaffRecord | undefined;
+  if (saved?.userId) {
+    const removal = await removeStaffAccess(req.auth!.orgId, { storeId: storeIdFrom(res), staffId }, saved.userId);
+    if (removal === "changedMeanwhile") {
+      res.status(409).json({ error: "This person's sign in was just changed somewhere else. Reload and try again" });
+      return;
+    }
+  }
+
   try {
     await staffDocClient.send(
       new DeleteCommand({
         TableName: staffTableName,
         Key: { PK: `STORE#${storeIdFrom(res)}`, SK: `STAFF#${staffId}` },
-        ConditionExpression: "attribute_exists(PK)",
+        // Refused if someone gave them a sign in after the read above, so no login is left pointing nowhere
+        ConditionExpression: "attribute_exists(PK) AND attribute_not_exists(userId)",
       }),
     );
     res.status(204).end();
   } catch (caught) {
     if (caught instanceof ConditionalCheckFailedException) {
+      const stillThere = await readStaffRecord(storeIdFrom(res), staffId);
+      if (stillThere) {
+        res.status(409).json({ error: "This person was just given a sign in. Reload and try again" });
+        return;
+      }
       res.status(404).json({ error: "Staff member not found" });
       return;
     }
     throw caught;
   }
+});
+const INVITE_EMAIL_LIMIT_MESSAGE = `Eebra has sent as many invite emails as it can for now. Try again tomorrow, or contact Eebra support at ${SUPPORT_EMAIL}`;
+
+function readStaffIdParam(req: Request): string | undefined {
+  const rawStaffId = req.params.staffId;
+  return typeof rawStaffId === "string" && ULID_SHAPE.test(rawStaffId) ? rawStaffId : undefined;
+}
+
+async function readStaffRecord(storeId: string, staffId: string): Promise<StaffRecord | undefined> {
+  const found = await staffDocClient.send(
+    new GetCommand({
+      TableName: staffTableName,
+      Key: { PK: `STORE#${storeId}`, SK: `STAFF#${staffId}` },
+      ConsistentRead: true,
+    }),
+  );
+  return found.Item as StaffRecord | undefined;
+}
+
+// The invite email becomes their contact email, so the Staff list shows where it went
+function contactEmailChange(record: StaffRecord, email: string) {
+  return record.contactEmail === email ? undefined : { email, savedStamp: record.updatedAt };
+}
+
+// Gives a person on the Staff list their own sign in. A new email makes a login and Cognito emails a
+// temporary password; an email that is already a login in this business is linked, with no new email;
+// before they sign in, inviting again sends the email again.
+staffRouter.post("/:staffId/access", async (req, res) => {
+  const caller = req.auth!;
+  const storeId = storeIdFrom(res);
+  const staffId = readStaffIdParam(req);
+  if (!staffId) {
+    res.status(400).json({ error: "Invalid staff id" });
+    return;
+  }
+  const body: unknown = req.body;
+  if (typeof body !== "object" || body === null || Array.isArray(body)) {
+    res.status(400).json({ error: "Send a JSON object" });
+    return;
+  }
+  const fields = body as Record<string, unknown>;
+  if (Object.keys(fields).some((key) => key !== "email")) {
+    res.status(400).json({ error: "Only an email can be sent" });
+    return;
+  }
+  const email = normalizeInviteEmail(fields.email);
+  if (!email) {
+    res.status(400).json({ error: "Enter a valid email address" });
+    return;
+  }
+
+  const record = await readStaffRecord(storeId, staffId);
+  if (!record) {
+    res.status(404).json({ error: "Staff member not found" });
+    return;
+  }
+  const link: StaffLink = { storeId, staffId };
+  const linkedLogin = record.userId ? await readLogin(caller.orgId, record.userId) : undefined;
+  const emailLogin = await findLoginByEmail(email);
+  const plan = planStaffInvite({
+    orgId: caller.orgId,
+    link,
+    linkedLogin: linkedLogin ? toLoginSummary(linkedLogin) : null,
+    emailLogin: emailLogin === null || emailLogin === "noRecord" ? emailLogin : toLoginSummary(emailLogin),
+  });
+
+  const respond = async (status: number, outcome: "invited" | "linked" | "resent") => {
+    const fresh = (await readStaffRecord(storeId, staffId)) ?? record;
+    res.status(status).json({ outcome, staff: toStaffView(fresh, storeAwardFrom(res), await accessOfRecord(caller.orgId, fresh)) });
+  };
+
+  switch (plan.kind) {
+    case "alreadyActive":
+      res.status(409).json({ error: `${record.fullName} can already sign in` });
+      return;
+    case "linkedToOtherLogin":
+      res.status(409).json({
+        error: `${record.fullName} already signs in as ${plan.linkedEmail}. Remove that access first to use a different email`,
+      });
+      return;
+    case "loginTakenAtStore":
+      res.status(409).json({ error: "That email already belongs to someone else on this store's Staff list" });
+      return;
+    case "otherBusiness":
+      res.status(409).json({
+        error: `That email already has an Eebra account with another business. Use a different email, or contact Eebra support at ${SUPPORT_EMAIL} if that's a problem`,
+      });
+      return;
+    case "unfinishedAccount":
+      res.status(409).json({
+        error: `That email has an Eebra sign up that was never finished. Use a different email, or contact Eebra support at ${SUPPORT_EMAIL}`,
+      });
+      return;
+
+    case "resend":
+      try {
+        await resendCognitoInvite(email);
+      } catch (err) {
+        // They chose their own password but haven't opened Eebra since, so they already have access
+        if (err instanceof UnsupportedUserStateException) {
+          res.status(409).json({ error: `${record.fullName} has already set their password and can sign in` });
+          return;
+        }
+        if (err instanceof LimitExceededException || err instanceof TooManyRequestsException) {
+          res.status(429).json({ error: INVITE_EMAIL_LIMIT_MESSAGE });
+          return;
+        }
+        throw err;
+      }
+      await respond(200, "resent");
+      return;
+
+    case "link": {
+      const login = plan.login;
+      try {
+        await staffDocClient.send(
+          new TransactWriteCommand({
+            TransactItems: [
+              {
+                Update: {
+                  TableName: staffTableName,
+                  Key: { PK: `ORG#${caller.orgId}`, SK: `USER#${login.userId}` },
+                  UpdateExpression: "SET staffLinks = :links",
+                  // Locked on the number of links read, so a link added meanwhile is never lost
+                  ConditionExpression:
+                    login.staffLinks.length === 0
+                      ? "attribute_exists(PK) AND (attribute_not_exists(staffLinks) OR size(staffLinks) = :zero)"
+                      : "size(staffLinks) = :readCount",
+                  ExpressionAttributeValues: {
+                    ":links": [...login.staffLinks, link],
+                    ...(login.staffLinks.length === 0 ? { ":zero": 0 } : { ":readCount": login.staffLinks.length }),
+                  },
+                },
+              },
+              { Update: staffLinkUpdate(link, record.userId ?? null, login.userId, contactEmailChange(record, email)) },
+            ],
+          }),
+        );
+      } catch (caught) {
+        if (isTransactionRefusal(caught)) {
+          res.status(409).json({ error: "This person or their sign in was just changed somewhere else. Reload and try again" });
+          return;
+        }
+        throw caught;
+      }
+      await respond(200, "linked");
+      return;
+    }
+
+    case "create": {
+      // A quick look first, so nobody is emailed when the business is already full. The transaction below is the real guard.
+      const meta = await staffDocClient.send(
+        new GetCommand({ TableName: staffTableName, Key: { PK: `ORG#${caller.orgId}`, SK: "META" } }),
+      );
+      const fullMessage = `An organisation can have up to ${STAFF_ACCOUNT_CEILING} staff sign ins. To add more, contact Eebra support at ${SUPPORT_EMAIL}`;
+      if (((meta.Item?.staffAccountCount as number | undefined) ?? 0) >= STAFF_ACCOUNT_CEILING) {
+        res.status(409).json({ error: fullMessage });
+        return;
+      }
+
+      let cognitoSub: string;
+      try {
+        cognitoSub = await createCognitoLogin(email);
+      } catch (err) {
+        // Someone took the email between the lookup and now
+        if (err instanceof UsernameExistsException) {
+          res.status(409).json({ error: "That email was just given an Eebra account. Try again" });
+          return;
+        }
+        if (err instanceof LimitExceededException || err instanceof TooManyRequestsException) {
+          res.status(429).json({ error: INVITE_EMAIL_LIMIT_MESSAGE });
+          return;
+        }
+        throw err;
+      }
+
+      const stamp = new Date().toISOString();
+      const login: UserRecord = {
+        PK: `ORG#${caller.orgId}`,
+        SK: `USER#${cognitoSub}`,
+        GSI1PK: `SUB#${cognitoSub}`,
+        GSI1SK: "USER",
+        orgId: caller.orgId,
+        userId: cognitoSub,
+        cognitoSub,
+        email,
+        name: null,
+        role: "staff",
+        storeIds: [],
+        staffLinks: [link],
+        createdAt: stamp,
+      };
+      try {
+        await staffDocClient.send(
+          new TransactWriteCommand({
+            TransactItems: [
+              { Put: { TableName: staffTableName, Item: login, ConditionExpression: "attribute_not_exists(PK)" } },
+              { Update: staffLinkUpdate(link, record.userId ?? null, cognitoSub, contactEmailChange(record, email)) },
+              {
+                Update: {
+                  TableName: staffTableName,
+                  Key: { PK: `ORG#${caller.orgId}`, SK: "META" },
+                  UpdateExpression: "ADD staffAccountCount :one",
+                  ConditionExpression:
+                    "attribute_exists(PK) AND (attribute_not_exists(staffAccountCount) OR staffAccountCount < :ceiling)",
+                  ExpressionAttributeValues: { ":one": 1, ":ceiling": STAFF_ACCOUNT_CEILING },
+                },
+              },
+            ],
+          }),
+        );
+      } catch (caught) {
+        // Undo the Cognito login so the email can be invited again
+        await deleteCognitoLogin(email).catch((undoErr: unknown) => {
+          console.error("Could not undo the Cognito user after a failed staff invite:", undoErr);
+        });
+        if (refusedAt(caught, 2)) {
+          res.status(409).json({ error: fullMessage });
+          return;
+        }
+        if (isTransactionRefusal(caught)) {
+          res.status(409).json({ error: "This person was just changed somewhere else. Reload and try again" });
+          return;
+        }
+        throw caught;
+      }
+      await respond(201, "invited");
+      return;
+    }
+  }
+});
+
+// Takes away this person's sign in at this store. If it was their only store, their login is deleted.
+// Always 204, even when they had no sign in, so a retry is harmless.
+staffRouter.delete("/:staffId/access", async (req, res) => {
+  const storeId = storeIdFrom(res);
+  const staffId = readStaffIdParam(req);
+  if (!staffId) {
+    res.status(400).json({ error: "Invalid staff id" });
+    return;
+  }
+  const record = await readStaffRecord(storeId, staffId);
+  if (!record?.userId) {
+    res.status(204).end();
+    return;
+  }
+  const removal = await removeStaffAccess(req.auth!.orgId, { storeId, staffId }, record.userId);
+  if (removal === "changedMeanwhile") {
+    res.status(409).json({ error: "This person's sign in was just changed somewhere else. Reload and try again" });
+    return;
+  }
+  res.status(204).end();
 });

@@ -57,7 +57,7 @@ export default $config({
             inviteMessageTemplate: {
               emailSubject: "You have been invited to Eebra",
               emailMessage:
-                "You have been invited to manage stores on Eebra.<br><br>" +
+                "You have been invited to Eebra, the rostering app your workplace uses.<br><br>" +
                 "Sign in with your email {username} and this temporary password: {####}<br><br>" +
                 "You will choose your own password when you first sign in. The temporary password works for 7 days.",
               // AWS requires this even though the pool never sends SMS

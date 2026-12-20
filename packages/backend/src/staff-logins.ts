@@ -1,0 +1,305 @@
+import { DynamoDBClient, TransactionCanceledException } from "@aws-sdk/client-dynamodb";
+import {
+  BatchGetCommand,
+  DynamoDBDocumentClient,
+  GetCommand,
+  QueryCommand,
+  TransactWriteCommand,
+  UpdateCommand,
+} from "@aws-sdk/lib-dynamodb";
+import {
+  AdminCreateUserCommand,
+  AdminDeleteUserCommand,
+  AdminGetUserCommand,
+  CognitoIdentityProviderClient,
+  UserNotFoundException,
+} from "@aws-sdk/client-cognito-identity-provider";
+import type { StaffLink, StaffRecord, UserRecord } from "@eebra/core/types";
+import {
+  planAccessRemoval,
+  staffAccessStatus,
+  type LoginSummary,
+  type StaffAccessStatus,
+} from "@eebra/core/staff-access";
+
+// Shared by the staff routes (invite, list, remove, delete) and the managers route (remove a
+// manager who also had shift links). Logins are USER# items in the org partition.
+
+const loginDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
+const loginTableName = process.env.EEBRA_TABLE_NAME!;
+const cognito = new CognitoIdentityProviderClient({});
+const userPoolId = process.env.USER_POOL_ID!;
+
+// BatchGetItem takes at most 100 keys a call
+const BATCH_GET_CEILING = 100;
+
+export interface StaffAccessView {
+  status: StaffAccessStatus;
+  // The email they sign in with, which may differ from the contact email if that was edited later
+  email: string | null;
+}
+
+export const NO_ACCESS: StaffAccessView = { status: "none", email: null };
+
+export function toLoginSummary(record: UserRecord): LoginSummary {
+  return {
+    userId: record.userId,
+    orgId: record.orgId,
+    email: record.email,
+    role: record.role,
+    staffLinks: record.staffLinks ?? [],
+    firstSignedInAt: record.firstSignedInAt ?? null,
+  };
+}
+
+export function accessViewOf(login: UserRecord | undefined): StaffAccessView {
+  if (!login) return NO_ACCESS;
+  return { status: staffAccessStatus(toLoginSummary(login)), email: login.email };
+}
+
+export async function readLogin(orgId: string, userId: string): Promise<UserRecord | undefined> {
+  const found = await loginDocClient.send(
+    new GetCommand({
+      TableName: loginTableName,
+      Key: { PK: `ORG#${orgId}`, SK: `USER#${userId}` },
+      ConsistentRead: true,
+    }),
+  );
+  return found.Item as UserRecord | undefined;
+}
+
+// The logins linked to a page of Staff list entries, keyed by userId, read in batches of 100
+export async function readLinkedLogins(orgId: string, records: StaffRecord[]): Promise<Map<string, UserRecord>> {
+  const userIds = [...new Set(records.map((record) => record.userId).filter((id): id is string => typeof id === "string"))];
+  const logins = new Map<string, UserRecord>();
+  for (let start = 0; start < userIds.length; start += BATCH_GET_CEILING) {
+    let pending: Record<string, unknown>[] | undefined = userIds
+      .slice(start, start + BATCH_GET_CEILING)
+      .map((userId) => ({ PK: `ORG#${orgId}`, SK: `USER#${userId}` }));
+    // DynamoDB may hand back some keys unread when busy, so ask again for those
+    while (pending && pending.length > 0) {
+      const batch = await loginDocClient.send(
+        new BatchGetCommand({ RequestItems: { [loginTableName]: { Keys: pending } } }),
+      );
+      for (const item of (batch.Responses?.[loginTableName] ?? []) as UserRecord[]) {
+        logins.set(item.userId, item);
+      }
+      pending = batch.UnprocessedKeys?.[loginTableName]?.Keys as Record<string, unknown>[] | undefined;
+    }
+  }
+  return logins;
+}
+
+// What the sign in service knows about an email: null when unused, "noRecord" when it exists
+// there with no Eebra login record (an unfinished sign up), otherwise the login record
+export async function findLoginByEmail(email: string): Promise<UserRecord | "noRecord" | null> {
+  let cognitoSub: string | undefined;
+  try {
+    const found = await cognito.send(new AdminGetUserCommand({ UserPoolId: userPoolId, Username: email }));
+    cognitoSub = found.UserAttributes?.find((attribute) => attribute.Name === "sub")?.Value;
+  } catch (err) {
+    if (err instanceof UserNotFoundException) return null;
+    throw err;
+  }
+  if (!cognitoSub) return "noRecord";
+
+  const found = await loginDocClient.send(
+    new QueryCommand({
+      TableName: loginTableName,
+      IndexName: "gsi1",
+      KeyConditionExpression: "GSI1PK = :sub AND GSI1SK = :userSort",
+      ExpressionAttributeValues: { ":sub": `SUB#${cognitoSub}`, ":userSort": "USER" },
+    }),
+  );
+  return (found.Items?.[0] as UserRecord | undefined) ?? "noRecord";
+}
+
+// Cognito makes the login and emails a temporary password. Returns the new login's sub.
+export async function createCognitoLogin(email: string): Promise<string> {
+  const created = await cognito.send(
+    new AdminCreateUserCommand({
+      UserPoolId: userPoolId,
+      Username: email,
+      UserAttributes: [
+        { Name: "email", Value: email },
+        { Name: "email_verified", Value: "true" },
+      ],
+      DesiredDeliveryMediums: ["EMAIL"],
+    }),
+  );
+  const cognitoSub = created.User?.Attributes?.find((attribute) => attribute.Name === "sub")?.Value;
+  if (!cognitoSub) throw new Error("Cognito created the user without a sub");
+  return cognitoSub;
+}
+
+// A fresh temporary password, emailed again. Only works before they choose their own password.
+export async function resendCognitoInvite(email: string): Promise<void> {
+  await cognito.send(
+    new AdminCreateUserCommand({
+      UserPoolId: userPoolId,
+      Username: email,
+      MessageAction: "RESEND",
+      DesiredDeliveryMediums: ["EMAIL"],
+    }),
+  );
+}
+
+export async function deleteCognitoLogin(email: string): Promise<void> {
+  try {
+    await cognito.send(new AdminDeleteUserCommand({ UserPoolId: userPoolId, Username: email }));
+  } catch (err) {
+    if (!(err instanceof UserNotFoundException)) throw err;
+  }
+}
+
+// Which write in a transaction was refused, by its place in the list
+export function refusedAt(caught: unknown, position: number): boolean {
+  if (!(caught instanceof TransactionCanceledException)) return false;
+  return caught.CancellationReasons?.[position]?.Code === "ConditionalCheckFailed";
+}
+
+export function isTransactionRefusal(caught: unknown): boolean {
+  return caught instanceof TransactionCanceledException;
+}
+
+// The update that sets or clears a Staff list entry's login, only if it still points where we read it.
+// An invite can also save the invite email as the contact email in the same write, since one
+// transaction may touch an item only once. That part is locked on the entry's updatedAt.
+export function staffLinkUpdate(
+  link: StaffLink,
+  expectedUserId: string | null,
+  nextUserId: string | null,
+  contactEmail?: { email: string; savedStamp: string },
+) {
+  const conditions = ["attribute_exists(PK)", expectedUserId === null ? "attribute_not_exists(userId)" : "userId = :expectedUser"];
+  const values: Record<string, unknown> = {};
+  if (expectedUserId !== null) values[":expectedUser"] = expectedUserId;
+
+  const setParts: string[] = [];
+  if (nextUserId !== null) {
+    setParts.push("userId = :nextUser");
+    values[":nextUser"] = nextUserId;
+  }
+  if (contactEmail) {
+    setParts.push("contactEmail = :contactEmail", "updatedAt = :now");
+    conditions.push("updatedAt = :savedStamp");
+    values[":contactEmail"] = contactEmail.email;
+    values[":now"] = new Date().toISOString();
+    values[":savedStamp"] = contactEmail.savedStamp;
+  }
+  const expression = [
+    setParts.length > 0 ? `SET ${setParts.join(", ")}` : "",
+    nextUserId === null ? "REMOVE userId" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+
+  return {
+    TableName: loginTableName,
+    Key: { PK: `STORE#${link.storeId}`, SK: `STAFF#${link.staffId}` },
+    UpdateExpression: expression,
+    ConditionExpression: conditions.join(" AND "),
+    ExpressionAttributeValues: values,
+  };
+}
+
+export type RemovalOutcome = "removed" | "changedMeanwhile";
+
+// Takes one Staff list entry's access away. When it was a staff login's last link, the login goes
+// too: Cognito first, then the table, so a retry after any failure still finishes the job.
+export async function removeStaffAccess(orgId: string, link: StaffLink, userId: string): Promise<RemovalOutcome> {
+  const login = await readLogin(orgId, userId);
+  if (!login) {
+    // The login is already gone, so only the entry's pointer is left to clear
+    try {
+      await loginDocClient.send(new TransactWriteCommand({ TransactItems: [{ Update: staffLinkUpdate(link, userId, null) }] }));
+    } catch (caught) {
+      if (!isTransactionRefusal(caught)) throw caught;
+    }
+    return "removed";
+  }
+
+  const summary = toLoginSummary(login);
+  const plan = planAccessRemoval(summary, link);
+  const loginKey = { PK: `ORG#${orgId}`, SK: `USER#${userId}` };
+
+  try {
+    if (plan.kind === "deleteLogin") {
+      await deleteCognitoLogin(login.email);
+      await loginDocClient.send(
+        new TransactWriteCommand({
+          TransactItems: [
+            {
+              Delete: {
+                TableName: loginTableName,
+                Key: loginKey,
+                ConditionExpression: "#role = :staff",
+                ExpressionAttributeNames: { "#role": "role" },
+                ExpressionAttributeValues: { ":staff": "staff" },
+              },
+            },
+            { Update: staffLinkUpdate(link, userId, null) },
+            {
+              Update: {
+                TableName: loginTableName,
+                Key: { PK: `ORG#${orgId}`, SK: "META" },
+                UpdateExpression: "ADD staffAccountCount :minusOne",
+                ConditionExpression: "attribute_exists(PK)",
+                ExpressionAttributeValues: { ":minusOne": -1 },
+              },
+            },
+          ],
+        }),
+      );
+      return "removed";
+    }
+
+    await loginDocClient.send(
+      new TransactWriteCommand({
+        TransactItems: [
+          {
+            Update: {
+              TableName: loginTableName,
+              Key: loginKey,
+              UpdateExpression: "SET staffLinks = :remaining",
+              // Locked on the number of links read, so a link added meanwhile is never lost
+              ConditionExpression:
+                summary.staffLinks.length === 0
+                  ? "attribute_not_exists(staffLinks) OR size(staffLinks) = :zero"
+                  : "size(staffLinks) = :readCount",
+              ExpressionAttributeValues: {
+                ":remaining": plan.remainingLinks,
+                ...(summary.staffLinks.length === 0 ? { ":zero": 0 } : { ":readCount": summary.staffLinks.length }),
+              },
+            },
+          },
+          { Update: staffLinkUpdate(link, userId, null) },
+        ],
+      }),
+    );
+    return "removed";
+  } catch (caught) {
+    if (isTransactionRefusal(caught)) return "changedMeanwhile";
+    throw caught;
+  }
+}
+
+// When a manager or owner login is deleted, clear the pointer on each Staff list entry it was linked to.
+// Failures are only logged: a pointer to a missing login reads as no access.
+export async function clearLinksOfDeletedLogin(login: UserRecord): Promise<void> {
+  for (const link of login.staffLinks ?? []) {
+    await loginDocClient
+      .send(
+        new UpdateCommand({
+          TableName: loginTableName,
+          Key: { PK: `STORE#${link.storeId}`, SK: `STAFF#${link.staffId}` },
+          UpdateExpression: "REMOVE userId",
+          ConditionExpression: "userId = :userId",
+          ExpressionAttributeValues: { ":userId": login.userId },
+        }),
+      )
+      .catch((err: unknown) => {
+        console.error("Could not clear a staff link after removing a login:", err);
+      });
+  }
+}

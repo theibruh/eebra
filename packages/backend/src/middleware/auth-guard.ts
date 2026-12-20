@@ -59,6 +59,9 @@ export async function authGuard(req: Request, res: Response, next: NextFunction)
       email: userRecord.email,
       role: userRecord.role,
       storeIds: userRecord.storeIds,
+      // Older records have no links, which means none
+      staffLinks: userRecord.staffLinks ?? [],
+      firstSignedInAt: userRecord.firstSignedInAt ?? null,
     };
 
     next();

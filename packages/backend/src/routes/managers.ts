@@ -7,6 +7,7 @@ import {
   PutCommand,
   UpdateCommand,
   DeleteCommand,
+  TransactWriteCommand,
 } from "@aws-sdk/lib-dynamodb";
 import {
   CognitoIdentityProviderClient,
@@ -20,6 +21,7 @@ import {
 } from "@aws-sdk/client-cognito-identity-provider";
 import type { UserRecord } from "@eebra/core/types";
 import { MANAGER_CEILING, SUPPORT_EMAIL } from "@eebra/core/constants";
+import { clearLinksOfDeletedLogin, findLoginByEmail, isTransactionRefusal } from "../staff-logins";
 
 const managerDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 const managerTableName = process.env.EEBRA_TABLE_NAME!;
@@ -193,6 +195,63 @@ managersRouter.post("/", async (req, res) => {
     return;
   }
 
+  // An email that already signs in here as staff becomes a manager: same login and password,
+  // their shift links stay, no email is sent, and the staff count goes down by one
+  const existingLogin = await findLoginByEmail(email);
+  if (existingLogin !== null && existingLogin !== "noRecord") {
+    if (existingLogin.orgId !== caller.orgId) {
+      res.status(409).json({
+        error: `That email already has an Eebra account with another business. Use a different email, or contact Eebra support at ${SUPPORT_EMAIL} if that's a problem`,
+      });
+      return;
+    }
+    if (existingLogin.role !== "staff") {
+      res.status(409).json({ error: `That email is already ${existingLogin.role === "owner" ? "the owner" : "a manager"} here` });
+      return;
+    }
+    try {
+      await managerDocClient.send(
+        new TransactWriteCommand({
+          TransactItems: [
+            {
+              Update: {
+                TableName: managerTableName,
+                Key: { PK: `ORG#${caller.orgId}`, SK: `USER#${existingLogin.userId}` },
+                UpdateExpression: "SET #role = :manager, storeIds = :storeIds, updatedAt = :now",
+                ConditionExpression: "#role = :staff",
+                ExpressionAttributeNames: { "#role": "role" },
+                ExpressionAttributeValues: {
+                  ":manager": "manager",
+                  ":staff": "staff",
+                  ":storeIds": storeOutcome.storeIds,
+                  ":now": new Date().toISOString(),
+                },
+              },
+            },
+            {
+              Update: {
+                TableName: managerTableName,
+                Key: { PK: `ORG#${caller.orgId}`, SK: "META" },
+                UpdateExpression: "ADD staffAccountCount :minusOne",
+                ConditionExpression: "attribute_exists(PK)",
+                ExpressionAttributeValues: { ":minusOne": -1 },
+              },
+            },
+          ],
+        }),
+      );
+    } catch (caught) {
+      if (isTransactionRefusal(caught)) {
+        res.status(409).json({ error: "That person's sign in was just changed somewhere else. Try again" });
+        return;
+      }
+      throw caught;
+    }
+    const promoted: UserRecord = { ...existingLogin, role: "manager", storeIds: storeOutcome.storeIds };
+    res.status(200).json({ manager: toManagerView(promoted, await readCognitoStatus(email)), promoted: true });
+    return;
+  }
+
   // Cognito emails the temporary password itself
   let cognitoSub: string | undefined;
   try {
@@ -340,6 +399,9 @@ managersRouter.delete("/:userId", async (req, res) => {
       throw err;
     }
   });
+
+  // A manager who also worked shifts leaves pointers on their Staff list entries, which go too
+  await clearLinksOfDeletedLogin(record);
 
   res.status(204).end();
 });

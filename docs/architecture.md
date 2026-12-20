@@ -187,6 +187,46 @@ Routes, all owner only: `GET /managers` (status invited or active, read from Cog
 
 The API Lambda has one extra IAM permission for this, `AdminCreateUser`, `AdminGetUser` and `AdminDeleteUser` on this user pool only. No new AWS resources.
 
+### Staff sign ins
+
+A third role, `staff`. Owners (any store) and managers (their stores) invite a person on the Staff list from the Staff page. One login can cover a person's entries at several stores, and an owner or manager who also works shifts is linked to their entry with no second login.
+
+```
+ BROWSER                          AWS ap-southeast-2
++----------------------+   (1)   +-----------------------+  (2)  +----------------------+
+| Manager: Staff page  |-------->| EebraApi POST .../    |------>| Cognito user pool    |
+| "Invite to Eebra"    |<--------| staff/:id/access [new]|       | AdminGetUser, then   |
+| [new]                |   (5)   +-----------+-----------+       | AdminCreateUser      |
++----------------------+                     | (4)               +----------+-----------+
+                                             v                            | (3)
++----------------------+   (6)   +-----------------------+                v
+| Sam: sign in, choose |-------->| One transaction:      |       +----------------------+
+| password [built],    |         | USER# role staff,     |       | Invite email with a  |
+| then My shifts [new] |         | STAFF# userId,        |       | temporary password   |
++----------+-----------+         | META count + 1 [new]  |       +----------------------+
+           | (7) GET /me         +-----------------------+
+           v
++----------------------------------------------+
+| /me: org META for ownerEmail (one read),     |
+| firstSignedInAt on the first visit, and the  |
+| stores Sam works at [changing]               |
++----------------------------------------------+
+```
+
+1. The Staff page sends `POST /stores/:storeId/staff/:staffId/access` with `{ email }`. The staff gate checks an owner, or a manager of this store.
+2. The API asks Cognito whether the email exists, and if so finds its `USER#` item through `gsi1`. `planStaffInvite` in `@eebra/core/staff-access` decides: create, link, resend, or refuse (another business, an unfinished sign up, someone else at this store, or already active).
+3. For a new login, Cognito creates the user and emails the temporary password. Inviting again before the first sign in resends it (`MessageAction RESEND`).
+4. One transaction writes the `USER#` item (`role` staff, `storeIds` empty, `staffLinks` `[{ storeId, staffId }]`), sets `userId` on the `STAFF#` item, adds 1 to `staffAccountCount` on the org `META` item (refused at 1,000, `STAFF_ACCOUNT_CEILING`) and saves the invite email as the contact email. If it fails, the Cognito user is deleted again. Linking an existing login appends to its `staffLinks` instead, locked on how many links were read, and sends no email.
+5. The reply is `{ outcome: invited | linked | resent, staff }`, the person with their `access` `{ status: none | invited | active, email }`.
+6. Sam signs in with the temporary password and chooses their own, as managers do.
+7. `/me` reads the owner's email from the org `META` item (saved at sign up; older orgs fill it in on first use), records `firstSignedInAt` on the first visit (which makes the person active) and returns `staffPlaces`. In the web app, a staff login is sent from every owner and manager page to `/my`.
+
+`DELETE /stores/:storeId/staff/:staffId/access` (always 204) takes the link off. When it was a staff login's last link, Cognito is deleted first, then the `USER#` item with the count going down by 1. Deleting a person from the Staff list removes their access first. Removing a manager clears their links. Staff are refused by every other route (403), as before.
+
+Inviting a staff login's email as a manager (`POST /managers`) promotes it in one transaction: `role` becomes manager with the chosen `storeIds`, its `staffLinks` stay, the staff count goes down by 1, and no email is sent (the reply carries `promoted: true`). An email that is already a manager or the owner gets a 409.
+
+No new AWS resources and no new IAM permissions: it reuses `AdminCreateUser`, `AdminGetUser` and `AdminDeleteUser`. Cognito is free up to 10,000 monthly active users per account; its default sender allows about 50 emails a day until SES (Ticket 11).
+
 ### Standing shifts
 
 Each staff member can have a usual week: a shift template for each weekday, or none. A roster week is only filled from it when someone presses "Fill from standing shifts". Loading a week never writes anything.
@@ -342,10 +382,10 @@ One DynamoDB table, keys `PK` and `SK`, plus index `gsi1` on `GSI1PK` and `GSI1S
 
 | Item | PK | SK | Written by |
 | --- | --- | --- | --- |
-| Org | `ORG#<orgId>` | `META` | post confirmation Lambda |
-| User | `ORG#<orgId>` | `USER#<userId>` (gsi1 `SUB#<sub>` / `USER`) | post confirmation Lambda (owners), `/managers` (managers) |
+| Org | `ORG#<orgId>` | `META` | post confirmation Lambda. Holds `ownerEmail` and `staffAccountCount` |
+| User | `ORG#<orgId>` | `USER#<userId>` (gsi1 `SUB#<sub>` / `USER`) | post confirmation Lambda (owners), `/managers` (managers), the staff access route (staff). Optional `staffLinks` and `firstSignedInAt` |
 | Store | `ORG#<orgId>` | `STORE#<storeId>` | `/stores`, includes optional `openingHours` |
-| Staff | `STORE#<storeId>` | `STAFF#<staffId>` | `/stores/:storeId/staff`, includes optional `standingShifts` |
+| Staff | `STORE#<storeId>` | `STAFF#<staffId>` | `/stores/:storeId/staff`, includes optional `standingShifts` and `userId` (the linked login) |
 | Shift template | `STORE#<storeId>` | `TEMPLATE#<templateId>` | `/stores/:storeId/shift-templates` |
 | Roster week | `STORE#<storeId>` | `ROSTER#<weekStart>` | `/stores/:storeId/rosters`, created on the first assign or publish. Holds `status`, the `published` copy and `lockedAt` |
 | Roster shift | `STORE#<storeId>` | `ROSTER#<weekStart>#SHIFT#<date>#<staffId>` | `/stores/:storeId/rosters`, including the fill |
