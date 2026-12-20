@@ -1,0 +1,61 @@
+import type { World } from "./world.ts";
+
+// Every route of the API with a request that is valid enough to get past the sign in checks
+export interface Route {
+  label: string;
+  method: string;
+  path: string;
+  body?: unknown;
+  // What kind of route it is, which decides who may use it
+  kind: "storeScoped" | "ownerOnly" | "team" | "me";
+  // The store the path belongs to, for store scoped routes
+  store?: "A1" | "A2";
+}
+
+export function allRoutes(w: World): Route[] {
+  const ids = { staff: w.staffA1, template: w.templateA1, week: w.weekStart, date: w.weekDate };
+  const a1 = `/stores/${w.storeA1}`;
+  const rosters = `${a1}/rosters/${ids.week}`;
+  const shift = `${rosters}/shifts/${ids.date}/${ids.staff}`;
+  const today = new Date().toISOString().slice(0, 10);
+  const store = (label: string, method: string, path: string, body?: unknown): Route => ({
+    label,
+    method,
+    path,
+    body,
+    kind: "storeScoped",
+    store: "A1",
+  });
+  return [
+    { label: "GET /me", method: "GET", path: "/me", kind: "me" },
+    { label: "GET /attention", method: "GET", path: `/attention?today=${today}`, kind: "team" },
+    { label: "GET /stores", method: "GET", path: "/stores", kind: "team" },
+    { label: "POST /stores", method: "POST", path: "/stores", body: { name: "New", awardCode: null }, kind: "ownerOnly" },
+    { label: "PATCH /stores/:id", method: "PATCH", path: a1, body: { name: "Hacked" }, kind: "ownerOnly" },
+    { label: "DELETE /stores/:id", method: "DELETE", path: a1, kind: "ownerOnly" },
+    { label: "GET /managers", method: "GET", path: "/managers", kind: "ownerOnly" },
+    { label: "POST /managers", method: "POST", path: "/managers", body: { email: "new@example.com", storeIds: [w.storeA1] }, kind: "ownerOnly" },
+    { label: "PATCH /managers/:id", method: "PATCH", path: `/managers/${w.managerA1.userId}`, body: { storeIds: [w.storeA1, w.storeA2] }, kind: "ownerOnly" },
+    { label: "DELETE /managers/:id", method: "DELETE", path: `/managers/${w.managerA1.userId}`, kind: "ownerOnly" },
+    store("GET staff", "GET", `${a1}/staff`),
+    store("POST staff", "POST", `${a1}/staff`, { fullName: "Eve", dateOfBirth: "1990-01-01", employmentType: "casual" }),
+    store("PATCH staff", "PATCH", `${a1}/staff/${ids.staff}`, { fullName: "Hacked" }),
+    store("DELETE staff", "DELETE", `${a1}/staff/${w.staffA1Other}`),
+    store("POST staff access", "POST", `${a1}/staff/${w.staffA1Other}/access`, { email: "invitee@example.com" }),
+    store("DELETE staff access", "DELETE", `${a1}/staff/${ids.staff}/access`),
+    store("GET templates", "GET", `${a1}/shift-templates`),
+    store("POST template", "POST", `${a1}/shift-templates`, { name: "Late", startTime: "10:00", endTime: "18:00" }),
+    store("PATCH template", "PATCH", `${a1}/shift-templates/${ids.template}`, { name: "Hacked" }),
+    store("DELETE template", "DELETE", `${a1}/shift-templates/${ids.template}`),
+    store("GET roster week", "GET", rosters),
+    store("PUT shift", "PUT", shift, { templateId: ids.template }),
+    store("PATCH shift", "PATCH", shift, { updatedAt: "x", extraHoursAgreed: true }),
+    store("DELETE shift", "DELETE", shift),
+    store("POST fill", "POST", `${rosters}/fill`, { today }),
+    store("POST publish", "POST", `${rosters}/publish`, { updatedAt: null }),
+    store("GET history", "GET", `${rosters}/history`),
+    store("POST lock", "POST", `${rosters}/lock`, { today }),
+    store("POST unlock", "POST", `${rosters}/unlock`, {}),
+  ];
+}
+
