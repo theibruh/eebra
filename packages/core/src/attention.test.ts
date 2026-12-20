@@ -338,3 +338,10 @@ test("no pending requests, or an older answer without the field, adds no line", 
   assert.deepEqual(collectAttention({ ...store(), pendingRequests: { count: 0, shortNoticeCount: 0 } }, TODAY).requests, []);
   assert.deepEqual(collectAttention(store(), TODAY).requests, []);
 });
+
+test("pending availability changes are their own line and count toward the total", () => {
+  const withChanges = collectAttention({ ...store(), pendingAvailability: { count: 2, shortNoticeCount: 1 } }, TODAY);
+  assert.deepEqual(withChanges.requests, [{ kind: "pendingAvailability", count: 2, shortNoticeCount: 1 }]);
+  assert.equal(withChanges.total, collectAttention(store(), TODAY).total + 1);
+  assert.deepEqual(collectAttention({ ...store(), pendingAvailability: { count: 0, shortNoticeCount: 0 } }, TODAY).requests, []);
+});

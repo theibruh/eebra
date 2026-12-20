@@ -54,6 +54,8 @@ export interface AttentionStoreInput {
   weeks?: AttentionWeekStatus[];
   // Time off requests nobody has answered. Missing means not known (older answers) and the line is skipped.
   pendingRequests?: AttentionPendingRequests;
+  // Availability changes nobody has answered. Same shape, same missing rule.
+  pendingAvailability?: AttentionPendingRequests;
 }
 
 export interface AttentionPendingRequests {
@@ -107,6 +109,8 @@ export type AttentionItem =
     }
   // Time off requests waiting for an owner or manager to answer
   | { kind: "pendingRequests"; count: number; shortNoticeCount: number }
+  // Weekly availability changes waiting for an owner or manager to answer
+  | { kind: "pendingAvailability"; count: number; shortNoticeCount: number }
   // The week's roster is still a draft, so staff can't see it
   | { kind: "notPublished"; weekStart: string }
   // The week is published but has changes staff can't see yet
@@ -283,6 +287,10 @@ export function collectAttention(store: AttentionStoreInput, today: string): Sto
   const requests: AttentionItem[] = [];
   if (store.pendingRequests && store.pendingRequests.count > 0) {
     requests.push({ kind: "pendingRequests", count: store.pendingRequests.count, shortNoticeCount: store.pendingRequests.shortNoticeCount });
+  }
+
+  if (store.pendingAvailability && store.pendingAvailability.count > 0) {
+    requests.push({ kind: "pendingAvailability", count: store.pendingAvailability.count, shortNoticeCount: store.pendingAvailability.shortNoticeCount });
   }
 
   const thisWeek = weekItems(store, thisWeekStart, today, knownShifts, workedShifts);
