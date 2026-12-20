@@ -88,10 +88,13 @@ interface StaffPlace {
 async function readStaffPlaces(auth: AuthenticatedContext): Promise<StaffPlace[]> {
   const links: StaffLink[] = auth.staffLinks.slice(0, 50);
   if (links.length === 0) return [];
-  const keys = [
-    ...links.map((link) => ({ PK: `ORG#${auth.orgId}`, SK: `STORE#${link.storeId}` })),
-    ...links.map((link) => ({ PK: `STORE#${link.storeId}`, SK: `STAFF#${link.staffId}` })),
-  ];
+  // BatchGetItem refuses the same key twice, and several links can share a store
+  const keyByIdentity = new Map<string, Record<string, unknown>>();
+  for (const link of links) {
+    keyByIdentity.set(`ORG#${auth.orgId}|STORE#${link.storeId}`, { PK: `ORG#${auth.orgId}`, SK: `STORE#${link.storeId}` });
+    keyByIdentity.set(`STORE#${link.storeId}|STAFF#${link.staffId}`, { PK: `STORE#${link.storeId}`, SK: `STAFF#${link.staffId}` });
+  }
+  const keys = [...keyByIdentity.values()];
   const items: Record<string, unknown>[] = [];
   let pending: Record<string, unknown>[] | undefined = keys;
   while (pending && pending.length > 0) {

@@ -1,4 +1,4 @@
-import { Router, type Request, type Response, type NextFunction } from "express";
+import { Router, type Request, type Response } from "express";
 import { DynamoDBClient, ConditionalCheckFailedException } from "@aws-sdk/client-dynamodb";
 import {
   DynamoDBDocumentClient,
@@ -25,6 +25,8 @@ import {
 } from "@eebra/core/types";
 import { normalizeStandingShifts } from "@eebra/core/standing-shifts";
 import { addDays } from "@eebra/core/roster-week";
+import { queryAllPages } from "../query-pages";
+import { requireStoreAccess, readGatedStore, readGatedStoreId } from "../middleware/store-gate";
 import { AWARD_LABELS } from "@eebra/core/store-wage-settings";
 import {
   NO_WAGE_EXTRAS,
@@ -326,58 +328,20 @@ async function loadTemplateIds(storeId: string): Promise<Set<string>> {
   return found;
 }
 
-// Runs before every staff route: role check, store scope check, then proof the store is in the caller's org
-async function gateStoreAccess(req: Request, res: Response, next: NextFunction): Promise<void> {
-  const caller = req.auth!;
-  if (caller.role !== "owner" && caller.role !== "manager") {
-    res.status(403).json({ error: "Only owners and managers can manage staff" });
-    return;
-  }
-
-  // Plain Request types a param as string or string[], so keep only a real string
-  const rawStoreId = req.params.storeId;
-  const storeId = typeof rawStoreId === "string" ? rawStoreId : undefined;
-  if (!storeId || !ULID_SHAPE.test(storeId)) {
-    res.status(400).json({ error: "Invalid store id" });
-    return;
-  }
-
-  if (caller.role === "manager" && !caller.storeIds.includes(storeId)) {
-    res.status(403).json({ error: "You do not manage this store" });
-    return;
-  }
-
-  const storeLookup = await staffDocClient.send(
-    new GetCommand({
-      TableName: staffTableName,
-      Key: { PK: `ORG#${caller.orgId}`, SK: `STORE#${storeId}` },
-    }),
-  );
-  if (!storeLookup.Item) {
-    res.status(404).json({ error: "Store not found" });
-    return;
-  }
-
-  res.locals.storeId = storeId;
-  // Stores made before wage settings existed have no award, which reads as not set
-  res.locals.storeAwardCode = (storeLookup.Item.awardCode as AwardCode | undefined) ?? null;
-  // Stores made before week start days existed read as Monday
-  res.locals.storeWeekStartDay = (storeLookup.Item.weekStartDay as number | undefined) ?? 1;
-  next();
-}
-
 function storeIdFrom(res: Response): string {
-  return res.locals.storeId as string;
+  return readGatedStoreId(res);
 }
 
+// Stores made before wage settings existed have no award, which reads as not set
 function storeAwardFrom(res: Response): AwardCode | null {
-  return res.locals.storeAwardCode as AwardCode | null;
+  return readGatedStore(res).awardCode ?? null;
 }
 
 function wageContextFrom(res: Response, employmentType: StaffWageContext["employmentType"], dateOfBirth: string): StaffWageContext {
   return {
     storeAwardCode: storeAwardFrom(res),
-    storeWeekStartDay: res.locals.storeWeekStartDay as number,
+    // Stores made before week start days existed read as Monday
+    storeWeekStartDay: readGatedStore(res).weekStartDay ?? 1,
     employmentType,
     dateOfBirth,
   };
@@ -426,21 +390,17 @@ async function findUpcomingShiftDate(storeId: string, staffId: string): Promise<
 }
 
 export const staffRouter = Router({ mergeParams: true });
-staffRouter.use(gateStoreAccess);
+staffRouter.use(requireStoreAccess);
 
-// One store has a modest roster, so a single Query page is enough for now
 staffRouter.get("/", async (req, res) => {
-  const found = await staffDocClient.send(
-    new QueryCommand({
-      TableName: staffTableName,
-      KeyConditionExpression: "PK = :storePartition AND begins_with(SK, :staffPrefix)",
-      ExpressionAttributeValues: {
-        ":storePartition": `STORE#${storeIdFrom(res)}`,
-        ":staffPrefix": "STAFF#",
-      },
-    }),
-  );
-  const records = (found.Items ?? []) as StaffRecord[];
+  const records = await queryAllPages<StaffRecord>(staffDocClient, {
+    TableName: staffTableName,
+    KeyConditionExpression: "PK = :storePartition AND begins_with(SK, :staffPrefix)",
+    ExpressionAttributeValues: {
+      ":storePartition": `STORE#${storeIdFrom(res)}`,
+      ":staffPrefix": "STAFF#",
+    },
+  });
   const logins = await readLinkedLogins(req.auth!.orgId, records);
   res.json({
     staff: records.map((record) =>

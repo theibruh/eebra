@@ -27,7 +27,36 @@ eebraApp.use("/stores/:storeId/shift-templates", authGuard, shiftTemplatesRouter
 eebraApp.use("/stores/:storeId/rosters", authGuard, rostersRouter);
 eebraApp.use("/stores", authGuard, storesRouter);
 
-eebraApp.use((err: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+// Anything that matched no route
+eebraApp.use((_req: express.Request, res: express.Response) => {
+  res.status(404).json({ error: "Not found" });
+});
+
+// Mistakes by the caller that Express and the body parser report (broken JSON, a body over the size limit,
+// a badly encoded address) are the caller's 4xx. The wording is fixed, so nothing from the request is echoed back.
+function clientErrorStatus(err: unknown): number | null {
+  if (typeof err !== "object" || err === null) return null;
+  const { status, statusCode } = err as { status?: unknown; statusCode?: unknown };
+  const code = typeof status === "number" ? status : statusCode;
+  return typeof code === "number" && code >= 400 && code < 500 ? code : null;
+}
+
+const CLIENT_ERROR_MESSAGES: Record<number, string> = {
+  400: "The request could not be read. Check that it is valid JSON",
+  413: "That request is too large",
+  415: "Send the request as JSON",
+};
+
+eebraApp.use((err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+  if (res.headersSent) {
+    next(err);
+    return;
+  }
+  const clientStatus = clientErrorStatus(err);
+  if (clientStatus !== null) {
+    res.status(clientStatus).json({ error: CLIENT_ERROR_MESSAGES[clientStatus] ?? "The request could not be processed" });
+    return;
+  }
   console.error("Unhandled error:", err);
   res.status(500).json({ error: "Internal server error" });
 });

@@ -3,7 +3,6 @@ import { DynamoDBClient, ConditionalCheckFailedException } from "@aws-sdk/client
 import {
   DynamoDBDocumentClient,
   GetCommand,
-  QueryCommand,
   PutCommand,
   UpdateCommand,
   DeleteCommand,
@@ -21,6 +20,7 @@ import {
 } from "@aws-sdk/client-cognito-identity-provider";
 import type { UserRecord } from "@eebra/core/types";
 import { MANAGER_CEILING, SUPPORT_EMAIL } from "@eebra/core/constants";
+import { queryAllPages } from "../query-pages";
 import { clearLinksOfDeletedLogin, findLoginByEmail, isTransactionRefusal } from "../staff-logins";
 
 const managerDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
@@ -74,15 +74,13 @@ async function readStoreIds(orgId: string, raw: unknown): Promise<StoreIdsOutcom
   }
   const wanted = [...new Set(raw as string[])];
 
-  const found = await managerDocClient.send(
-    new QueryCommand({
-      TableName: managerTableName,
-      KeyConditionExpression: "PK = :orgPartition AND begins_with(SK, :storePrefix)",
-      ExpressionAttributeValues: { ":orgPartition": `ORG#${orgId}`, ":storePrefix": "STORE#" },
-      ProjectionExpression: "storeId",
-    }),
-  );
-  const orgStoreIds = new Set((found.Items ?? []).map((item) => item.storeId as string));
+  const orgStores = await queryAllPages<{ storeId: string }>(managerDocClient, {
+    TableName: managerTableName,
+    KeyConditionExpression: "PK = :orgPartition AND begins_with(SK, :storePrefix)",
+    ExpressionAttributeValues: { ":orgPartition": `ORG#${orgId}`, ":storePrefix": "STORE#" },
+    ProjectionExpression: "storeId",
+  });
+  const orgStoreIds = new Set(orgStores.map((item) => item.storeId));
   if (!wanted.every((storeId) => orgStoreIds.has(storeId))) {
     return { ok: false, message: "One of those stores is not in your organisation" };
   }
@@ -91,23 +89,12 @@ async function readStoreIds(orgId: string, raw: unknown): Promise<StoreIdsOutcom
 
 // Pages through every user in the org, so the count stays right as orgs grow
 async function listOrgManagers(orgId: string): Promise<UserRecord[]> {
-  const managers: UserRecord[] = [];
-  let startKey: Record<string, unknown> | undefined;
-  do {
-    const found = await managerDocClient.send(
-      new QueryCommand({
-        TableName: managerTableName,
-        KeyConditionExpression: "PK = :orgPartition AND begins_with(SK, :userPrefix)",
-        ExpressionAttributeValues: { ":orgPartition": `ORG#${orgId}`, ":userPrefix": "USER#" },
-        ExclusiveStartKey: startKey,
-      }),
-    );
-    for (const record of (found.Items ?? []) as UserRecord[]) {
-      if (record.role === "manager") managers.push(record);
-    }
-    startKey = found.LastEvaluatedKey;
-  } while (startKey);
-  return managers;
+  const users = await queryAllPages<UserRecord>(managerDocClient, {
+    TableName: managerTableName,
+    KeyConditionExpression: "PK = :orgPartition AND begins_with(SK, :userPrefix)",
+    ExpressionAttributeValues: { ":orgPartition": `ORG#${orgId}`, ":userPrefix": "USER#" },
+  });
+  return users.filter((record) => record.role === "manager");
 }
 
 async function readStatusesInBatches(managers: UserRecord[]): Promise<ManagerStatus[]> {

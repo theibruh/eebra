@@ -3,7 +3,6 @@ import { DynamoDBClient, ConditionalCheckFailedException } from "@aws-sdk/client
 import {
   DynamoDBDocumentClient,
   GetCommand,
-  QueryCommand,
   PutCommand,
   UpdateCommand,
   DeleteCommand,
@@ -12,6 +11,7 @@ import { ulid } from "ulid";
 import type { ShiftTemplateRecord } from "@eebra/core/types";
 import { isClockTime, measureShift } from "@eebra/core/shift-math";
 import { requireStoreAccess, readGatedStoreId } from "../middleware/store-gate";
+import { queryAllPages } from "../query-pages";
 
 const templateDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 const templateTableName = process.env.EEBRA_TABLE_NAME!;
@@ -112,17 +112,14 @@ export const shiftTemplatesRouter = Router({ mergeParams: true });
 shiftTemplatesRouter.use(requireStoreAccess);
 
 shiftTemplatesRouter.get("/", async (_req, res) => {
-  const found = await templateDocClient.send(
-    new QueryCommand({
-      TableName: templateTableName,
-      KeyConditionExpression: "PK = :storePartition AND begins_with(SK, :templatePrefix)",
-      ExpressionAttributeValues: {
-        ":storePartition": `STORE#${readGatedStoreId(res)}`,
-        ":templatePrefix": "TEMPLATE#",
-      },
-    }),
-  );
-  const records = (found.Items ?? []) as ShiftTemplateRecord[];
+  const records = await queryAllPages<ShiftTemplateRecord>(templateDocClient, {
+    TableName: templateTableName,
+    KeyConditionExpression: "PK = :storePartition AND begins_with(SK, :templatePrefix)",
+    ExpressionAttributeValues: {
+      ":storePartition": `STORE#${readGatedStoreId(res)}`,
+      ":templatePrefix": "TEMPLATE#",
+    },
+  });
   records.sort((left, right) => left.startTime.localeCompare(right.startTime) || left.name.localeCompare(right.name));
   res.json({ templates: records.map(toTemplateView) });
 });
@@ -193,8 +190,11 @@ shiftTemplatesRouter.patch("/:templateId", async (req, res) => {
   const storeKey = `STORE#${readGatedStoreId(res)}`;
   const itemKey = { PK: storeKey, SK: `TEMPLATE#${templateId}` };
 
-  // A change to any timing field must be checked against the stored values for the other two
+  // A change to any timing field must be checked against the stored values for the other two, and only
+  // written if nobody changed the template since it was read, so two quick edits can't combine into a
+  // break longer than the shift
   const { startTime, endTime, unpaidBreakMinutes } = outcome.fields;
+  let savedStamp: string | null = null;
   if (startTime !== undefined || endTime !== undefined || unpaidBreakMinutes !== undefined) {
     const existing = await templateDocClient.send(
       new GetCommand({ TableName: templateTableName, Key: itemKey }),
@@ -213,11 +213,13 @@ shiftTemplatesRouter.patch("/:templateId", async (req, res) => {
       res.status(400).json({ error: shiftProblem });
       return;
     }
+    savedStamp = current.updatedAt;
   }
 
   const setClauses = ["updatedAt = :editStamp"];
   const aliasMap: Record<string, string> = {};
   const valueMap: Record<string, unknown> = { ":editStamp": new Date().toISOString() };
+  if (savedStamp !== null) valueMap[":savedStamp"] = savedStamp;
 
   Object.entries(outcome.fields).forEach(([fieldName, fieldValue], position) => {
     if (fieldValue === undefined) return;
@@ -234,13 +236,18 @@ shiftTemplatesRouter.patch("/:templateId", async (req, res) => {
         UpdateExpression: `SET ${setClauses.join(", ")}`,
         ExpressionAttributeNames: aliasMap,
         ExpressionAttributeValues: valueMap,
-        ConditionExpression: "attribute_exists(PK)",
+        ConditionExpression: savedStamp === null ? "attribute_exists(PK)" : "attribute_exists(PK) AND updatedAt = :savedStamp",
         ReturnValues: "ALL_NEW",
       }),
     );
     res.json(toTemplateView(changed.Attributes as ShiftTemplateRecord));
   } catch (caught) {
     if (caught instanceof ConditionalCheckFailedException) {
+      // Having just read the template, a failed check means it was changed or deleted meanwhile
+      if (savedStamp !== null) {
+        res.status(409).json({ error: "This shift was just changed somewhere else. Reload and try again" });
+        return;
+      }
       res.status(404).json({ error: "Shift template not found" });
       return;
     }

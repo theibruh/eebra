@@ -9,6 +9,7 @@ import {
   DeleteCommand,
 } from "@aws-sdk/lib-dynamodb";
 import { ulid } from "ulid";
+import { queryAllPages } from "../query-pages";
 import { WEEKDAY_KEYS, type DayOpeningHours, type OpeningHours, type StoreRecord, type UserRecord } from "@eebra/core/types";
 import { isClockTime, minuteOfDay } from "@eebra/core/shift-math";
 import {
@@ -216,14 +217,12 @@ function readStoreFields(rawBody: unknown): ParseOutcome {
 // Takes a deleted store off every manager who had it. A leftover id grants nothing, so a failure is only logged.
 async function dropStoreFromManagers(orgId: string, storeId: string): Promise<void> {
   try {
-    const found = await storeDocClient.send(
-      new QueryCommand({
-        TableName: storeTableName,
-        KeyConditionExpression: "PK = :orgPartition AND begins_with(SK, :userPrefix)",
-        ExpressionAttributeValues: { ":orgPartition": `ORG#${orgId}`, ":userPrefix": "USER#" },
-      }),
-    );
-    const holders = ((found.Items ?? []) as UserRecord[]).filter(
+    const users = await queryAllPages<UserRecord>(storeDocClient, {
+      TableName: storeTableName,
+      KeyConditionExpression: "PK = :orgPartition AND begins_with(SK, :userPrefix)",
+      ExpressionAttributeValues: { ":orgPartition": `ORG#${orgId}`, ":userPrefix": "USER#" },
+    });
+    const holders = users.filter(
       (record) => record.role === "manager" && record.storeIds.includes(storeId),
     );
     await Promise.all(
@@ -258,7 +257,6 @@ function ownersOnly(req: Request, res: Response, next: NextFunction): void {
 export const storesRouter = Router();
 
 // Owners see every store in the org, managers only the stores the owner gave them, view only
-// Stores are few per org, so one Query page is enough for now
 storesRouter.get("/", async (req, res) => {
   const caller = req.auth!;
   if (caller.role !== "owner" && caller.role !== "manager") {
@@ -266,17 +264,14 @@ storesRouter.get("/", async (req, res) => {
     return;
   }
   const orgPartition = `ORG#${caller.orgId}`;
-  const found = await storeDocClient.send(
-    new QueryCommand({
-      TableName: storeTableName,
-      KeyConditionExpression: "PK = :orgPartition AND begins_with(SK, :storePrefix)",
-      ExpressionAttributeValues: {
-        ":orgPartition": orgPartition,
-        ":storePrefix": "STORE#",
-      },
-    }),
-  );
-  const records = (found.Items ?? []) as StoreRecord[];
+  const records = await queryAllPages<StoreRecord>(storeDocClient, {
+    TableName: storeTableName,
+    KeyConditionExpression: "PK = :orgPartition AND begins_with(SK, :storePrefix)",
+    ExpressionAttributeValues: {
+      ":orgPartition": orgPartition,
+      ":storePrefix": "STORE#",
+    },
+  });
   const visible = caller.role === "owner" ? records : records.filter((record) => caller.storeIds.includes(record.storeId));
   res.json({ stores: visible.map(toStoreView) });
 });
@@ -479,6 +474,20 @@ storesRouter.delete("/:id", ownersOnly, async (req, res) => {
   const storeId = typeof rawStoreId === "string" ? rawStoreId : undefined;
   if (!storeId || !STORE_ID_SHAPE.test(storeId)) {
     res.status(400).json({ error: "Invalid store id" });
+    return;
+  }
+
+  // The store must be in the caller's own org before anything else is read, so another business's store
+  // id can never be told apart from one that doesn't exist
+  const ownStore = await storeDocClient.send(
+    new GetCommand({
+      TableName: storeTableName,
+      Key: { PK: `ORG#${req.auth!.orgId}`, SK: `STORE#${storeId}` },
+      ProjectionExpression: "storeId",
+    }),
+  );
+  if (!ownStore.Item) {
+    res.status(404).json({ error: "Store not found" });
     return;
   }
 
