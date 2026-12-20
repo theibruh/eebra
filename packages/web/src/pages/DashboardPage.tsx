@@ -195,6 +195,15 @@ function toLine(storeId: string, item: AttentionItem, isOwner: boolean): Attenti
         to: `/requests?store=${encodeURIComponent(storeId)}`,
         goWords: "Open requests",
       };
+    case "pendingAvailability":
+      return {
+        key: "availability",
+        dot: "attentionDotShort",
+        text: `${item.count === 1 ? "1 availability change is" : `${item.count} availability changes are`} waiting for an answer`,
+        detail: item.shortNoticeCount > 0 ? `${item.shortNoticeCount} gave short notice, so approving needs a reason` : "",
+        to: `/availability?store=${encodeURIComponent(storeId)}`,
+        goWords: "Open availability",
+      };
     case "removedStaffShifts":
       return {
         key: `removed|${item.weekStart}`,
