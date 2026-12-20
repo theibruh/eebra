@@ -33,6 +33,7 @@ const TEAM_ENTRIES: NavEntry[] = [
   { label: "Stores", to: "/stores", placement: "more" },
   { label: "Staff", to: "/staff", placement: "more" },
   { label: "Requests", to: "/requests", placement: "more" },
+  { label: "Availability", to: "/availability", placement: "more" },
   { label: "Managers", to: "/managers", placement: "more" },
 ];
 
@@ -48,7 +49,8 @@ const STAFF_ENTRIES = [MY_SHIFTS_ENTRY, TIME_OFF_ENTRY, AVAILABILITY_ENTRY];
 // and every other page assumes an owner or manager, since staff are sent away from those.
 function navEntriesFor(profile: WhoAmIPayload | null, activeLabel: string): NavEntry[] {
   if (profile === null) {
-    return STAFF_ENTRIES.some((entry) => entry.label === activeLabel) ? STAFF_ENTRIES : TEAM_ENTRIES;
+    // Availability exists on both sides, so the address says which one this is
+    return STAFF_ENTRIES.some((entry) => entry.label === activeLabel) && window.location.pathname.startsWith("/my") ? STAFF_ENTRIES : TEAM_ENTRIES;
   }
   if (profile.role === "staff") return STAFF_ENTRIES;
   // Every owner and manager gets it, even with no shifts of their own (the page explains that)
