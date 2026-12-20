@@ -16,6 +16,7 @@ import {
   type ShiftTickOffers,
 } from "@eebra/core/roster-cost";
 import { checkRosterRules, type RosterWarning } from "@eebra/core/roster-rules";
+import { timeOffCellWords, timeOffConflicts, timeOffOn, type TimeOffItem } from "@eebra/core/staff-requests";
 import { changeNoticeRule } from "@eebra/core/roster-lifecycle";
 import {
   ABSENCE_NOTE_CEILING,
@@ -71,6 +72,8 @@ interface WeekData {
   previousOvernight: RosterShiftView[];
   // Shifts from three weeks before to the week after, for the wage estimate only
   nearbyShifts: NearbyShiftView[];
+  // Approved and waiting time off that touches the week
+  timeOff: TimeOffItem[];
   // Draft, published or locked, with the published copy
   lifecycle: RosterWeekStatusView;
 }
@@ -93,6 +96,7 @@ function weekPartsOf(fetched: RosterWeekView) {
     shifts: fetched.shifts,
     previousOvernight: fetched.previousOvernight,
     nearbyShifts: fetched.nearbyShifts,
+    timeOff: fetched.timeOff ?? [],
     lifecycle: lifecycleOf(fetched),
   };
 }
@@ -105,6 +109,7 @@ const NO_WEEK: WeekData = {
   shifts: [],
   previousOvernight: [],
   nearbyShifts: [],
+  timeOff: [],
   lifecycle: NO_LIFECYCLE,
 };
 
@@ -574,18 +579,23 @@ export function RosterPage() {
 
   // Award rules about how people may be rostered (meal breaks, rest, days off). Warnings only, never a cost.
   const ruleWarnings: RosterRuleLine[] = useMemo(() => {
-    if (!ready || !chosenStore?.awardCode) return [];
+    if (!ready) return [];
     const names = new Map(team.staff.map((member) => [member.staffId, member.fullName]));
-    return checkRosterRules({
-      awardCode: chosenStore.awardCode,
-      weekStart,
-      people: team.staff,
-      shifts: [...week.shifts, ...week.nearbyShifts].filter(isWorkedShift),
-    }).flatMap((warning) => {
+    const awardWarnings = chosenStore?.awardCode
+      ? checkRosterRules({
+          awardCode: chosenStore.awardCode,
+          weekStart,
+          people: team.staff,
+          shifts: [...week.shifts, ...week.nearbyShifts].filter(isWorkedShift),
+        })
+      : [];
+    // A shift on a day of approved or waiting time off needs no award, so it is checked for every store
+    const timeOffWarnings = timeOffConflicts(week.shifts.filter(isWorkedShift), week.timeOff);
+    return [...awardWarnings, ...timeOffWarnings].flatMap((warning) => {
       const fullName = names.get(warning.staffId);
       return fullName ? [{ ...warning, fullName }] : [];
     });
-  }, [ready, chosenStore, weekStart, team.staff, week.shifts, week.nearbyShifts]);
+  }, [ready, chosenStore, weekStart, team.staff, week.shifts, week.nearbyShifts, week.timeOff]);
   const ruleCellSeverity = new Map<string, RosterWarning["severity"]>();
   for (const warning of ruleWarnings) {
     if (warning.date === null) continue;
@@ -1238,7 +1248,7 @@ export function RosterPage() {
         title={title}
         label={`${member.fullName}, ${formatDay(date, { weekday: "long", day: "numeric", month: "long" })}${
           isPersonDayOff(member, date) ? ", their rostered day off" : ""
-        }`}
+        }${timeOffOn(week.timeOff, member.staffId, date) ? ", on time off" : ""}`}
         shift={shiftByCell.get(key)}
         templates={team.templates}
         busy={weekLocked || busyCells.includes(`${weekKey}|${key}`)}
@@ -1303,6 +1313,11 @@ export function RosterPage() {
             {renderDayOffLink(member, shift)}
             {renderRuleMark(member.staffId, date)}
           </>
+        ) : timeOffOn(week.timeOff, member.staffId, date) ? (
+          <span aria-hidden="true" className="rosterBlockDayOff rosterBlockTimeOff">
+            {timeOffCellWords(timeOffOn(week.timeOff, member.staffId, date)!)}
+            {!weekLocked && <span>+ Add</span>}
+          </span>
         ) : isPersonDayOff(member, date) ? (
           <span aria-hidden="true" className="rosterBlockDayOff">
             Their day off
@@ -2016,6 +2031,8 @@ export function RosterPage() {
                               </>
                             ) : shift ? (
                               formatTimes(shift)
+                            ) : timeOffOn(week.timeOff, member.staffId, day) ? (
+                              timeOffCellWords(timeOffOn(week.timeOff, member.staffId, day)!)
                             ) : isPersonDayOff(member, day) ? (
                               "Their rostered day off"
                             ) : (

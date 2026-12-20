@@ -1,5 +1,5 @@
 import type { StorePolicies } from "@eebra/core/store-policies";
-import type { RequestKind, RequestOverride, RequestStatus } from "@eebra/core/staff-requests";
+import type { RequestKind, RequestOverride, RequestStatus, TimeOffItem } from "@eebra/core/staff-requests";
 import { fetchAuthSession } from "aws-amplify/auth";
 import type { EmploymentType, OpeningHours, PublishedCopy, RosterStatus, StandingShifts } from "@eebra/core/types";
 import type { SkippedShift } from "@eebra/core/standing-shifts";
@@ -389,6 +389,8 @@ export interface RosterWeekView extends RosterWeekStatusView {
   previousOvernight: RosterShiftView[];
   // Every shift from three weeks before this week to the end of the week after
   nearbyShifts: NearbyShiftView[];
+  // Approved and waiting time off that touches the week
+  timeOff: TimeOffItem[];
 }
 
 function rosterRoute(storeId: string, weekStart: string): string {

@@ -201,6 +201,11 @@
   color: var(--text-secondary);
 }
 
+/* Approved or waiting time off: the same stacked label, in teal so it reads differently from a day off */
+.rosterBlockTimeOff {
+  color: var(--teal-ink);
+}
+
 .rosterBlockBusy {
   opacity: 0.6;
 }
