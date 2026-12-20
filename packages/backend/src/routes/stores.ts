@@ -20,6 +20,7 @@ import {
   storeWageSettingsOf,
   type StoreWageSettingsPatch,
 } from "@eebra/core/store-wage-settings";
+import { mergeStorePolicies, readStorePoliciesPatch, storePoliciesOf, type SavedStorePolicies } from "@eebra/core/store-policies";
 
 const storeDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 const storeTableName = process.env.EEBRA_TABLE_NAME!;
@@ -47,6 +48,8 @@ interface ParsedStoreFields {
   openingHours?: OpeningHours | null;
   // Award, state, region, store type, Broken Hill and the Hospitality business type. Only the keys sent.
   wage: StoreWageSettingsPatch;
+  // Only the notice settings sent; merged into the saved ones
+  policies?: SavedStorePolicies;
 }
 
 type ParseOutcome =
@@ -61,6 +64,7 @@ function toStoreView(record: StoreRecord) {
     weekStartDay: record.weekStartDay ?? DEFAULT_WEEK_START_DAY,
     openingHours: record.openingHours ?? null,
     ...storeWageSettingsOf(record),
+    policies: storePoliciesOf(record),
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,
   };
@@ -211,6 +215,14 @@ function readStoreFields(rawBody: unknown): ParseOutcome {
     fields.openingHours = hoursOutcome.hours;
   }
 
+  if ("policies" in body) {
+    const policiesReading = readStorePoliciesPatch(body.policies);
+    if (!policiesReading.ok) {
+      return policiesReading;
+    }
+    fields.policies = policiesReading.patch;
+  }
+
   return { ok: true, fields };
 }
 
@@ -312,6 +324,9 @@ storesRouter.post("/", ownersOnly, async (req, res) => {
   if (outcome.fields.openingHours) {
     freshRecord.openingHours = outcome.fields.openingHours;
   }
+  if (outcome.fields.policies) {
+    freshRecord.policies = mergeStorePolicies({}, outcome.fields.policies);
+  }
 
   await storeDocClient.send(
     new PutCommand({
@@ -336,9 +351,9 @@ storesRouter.patch("/:id", ownersOnly, async (req, res) => {
     res.status(400).json({ error: outcome.message });
     return;
   }
-  const { name, address, weekStartDay, openingHours, wage } = outcome.fields;
+  const { name, address, weekStartDay, openingHours, wage, policies } = outcome.fields;
   const wageSent = hasWageSettings(wage);
-  if (name === undefined && address === undefined && weekStartDay === undefined && openingHours === undefined && !wageSent) {
+  if (name === undefined && address === undefined && weekStartDay === undefined && openingHours === undefined && policies === undefined && !wageSent) {
     res.status(400).json({ error: "Nothing to update" });
     return;
   }
@@ -415,6 +430,19 @@ storesRouter.patch("/:id", ownersOnly, async (req, res) => {
     valueMap[":inBrokenHill"] = settings.inBrokenHill;
     valueMap[":hospitalityBusiness"] = settings.hospitalityBusiness;
     // Only write if nobody changed the store since it was read
+    valueMap[":readVersion"] = current.updatedAt;
+    lockedOnVersion = true;
+  }
+
+  // The notice settings are merged into the saved ones, so the write is locked on the version read
+  if (policies !== undefined) {
+    const current = await loadSaved();
+    if (!current) {
+      res.status(404).json({ error: "Store not found" });
+      return;
+    }
+    setClauses.push("policies = :storePolicies");
+    valueMap[":storePolicies"] = mergeStorePolicies(current, policies);
     valueMap[":readVersion"] = current.updatedAt;
     lockedOnVersion = true;
   }

@@ -201,6 +201,92 @@ describe("stores", () => {
     });
   });
 
+  describe("notice policies", () => {
+    let storeId: string;
+    beforeEach(async () => {
+      const created = await call("POST", "/stores", { token, body: NEW_STORE });
+      storeId = created.body.storeId;
+    });
+
+    it("reads 14 days for all three on a new store and on an old one with nothing saved", async () => {
+      const expected = { leaveNoticeDays: 14, unavailableNoticeDays: 14, availabilityNoticeDays: 14 };
+      const list = await call("GET", "/stores", { token });
+      assert.deepEqual(list.body.stores[0].policies, expected);
+      assert.equal("policies" in dynamo.get(`ORG#${org.orgId}`, `STORE#${storeId}`)!, false, "nothing is saved until the owner changes one");
+    });
+
+    it("saves only the numbers sent and keeps the others, writing all three", async () => {
+      const first = await call("PATCH", `/stores/${storeId}`, { token, body: { policies: { leaveNoticeDays: 30 } } });
+      assert.equal(first.status, 200, first.text);
+      assert.deepEqual(first.body.policies, { leaveNoticeDays: 30, unavailableNoticeDays: 14, availabilityNoticeDays: 14 });
+      const second = await call("PATCH", `/stores/${storeId}`, { token, body: { policies: { unavailableNoticeDays: 0 } } });
+      assert.deepEqual(second.body.policies, { leaveNoticeDays: 30, unavailableNoticeDays: 0, availabilityNoticeDays: 14 });
+      assert.deepEqual(dynamo.get(`ORG#${org.orgId}`, `STORE#${storeId}`)!.policies, second.body.policies);
+    });
+
+    it("can be set when the store is created", async () => {
+      const created = await call("POST", "/stores", { token, body: { ...NEW_STORE, policies: { availabilityNoticeDays: 28 } } });
+      assert.equal(created.status, 201, created.text);
+      assert.equal(created.body.policies.availabilityNoticeDays, 28);
+      assert.equal(created.body.policies.leaveNoticeDays, 14);
+    });
+
+    it("saves with a name change in one write", async () => {
+      const reply = await call("PATCH", `/stores/${storeId}`, { token, body: { name: "Both", policies: { leaveNoticeDays: 1 } } });
+      assert.equal(reply.body.name, "Both");
+      assert.equal(reply.body.policies.leaveNoticeDays, 1);
+    });
+
+    for (const [label, policies] of [
+      ["a negative number", { leaveNoticeDays: -1 }],
+      ["more than 90", { leaveNoticeDays: 91 }],
+      ["a fraction", { leaveNoticeDays: 1.5 }],
+      ["text", { leaveNoticeDays: "7" }],
+      ["null", { leaveNoticeDays: null }],
+      ["an unknown setting", { surprise: 3 }],
+      ["nothing in it", {}],
+      ["a list", [7]],
+      ["text instead of an object", "14"],
+      ["null instead of an object", null],
+    ] as const) {
+      it(`refuses ${label} with a 400 and changes nothing`, async () => {
+        const reply = await call("PATCH", `/stores/${storeId}`, { token, body: { policies } });
+        assert.equal(reply.status, 400, reply.text);
+        assert.equal("policies" in dynamo.get(`ORG#${org.orgId}`, `STORE#${storeId}`)!, false);
+      });
+    }
+
+    it("refuses a manager editing them, and shows them the numbers", async () => {
+      const manager = seedManager(org, [storeId]);
+      const edit = await call("PATCH", `/stores/${storeId}`, { token: manager.token, body: { policies: { leaveNoticeDays: 1 } } });
+      assert.equal(edit.status, 403);
+      const view = await call("GET", "/stores", { token: manager.token });
+      assert.equal(view.body.stores[0].policies.leaveNoticeDays, 14);
+    });
+
+    it("refuses when someone else edited the store in between (409, their change kept)", async () => {
+      let raced = false;
+      dynamo.onCommand((command) => {
+        if (command === "UpdateCommand" && !raced) {
+          raced = true;
+          const saved = dynamo.get(`ORG#${org.orgId}`, `STORE#${storeId}`)!;
+          dynamo.put({ ...saved, updatedAt: "2099-01-01T00:00:00.000Z", policies: { leaveNoticeDays: 60 } });
+        }
+      });
+      const reply = await call("PATCH", `/stores/${storeId}`, { token, body: { policies: { unavailableNoticeDays: 3 } } });
+      assert.equal(reply.status, 409, reply.text);
+      assert.deepEqual(dynamo.get(`ORG#${org.orgId}`, `STORE#${storeId}`)!.policies, { leaveNoticeDays: 60 });
+    });
+
+    it("never shows another business's store policies", async () => {
+      const other = seedOrg();
+      const theirs = seedStore(other);
+      const reply = await call("PATCH", `/stores/${theirs}`, { token, body: { policies: { leaveNoticeDays: 1 } } });
+      assert.equal(reply.status, 404);
+      assert.equal("policies" in dynamo.get(`ORG#${other.orgId}`, `STORE#${theirs}`)!, false);
+    });
+  });
+
   describe("manager view", () => {
     it("shows a manager their stores read only, with every field", async () => {
       const storeId = seedStore(org, { name: "Mine" });
