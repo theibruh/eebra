@@ -1860,7 +1860,7 @@ export function RosterPage() {
 
           {ready && hasTeam && ruleWarnings.length > 0 && (
             <details
-              className={`rosterWide rosterNotes rosterRules${ruleWarnings.some((warning) => warning.severity === "mustFix") ? " rosterRulesMust" : ""}`}
+              className={`rosterNotes rosterRules${ruleWarnings.some((warning) => warning.severity === "mustFix") ? " rosterRulesMust" : ""}`}
               open={ruleWarnings.length <= NOTES_OPEN_UP_TO}
             >
               <summary>
