@@ -13,6 +13,7 @@ import { ShiftTemplatesPage } from "./pages/ShiftTemplatesPage";
 import { RosterPage } from "./pages/RosterPage";
 import { ManagersPage } from "./pages/ManagersPage";
 import { MyShiftsPage } from "./pages/MyShiftsPage";
+import { MyRequestsPage } from "./pages/MyRequestsPage";
 import { ErrorScroller } from "./components/ErrorScroller";
 
 function MembersOnly({ children }: { children: ReactElement }) {
@@ -67,6 +68,7 @@ export function App() {
       <Route path="/shifts" element={<MembersOnly><TeamOnly><ShiftTemplatesPage /></TeamOnly></MembersOnly>} />
       <Route path="/managers" element={<MembersOnly><TeamOnly><ManagersPage /></TeamOnly></MembersOnly>} />
       <Route path="/my" element={<MembersOnly><MyShiftsPage /></MembersOnly>} />
+      <Route path="/my/requests" element={<MembersOnly><MyRequestsPage /></MembersOnly>} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
     </>

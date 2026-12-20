@@ -1,0 +1,29 @@
+// Date helpers shared by the request pages. Calendar dates are YYYY-MM-DD strings, never time zone shifted.
+
+// Today on this device's clock as YYYY-MM-DD
+export function localToday(): string {
+  const now = new Date();
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+  return `${now.getFullYear()}-${month}-${day}`;
+}
+
+export function formatDay(calendarDate: string, options: Intl.DateTimeFormatOptions): string {
+  return new Intl.DateTimeFormat("en-AU", { ...options, timeZone: "UTC" }).format(new Date(`${calendarDate}T00:00:00Z`));
+}
+
+// "Mon 4 Jan", with the year added when it isn't this year
+export function dayLabel(calendarDate: string): string {
+  const sameYear = calendarDate.slice(0, 4) === localToday().slice(0, 4);
+  return formatDay(calendarDate, sameYear ? { weekday: "short", day: "numeric", month: "short" } : { weekday: "short", day: "numeric", month: "short", year: "numeric" });
+}
+
+// "Mon 4 Jan" for one day, "Mon 4 Jan to Fri 8 Jan" for several
+export function dayRangeLabel(startDate: string, endDate: string): string {
+  return startDate === endDate ? dayLabel(startDate) : `${dayLabel(startDate)} to ${dayLabel(endDate)}`;
+}
+
+// "20 Dec, 3:04 pm" from a saved time stamp
+export function stampLabel(isoStamp: string): string {
+  return new Intl.DateTimeFormat("en-AU", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }).format(new Date(isoStamp));
+}

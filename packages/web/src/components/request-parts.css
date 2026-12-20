@@ -1,0 +1,118 @@
+.statusPill-closed {
+  background: #eeece6;
+  color: var(--text-secondary);
+}
+
+.requestList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-sm);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.requestCard {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-sm);
+  padding: var(--pad-card);
+  background: #ffffff;
+  border: 1px solid var(--border-cool);
+  border-radius: var(--radius-md);
+  max-width: 720px;
+}
+
+.requestDetails {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.requestTop {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.requestTitleBlock { min-width: 0; }
+.requestWho { font-size: 12px; color: var(--text-secondary); }
+.requestTitle { font-weight: 600; }
+.requestDays { font-variant-numeric: tabular-nums; }
+.requestNote { margin: 0; overflow-wrap: anywhere; }
+
+.requestFacts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.requestFacts:empty { display: none; }
+
+.requestTag {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #eeece6;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.requestTagWarn {
+  background: #fdf0d2;
+  color: #6b4e00;
+  font-weight: 600;
+}
+
+.requestOverride {
+  padding: 8px 12px;
+  border-radius: 4px;
+  background: #fdf0d2;
+  border-left: var(--strip-width) solid var(--warning);
+  color: #4d3800;
+  overflow-wrap: anywhere;
+}
+
+.requestDecision { margin: 0; color: var(--text-secondary); overflow-wrap: anywhere; }
+
+.requestActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gap-sm);
+}
+
+.requestConfirmText { font-weight: 500; color: var(--danger-text); }
+
+/* Short notice and form guidance boxes */
+.requestHint {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 4px;
+  background: #ffffff;
+  border: 1px solid var(--border-cool);
+  border-left: var(--strip-width) solid var(--teal);
+}
+
+.requestHintWarn { border-left-color: var(--warning); background: #fffaf0; }
+
+.requestForm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-md);
+  max-width: 720px;
+  padding: var(--pad-card);
+  background: var(--cream-pale);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.requestDateRow {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+  gap: var(--gap-md);
+}
+
+.requestSectionTitle { font-size: 18px; margin: 0; }

@@ -88,6 +88,16 @@ export function MyShiftsPage() {
             <p>Your published shifts will show here soon.</p>
           </section>
         ))}
+
+      {loadPhase === "ready" && places.length > 0 && (
+        <section className="readCard">
+          <h2 className="cardTitle">Time off</h2>
+          <p>Ask for leave or tell your manager the days you can't work.</p>
+          <Link className="primaryButton" to="/my/requests">
+            Ask for time off
+          </Link>
+        </section>
+      )}
     </AppFrame>
   );
 }
