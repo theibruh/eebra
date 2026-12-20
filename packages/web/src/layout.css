@@ -430,3 +430,6 @@
   background: var(--cream-pale);
   border-color: var(--border);
 }
+
+/* Error notices keep clear of the sticky header and the phone bottom bar when scrolled into view */
+[role="alert"] { scroll-margin: 80px 0; }

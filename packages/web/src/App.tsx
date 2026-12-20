@@ -13,6 +13,7 @@ import { ShiftTemplatesPage } from "./pages/ShiftTemplatesPage";
 import { RosterPage } from "./pages/RosterPage";
 import { ManagersPage } from "./pages/ManagersPage";
 import { MyShiftsPage } from "./pages/MyShiftsPage";
+import { ErrorScroller } from "./components/ErrorScroller";
 
 function MembersOnly({ children }: { children: ReactElement }) {
   const { phase } = useSession();
@@ -52,6 +53,8 @@ function VisitorsOnly({ children }: { children: ReactElement }) {
 
 export function App() {
   return (
+    <>
+    <ErrorScroller />
     <Routes>
       <Route path="/login" element={<VisitorsOnly><LoginPage /></VisitorsOnly>} />
       <Route path="/signup" element={<VisitorsOnly><SignupPage /></VisitorsOnly>} />
@@ -66,5 +69,6 @@ export function App() {
       <Route path="/my" element={<MembersOnly><MyShiftsPage /></MembersOnly>} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
+    </>
   );
 }
