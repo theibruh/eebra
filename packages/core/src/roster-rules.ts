@@ -30,7 +30,9 @@ export type RosterRuleKind =
   | "fullTimeDaysOff"
   | "fullTimeDaysInARow"
   // A shift on a day the person has asked for, or been approved for, time off
-  | "timeOff";
+  | "timeOff"
+  // A shift outside the hours the person has said they can work
+  | "outsideAvailability";
 
 export type RosterRuleSeverity = "mustFix" | "check";
 
