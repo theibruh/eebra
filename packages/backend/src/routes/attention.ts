@@ -1,5 +1,5 @@
 import type { AvailabilityRecord } from "@eebra/core/staff-availability";
-import type { StaffRequestRecord } from "@eebra/core/staff-requests";
+import { isActiveStatus, type StaffRequestRecord } from "@eebra/core/staff-requests";
 import { Router } from "express";
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient, QueryCommand, type QueryCommandInput } from "@aws-sdk/lib-dynamodb";
@@ -124,6 +124,21 @@ async function loadStore(store: StoreRecord, today: string): Promise<AttentionSt
       count: waitingRequests.length,
       shortNoticeCount: waitingRequests.filter((item) => item.shortNotice).length,
     },
+    // Time off and availability that roster shifts are checked against
+    timeOff: requestItems
+      .filter((item) => isActiveStatus(item.status) && item.endDate >= addDays(thisWeekStart, 0))
+      .map((item) => ({
+        requestId: item.requestId,
+        staffId: item.staffId,
+        kind: item.kind,
+        startDate: item.startDate,
+        endDate: item.endDate,
+        status: item.status,
+        shortNotice: item.shortNotice,
+      })),
+    availability: availabilityItems
+      .filter((item) => item.status === "approved")
+      .map((item) => ({ staffId: item.staffId, effectiveFrom: item.effectiveFrom, days: item.days })),
     pendingAvailability: {
       count: waitingAvailability.length,
       shortNoticeCount: waitingAvailability.filter((item) => item.shortNotice).length,
