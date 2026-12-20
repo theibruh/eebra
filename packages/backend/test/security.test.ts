@@ -58,6 +58,8 @@ describe("tenant isolation and roles", () => {
   it("keeps a staff login out of everything except /me", async () => {
     const before = snapshot();
     for (const route of allRoutes(world)) {
+      // Staff reach their own requests here, which the requests tests cover (it would change data)
+      if (route.kind === "my") continue;
       const reply = await send(route, world.staffLoginA.token);
       if (route.kind === "me") {
         assert.equal(reply.status, 200, route.label);

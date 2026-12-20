@@ -1,0 +1,499 @@
+import { Router, type Request, type Response } from "express";
+import { DynamoDBClient, ConditionalCheckFailedException } from "@aws-sdk/client-dynamodb";
+import { DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import { ulid } from "ulid";
+import type { StaffRecord, StoreRecord } from "@eebra/core/types";
+import { addDays, isCalendarDate } from "@eebra/core/roster-week";
+import { storePoliciesOf } from "@eebra/core/store-policies";
+import {
+  PENDING_REQUEST_CEILING,
+  REQUEST_STATUSES,
+  buildRequestRecord,
+  isActiveStatus,
+  planDecision,
+  planNotice,
+  planStaffCancel,
+  readReason,
+  readRequestDraft,
+  requestsOverlap,
+  type DecisionAction,
+  type RequestDraft,
+  type StaffRequestRecord,
+} from "@eebra/core/staff-requests";
+import { requireStoreAccess, readGatedStore, readGatedStoreId } from "../middleware/store-gate";
+import { readBrowserToday } from "../browser-today";
+import { queryAllPages } from "../query-pages";
+
+const requestDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
+const requestTableName = process.env.EEBRA_TABLE_NAME!;
+
+const ID_PATTERN = /^[0-9A-HJKMNP-TV-Z]{26}$/;
+// A request can cover 366 days, so one that overlaps a day started at most this long before it
+const LOOKBACK_DAYS = 366;
+// The manager inbox shows requests that ended up to this many days ago, and everything still to come
+const INBOX_HISTORY_DAYS = 30;
+const INBOX_CEILING = 500;
+
+const DRAFT_KEYS = ["kind", "startDate", "endDate", "note"];
+
+export function toRequestView(record: StaffRequestRecord, staffName?: string) {
+  return {
+    requestId: record.requestId,
+    storeId: record.storeId,
+    staffId: record.staffId,
+    ...(staffName !== undefined ? { staffName } : {}),
+    kind: record.kind,
+    startDate: record.startDate,
+    endDate: record.endDate,
+    note: record.note,
+    status: record.status,
+    daysGiven: record.daysGiven,
+    daysRequired: record.daysRequired,
+    shortNotice: record.shortNotice,
+    createdAt: record.createdAt,
+    createdByEmail: record.createdByEmail,
+    createdByManager: record.createdByManager,
+    decidedAt: record.decidedAt ?? null,
+    decidedByEmail: record.decidedByEmail ?? null,
+    decisionNote: record.decisionNote ?? null,
+    override: record.override ?? null,
+    cancelledAt: record.cancelledAt ?? null,
+    cancelledByEmail: record.cancelledByEmail ?? null,
+    updatedAt: record.updatedAt,
+  };
+}
+
+// Refuses a body with any key outside the allowed list, so a typo or an attempt to set a field is never ignored
+function unknownKey(body: Record<string, unknown>, allowed: readonly string[]): string | null {
+  for (const key of Object.keys(body)) {
+    if (!allowed.includes(key)) return key;
+  }
+  return null;
+}
+
+function readBody(req: Request, res: Response, allowed: readonly string[]): Record<string, unknown> | null {
+  const raw: unknown = req.body;
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    res.status(400).json({ error: "Request body must be a JSON object" });
+    return null;
+  }
+  const body = raw as Record<string, unknown>;
+  const extra = unknownKey(body, allowed);
+  if (extra !== null) {
+    res.status(400).json({ error: `Unknown field: ${extra}` });
+    return null;
+  }
+  return body;
+}
+
+function readParam(req: Request, name: string): string | undefined {
+  const raw = req.params[name];
+  return typeof raw === "string" ? raw : undefined;
+}
+
+// The key parts in a path: a start date and a request id
+function readRequestKeyParams(req: Request, res: Response): { startDate: string; requestId: string } | null {
+  const startDate = readParam(req, "startDate");
+  const requestId = readParam(req, "requestId");
+  if (!startDate || !isCalendarDate(startDate) || !requestId || !ID_PATTERN.test(requestId)) {
+    res.status(400).json({ error: "Invalid request id" });
+    return null;
+  }
+  return { startDate, requestId };
+}
+
+async function loadRequest(storeId: string, startDate: string, requestId: string): Promise<StaffRequestRecord | undefined> {
+  const found = await requestDocClient.send(
+    new GetCommand({ TableName: requestTableName, Key: { PK: `STORE#${storeId}`, SK: `REQUEST#${startDate}#${requestId}` } }),
+  );
+  return found.Item as StaffRequestRecord | undefined;
+}
+
+// One person's requests that could touch the given days, newest first not guaranteed
+async function personsRequestsNear(storeId: string, staffId: string, draft: RequestDraft): Promise<StaffRequestRecord[]> {
+  return queryAllPages<StaffRequestRecord>(requestDocClient, {
+    TableName: requestTableName,
+    IndexName: "gsi1",
+    KeyConditionExpression: "GSI1PK = :person AND GSI1SK BETWEEN :from AND :to",
+    ExpressionAttributeValues: {
+      ":person": `REQ#${storeId}#${staffId}`,
+      ":from": addDays(draft.startDate, -LOOKBACK_DAYS),
+      ":to": `${draft.endDate}#~`,
+    },
+  });
+}
+
+// Null when fine, otherwise the plain reason the request can't be saved
+async function findProblemWithOthers(storeId: string, staffId: string, draft: RequestDraft): Promise<string | null> {
+  const near = await personsRequestsNear(storeId, staffId, draft);
+  if (near.some((other) => isActiveStatus(other.status) && requestsOverlap(other, draft))) {
+    return "There is already a request for some of those days";
+  }
+  return null;
+}
+
+async function countPending(storeId: string, staffId: string): Promise<number> {
+  const all = await queryAllPages<StaffRequestRecord>(requestDocClient, {
+    TableName: requestTableName,
+    IndexName: "gsi1",
+    KeyConditionExpression: "GSI1PK = :person",
+    ExpressionAttributeValues: { ":person": `REQ#${storeId}#${staffId}` },
+  });
+  return all.filter((record) => record.status === "pending").length;
+}
+
+async function saveNewRequest(record: StaffRequestRecord): Promise<boolean> {
+  try {
+    await requestDocClient.send(
+      new PutCommand({ TableName: requestTableName, Item: record, ConditionExpression: "attribute_not_exists(PK)" }),
+    );
+    return true;
+  } catch (caught) {
+    if (caught instanceof ConditionalCheckFailedException) return false;
+    throw caught;
+  }
+}
+
+// ---------------------------------------------------------------- staff: their own requests
+
+export const myRequestsRouter = Router();
+
+// Staff reach only the Staff list entries linked to their sign in. The store and the person always come from
+// those links, never from anything the browser claims about the org.
+myRequestsRouter.get("/", async (req, res) => {
+  const { orgId, staffLinks } = req.auth!;
+  const places = [];
+  const requests = [];
+  for (const link of staffLinks) {
+    const [storeLookup, staffLookup] = await Promise.all([
+      requestDocClient.send(new GetCommand({ TableName: requestTableName, Key: { PK: `ORG#${orgId}`, SK: `STORE#${link.storeId}` } })),
+      requestDocClient.send(new GetCommand({ TableName: requestTableName, Key: { PK: `STORE#${link.storeId}`, SK: `STAFF#${link.staffId}` } })),
+    ]);
+    const store = storeLookup.Item as StoreRecord | undefined;
+    const person = staffLookup.Item as StaffRecord | undefined;
+    if (!store || !person) continue;
+    places.push({
+      storeId: store.storeId,
+      storeName: store.name,
+      staffId: person.staffId,
+      fullName: person.fullName,
+      policies: storePoliciesOf(store),
+    });
+    const own = await queryAllPages<StaffRequestRecord>(requestDocClient, {
+      TableName: requestTableName,
+      IndexName: "gsi1",
+      KeyConditionExpression: "GSI1PK = :person",
+      ExpressionAttributeValues: { ":person": `REQ#${link.storeId}#${link.staffId}` },
+    });
+    for (const record of own) requests.push(toRequestView(record));
+  }
+  requests.sort((left, right) => (left.startDate === right.startDate ? right.createdAt.localeCompare(left.createdAt) : right.startDate.localeCompare(left.startDate)));
+  res.json({ places, requests });
+});
+
+myRequestsRouter.post("/", async (req, res) => {
+  const body = readBody(req, res, ["storeId", ...DRAFT_KEYS, "today"]);
+  if (!body) return;
+  const todayReading = readBrowserToday(body.today);
+  if ("error" in todayReading) {
+    res.status(400).json({ error: todayReading.error });
+    return;
+  }
+  const { today } = todayReading;
+  const storeId = body.storeId;
+  if (typeof storeId !== "string" || !ID_PATTERN.test(storeId)) {
+    res.status(400).json({ error: "Invalid store id" });
+    return;
+  }
+  const { orgId, staffLinks, userId, email } = req.auth!;
+  const link = staffLinks.find((candidate) => candidate.storeId === storeId);
+  if (!link) {
+    res.status(404).json({ error: "You are not on that store's Staff list" });
+    return;
+  }
+  const draftReading = readRequestDraft(body, today);
+  if (!draftReading.ok) {
+    res.status(400).json({ error: draftReading.message });
+    return;
+  }
+  const [storeLookup, staffLookup] = await Promise.all([
+    requestDocClient.send(new GetCommand({ TableName: requestTableName, Key: { PK: `ORG#${orgId}`, SK: `STORE#${storeId}` } })),
+    requestDocClient.send(new GetCommand({ TableName: requestTableName, Key: { PK: `STORE#${storeId}`, SK: `STAFF#${link.staffId}` } })),
+  ]);
+  const store = storeLookup.Item as StoreRecord | undefined;
+  if (!store || !staffLookup.Item) {
+    res.status(404).json({ error: "You are not on that store's Staff list" });
+    return;
+  }
+
+  const problem = await findProblemWithOthers(storeId, link.staffId, draftReading.draft);
+  if (problem) {
+    res.status(409).json({ error: problem });
+    return;
+  }
+  if ((await countPending(storeId, link.staffId)) >= PENDING_REQUEST_CEILING) {
+    res.status(409).json({ error: "You have a lot of requests waiting. Wait for some to be answered first." });
+    return;
+  }
+
+  const record = buildRequestRecord({
+    orgId,
+    storeId,
+    staffId: link.staffId,
+    requestId: ulid(),
+    draft: draftReading.draft,
+    notice: planNotice(draftReading.draft, today, storePoliciesOf(store)),
+    at: new Date().toISOString(),
+    byUserId: userId,
+    byEmail: email,
+    byManager: false,
+  });
+  if (!(await saveNewRequest(record))) {
+    res.status(409).json({ error: "Try again" });
+    return;
+  }
+  res.status(201).json(toRequestView(record));
+});
+
+myRequestsRouter.post("/:storeId/:startDate/:requestId/cancel", async (req, res) => {
+  const body = readBody(req, res, ["today"]);
+  if (!body) return;
+  const todayReading = readBrowserToday(body.today);
+  if ("error" in todayReading) {
+    res.status(400).json({ error: todayReading.error });
+    return;
+  }
+  const storeId = readParam(req, "storeId");
+  const keyParts = readRequestKeyParams(req, res);
+  if (!keyParts) return;
+  if (!storeId || !ID_PATTERN.test(storeId)) {
+    res.status(400).json({ error: "Invalid store id" });
+    return;
+  }
+  const { staffLinks, email } = req.auth!;
+  const record = await loadRequest(storeId, keyParts.startDate, keyParts.requestId);
+  // Someone else's request looks the same as one that doesn't exist
+  const mine = record !== undefined && staffLinks.some((link) => link.storeId === storeId && link.staffId === record.staffId);
+  if (!record || !mine || record.orgId !== req.auth!.orgId) {
+    res.status(404).json({ error: "Request not found" });
+    return;
+  }
+  const plan = planStaffCancel(record, todayReading.today);
+  if (!plan.ok) {
+    res.status(409).json({ error: plan.message });
+    return;
+  }
+  const at = new Date().toISOString();
+  try {
+    const changed = await requestDocClient.send(
+      new UpdateCommand({
+        TableName: requestTableName,
+        Key: { PK: record.PK, SK: record.SK },
+        UpdateExpression: "SET #st = :cancelled, cancelledAt = :at, cancelledByEmail = :by, updatedAt = :at",
+        ConditionExpression: "attribute_exists(PK) AND #st = :readStatus",
+        ExpressionAttributeNames: { "#st": "status" },
+        ExpressionAttributeValues: { ":cancelled": "cancelled", ":at": at, ":by": email, ":readStatus": record.status },
+        ReturnValues: "ALL_NEW",
+      }),
+    );
+    res.json(toRequestView(changed.Attributes as StaffRequestRecord));
+  } catch (caught) {
+    if (caught instanceof ConditionalCheckFailedException) {
+      res.status(409).json({ error: "That request just changed. Reload to see it." });
+      return;
+    }
+    throw caught;
+  }
+});
+
+// ---------------------------------------------------------------- managers: the inbox
+
+export const storeRequestsRouter = Router({ mergeParams: true });
+storeRequestsRouter.use(requireStoreAccess);
+
+storeRequestsRouter.get("/", async (req, res) => {
+  const allowedQuery = ["today", "status"];
+  for (const key of Object.keys(req.query)) {
+    if (!allowedQuery.includes(key)) {
+      res.status(400).json({ error: `Unknown field: ${key}` });
+      return;
+    }
+  }
+  const todayReading = readBrowserToday(req.query.today);
+  if ("error" in todayReading) {
+    res.status(400).json({ error: todayReading.error });
+    return;
+  }
+  const { today } = todayReading;
+  const statusFilter = req.query.status;
+  if (statusFilter !== undefined && !(typeof statusFilter === "string" && (REQUEST_STATUSES as readonly string[]).includes(statusFilter))) {
+    res.status(400).json({ error: "Unknown status" });
+    return;
+  }
+  const storeId = readGatedStoreId(res);
+  const [records, staffItems] = await Promise.all([
+    queryAllPages<StaffRequestRecord>(requestDocClient, {
+      TableName: requestTableName,
+      KeyConditionExpression: "PK = :store AND SK BETWEEN :from AND :to",
+      ExpressionAttributeValues: {
+        ":store": `STORE#${storeId}`,
+        ":from": `REQUEST#${addDays(today, -(LOOKBACK_DAYS + INBOX_HISTORY_DAYS))}`,
+        ":to": "REQUEST#9999-12-31#~",
+      },
+    }),
+    queryAllPages<StaffRecord>(requestDocClient, {
+      TableName: requestTableName,
+      KeyConditionExpression: "PK = :store AND begins_with(SK, :staff)",
+      ExpressionAttributeValues: { ":store": `STORE#${storeId}`, ":staff": "STAFF#" },
+    }),
+  ]);
+  const names = new Map(staffItems.map((person) => [person.staffId, person.fullName]));
+  const recentFrom = addDays(today, -INBOX_HISTORY_DAYS);
+  const shown = records
+    .filter((record) => record.endDate >= recentFrom && (statusFilter === undefined || record.status === statusFilter))
+    .sort((left, right) => (left.startDate === right.startDate ? left.requestId.localeCompare(right.requestId) : left.startDate.localeCompare(right.startDate)))
+    .slice(0, INBOX_CEILING);
+  res.json({ requests: shown.map((record) => toRequestView(record, names.get(record.staffId) ?? "Removed person")) });
+});
+
+// An owner or manager enters a request for someone (a phone call, a note on the fridge). It is approved straight away.
+// A short notice one needs the reason, which becomes the recorded override.
+storeRequestsRouter.post("/", async (req, res) => {
+  const body = readBody(req, res, ["staffId", ...DRAFT_KEYS, "today", "reason"]);
+  if (!body) return;
+  const todayReading = readBrowserToday(body.today);
+  if ("error" in todayReading) {
+    res.status(400).json({ error: todayReading.error });
+    return;
+  }
+  const { today } = todayReading;
+  const staffId = body.staffId;
+  if (typeof staffId !== "string" || !ID_PATTERN.test(staffId)) {
+    res.status(400).json({ error: "Invalid person id" });
+    return;
+  }
+  const draftReading = readRequestDraft(body, today);
+  if (!draftReading.ok) {
+    res.status(400).json({ error: draftReading.message });
+    return;
+  }
+  const reasonReading = readReason(body.reason);
+  if (!reasonReading.ok) {
+    res.status(400).json({ error: reasonReading.message });
+    return;
+  }
+  const storeId = readGatedStoreId(res);
+  const store = readGatedStore(res);
+  const { orgId, userId, email } = req.auth!;
+  const staffLookup = await requestDocClient.send(
+    new GetCommand({ TableName: requestTableName, Key: { PK: `STORE#${storeId}`, SK: `STAFF#${staffId}` } }),
+  );
+  if (!staffLookup.Item) {
+    res.status(404).json({ error: "Person not found" });
+    return;
+  }
+  const problem = await findProblemWithOthers(storeId, staffId, draftReading.draft);
+  if (problem) {
+    res.status(409).json({ error: problem });
+    return;
+  }
+
+  const at = new Date().toISOString();
+  const record = buildRequestRecord({
+    orgId,
+    storeId,
+    staffId,
+    requestId: ulid(),
+    draft: draftReading.draft,
+    notice: planNotice(draftReading.draft, today, storePoliciesOf(store)),
+    at,
+    byUserId: userId,
+    byEmail: email,
+    byManager: true,
+  });
+  const plan = planDecision(record, "approve", reasonReading.reason, { userId, email, at });
+  if (!plan.ok) {
+    res.status(400).json({ error: plan.message });
+    return;
+  }
+  record.status = plan.status;
+  record.decidedAt = at;
+  record.decidedByUserId = userId;
+  record.decidedByEmail = email;
+  if (plan.decisionNote !== null) record.decisionNote = plan.decisionNote;
+  if (plan.override) record.override = plan.override;
+  if (!(await saveNewRequest(record))) {
+    res.status(409).json({ error: "Try again" });
+    return;
+  }
+  res.status(201).json(toRequestView(record));
+});
+
+storeRequestsRouter.post("/:startDate/:requestId/decision", async (req, res) => {
+  const body = readBody(req, res, ["action", "reason"]);
+  if (!body) return;
+  const keyParts = readRequestKeyParams(req, res);
+  if (!keyParts) return;
+  const action = body.action;
+  if (action !== "approve" && action !== "reject" && action !== "cancel") {
+    res.status(400).json({ error: "Action must be approve, reject or cancel" });
+    return;
+  }
+  const reasonReading = readReason(body.reason);
+  if (!reasonReading.ok) {
+    res.status(400).json({ error: reasonReading.message });
+    return;
+  }
+  const storeId = readGatedStoreId(res);
+  const { orgId, userId, email } = req.auth!;
+  const record = await loadRequest(storeId, keyParts.startDate, keyParts.requestId);
+  if (!record || record.orgId !== orgId) {
+    res.status(404).json({ error: "Request not found" });
+    return;
+  }
+  const at = new Date().toISOString();
+  const plan = planDecision(record, action as DecisionAction, reasonReading.reason, { userId, email, at });
+  if (!plan.ok) {
+    res.status(plan.code === "reasonNeeded" ? 400 : 409).json({ error: plan.message });
+    return;
+  }
+
+  const setParts = ["#st = :status", "updatedAt = :at"];
+  const values: Record<string, unknown> = { ":status": plan.status, ":at": at, ":readStatus": record.status };
+  if (action === "cancel") {
+    setParts.push("cancelledAt = :at", "cancelledByEmail = :by");
+    values[":by"] = email;
+  } else {
+    setParts.push("decidedAt = :at", "decidedByUserId = :userId", "decidedByEmail = :by");
+    values[":userId"] = userId;
+    values[":by"] = email;
+  }
+  if (plan.decisionNote !== null) {
+    setParts.push("decisionNote = :note");
+    values[":note"] = plan.decisionNote;
+  }
+  if (plan.override) {
+    setParts.push("#ov = :override");
+    values[":override"] = plan.override;
+  }
+  try {
+    const changed = await requestDocClient.send(
+      new UpdateCommand({
+        TableName: requestTableName,
+        Key: { PK: record.PK, SK: record.SK },
+        UpdateExpression: `SET ${setParts.join(", ")}`,
+        ConditionExpression: "attribute_exists(PK) AND #st = :readStatus",
+        ExpressionAttributeNames: plan.override ? { "#st": "status", "#ov": "override" } : { "#st": "status" },
+        ExpressionAttributeValues: values,
+        ReturnValues: "ALL_NEW",
+      }),
+    );
+    res.json(toRequestView(changed.Attributes as StaffRequestRecord));
+  } catch (caught) {
+    if (caught instanceof ConditionalCheckFailedException) {
+      res.status(409).json({ error: "Someone just changed this request. Reload to see it." });
+      return;
+    }
+    throw caught;
+  }
+});

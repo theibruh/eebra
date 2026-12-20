@@ -1,4 +1,8 @@
+import { addDaysTo } from "./harness.ts";
 import type { World } from "./world.ts";
+
+// A valid but unused request id, for the routes that name a request
+const SPARE_REQUEST_ID = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
 
 // Every route of the API with a request that is valid enough to get past the sign in checks
 export interface Route {
@@ -7,7 +11,7 @@ export interface Route {
   path: string;
   body?: unknown;
   // What kind of route it is, which decides who may use it
-  kind: "storeScoped" | "ownerOnly" | "team" | "me";
+  kind: "storeScoped" | "ownerOnly" | "team" | "me" | "my";
   // The store the path belongs to, for store scoped routes
   store?: "A1" | "A2";
 }
@@ -18,6 +22,7 @@ export function allRoutes(w: World): Route[] {
   const rosters = `${a1}/rosters/${ids.week}`;
   const shift = `${rosters}/shifts/${ids.date}/${ids.staff}`;
   const today = new Date().toISOString().slice(0, 10);
+  const later = addDaysTo(today, 40);
   const store = (label: string, method: string, path: string, body?: unknown): Route => ({
     label,
     method,
@@ -56,6 +61,12 @@ export function allRoutes(w: World): Route[] {
     store("GET history", "GET", `${rosters}/history`),
     store("POST lock", "POST", `${rosters}/lock`, { today }),
     store("POST unlock", "POST", `${rosters}/unlock`, {}),
+    store("GET requests", "GET", `${a1}/requests?today=${today}`),
+    store("POST request", "POST", `${a1}/requests`, { staffId: ids.staff, kind: "unavailable", startDate: later, endDate: later, today }),
+    store("POST request decision", "POST", `${a1}/requests/${today}/${SPARE_REQUEST_ID}/decision`, { action: "reject" }),
+    { label: "GET /my/requests", method: "GET", path: "/my/requests", kind: "my" },
+    { label: "POST /my/requests", method: "POST", path: "/my/requests", body: { storeId: w.storeA1, kind: "unavailable", startDate: later, endDate: later, today }, kind: "my" },
+    { label: "POST /my/requests cancel", method: "POST", path: `/my/requests/${w.storeA1}/${today}/${SPARE_REQUEST_ID}/cancel`, body: { today }, kind: "my" },
   ];
 }
 
