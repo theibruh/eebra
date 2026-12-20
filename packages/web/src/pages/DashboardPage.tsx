@@ -161,10 +161,11 @@ function toLine(storeId: string, item: AttentionItem, isOwner: boolean): Attenti
         key: `rule|${item.weekStart}|${item.staffId}|${item.date ?? "week"}|${item.rule}`,
         dot: item.severity === "mustFix" ? "attentionDotNone" : "attentionDotShort",
         text: `${item.fullName}: ${item.text}`,
-        detail:
+        detail: `${item.rule === "timeOff" ? "Time off clash" : item.rule === "outsideAvailability" ? "Outside availability" : "Roster rule"} · ${
           item.date === null
             ? `Week of ${formatDay(item.weekStart, { day: "numeric", month: "short" })}`
-            : formatDay(item.date, { weekday: "short", day: "numeric", month: "short" }),
+            : formatDay(item.date, { weekday: "short", day: "numeric", month: "short" })
+        }`,
         to: item.date === null ? rosterLink(storeId, "week", item.weekStart) : rosterLink(storeId, "day", item.date),
         goWords: "Open roster",
       };

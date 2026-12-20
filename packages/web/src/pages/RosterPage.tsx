@@ -1997,6 +1997,20 @@ export function RosterPage() {
                   </p>
                 )}
                 {renderDayTimeline(day)}
+                {dayRuleWarnings.length > 0 && (
+                  <div
+                    className={`rosterNotes rosterNotesDay rosterRules${dayRuleWarnings.some((warning) => warning.severity === "mustFix") ? " rosterRulesMust" : ""}`}
+                  >
+                    <p className="rosterNotesTitle">Roster rules</p>
+                    {renderRuleList(dayRuleWarnings, false)}
+                  </div>
+                )}
+                {dayNotices.length > 0 && (
+                  <div className="rosterNotes rosterNotesDay">
+                    <p className="rosterNotesTitle">Cost notes</p>
+                    {renderNoticeList(dayNotices, false)}
+                  </div>
+                )}
                 <ul className="rosterDayList">
                   {team.staff.map((member) => {
                     const shift = shiftByCell.get(cellKey(member.staffId, day));
@@ -2088,20 +2102,6 @@ export function RosterPage() {
                         </label>
                       );
                     })}
-                  </div>
-                )}
-                {dayRuleWarnings.length > 0 && (
-                  <div
-                    className={`rosterNotes rosterNotesDay rosterRules${dayRuleWarnings.some((warning) => warning.severity === "mustFix") ? " rosterRulesMust" : ""}`}
-                  >
-                    <p className="rosterNotesTitle">Roster rules</p>
-                    {renderRuleList(dayRuleWarnings, false)}
-                  </div>
-                )}
-                {dayNotices.length > 0 && (
-                  <div className="rosterNotes rosterNotesDay">
-                    <p className="rosterNotesTitle">Cost notes</p>
-                    {renderNoticeList(dayNotices, false)}
                   </div>
                 )}
               </div>
