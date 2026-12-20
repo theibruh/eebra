@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { AppFrame } from "../components/AppFrame";
 import { OwnerContact } from "../components/OwnerContact";
 import { fetchWhoAmI, type WhoAmIPayload } from "../api-client";
@@ -58,10 +59,24 @@ export function MyShiftsPage() {
       {loadPhase === "ready" && places.length === 0 && (
         <section className="readCard">
           <h2 className="cardTitle">Not on a Staff list</h2>
-          <p>
-            You're not on any store's Staff list right now.{" "}
-            <OwnerContact ownerEmail={profile?.ownerEmail} task="to add you" />.
-          </p>
+          {profile?.role === "owner" || profile?.role === "manager" ? (
+            <>
+              <p>You're not on any store's Staff list, so you have no shifts of your own.</p>
+              <p>If you work shifts too, do this and your shifts will show here:</p>
+              <ol>
+                <li>Open the Staff page and add yourself at one of your stores.</li>
+                <li>Press Invite to Eebra on your row and use your own sign in email.</li>
+              </ol>
+              <Link className="primaryButton" to="/staff">
+                Go to the Staff page
+              </Link>
+            </>
+          ) : (
+            <p>
+              You're not on any store's Staff list right now.{" "}
+              <OwnerContact ownerEmail={profile?.ownerEmail} task="to add you" />.
+            </p>
+          )}
         </section>
       )}
 

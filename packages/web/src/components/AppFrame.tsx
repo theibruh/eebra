@@ -43,8 +43,8 @@ const MY_SHIFTS_ENTRY: NavEntry = { label: "My shifts", to: "/my", placement: "q
 function navEntriesFor(profile: WhoAmIPayload | null, activeLabel: string): NavEntry[] {
   if (profile === null) return activeLabel === MY_SHIFTS_ENTRY.label ? [MY_SHIFTS_ENTRY] : TEAM_ENTRIES;
   if (profile.role === "staff") return [MY_SHIFTS_ENTRY];
-  if (profile.staffPlaces.length > 0) return [...TEAM_ENTRIES.slice(0, 3), MY_SHIFTS_ENTRY, ...TEAM_ENTRIES.slice(3)];
-  return TEAM_ENTRIES;
+  // Every owner and manager gets it, even with no shifts of their own (the page explains that)
+  return [...TEAM_ENTRIES.slice(0, 3), MY_SHIFTS_ENTRY, ...TEAM_ENTRIES.slice(3)];
 }
 
 const GLYPH_SHAPES: Record<GlyphName, ReactNode> = {
