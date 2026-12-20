@@ -1,3 +1,4 @@
+import type { StorePolicies } from "@eebra/core/store-policies";
 import { fetchAuthSession } from "aws-amplify/auth";
 import type { EmploymentType, OpeningHours, PublishedCopy, RosterStatus, StandingShifts } from "@eebra/core/types";
 import type { SkippedShift } from "@eebra/core/standing-shifts";
@@ -48,11 +49,13 @@ export interface StoreDetails {
 }
 
 // The award, state and holiday region ride along on create and edit
-export type StoreChanges = Partial<StoreDetails> & StoreWageSettingsPatch;
+export type StoreChanges = Partial<StoreDetails> & StoreWageSettingsPatch & { policies?: Partial<StorePolicies> };
 
 // Older stores come back with a null award and state
 export interface StoreView extends StoreDetails, StoreWageSettings {
   storeId: string;
+  // Notice days, with the defaults filled in
+  policies: StorePolicies;
   createdAt: string;
   updatedAt: string;
 }
@@ -211,7 +214,7 @@ export async function fetchStores(): Promise<StoreView[]> {
   return listing.stores;
 }
 
-export function createStore(draft: StoreDetails & StoreWageSettingsPatch): Promise<StoreView> {
+export function createStore(draft: StoreDetails & StoreWageSettingsPatch & { policies?: Partial<StorePolicies> }): Promise<StoreView> {
   return callApi<StoreView>("/stores", "POST", draft);
 }
 

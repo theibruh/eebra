@@ -114,3 +114,16 @@
   clip: rect(0 0 0 0);
   white-space: nowrap;
 }
+/* Notice settings in the store form: three boxes side by side where there is room, stacked on phones and tablets */
+.policyFields {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.policyGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: var(--gap-md);
+}

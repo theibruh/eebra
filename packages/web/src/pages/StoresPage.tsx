@@ -19,6 +19,15 @@ import {
   type WageDraft,
 } from "../components/StoreWageFields";
 import {
+  StorePolicyFields,
+  describePolicies,
+  findPolicyProblem,
+  policyDraftFromSaved,
+  policyPayload,
+  type PolicyDraft,
+} from "../components/StorePolicyFields";
+import { DEFAULT_STORE_POLICIES } from "@eebra/core/store-policies";
+import {
   createStore,
   fetchStores,
   fetchWhoAmI,
@@ -85,6 +94,7 @@ export function StoresPage() {
   const [hoursDraft, setHoursDraft] = useState<HoursDraft>(() => draftFromSaved(null, true));
   const [hoursProblem, setHoursProblem] = useState<HoursProblem | null>(null);
   const [wageDraft, setWageDraft] = useState<WageDraft>(() => wageDraftFromSaved(null));
+  const [policyDraft, setPolicyDraft] = useState<PolicyDraft>(() => policyDraftFromSaved(DEFAULT_STORE_POLICIES));
   const [formProblem, setFormProblem] = useState("");
   const [saving, setSaving] = useState(false);
 
@@ -137,6 +147,7 @@ export function StoresPage() {
     setWeekStartDraft(DEFAULT_WEEK_START_DAY);
     setHoursDraft(draftFromSaved(null, true));
     setWageDraft(wageDraftFromSaved(null));
+    setPolicyDraft(policyDraftFromSaved(DEFAULT_STORE_POLICIES));
     setHoursProblem(null);
     setFormProblem("");
     setFormTarget({ kind: "adding" });
@@ -152,6 +163,7 @@ export function StoresPage() {
     setWeekStartDraft(row.weekStartDay);
     setHoursDraft(draftFromSaved(row.openingHours, row.openingHours !== null || startWithHours));
     setWageDraft(wageDraftFromSaved(row));
+    setPolicyDraft(policyDraftFromSaved(row.policies));
     setHoursProblem(null);
     setFormProblem("");
     setFormTarget({ kind: "editing", storeId: row.storeId });
@@ -175,13 +187,24 @@ export function StoresPage() {
       setFormProblem(foundWageProblem);
       return;
     }
+    const foundPolicyProblem = findPolicyProblem(policyDraft);
+    if (foundPolicyProblem) {
+      setFormProblem(foundPolicyProblem);
+      return;
+    }
     const foundHoursProblem = findHoursProblem(hoursDraft);
     if (foundHoursProblem) {
       setHoursProblem(foundHoursProblem);
       setFormProblem(foundHoursProblem.message);
       return;
     }
+    const savedPolicies =
+      formTarget.kind === "editing"
+        ? (storeRows.find((row) => row.storeId === formTarget.storeId)?.policies ?? DEFAULT_STORE_POLICIES)
+        : DEFAULT_STORE_POLICIES;
+    const policyChanges = policyPayload(policyDraft, savedPolicies);
     const details = {
+      ...(policyChanges ? { policies: policyChanges } : {}),
       name: cleanName,
       address: addressValue,
       weekStartDay: weekStartDraft,
@@ -340,6 +363,7 @@ export function StoresPage() {
                 <p className="fieldHint">Each weekly roster for this store runs for seven days from this day.</p>
               </div>
               <StoreWageFields draft={wageDraft} disabled={saving} onChange={setWageDraft} />
+              <StorePolicyFields draft={policyDraft} disabled={saving} onChange={setPolicyDraft} />
               <OpeningHoursFields
                 draft={hoursDraft}
                 problemGroup={hoursProblem?.group ?? null}
@@ -383,6 +407,7 @@ export function StoresPage() {
                 <th scope="col">Name</th>
                 <th scope="col">Opening hours</th>
                 <th scope="col">Award</th>
+                <th scope="col">Notice</th>
                 <th scope="col">Address</th>
                 <th scope="col">Week starts</th>
                 <th scope="col">Added</th>
@@ -426,6 +451,11 @@ export function StoresPage() {
                         )}
                       </>
                     )}
+                  </td>
+                  <td className="storeHoursCell">
+                    {describePolicies(row.policies).map((line) => (
+                      <div key={line}>{line}</div>
+                    ))}
                   </td>
                   <td className={row.address ? undefined : "storeMutedCell"}>
                     {row.address ?? "No address"}
