@@ -186,6 +186,15 @@ function toLine(storeId: string, item: AttentionItem, isOwner: boolean): Attenti
         to: rosterLink(storeId, "week", item.weekStart),
         goWords: "Open roster",
       };
+    case "pendingRequests":
+      return {
+        key: "requests",
+        dot: "attentionDotShort",
+        text: `${item.count === 1 ? "1 time off request is" : `${item.count} time off requests are`} waiting for an answer`,
+        detail: item.shortNoticeCount > 0 ? `${item.shortNoticeCount} gave short notice, so approving needs a reason` : "",
+        to: `/requests?store=${encodeURIComponent(storeId)}`,
+        goWords: "Open requests",
+      };
     case "removedStaffShifts":
       return {
         key: `removed|${item.weekStart}`,
@@ -262,6 +271,7 @@ function StoreCard({ store, isOwner, ownerEmail }: StoreCardProps) {
         <p className="attentionClearRow">Every open day this week and next has enough people, no roster rules to check, and the rosters are published</p>
       ) : (
         <>
+          <AttentionGroup title="Waiting for you" storeId={store.storeId} items={store.requests} isOwner={isOwner} ownerEmail={ownerEmail} />
           <AttentionGroup
             title={`This week, ${weekRange(store.thisWeekStart)}`}
             storeId={store.storeId}

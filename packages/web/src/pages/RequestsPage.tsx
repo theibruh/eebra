@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
+import { useSearchParams } from "react-router-dom";
 import { AppFrame } from "../components/AppFrame";
 import { OwnerContact } from "../components/OwnerContact";
 import { RequestDetails } from "../components/RequestParts";
@@ -36,6 +37,16 @@ function daysWord(days: number): string {
 export function RequestsPage() {
   const { phase, failure, profile, canManage, stores, selectedStoreId, pickStore, retry } = useOwnerStores();
   const store = stores.find((option) => option.storeId === selectedStoreId);
+
+  // Links such as /requests?store=ID open on that store, then the address is cleared so the picker works as normal
+  const [searchParams, setSearchParams] = useSearchParams();
+  useEffect(() => {
+    if (phase !== "ready") return;
+    const linkStoreId = searchParams.get("store");
+    if (!linkStoreId) return;
+    if (stores.some((option) => option.storeId === linkStoreId)) pickStore(linkStoreId);
+    setSearchParams({}, { replace: true });
+  }, [phase, stores, searchParams, pickStore, setSearchParams]);
 
   const [listPhase, setListPhase] = useState<ListPhase>("idle");
   const [listFailure, setListFailure] = useState("");
