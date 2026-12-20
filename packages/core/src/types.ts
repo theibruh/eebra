@@ -13,6 +13,18 @@ export interface OrgRecord {
   name: string;
   plan: "free" | "pro";
   createdAt: string;
+  // The owner's email, so managers' "ask the owner" lines need one read. Missing on orgs made
+  // before it was saved; /me fills it in the first time it runs.
+  ownerEmail?: string;
+  // How many staff logins the org has, checked against STAFF_ACCOUNT_CEILING. Missing reads as 0.
+  staffAccountCount?: number;
+}
+
+// One of a person's Staff list entries that their login is linked to. A person who works at two
+// stores has two entries, so one login can carry several links (at most one per store).
+export interface StaffLink {
+  storeId: string;
+  staffId: string;
 }
 
 export interface UserRecord {
@@ -26,7 +38,14 @@ export interface UserRecord {
   email: string;
   name: string | null;
   role: EebraAccessTier;
+  // The stores an owner or manager runs. Empty for staff, whose stores come from staffLinks.
   storeIds: string[];
+  // The Staff list entries this login belongs to. Any role can have them (a manager who also
+  // works shifts). Missing on older records, which means none.
+  staffLinks?: StaffLink[];
+  // Set by /me the first time this login gets through, which is after the person chose their
+  // own password. Missing means an invited person has not signed in yet.
+  firstSignedInAt?: string;
   createdAt: string;
 }
 
@@ -37,6 +56,9 @@ export interface AuthenticatedContext {
   email: string;
   role: EebraAccessTier;
   storeIds: string[];
+  staffLinks: StaffLink[];
+  // Null until /me records their first visit
+  firstSignedInAt: string | null;
 }
 
 // Stored as PK ORG#<orgId>, SK STORE#<storeId>
@@ -133,6 +155,8 @@ export interface StaffRecord extends Partial<StaffWageExtras> {
   startDate?: string | null;
   contactEmail: string | null;
   contactPhone: string | null;
+  // The login linked to this entry (a Cognito sub), so the person can sign in. Missing means none.
+  userId?: string | null;
   createdAt: string;
   updatedAt: string;
 }
