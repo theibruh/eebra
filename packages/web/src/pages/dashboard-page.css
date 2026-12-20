@@ -106,7 +106,7 @@ a.attentionRow:hover {
   color: var(--text-secondary);
 }
 
-@media (max-width: 640px) {
+@media (max-width: 1024px), (pointer: coarse) and (max-width: 1400px) {
   /* The arrow alone is enough on a phone; the whole row is the link */
   .attentionGoWords { display: none; }
 }

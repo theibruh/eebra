@@ -792,7 +792,7 @@
   border-left-color: var(--success);
 }
 
-@media (max-width: 640px) {
+@media (max-width: 1024px), (pointer: coarse) and (max-width: 1400px) {
   .rosterWide {
     display: none;
   }

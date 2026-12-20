@@ -182,7 +182,7 @@
   color: var(--teal);
 }
 
-@media (max-width: 640px) {
+@media (max-width: 1024px), (pointer: coarse) and (max-width: 1400px) {
   .rosterStatusRow .primaryButton,
   .rosterStatusRow .secondaryButton,
   .rosterStatusButtons .primaryButton,
