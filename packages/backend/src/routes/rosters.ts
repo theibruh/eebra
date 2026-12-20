@@ -1,3 +1,4 @@
+import { isActiveStatus, type StaffRequestRecord } from "@eebra/core/staff-requests";
 import { Router, type Response } from "express";
 import { ConditionalCheckFailedException, DynamoDBClient, TransactionCanceledException } from "@aws-sdk/client-dynamodb";
 import {
@@ -303,15 +304,40 @@ rostersRouter.get("/:weekStart", async (req, res) => {
 
   // One Query over every week from firstWeek to lastWeek. The week start day is locked once rosters exist,
   // so every week key in this range is one of those weeks. "~" sorts after "#", so the last week's shifts are in.
-  const items = await queryEvery<RosterRecord | RosterShiftRecord>({
-    TableName: rosterTableName,
-    KeyConditionExpression: "PK = :storePartition AND SK BETWEEN :fromKey AND :toKey",
-    ExpressionAttributeValues: {
-      ":storePartition": `STORE#${store.storeId}`,
-      ":fromKey": rosterHeaderKey(firstWeek),
-      ":toKey": `${rosterHeaderKey(lastWeek)}#~`,
-    },
-  });
+  const weekEnd = addDays(weekStart, 6);
+  const [items, requestItems] = await Promise.all([
+    queryEvery<RosterRecord | RosterShiftRecord>({
+      TableName: rosterTableName,
+      KeyConditionExpression: "PK = :storePartition AND SK BETWEEN :fromKey AND :toKey",
+      ExpressionAttributeValues: {
+        ":storePartition": `STORE#${store.storeId}`,
+        ":fromKey": rosterHeaderKey(firstWeek),
+        ":toKey": `${rosterHeaderKey(lastWeek)}#~`,
+      },
+    }),
+    // Time off that touches this week. A request is at most a year long, so it started no earlier than that before the week.
+    queryEvery<StaffRequestRecord>({
+      TableName: rosterTableName,
+      KeyConditionExpression: "PK = :storePartition AND SK BETWEEN :fromKey AND :toKey",
+      ExpressionAttributeValues: {
+        ":storePartition": `STORE#${store.storeId}`,
+        ":fromKey": `REQUEST#${addDays(weekStart, -366)}`,
+        ":toKey": `REQUEST#${weekEnd}#~`,
+      },
+    }),
+  ]);
+  // Waiting and approved requests show on the grid. Rejected and cancelled ones are over.
+  const timeOff = requestItems
+    .filter((request) => isActiveStatus(request.status) && request.endDate >= weekStart)
+    .map((request) => ({
+      requestId: request.requestId,
+      staffId: request.staffId,
+      kind: request.kind,
+      startDate: request.startDate,
+      endDate: request.endDate,
+      status: request.status,
+      shortNotice: request.shortNotice,
+    }));
 
   const header = items.find((item): item is RosterRecord => item.SK === headerKey);
   const allShifts = items.filter((item): item is RosterShiftRecord => item.SK.includes("#SHIFT#"));
@@ -334,6 +360,8 @@ rostersRouter.get("/:weekStart", async (req, res) => {
       .filter((shift) => shift.crossesMidnight),
     // Every shift from three weeks before this week to the end of the week after, for the wage estimate
     nearbyShifts: otherShifts.map(toNearbyShift),
+    // Approved and waiting time off that touches this week, for the blocked days on the grid
+    timeOff,
   });
 });
 

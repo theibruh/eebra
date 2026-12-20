@@ -82,6 +82,38 @@ describe("rosters", () => {
       assert.equal(reply.body.status, "draft");
     });
 
+    it("sends the approved and waiting time off that touches the week, and nothing else", async () => {
+      const put = (id: string, start: string, end: string, status: string, who = staffId) =>
+        dynamo.put({
+          PK: `STORE#${storeId}`, SK: `REQUEST#${start}#${id}`, GSI1PK: `REQ#${storeId}#${who}`, GSI1SK: `${start}#${id}`,
+          orgId: org.orgId, storeId, requestId: id, staffId: who, kind: "annualLeave", startDate: start, endDate: end,
+          note: "private note", status, daysGiven: 20, daysRequired: 14, shortNotice: false, createdAt: "x", createdByUserId: "u",
+          createdByEmail: "e@example.com", createdByManager: false, updatedAt: "x",
+        });
+      put("01ARZ3NDEKTSV4RRFFQ69G5FA1", addDaysTo(pastWeek, 2), addDaysTo(pastWeek, 3), "approved");
+      put("01ARZ3NDEKTSV4RRFFQ69G5FA2", addDaysTo(pastWeek, -30), addDaysTo(pastWeek, 0), "pending", otherStaff);
+      put("01ARZ3NDEKTSV4RRFFQ69G5FA3", addDaysTo(pastWeek, 6), addDaysTo(pastWeek, 9), "approved");
+      put("01ARZ3NDEKTSV4RRFFQ69G5FA4", addDaysTo(pastWeek, 1), addDaysTo(pastWeek, 1), "rejected");
+      put("01ARZ3NDEKTSV4RRFFQ69G5FA5", addDaysTo(pastWeek, 1), addDaysTo(pastWeek, 1), "cancelled");
+      put("01ARZ3NDEKTSV4RRFFQ69G5FA6", addDaysTo(pastWeek, 7), addDaysTo(pastWeek, 8), "approved");
+      put("01ARZ3NDEKTSV4RRFFQ69G5FA7", addDaysTo(pastWeek, -20), addDaysTo(pastWeek, -8), "approved");
+      const reply = await call("GET", week(pastWeek), { token });
+      assert.equal(reply.status, 200, reply.text);
+      assert.deepEqual(
+        reply.body.timeOff.map((item: { requestId: string }) => item.requestId).sort(),
+        ["01ARZ3NDEKTSV4RRFFQ69G5FA1", "01ARZ3NDEKTSV4RRFFQ69G5FA2", "01ARZ3NDEKTSV4RRFFQ69G5FA3"],
+        "a request that starts before the week and one that runs past it both count",
+      );
+      assert.ok(!JSON.stringify(reply.body.timeOff).includes("private note"), "notes stay off the roster");
+      const first = reply.body.timeOff.find((item: { requestId: string }) => item.requestId.endsWith("FA1"));
+      assert.deepEqual(Object.keys(first).sort(), ["endDate", "kind", "requestId", "shortNotice", "staffId", "startDate", "status"]);
+    });
+
+    it("sends an empty time off list for a quiet week", async () => {
+      const reply = await call("GET", week(pastWeek), { token });
+      assert.deepEqual(reply.body.timeOff, []);
+    });
+
     it("works for a store whose week starts on another day, and refuses the wrong day", async () => {
       const wed = seedStore(org, { weekStartDay: 3 });
       const wedStaff = seedStaff(org, wed);
