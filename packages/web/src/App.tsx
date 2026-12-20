@@ -14,6 +14,7 @@ import { RosterPage } from "./pages/RosterPage";
 import { ManagersPage } from "./pages/ManagersPage";
 import { MyShiftsPage } from "./pages/MyShiftsPage";
 import { MyRequestsPage } from "./pages/MyRequestsPage";
+import { MyAvailabilityPage } from "./pages/MyAvailabilityPage";
 import { RequestsPage } from "./pages/RequestsPage";
 import { ErrorScroller } from "./components/ErrorScroller";
 
@@ -71,6 +72,7 @@ export function App() {
       <Route path="/managers" element={<MembersOnly><TeamOnly><ManagersPage /></TeamOnly></MembersOnly>} />
       <Route path="/my" element={<MembersOnly><MyShiftsPage /></MembersOnly>} />
       <Route path="/my/requests" element={<MembersOnly><MyRequestsPage /></MembersOnly>} />
+      <Route path="/my/availability" element={<MembersOnly><MyAvailabilityPage /></MembersOnly>} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
     </>

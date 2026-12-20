@@ -98,6 +98,16 @@ export function MyShiftsPage() {
           </Link>
         </section>
       )}
+
+      {loadPhase === "ready" && places.length > 0 && (
+        <section className="readCard">
+          <h2 className="cardTitle">Availability</h2>
+          <p>Tell your manager which days and hours you can work.</p>
+          <Link className="primaryButton" to="/my/availability">
+            Set your availability
+          </Link>
+        </section>
+      )}
     </AppFrame>
   );
 }

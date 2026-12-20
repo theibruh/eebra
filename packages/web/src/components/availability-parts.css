@@ -1,0 +1,49 @@
+.availEditor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.availRow {
+  display: grid;
+  grid-template-columns: 96px minmax(140px, 180px) 1fr;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.availDayName { font-weight: 500; }
+
+.availTimes {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.availTime { min-width: 0; width: 130px; }
+
+.availSummary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 4px 16px;
+  margin: 0;
+}
+
+.availSummaryRow {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--border-cool);
+}
+
+.availSummaryRow dt { font-weight: 500; }
+.availSummaryRow dd { margin: 0; font-variant-numeric: tabular-nums; text-align: right; }
+.availOff { color: var(--text-secondary); }
+
+@media (max-width: 1024px), (pointer: coarse) and (max-width: 1400px) {
+  .availRow { grid-template-columns: 1fr 1fr; }
+  .availDayName { grid-column: 1 / -1; }
+  .availTimes { grid-column: 1 / -1; }
+  .availTime { width: auto; flex: 1; }
+}

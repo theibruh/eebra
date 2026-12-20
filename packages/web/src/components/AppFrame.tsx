@@ -40,14 +40,17 @@ const TEAM_ENTRIES: NavEntry[] = [
 const MY_SHIFTS_ENTRY: NavEntry = { label: "My shifts", to: "/my", placement: "quick", glyph: "calendar" };
 // Asking for days off. Staff have it in their nav; owners and managers reach it from My shifts.
 const TIME_OFF_ENTRY: NavEntry = { label: "Time off", to: "/my/requests", placement: "quick", glyph: "clock" };
+// The weekly hours someone can work. Same reach as Time off.
+const AVAILABILITY_ENTRY: NavEntry = { label: "Availability", to: "/my/availability", placement: "quick", glyph: "menu" };
+const STAFF_ENTRIES = [MY_SHIFTS_ENTRY, TIME_OFF_ENTRY, AVAILABILITY_ENTRY];
 
 // Staff see only their own pages. While the profile loads, the My shifts page assumes staff,
 // and every other page assumes an owner or manager, since staff are sent away from those.
 function navEntriesFor(profile: WhoAmIPayload | null, activeLabel: string): NavEntry[] {
   if (profile === null) {
-    return activeLabel === MY_SHIFTS_ENTRY.label || activeLabel === TIME_OFF_ENTRY.label ? [MY_SHIFTS_ENTRY, TIME_OFF_ENTRY] : TEAM_ENTRIES;
+    return STAFF_ENTRIES.some((entry) => entry.label === activeLabel) ? STAFF_ENTRIES : TEAM_ENTRIES;
   }
-  if (profile.role === "staff") return [MY_SHIFTS_ENTRY, TIME_OFF_ENTRY];
+  if (profile.role === "staff") return STAFF_ENTRIES;
   // Every owner and manager gets it, even with no shifts of their own (the page explains that)
   return [...TEAM_ENTRIES.slice(0, 3), MY_SHIFTS_ENTRY, ...TEAM_ENTRIES.slice(3)];
 }
