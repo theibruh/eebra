@@ -16,6 +16,7 @@ import {
   type ShiftTickOffers,
 } from "@eebra/core/roster-cost";
 import { checkRosterRules, type RosterWarning } from "@eebra/core/roster-rules";
+import { availabilityConflicts, type AvailabilityPattern } from "@eebra/core/staff-availability";
 import { timeOffCellWords, timeOffConflicts, timeOffOn, type TimeOffItem } from "@eebra/core/staff-requests";
 import { changeNoticeRule } from "@eebra/core/roster-lifecycle";
 import {
@@ -74,6 +75,8 @@ interface WeekData {
   nearbyShifts: NearbyShiftView[];
   // Approved and waiting time off that touches the week
   timeOff: TimeOffItem[];
+  // Approved availability patterns in force this week
+  availability: AvailabilityPattern[];
   // Draft, published or locked, with the published copy
   lifecycle: RosterWeekStatusView;
 }
@@ -97,6 +100,7 @@ function weekPartsOf(fetched: RosterWeekView) {
     previousOvernight: fetched.previousOvernight,
     nearbyShifts: fetched.nearbyShifts,
     timeOff: fetched.timeOff ?? [],
+    availability: fetched.availability ?? [],
     lifecycle: lifecycleOf(fetched),
   };
 }
@@ -110,6 +114,7 @@ const NO_WEEK: WeekData = {
   previousOvernight: [],
   nearbyShifts: [],
   timeOff: [],
+  availability: [],
   lifecycle: NO_LIFECYCLE,
 };
 
@@ -591,11 +596,13 @@ export function RosterPage() {
       : [];
     // A shift on a day of approved or waiting time off needs no award, so it is checked for every store
     const timeOffWarnings = timeOffConflicts(week.shifts.filter(isWorkedShift), week.timeOff);
-    return [...awardWarnings, ...timeOffWarnings].flatMap((warning) => {
+    // Outside the hours someone said they can work, for every store
+    const availabilityWarnings = availabilityConflicts(week.shifts.filter(isWorkedShift), week.availability, team.staff, chosenStore?.awardCode ?? null);
+    return [...awardWarnings, ...timeOffWarnings, ...availabilityWarnings].flatMap((warning) => {
       const fullName = names.get(warning.staffId);
       return fullName ? [{ ...warning, fullName }] : [];
     });
-  }, [ready, chosenStore, weekStart, team.staff, week.shifts, week.nearbyShifts, week.timeOff]);
+  }, [ready, chosenStore, weekStart, team.staff, week.shifts, week.nearbyShifts, week.timeOff, week.availability]);
   const ruleCellSeverity = new Map<string, RosterWarning["severity"]>();
   for (const warning of ruleWarnings) {
     if (warning.date === null) continue;
