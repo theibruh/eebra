@@ -219,6 +219,20 @@ describe("attention", () => {
     assert.deepEqual(reply.body.stores[0].pendingRequests, { count: 2, shortNoticeCount: 1 });
   });
 
+  it("counts the availability changes nobody has answered", async () => {
+    const days = { "1": null, "2": null, "3": null, "4": null, "5": null, "6": null, "7": null };
+    const change = (id: string, status: string, shortNotice: boolean) =>
+      dynamo.put({
+        PK: `STORE#${storeId}`, SK: `AVAIL#${staffId}#${addDaysTo(today(), 20)}#${id}`, orgId: org.orgId, storeId, availabilityId: id,
+        staffId, days, effectiveFrom: addDaysTo(today(), 20), note: null, status, daysGiven: 3, daysRequired: 14, shortNotice,
+        createdAt: "x", createdByUserId: "u", createdByEmail: "e@example.com", createdByManager: false, updatedAt: "x",
+      });
+    change("01ARZ3NDEKTSV4RRFFQ69G5FC1", "pending", true);
+    change("01ARZ3NDEKTSV4RRFFQ69G5FC2", "approved", false);
+    const reply = await read();
+    assert.deepEqual(reply.body.stores[0].pendingAvailability, { count: 1, shortNoticeCount: 1 });
+  });
+
   it("says no requests are waiting when there are none", async () => {
     const reply = await read();
     assert.deepEqual(reply.body.stores[0].pendingRequests, { count: 0, shortNoticeCount: 0 });

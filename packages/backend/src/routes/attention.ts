@@ -1,3 +1,4 @@
+import type { AvailabilityRecord } from "@eebra/core/staff-availability";
 import type { StaffRequestRecord } from "@eebra/core/staff-requests";
 import { Router } from "express";
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
@@ -35,7 +36,7 @@ async function loadStore(store: StoreRecord, today: string): Promise<AttentionSt
   const thisWeekStart = weekStartFor(today, weekStartDay);
   const storePartition = `STORE#${store.storeId}`;
 
-  const [staffItems, rosterItems, requestItems] = await Promise.all([
+  const [staffItems, rosterItems, requestItems, availabilityItems] = await Promise.all([
     queryAll<StaffRecord>({
       TableName: attentionTableName,
       KeyConditionExpression: "PK = :storePartition AND begins_with(SK, :staffPrefix)",
@@ -62,7 +63,14 @@ async function loadStore(store: StoreRecord, today: string): Promise<AttentionSt
         ":toKey": "REQUEST#9999-12-31#~",
       },
     }),
+    // Weekly availability changes, a handful per person at most
+    queryAll<AvailabilityRecord>({
+      TableName: attentionTableName,
+      KeyConditionExpression: "PK = :storePartition AND SK BETWEEN :fromKey AND :toKey",
+      ExpressionAttributeValues: { ":storePartition": storePartition, ":fromKey": "AVAIL#", ":toKey": "AVAIL#~" },
+    }),
   ]);
+  const waitingAvailability = availabilityItems.filter((item) => item.status === "pending");
   // The same window as the requests inbox: nothing that ended over 30 days ago
   const waitingRequests = requestItems.filter((item) => item.status === "pending" && item.endDate >= addDays(today, -30));
 
@@ -115,6 +123,10 @@ async function loadStore(store: StoreRecord, today: string): Promise<AttentionSt
     pendingRequests: {
       count: waitingRequests.length,
       shortNoticeCount: waitingRequests.filter((item) => item.shortNotice).length,
+    },
+    pendingAvailability: {
+      count: waitingAvailability.length,
+      shortNoticeCount: waitingAvailability.filter((item) => item.shortNotice).length,
     },
   };
 }
