@@ -32,6 +32,7 @@ const TEAM_ENTRIES: NavEntry[] = [
   { label: "Shifts", to: "/shifts", placement: "quick", glyph: "clock" },
   { label: "Stores", to: "/stores", placement: "more" },
   { label: "Staff", to: "/staff", placement: "more" },
+  { label: "Requests", to: "/requests", placement: "more" },
   { label: "Managers", to: "/managers", placement: "more" },
 ];
 

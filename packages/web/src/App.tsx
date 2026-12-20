@@ -14,6 +14,7 @@ import { RosterPage } from "./pages/RosterPage";
 import { ManagersPage } from "./pages/ManagersPage";
 import { MyShiftsPage } from "./pages/MyShiftsPage";
 import { MyRequestsPage } from "./pages/MyRequestsPage";
+import { RequestsPage } from "./pages/RequestsPage";
 import { ErrorScroller } from "./components/ErrorScroller";
 
 function MembersOnly({ children }: { children: ReactElement }) {
@@ -66,6 +67,7 @@ export function App() {
       <Route path="/staff" element={<MembersOnly><TeamOnly><StaffPage /></TeamOnly></MembersOnly>} />
       <Route path="/roster" element={<MembersOnly><TeamOnly><RosterPage /></TeamOnly></MembersOnly>} />
       <Route path="/shifts" element={<MembersOnly><TeamOnly><ShiftTemplatesPage /></TeamOnly></MembersOnly>} />
+      <Route path="/requests" element={<MembersOnly><TeamOnly><RequestsPage /></TeamOnly></MembersOnly>} />
       <Route path="/managers" element={<MembersOnly><TeamOnly><ManagersPage /></TeamOnly></MembersOnly>} />
       <Route path="/my" element={<MembersOnly><MyShiftsPage /></MembersOnly>} />
       <Route path="/my/requests" element={<MembersOnly><MyRequestsPage /></MembersOnly>} />
