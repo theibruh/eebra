@@ -9,6 +9,7 @@ import { rostersRouter } from "./routes/rosters";
 import { attentionRouter } from "./routes/attention";
 import { managersRouter } from "./routes/managers";
 import { myRequestsRouter, storeRequestsRouter } from "./routes/requests";
+import { myAvailabilityRouter, storeAvailabilityRouter } from "./routes/availability";
 import { authGuard } from "./middleware/auth-guard";
 import "./augmentations";
 
@@ -23,12 +24,14 @@ eebraApp.use("/attention", authGuard, attentionRouter);
 eebraApp.use("/managers", authGuard, managersRouter);
 // Staff (and anyone linked to a Staff list entry) reach only their own requests here
 eebraApp.use("/my/requests", authGuard, myRequestsRouter);
+eebraApp.use("/my/availability", authGuard, myAvailabilityRouter);
 
 // The store scoped mounts must come before /stores, otherwise the owner only stores router would catch their paths first
 eebraApp.use("/stores/:storeId/staff", authGuard, staffRouter);
 eebraApp.use("/stores/:storeId/shift-templates", authGuard, shiftTemplatesRouter);
 eebraApp.use("/stores/:storeId/rosters", authGuard, rostersRouter);
 eebraApp.use("/stores/:storeId/requests", authGuard, storeRequestsRouter);
+eebraApp.use("/stores/:storeId/availability", authGuard, storeAvailabilityRouter);
 eebraApp.use("/stores", authGuard, storesRouter);
 
 // Anything that matched no route

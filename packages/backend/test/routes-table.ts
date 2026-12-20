@@ -3,6 +3,8 @@ import type { World } from "./world.ts";
 
 // A valid but unused request id, for the routes that name a request
 const SPARE_REQUEST_ID = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+// A full week of availability for the routes that send one
+const WEEK_DAYS = Object.fromEntries(["1", "2", "3", "4", "5", "6", "7"].map((day) => [day, { from: "09:00", to: "17:00" }]));
 
 // Every route of the API with a request that is valid enough to get past the sign in checks
 export interface Route {
@@ -64,9 +66,15 @@ export function allRoutes(w: World): Route[] {
     store("GET requests", "GET", `${a1}/requests?today=${today}`),
     store("POST request", "POST", `${a1}/requests`, { staffId: ids.staff, kind: "unavailable", startDate: later, endDate: later, today }),
     store("POST request decision", "POST", `${a1}/requests/${today}/${SPARE_REQUEST_ID}/decision`, { action: "reject" }),
+    store("GET availability", "GET", `${a1}/availability?today=${today}`),
+    store("POST availability", "POST", `${a1}/availability`, { staffId: ids.staff, days: WEEK_DAYS, effectiveFrom: later, today }),
+    store("POST availability decision", "POST", `${a1}/availability/${ids.staff}/${later}/${SPARE_REQUEST_ID}/decision`, { action: "reject" }),
     { label: "GET /my/requests", method: "GET", path: "/my/requests", kind: "my" },
     { label: "POST /my/requests", method: "POST", path: "/my/requests", body: { storeId: w.storeA1, kind: "unavailable", startDate: later, endDate: later, today }, kind: "my" },
     { label: "POST /my/requests cancel", method: "POST", path: `/my/requests/${w.storeA1}/${today}/${SPARE_REQUEST_ID}/cancel`, body: { today }, kind: "my" },
+    { label: "GET /my/availability", method: "GET", path: "/my/availability", kind: "my" },
+    { label: "POST /my/availability", method: "POST", path: "/my/availability", body: { storeId: w.storeA1, days: WEEK_DAYS, effectiveFrom: later, today }, kind: "my" },
+    { label: "POST /my/availability cancel", method: "POST", path: `/my/availability/${w.storeA1}/${later}/${SPARE_REQUEST_ID}/cancel`, body: { today }, kind: "my" },
   ];
 }
 

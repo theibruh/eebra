@@ -23,11 +23,11 @@ import {
 import { requireStoreAccess, readGatedStore, readGatedStoreId } from "../middleware/store-gate";
 import { readBrowserToday } from "../browser-today";
 import { queryAllPages } from "../query-pages";
+import { ID_PATTERN, readBody, readParam } from "../route-helpers";
 
 const requestDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 const requestTableName = process.env.EEBRA_TABLE_NAME!;
 
-const ID_PATTERN = /^[0-9A-HJKMNP-TV-Z]{26}$/;
 // A request can cover 366 days, so one that overlaps a day started at most this long before it
 const LOOKBACK_DAYS = 366;
 // The manager inbox shows requests that ended up to this many days ago, and everything still to come
@@ -61,34 +61,6 @@ export function toRequestView(record: StaffRequestRecord, staffName?: string) {
     cancelledByEmail: record.cancelledByEmail ?? null,
     updatedAt: record.updatedAt,
   };
-}
-
-// Refuses a body with any key outside the allowed list, so a typo or an attempt to set a field is never ignored
-function unknownKey(body: Record<string, unknown>, allowed: readonly string[]): string | null {
-  for (const key of Object.keys(body)) {
-    if (!allowed.includes(key)) return key;
-  }
-  return null;
-}
-
-function readBody(req: Request, res: Response, allowed: readonly string[]): Record<string, unknown> | null {
-  const raw: unknown = req.body;
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
-    res.status(400).json({ error: "Request body must be a JSON object" });
-    return null;
-  }
-  const body = raw as Record<string, unknown>;
-  const extra = unknownKey(body, allowed);
-  if (extra !== null) {
-    res.status(400).json({ error: `Unknown field: ${extra}` });
-    return null;
-  }
-  return body;
-}
-
-function readParam(req: Request, name: string): string | undefined {
-  const raw = req.params[name];
-  return typeof raw === "string" ? raw : undefined;
 }
 
 // The key parts in a path: a start date and a request id
