@@ -107,3 +107,140 @@
 .staffInviteCard {
   max-width: 640px;
 }
+
+/* Phones (option B): a short list, tap a person for their own page. Desktop keeps the table. */
+.staffPhoneOnly {
+  display: none;
+}
+
+@media (max-width: 640px) {
+  .staffPhoneOnly {
+    display: flex;
+    flex-direction: column;
+    gap: var(--gap-md);
+  }
+  .staffDesktopOnly {
+    display: none;
+  }
+}
+
+.staffTip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap-sm);
+  padding: 6px 6px 6px 12px;
+  border-radius: 4px;
+  background: #e3f1ef;
+  border-left: var(--strip-width) solid var(--teal);
+  color: var(--teal-ink);
+}
+
+.staffTip p {
+  margin: 0;
+  flex: 1 1 200px;
+}
+
+.staffTipDismiss {
+  min-height: var(--touch-min);
+  padding: 0 14px;
+  border: 1px solid var(--teal);
+  border-radius: var(--radius-sm);
+  background: #ffffff;
+  color: var(--teal);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.staffPhoneRows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.staffPhoneRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 64px;
+  padding: 10px 0;
+  border: none;
+  border-bottom: 1px solid var(--border-hairline);
+  background: none;
+  color: var(--text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.staffPhoneRow > svg {
+  flex: 0 0 auto;
+  color: var(--text-muted);
+}
+
+.staffPhoneRowText {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.staffPhoneName {
+  font-size: 15px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.staffPhoneSummary {
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.staffBackLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  align-self: flex-start;
+  padding: 0;
+}
+
+.staffPersonName {
+  font-size: 24px;
+  overflow-wrap: anywhere;
+}
+
+.staffPersonCard {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.staffPersonCard .staffSignInCell {
+  min-width: 0;
+}
+
+.staffDetailRow {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  min-height: 40px;
+  border-top: 1px solid var(--border-hairline);
+}
+
+.staffDetailRow > span:last-child {
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.staffDetailLabel {
+  flex: 0 0 auto;
+  color: var(--text-secondary);
+}
+
+.staffPersonActions {
+  justify-content: flex-start;
+}

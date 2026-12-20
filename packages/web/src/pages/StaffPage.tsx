@@ -5,6 +5,7 @@ import { OwnerContact } from "../components/OwnerContact";
 import { StorePicker } from "../components/StorePicker";
 import { StandingShiftsGrid } from "../components/StandingShiftsGrid";
 import { StaffInviteCard, StaffSignInCell, inviteNotice } from "../components/StaffSignIn";
+import { StaffPhoneList, StaffPhonePerson } from "../components/StaffPhoneList";
 import {
   StaffPayFields,
   findPayProblem,
@@ -194,6 +195,30 @@ export function StaffPage() {
     setSearchParams({}, { replace: true });
   }, [phase, stores, searchParams, pickStore, setSearchParams]);
 
+  // Phones: the person whose own page is open. Kept in the address (?person=ID) so the phone's
+  // back button returns to the list.
+  const openPersonId = searchParams.get("person");
+  // True when this page opened the person, so "All staff" can step back instead of adding history
+  const personPushedRef = useRef(false);
+  function openPerson(row: StaffView) {
+    setRowProblem("");
+    setAccessNotice("");
+    personPushedRef.current = true;
+    setSearchParams({ person: row.staffId });
+    window.scrollTo(0, 0);
+  }
+  function backToList() {
+    if (personPushedRef.current) {
+      personPushedRef.current = false;
+      window.history.back();
+    } else {
+      closePerson();
+    }
+  }
+  function closePerson() {
+    if (searchParams.has("person")) setSearchParams({}, { replace: true });
+  }
+
   const [staffPhase, setStaffPhase] = useState<StaffPhase>("idle");
   const [staffFailure, setStaffFailure] = useState("");
   const [staffAttempt, setStaffAttempt] = useState(0);
@@ -296,6 +321,7 @@ export function StaffPage() {
 
   function chooseTab(nextTab: StaffViewTab) {
     closeForm();
+    closePerson();
     setPendingRemovalId(null);
     setRowProblem("");
     setViewTab(nextTab);
@@ -308,6 +334,7 @@ export function StaffPage() {
 
   function chooseStore(nextStoreId: string) {
     closeForm();
+    closePerson();
     setPendingRemovalId(null);
     setRowProblem("");
     pickStore(nextStoreId);
@@ -438,6 +465,22 @@ export function StaffPage() {
 
   const formIsOpen = formTarget.kind !== "closed";
   const inviteRow = staffRows.find((row) => row.staffId === inviteStaffId);
+  const openPersonRow = staffPhase === "ready" ? staffRows.find((row) => row.staffId === openPersonId) : undefined;
+
+  // The open person was deleted, or the address names someone not in this store: back to the list
+  useEffect(() => {
+    if (staffPhase === "ready" && openPersonId && !staffRows.some((row) => row.staffId === openPersonId)) {
+      setSearchParams({}, { replace: true });
+    }
+  }, [staffPhase, openPersonId, staffRows, setSearchParams]);
+
+  // A part timer's agreed or guaranteed shifts, in the words the Type column uses
+  function agreedText(row: StaffView): string | null {
+    if (row.employmentType !== "partTime") return null;
+    const minutes = agreedMinutes(row);
+    if (minutes === 0) return agreedHoursMatter ? "Set agreed shifts" : "Set guaranteed hours";
+    return agreedHoursMatter ? `${formatDuration(minutes)} a week` : `Guaranteed ${formatDuration(minutes)} a week`;
+  }
   const todayIso = new Date().toISOString().slice(0, 10);
 
   return (
@@ -548,7 +591,7 @@ export function StaffPage() {
           {staffPhase === "ready" && (viewTab === "details" || staffRows.length === 0) && (
             <>
               {!formIsOpen && (
-                <div className="storeToolbar">
+                <div className={openPersonRow ? "storeToolbar staffDesktopOnly" : "storeToolbar"}>
                   <button type="button" className="primaryButton" onClick={openAddForm}>
                     Add staff member
                   </button>
@@ -696,7 +739,7 @@ export function StaffPage() {
               )}
 
               {missingAgreed.length > 0 && !formIsOpen && (
-                <div className="bannerNotice staffAgreedNudge" role="status">
+                <div className={`bannerNotice staffAgreedNudge${openPersonRow ? " staffDesktopOnly" : ""}`} role="status">
                   <span>
                     {listNames(missingAgreed.map((row) => row.fullName))}{" "}
                     {missingAgreed.length === 1 ? "is part time and has" : "are part time and have"}{" "}
@@ -717,8 +760,42 @@ export function StaffPage() {
                 </section>
               )}
 
+              {staffRows.length > 0 && !formIsOpen && selectedStoreId && (
+                openPersonRow ? (
+                  <StaffPhonePerson
+                    key={openPersonRow.staffId}
+                    storeId={selectedStoreId}
+                    row={openPersonRow}
+                    age={ageFromBirthDate(openPersonRow.dateOfBirth)}
+                    levelText={levelLabel(openPersonRow)}
+                    agreedText={agreedText(openPersonRow)}
+                    deleting={removingId === openPersonRow.staffId}
+                    onBack={backToList}
+                    onEdit={openEditForm}
+                    onOpenStanding={() => chooseTab("standing")}
+                    onDelete={(row) => void confirmRemoval(row)}
+                    onInvite={openInvite}
+                    onResent={(saved) => {
+                      replaceStaffRow(saved);
+                      setAccessNotice(inviteNotice("resent", saved));
+                    }}
+                    onRemoved={(removed) => {
+                      replaceStaffRow({ ...removed, access: { status: "none", email: null } });
+                      if (inviteStaffId === removed.staffId) closeInvite();
+                      setAccessNotice(`${removed.fullName} is no longer linked to a sign in at this store.`);
+                    }}
+                    onProblem={(message) => {
+                      setAccessNotice("");
+                      setRowProblem(message);
+                    }}
+                  />
+                ) : (
+                  <StaffPhoneList rows={staffRows} onOpen={openPerson} />
+                )
+              )}
+
               {staffRows.length > 0 && (
-                <div className="storeTableScroller">
+                <div className="storeTableScroller staffDesktopOnly">
                   <table className="storeTable staffTable">
                     <thead>
                       <tr>
