@@ -327,3 +327,14 @@ test("a shift someone called in sick for doesn't cover the day, and their hours 
   );
   assert.equal(worked.nextWeek.some((item) => item.kind === "overHours"), true);
 });
+
+test("pending time off requests are one line that counts toward the total", () => {
+  const withRequests = collectAttention({ ...store(), pendingRequests: { count: 3, shortNoticeCount: 1 } }, TODAY);
+  assert.deepEqual(withRequests.requests, [{ kind: "pendingRequests", count: 3, shortNoticeCount: 1 }]);
+  assert.equal(withRequests.total, collectAttention(store(), TODAY).total + 1);
+});
+
+test("no pending requests, or an older answer without the field, adds no line", () => {
+  assert.deepEqual(collectAttention({ ...store(), pendingRequests: { count: 0, shortNoticeCount: 0 } }, TODAY).requests, []);
+  assert.deepEqual(collectAttention(store(), TODAY).requests, []);
+});

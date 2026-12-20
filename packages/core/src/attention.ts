@@ -52,6 +52,14 @@ export interface AttentionStoreInput {
   // This week and next week's roster status. A week with no entry was never started (a draft).
   // Missing altogether means not known (older answers), and the publish lines are skipped.
   weeks?: AttentionWeekStatus[];
+  // Time off requests nobody has answered. Missing means not known (older answers) and the line is skipped.
+  pendingRequests?: AttentionPendingRequests;
+}
+
+export interface AttentionPendingRequests {
+  count: number;
+  // How many of them gave less notice than the store asks for, so approving needs a reason
+  shortNoticeCount: number;
 }
 
 export interface AttentionWeekStatus {
@@ -97,6 +105,8 @@ export type AttentionItem =
       rule: RosterRuleKind;
       text: string;
     }
+  // Time off requests waiting for an owner or manager to answer
+  | { kind: "pendingRequests"; count: number; shortNoticeCount: number }
   // The week's roster is still a draft, so staff can't see it
   | { kind: "notPublished"; weekStart: string }
   // The week is published but has changes staff can't see yet
@@ -112,6 +122,8 @@ export interface StoreAttention {
   thisWeek: AttentionItem[];
   nextWeek: AttentionItem[];
   setup: AttentionItem[];
+  // Things waiting for the person to answer, such as time off requests
+  requests: AttentionItem[];
   total: number;
 }
 
@@ -268,6 +280,11 @@ export function collectAttention(store: AttentionStoreInput, today: string): Sto
     if (count > 0) setup.push({ kind: "removedStaffShifts", weekStart, count });
   }
 
+  const requests: AttentionItem[] = [];
+  if (store.pendingRequests && store.pendingRequests.count > 0) {
+    requests.push({ kind: "pendingRequests", count: store.pendingRequests.count, shortNoticeCount: store.pendingRequests.shortNoticeCount });
+  }
+
   const thisWeek = weekItems(store, thisWeekStart, today, knownShifts, workedShifts);
   const nextWeek = weekItems(store, nextWeekStart, today, knownShifts, workedShifts);
   return {
@@ -278,6 +295,7 @@ export function collectAttention(store: AttentionStoreInput, today: string): Sto
     thisWeek,
     nextWeek,
     setup,
-    total: thisWeek.length + nextWeek.length + setup.length,
+    requests,
+    total: thisWeek.length + nextWeek.length + setup.length + requests.length,
   };
 }
