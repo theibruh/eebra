@@ -1,6 +1,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { fetchAuthSession, signOut } from "aws-amplify/auth";
+import { forgetWhoAmI } from "./api-client";
 
 type SessionPhase = "checking" | "signedOut" | "signedIn";
 
@@ -18,14 +19,18 @@ export function SessionKeeper({ children }: { children: ReactNode }) {
   const recheck = useCallback(async () => {
     try {
       const liveSession = await fetchAuthSession();
-      setPhase(liveSession.tokens?.accessToken ? "signedIn" : "signedOut");
+      const signedIn = Boolean(liveSession.tokens?.accessToken);
+      if (!signedIn) forgetWhoAmI();
+      setPhase(signedIn ? "signedIn" : "signedOut");
     } catch {
+      forgetWhoAmI();
       setPhase("signedOut");
     }
   }, []);
 
   const leave = useCallback(async () => {
     await signOut();
+    forgetWhoAmI();
     setPhase("signedOut");
   }, []);
 

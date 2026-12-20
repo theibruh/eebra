@@ -32,9 +32,9 @@ function describeSendFailure(caught: unknown): string | null {
   if (failureName === "LimitExceededException" || failureName === "TooManyRequestsException") {
     return "Too many tries. Wait a few minutes and try again.";
   }
-  // An invited manager who never signed in still has the temporary password
+  // An invited manager or staff member who never signed in still has the temporary password
   if (failureName === "NotAuthorizedException" && /current state/i.test(failureMessage)) {
-    return "This account has not been set up yet. Sign in with the temporary password from your invite email, or ask the owner to invite you again.";
+    return "This account has not been set up yet. Sign in with the temporary password from your invite email, or ask your manager or the owner to send your invite again.";
   }
   // Someone who signed up but never confirmed their email
   if (failureName === "InvalidParameterException" && /verified email/i.test(failureMessage)) {

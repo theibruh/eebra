@@ -26,7 +26,7 @@ interface NavEntry {
 
 // Quick entries sit in the phone bottom bar, more entries live in the phone drawer.
 // Desktop shows every entry inline in the top bar.
-const NAV_ENTRIES: NavEntry[] = [
+const TEAM_ENTRIES: NavEntry[] = [
   { label: "Dashboard", to: "/", placement: "quick", glyph: "dashboard" },
   { label: "Roster", to: "/roster", placement: "quick", glyph: "calendar" },
   { label: "Shifts", to: "/shifts", placement: "quick", glyph: "clock" },
@@ -34,6 +34,18 @@ const NAV_ENTRIES: NavEntry[] = [
   { label: "Staff", to: "/staff", placement: "more" },
   { label: "Managers", to: "/managers", placement: "more" },
 ];
+
+// Their own shifts, for staff and for owners or managers who also work shifts
+const MY_SHIFTS_ENTRY: NavEntry = { label: "My shifts", to: "/my", placement: "quick", glyph: "calendar" };
+
+// Staff see only their own pages. While the profile loads, the My shifts page assumes staff,
+// and every other page assumes an owner or manager, since staff are sent away from those.
+function navEntriesFor(profile: WhoAmIPayload | null, activeLabel: string): NavEntry[] {
+  if (profile === null) return activeLabel === MY_SHIFTS_ENTRY.label ? [MY_SHIFTS_ENTRY] : TEAM_ENTRIES;
+  if (profile.role === "staff") return [MY_SHIFTS_ENTRY];
+  if (profile.staffPlaces.length > 0) return [...TEAM_ENTRIES.slice(0, 3), MY_SHIFTS_ENTRY, ...TEAM_ENTRIES.slice(3)];
+  return TEAM_ENTRIES;
+}
 
 const GLYPH_SHAPES: Record<GlyphName, ReactNode> = {
   menu: (
@@ -86,9 +98,9 @@ function NavGlyph({ name }: { name: GlyphName }) {
   );
 }
 
-const ROLE_LABELS: Record<string, string> = { owner: "Owner", manager: "Manager" };
+const ROLE_LABELS: Record<string, string> = { owner: "Owner", manager: "Manager", staff: "Staff" };
 
-// Who is signed in: the email and an Owner or Manager label, shown above Sign out
+// Who is signed in: the email and an Owner, Manager or Staff label, shown above Sign out
 function AccountIdentity({ profile }: { profile: WhoAmIPayload }) {
   const roleLabel = ROLE_LABELS[profile.role];
   return (
@@ -164,8 +176,9 @@ export function AppFrame({ activeLabel, title, subtitle, profile, bandAside, chi
     }
   }
 
-  const quickEntries = NAV_ENTRIES.filter((entry) => entry.placement === "quick");
-  const moreEntries = NAV_ENTRIES.filter((entry) => entry.placement === "more");
+  const navEntries = navEntriesFor(profile, activeLabel);
+  const quickEntries = navEntries.filter((entry) => entry.placement === "quick");
+  const moreEntries = navEntries.filter((entry) => entry.placement === "more");
 
   return (
     <>
@@ -185,7 +198,7 @@ export function AppFrame({ activeLabel, title, subtitle, profile, bandAside, chi
           <Wordmark sizePx={22} tone="onTeal" />
         </Link>
         <nav className="appNavLinks" aria-label="Main">
-          {NAV_ENTRIES.map((entry) =>
+          {navEntries.map((entry) =>
             entry.to ? (
               <Link
                 key={entry.label}

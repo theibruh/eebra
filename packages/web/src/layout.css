@@ -381,3 +381,41 @@
   .appBand { padding: 20px 16px; }
   .appMain { padding: 16px 16px calc(56px + 16px + env(safe-area-inset-bottom)); }
 }
+
+/* Sign in status pills, shared by the Managers page and the Staff page */
+.statusPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.statusPill::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.statusPill-active {
+  background: #e6f2ea;
+  color: var(--success);
+}
+.statusPill-invited {
+  background: #ffffff;
+  color: var(--teal);
+  border: 1px solid var(--teal);
+}
+.statusPill-missing {
+  background: #fbe9ec;
+  color: var(--danger-text);
+}
+
+/* Cream invite form card, shared by the Managers page and the Staff page */
+.storeFormCard.inviteCard {
+  background: var(--cream-pale);
+  border-color: var(--border);
+}

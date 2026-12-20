@@ -1,5 +1,6 @@
-import type { ReactElement } from "react";
+import { useEffect, useState, type ReactElement } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
+import { fetchWhoAmI } from "./api-client";
 import { useSession } from "./session-keeper";
 import { LoginPage } from "./pages/LoginPage";
 import { SignupPage } from "./pages/SignupPage";
@@ -11,11 +12,34 @@ import { StaffPage } from "./pages/StaffPage";
 import { ShiftTemplatesPage } from "./pages/ShiftTemplatesPage";
 import { RosterPage } from "./pages/RosterPage";
 import { ManagersPage } from "./pages/ManagersPage";
+import { MyShiftsPage } from "./pages/MyShiftsPage";
 
 function MembersOnly({ children }: { children: ReactElement }) {
   const { phase } = useSession();
   if (phase === "checking") return <p className="bootNote">Loading</p>;
   if (phase === "signedOut") return <Navigate to="/login" replace />;
+  return children;
+}
+
+// Owner and manager pages. A staff sign in is sent to their own page instead, so it never
+// meets pages the API would refuse. If the check itself fails, the page shows its own error.
+function TeamOnly({ children }: { children: ReactElement }) {
+  const [verdict, setVerdict] = useState<"checking" | "team" | "staff">("checking");
+  useEffect(() => {
+    let abandoned = false;
+    fetchWhoAmI()
+      .then((who) => {
+        if (!abandoned) setVerdict(who.role === "staff" ? "staff" : "team");
+      })
+      .catch(() => {
+        if (!abandoned) setVerdict("team");
+      });
+    return () => {
+      abandoned = true;
+    };
+  }, []);
+  if (verdict === "checking") return <p className="bootNote">Loading</p>;
+  if (verdict === "staff") return <Navigate to="/my" replace />;
   return children;
 }
 
@@ -33,13 +57,14 @@ export function App() {
       <Route path="/signup" element={<VisitorsOnly><SignupPage /></VisitorsOnly>} />
       <Route path="/forgot-password" element={<VisitorsOnly><ForgotPasswordPage /></VisitorsOnly>} />
       <Route path="/confirm" element={<VisitorsOnly><ConfirmPage /></VisitorsOnly>} />
-      <Route path="/" element={<MembersOnly><DashboardPage /></MembersOnly>} />
-      <Route path="/stores" element={<MembersOnly><StoresPage /></MembersOnly>} />
-      <Route path="/staff" element={<MembersOnly><StaffPage /></MembersOnly>} />
-      <Route path="/roster" element={<MembersOnly><RosterPage /></MembersOnly>} />
-      <Route path="/shifts" element={<MembersOnly><ShiftTemplatesPage /></MembersOnly>} />
-      <Route path="/managers" element={<MembersOnly><ManagersPage /></MembersOnly>} />
-      <Route path="*"element={<Navigate to="/" replace />} />
+      <Route path="/" element={<MembersOnly><TeamOnly><DashboardPage /></TeamOnly></MembersOnly>} />
+      <Route path="/stores" element={<MembersOnly><TeamOnly><StoresPage /></TeamOnly></MembersOnly>} />
+      <Route path="/staff" element={<MembersOnly><TeamOnly><StaffPage /></TeamOnly></MembersOnly>} />
+      <Route path="/roster" element={<MembersOnly><TeamOnly><RosterPage /></TeamOnly></MembersOnly>} />
+      <Route path="/shifts" element={<MembersOnly><TeamOnly><ShiftTemplatesPage /></TeamOnly></MembersOnly>} />
+      <Route path="/managers" element={<MembersOnly><TeamOnly><ManagersPage /></TeamOnly></MembersOnly>} />
+      <Route path="/my" element={<MembersOnly><MyShiftsPage /></MembersOnly>} />
+      <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );
 }

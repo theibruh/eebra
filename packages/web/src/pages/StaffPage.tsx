@@ -4,6 +4,7 @@ import { AppFrame } from "../components/AppFrame";
 import { OwnerContact } from "../components/OwnerContact";
 import { StorePicker } from "../components/StorePicker";
 import { StandingShiftsGrid } from "../components/StandingShiftsGrid";
+import { StaffInviteCard, StaffSignInCell, inviteNotice } from "../components/StaffSignIn";
 import {
   StaffPayFields,
   findPayProblem,
@@ -210,6 +211,9 @@ export function StaffPage() {
   const [removingId, setRemovingId] = useState<string | null>(null);
   const [rowProblem, setRowProblem] = useState("");
   const rowProblemRef = useRef<HTMLParagraphElement>(null);
+  // Who the invite card is open for, and the line shown after an invite or a removal
+  const [inviteStaffId, setInviteStaffId] = useState<string | null>(null);
+  const [accessNotice, setAccessNotice] = useState("");
 
   // The banner sits above the table, so bring it into view when Delete was pressed further down
   useEffect(() => {
@@ -250,13 +254,28 @@ export function StaffPage() {
     setDraft((current) => ({ ...current, [key]: nextValue }));
   }
 
+  function closeInvite() {
+    setInviteStaffId(null);
+  }
+
   function closeForm() {
+    closeInvite();
+    setAccessNotice("");
     setFormTarget({ kind: "closed" });
     setDraft(BLANK_DRAFT);
     setFormProblem("");
   }
 
+  function openInvite(row: StaffView) {
+    setFormTarget({ kind: "closed" });
+    setPendingRemovalId(null);
+    setRowProblem("");
+    setAccessNotice("");
+    setInviteStaffId(row.staffId);
+  }
+
   function openAddForm() {
+    closeInvite();
     setPendingRemovalId(null);
     setRowProblem("");
     setDraft(BLANK_DRAFT);
@@ -266,6 +285,7 @@ export function StaffPage() {
   }
 
   function openEditForm(row: StaffView) {
+    closeInvite();
     setPendingRemovalId(null);
     setRowProblem("");
     setDraft(draftFromStaff(row));
@@ -417,6 +437,7 @@ export function StaffPage() {
   }
 
   const formIsOpen = formTarget.kind !== "closed";
+  const inviteRow = staffRows.find((row) => row.staffId === inviteStaffId);
   const todayIso = new Date().toISOString().slice(0, 10);
 
   return (
@@ -654,6 +675,26 @@ export function StaffPage() {
                 </p>
               )}
 
+              {inviteRow && selectedStoreId && (
+                <StaffInviteCard
+                  key={inviteRow.staffId}
+                  storeId={selectedStoreId}
+                  row={inviteRow}
+                  onCancel={closeInvite}
+                  onInvited={(outcome, saved) => {
+                    replaceStaffRow(saved);
+                    closeInvite();
+                    setAccessNotice(inviteNotice(outcome, saved));
+                  }}
+                />
+              )}
+
+              {accessNotice && !formIsOpen && (
+                <p className="bannerNotice" role="status">
+                  {accessNotice}
+                </p>
+              )}
+
               {missingAgreed.length > 0 && !formIsOpen && (
                 <div className="bannerNotice staffAgreedNudge" role="status">
                   <span>
@@ -688,6 +729,7 @@ export function StaffPage() {
                         <th scope="col">Age</th>
                         <th scope="col">Max hours</th>
                         <th scope="col">Contact</th>
+                        <th scope="col">Sign in</th>
                         <th scope="col">
                           <span className="visuallyHidden">Actions</span>
                         </th>
@@ -740,6 +782,26 @@ export function StaffPage() {
                             ) : (
                               <span className="storeMutedCell">No contact details</span>
                             )}
+                          </td>
+                          <td>
+                            <StaffSignInCell
+                              storeId={selectedStoreId}
+                              row={row}
+                              onInvite={openInvite}
+                              onResent={(saved) => {
+                                replaceStaffRow(saved);
+                                setAccessNotice(inviteNotice("resent", saved));
+                              }}
+                              onRemoved={(removed) => {
+                                replaceStaffRow({ ...removed, access: { status: "none", email: null } });
+                                if (inviteStaffId === removed.staffId) closeInvite();
+                                setAccessNotice(`${removed.fullName} is no longer linked to a sign in at this store.`);
+                              }}
+                              onProblem={(message) => {
+                                setAccessNotice("");
+                                setRowProblem(message);
+                              }}
+                            />
                           </td>
                           <td>
                             <div className="storeRowActions">

@@ -5,7 +5,7 @@ import { AuthShell } from "../components/AuthShell";
 import { PasswordField } from "../components/PasswordField";
 import { useSession } from "../session-keeper";
 
-// Invited managers sign in with the emailed temporary password, then choose their own
+// Invited managers and staff sign in with the emailed temporary password, then choose their own
 type LoginStage = "credentials" | "newPassword";
 
 const PASSWORD_RULES = "Use 8 or more characters with upper and lower case letters and a number.";
@@ -87,7 +87,7 @@ export function LoginPage() {
       }
       // Cognito refuses a temporary password more than 7 days old
       if (failureName === "NotAuthorizedException" && /temporary password has expired/i.test(failureMessageOf(caught))) {
-        setProblemNote("Your invite has expired. Ask the owner to remove you and invite you again.");
+        setProblemNote("Your invite has expired. Ask your manager or the owner to send it again.");
         return;
       }
       const credentialsWrong = failureName === "NotAuthorizedException" || failureName === "UserNotFoundException";

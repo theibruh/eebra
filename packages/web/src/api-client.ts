@@ -15,7 +15,28 @@ export interface WhoAmIPayload {
   storeIds: string[];
   // The org owner's email, so managers know who to ask. Owners get their own
   ownerEmail: string | null;
+  // Where they work as staff, with their name there. Empty for owners and managers who don't work shifts.
+  staffPlaces: StaffPlace[];
 }
+
+export interface StaffPlace {
+  storeId: string;
+  storeName: string;
+  staffId: string;
+  fullName: string;
+}
+
+// Whether a person on the Staff list can sign in: none, invited (not signed in yet) or active
+export type StaffAccessStatus = "none" | "invited" | "active";
+
+export interface StaffAccess {
+  status: StaffAccessStatus;
+  // The email they sign in with, null when they have no sign in
+  email: string | null;
+}
+
+// What pressing Invite did: a new sign in, a link to the sign in they already have, or the email sent again
+export type StaffInviteOutcome = "invited" | "linked" | "resent";
 
 export interface StoreDetails {
   name: string;
@@ -60,6 +81,7 @@ export interface StaffView extends Omit<StaffDetails, "employmentType">, StaffPa
   employmentType: EmploymentType | null;
   // All seven days, null where they have no standing shift
   standingShifts: StandingShifts;
+  access: StaffAccess;
   staffId: string;
   storeId: string;
   createdAt: string;
@@ -106,7 +128,8 @@ const UNREACHABLE_MESSAGE = "Couldn't reach Eebra. Check your connection and try
 // What the person sees. Refusals such as 400 or 409 carry a message written for them, so those pass through.
 function messageForUser(status: number, serverMessage: string | undefined): string {
   if (status === 401) return "Your sign in has expired. Sign out and sign in again.";
-  if (status === 429) return "Eebra is temporarily unavailable. Try again in a moment.";
+  // A 429 from Eebra itself (such as the daily invite email limit) explains itself
+  if (status === 429) return serverMessage ?? "Eebra is temporarily unavailable. Try again in a moment.";
   if (status >= 500) return "Something went wrong on our end. Try again.";
   return serverMessage ?? "That didn't work. Try again.";
 }
@@ -161,8 +184,26 @@ async function callApi<ReplyShape>(
   return (await reply.json()) as ReplyShape;
 }
 
+// The page and the role check in App ask at almost the same moment, so they share one request.
+// A reply is reused for a few seconds only, and forgotten on sign out.
+const WHO_AM_I_REUSE_MS = 5000;
+let recentWhoAmI: { promise: Promise<WhoAmIPayload>; askedAt: number } | null = null;
+
 export function fetchWhoAmI(): Promise<WhoAmIPayload> {
-  return callApi<WhoAmIPayload>("/me");
+  const now = Date.now();
+  if (recentWhoAmI && now - recentWhoAmI.askedAt < WHO_AM_I_REUSE_MS) return recentWhoAmI.promise;
+  const promise = callApi<WhoAmIPayload>("/me");
+  const entry = { promise, askedAt: now };
+  recentWhoAmI = entry;
+  // A failed answer is never reused
+  promise.catch(() => {
+    if (recentWhoAmI === entry) recentWhoAmI = null;
+  });
+  return promise;
+}
+
+export function forgetWhoAmI(): void {
+  recentWhoAmI = null;
 }
 
 export async function fetchStores(): Promise<StoreView[]> {
@@ -198,9 +239,9 @@ export async function fetchManagers(): Promise<ManagerView[]> {
   return listing.managers;
 }
 
-export async function inviteManager(email: string, storeIds: string[]): Promise<ManagerView> {
-  const reply = await callApi<{ manager: ManagerView }>("/managers", "POST", { email, storeIds });
-  return reply.manager;
+// promoted is true when the email already signed in as staff and now manages these stores too
+export function inviteManager(email: string, storeIds: string[]): Promise<{ manager: ManagerView; promoted?: boolean }> {
+  return callApi<{ manager: ManagerView; promoted?: boolean }>("/managers", "POST", { email, storeIds });
 }
 
 export async function updateManagerStores(userId: string, storeIds: string[]): Promise<ManagerView> {
@@ -244,6 +285,19 @@ export function updateStandingShifts(
 
 export async function removeStaffMember(storeId: string, staffId: string): Promise<void> {
   await callApi<void>(`${staffRoute(storeId)}/${encodeURIComponent(staffId)}`, "DELETE");
+}
+
+// Gives them their own sign in, links the one they have, or sends the invite email again
+export function inviteStaffAccess(
+  storeId: string,
+  staffId: string,
+  email: string,
+): Promise<{ outcome: StaffInviteOutcome; staff: StaffView }> {
+  return callApi(`${staffRoute(storeId)}/${encodeURIComponent(staffId)}/access`, "POST", { email });
+}
+
+export async function removeStaffAccess(storeId: string, staffId: string): Promise<void> {
+  await callApi<void>(`${staffRoute(storeId)}/${encodeURIComponent(staffId)}/access`, "DELETE");
 }
 
 function shiftTemplateRoute(storeId: string): string {

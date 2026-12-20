@@ -167,10 +167,14 @@ export function ManagersPage() {
     setInviting(true);
     setInviteProblem("");
     try {
-      const made = await inviteManager(cleanEmail, inviteStores);
+      const { manager: made, promoted } = await inviteManager(cleanEmail, inviteStores);
       setManagers((current) => sortByEmail([...current, made]));
       setInviteOpen(false);
-      setNotice(`Invite sent to ${made.email}. The temporary password in it lasts 7 days.`);
+      setNotice(
+        promoted
+          ? `${made.email} already signed in to Eebra as staff, so that sign in now manages these stores too. No email was sent.`
+          : `Invite sent to ${made.email}. The temporary password in it lasts 7 days.`,
+      );
     } catch (caught) {
       setInviteProblem(describeFailure(caught));
     } finally {
