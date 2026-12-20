@@ -6,6 +6,8 @@ import { addDays, isWithinWeek, isoWeekday, weekDates, weekStartFor } from "./ro
 import { checkDayCover, type CoverGap } from "./cover-check.ts";
 import type { AwardCode } from "./awards/award-types.ts";
 import { partTimeAgreedHoursMatter } from "./store-wage-settings.ts";
+import { availabilityConflicts, type AvailabilityPattern } from "./staff-availability.ts";
+import { timeOffConflicts, type TimeOffItem } from "./staff-requests.ts";
 import { checkRosterRules, type RosterRuleKind, type RosterRuleSeverity } from "./roster-rules.ts";
 
 export interface AttentionStaff {
@@ -54,6 +56,10 @@ export interface AttentionStoreInput {
   weeks?: AttentionWeekStatus[];
   // Time off requests nobody has answered. Missing means not known (older answers) and the line is skipped.
   pendingRequests?: AttentionPendingRequests;
+  // Approved and waiting time off, and approved availability, so shifts that clash with them are listed.
+  // Missing means not known (older answers) and those checks are skipped.
+  timeOff?: TimeOffItem[];
+  availability?: AvailabilityPattern[];
   // Availability changes nobody has answered. Same shape, same missing rule.
   pendingAvailability?: AttentionPendingRequests;
 }
@@ -231,6 +237,25 @@ function weekItems(
         text: warning.text,
       });
     }
+  }
+  // Shifts on someone's time off, or outside the hours they said they can work. These need no award.
+  const clashes = [
+    ...timeOffConflicts(workedShifts, store.timeOff ?? []),
+    ...availabilityConflicts(workedShifts, store.availability ?? [], store.staff, store.awardCode ?? null),
+  ];
+  const clashNames = new Map(store.staff.map((member) => [member.staffId, member.fullName]));
+  for (const warning of clashes) {
+    if (warning.date === null || warning.date < today || !isWithinWeek(warning.date, weekStart)) continue;
+    items.push({
+      kind: "rosterRule",
+      weekStart,
+      staffId: warning.staffId,
+      fullName: clashNames.get(warning.staffId) ?? "",
+      date: warning.date,
+      severity: warning.severity,
+      rule: warning.kind,
+      text: warning.text,
+    });
   }
   return items;
 }

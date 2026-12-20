@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { collectAttention, type AttentionShift, type AttentionStaff, type AttentionStoreInput } from "./attention.ts";
 import type { DayOpeningHours, OpeningHours } from "./types.ts";
-import { addDays } from "./roster-week.ts";
+import { addDays, isoWeekday } from "./roster-week.ts";
 
 // Wednesday. With Monday week starts, this week is 14 Dec and next week is 21 Dec.
 const TODAY = "2026-12-16";
@@ -344,4 +344,27 @@ test("pending availability changes are their own line and count toward the total
   assert.deepEqual(withChanges.requests, [{ kind: "pendingAvailability", count: 2, shortNoticeCount: 1 }]);
   assert.equal(withChanges.total, collectAttention(store(), TODAY).total + 1);
   assert.deepEqual(collectAttention({ ...store(), pendingAvailability: { count: 0, shortNoticeCount: 0 } }, TODAY).requests, []);
+});
+
+test("a shift on approved time off or outside availability is listed, with no award needed", () => {
+  const base = store();
+  const person = base.staff[0]!;
+  const day = addDays(TODAY, 1);
+  const withShift = {
+    ...base,
+    awardCode: null,
+    shifts: [{ staffId: person.staffId, date: day, startTime: "10:00", endTime: "14:00", unpaidBreakMinutes: 0 }],
+    timeOff: [{ requestId: "r", staffId: person.staffId, kind: "annualLeave" as const, startDate: day, endDate: day, status: "approved" as const, shortNotice: false }],
+  };
+  const result = collectAttention(withShift, TODAY);
+  const lines = [...result.thisWeek, ...result.nextWeek].filter((item) => item.kind === "rosterRule");
+  assert.equal(lines.some((item) => item.kind === "rosterRule" && item.rule === "timeOff" && item.severity === "mustFix"), true);
+
+  const closedDay = isoWeekday(day);
+  const days = Object.fromEntries(["1", "2", "3", "4", "5", "6", "7"].map((key) => [key, Number(key) === closedDay ? null : { from: "00:00", to: "24:00" }]));
+  const outside = collectAttention(
+    { ...withShift, timeOff: [], availability: [{ staffId: person.staffId, effectiveFrom: addDays(TODAY, -30), days: days as never }] },
+    TODAY,
+  );
+  assert.equal([...outside.thisWeek, ...outside.nextWeek].some((item) => item.kind === "rosterRule" && item.rule === "outsideAvailability"), true);
 });
