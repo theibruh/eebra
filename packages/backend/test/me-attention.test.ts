@@ -203,6 +203,27 @@ describe("attention", () => {
   });
   const read = () => call("GET", `/attention?today=${today()}`, { token });
 
+  it("counts the time off requests nobody has answered, and how many were short notice", async () => {
+    const request = (id: string, start: string, end: string, status: string, shortNotice: boolean) =>
+      dynamo.put({
+        PK: `STORE#${storeId}`, SK: `REQUEST#${start}#${id}`, GSI1PK: `REQ#${storeId}#${staffId}`, GSI1SK: `${start}#${id}`,
+        orgId: org.orgId, storeId, requestId: id, staffId, kind: "annualLeave", startDate: start, endDate: end, note: null,
+        status, daysGiven: 3, daysRequired: 14, shortNotice, createdAt: "x", createdByUserId: "u", createdByEmail: "e@example.com",
+        createdByManager: false, updatedAt: "x",
+      });
+    request("01ARZ3NDEKTSV4RRFFQ69G5FA1", addDaysTo(today(), 20), addDaysTo(today(), 21), "pending", false);
+    request("01ARZ3NDEKTSV4RRFFQ69G5FA2", addDaysTo(today(), 5), addDaysTo(today(), 5), "pending", true);
+    request("01ARZ3NDEKTSV4RRFFQ69G5FA3", addDaysTo(today(), 6), addDaysTo(today(), 6), "approved", false);
+    request("01ARZ3NDEKTSV4RRFFQ69G5FA4", addDaysTo(today(), -90), addDaysTo(today(), -89), "pending", false);
+    const reply = await read();
+    assert.deepEqual(reply.body.stores[0].pendingRequests, { count: 2, shortNoticeCount: 1 });
+  });
+
+  it("says no requests are waiting when there are none", async () => {
+    const reply = await read();
+    assert.deepEqual(reply.body.stores[0].pendingRequests, { count: 0, shortNoticeCount: 0 });
+  });
+
   it("refuses a missing, malformed or far off date", async () => {
     assert.equal((await call("GET", "/attention", { token })).status, 400);
     for (const value of ["x", "2026-02-30", addDaysTo(today(), 3), addDaysTo(today(), -3), ""]) {

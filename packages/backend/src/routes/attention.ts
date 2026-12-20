@@ -1,3 +1,4 @@
+import type { StaffRequestRecord } from "@eebra/core/staff-requests";
 import { Router } from "express";
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient, QueryCommand, type QueryCommandInput } from "@aws-sdk/lib-dynamodb";
@@ -34,7 +35,7 @@ async function loadStore(store: StoreRecord, today: string): Promise<AttentionSt
   const thisWeekStart = weekStartFor(today, weekStartDay);
   const storePartition = `STORE#${store.storeId}`;
 
-  const [staffItems, rosterItems] = await Promise.all([
+  const [staffItems, rosterItems, requestItems] = await Promise.all([
     queryAll<StaffRecord>({
       TableName: attentionTableName,
       KeyConditionExpression: "PK = :storePartition AND begins_with(SK, :staffPrefix)",
@@ -51,7 +52,19 @@ async function loadStore(store: StoreRecord, today: string): Promise<AttentionSt
         ":toKey": `ROSTER#${addDays(thisWeekStart, 14)}$`,
       },
     }),
+    // Time off requests that started up to a year before today or later. The ones nobody has answered are counted.
+    queryAll<StaffRequestRecord>({
+      TableName: attentionTableName,
+      KeyConditionExpression: "PK = :storePartition AND SK BETWEEN :fromKey AND :toKey",
+      ExpressionAttributeValues: {
+        ":storePartition": storePartition,
+        ":fromKey": `REQUEST#${addDays(today, -396)}`,
+        ":toKey": "REQUEST#9999-12-31#~",
+      },
+    }),
   ]);
+  // The same window as the requests inbox: nothing that ended over 30 days ago
+  const waitingRequests = requestItems.filter((item) => item.status === "pending" && item.endDate >= addDays(today, -30));
 
   const staff: AttentionStaff[] = staffItems.map((member) => ({
     staffId: member.staffId,
@@ -99,6 +112,10 @@ async function loadStore(store: StoreRecord, today: string): Promise<AttentionSt
     awardCode: store.awardCode ?? null,
     staff,
     shifts,
+    pendingRequests: {
+      count: waitingRequests.length,
+      shortNoticeCount: waitingRequests.filter((item) => item.shortNotice).length,
+    },
   };
 }
 
