@@ -376,6 +376,44 @@ When someone can't come in, the manager marks their shift instead of deleting it
 
 No new AWS resources and no new routes. Two optional fields on an existing item.
 
+## Staff requests, availability and notice policies (Ticket 7B pushes 4 and 5)
+
+Agreed 20 Dec 2026. No new AWS resources: everything is new items in the existing table and new routes on the existing `EebraApi` Lambda. Cost is a fraction of a cent per request, capped by the account Lambda limit of 10.
+
+```
+BROWSER                                              AWS (ap-southeast-2)
+-------                                              --------------------
+Staff phone/tablet                                   Cognito  (sign in, unchanged)            [built]
+ 1 My requests: submit, see, cancel   ----------->   EebraApi Lambda (Express)                 [changing]
+ 2 My availability: propose a change  ----------->    3 /my/... routes: staff only, store and
+                                                         person come from their staffLinks,
+                                                         never from the client                 [new]
+Manager / owner browser                               4 /stores/:storeId/... routes:
+ 5 Requests inbox: approve, reject,   ----------->       requireStoreAccess                    [new]
+   override with a reason                             6 notice check: checkNotice in
+ 6 Roster grid: blocked cells, warns                     @eebra/core/store-policies            [built]
+   outside availability                                DynamoDB single table                    [changing]
+ 7 Store form: three notice numbers   ----------->      STORE#<id> / REQUEST#<start>#<id>      [new]
+                                                        STORE#<id> / AVAIL#<staff>#<from>      [new]
+                                                        ORG#<org> / STORE#<id> .policies       [built]
+```
+
+- 1 and 2: staff only see and change their own items. A staff login is refused on every store route.
+- 3: a request carries `storeId` and `staffId`; the server checks the pair is in the caller's `staffLinks`.
+- 6: `checkNotice` counts calendar days from the day asked to the first day affected. Sick and carer's leave has no notice rule.
+- A request inside the notice days is still accepted and flagged `short notice`. Only an owner or manager can approve it, and must give a reason. The approval saves `override: { reason, byUserId, byEmail, at, daysRequired, daysGiven }` on the request. Requests are never edited in place after a decision and never deleted (record expiry, security backlog item 25).
+
+```mermaid
+flowchart LR
+  Staff[Staff phone or tablet] -->|submit, cancel| MyRoutes[/my routes/]
+  MyRoutes -->|checkNotice| Policies[(Store policies)]
+  MyRoutes --> Requests[(REQUEST items)]
+  Manager[Owner or manager] -->|approve, reject, override with reason| StoreRoutes[/stores routes/]
+  StoreRoutes --> Requests
+  Requests -->|approved days block cells| Roster[Roster grid]
+  Avail[(AVAIL items)] -->|outside availability warning| Roster
+```
+
 ## Data model
 
 One DynamoDB table, keys `PK` and `SK`, plus index `gsi1` on `GSI1PK` and `GSI1SK`. IDs are ULIDs.
