@@ -1,3 +1,4 @@
+import type { SavedStorePolicies } from "./store-policies.ts";
 import type { EebraAccessTier } from "./constants.ts";
 import type { AwardCode } from "./awards/award-types.ts";
 import type { Jurisdiction } from "./awards/public-holidays.ts";
@@ -86,6 +87,8 @@ export interface StoreRecord {
   inBrokenHill?: boolean;
   // Hospitality only: catering company, motel or other, for the laundry amounts
   hospitalityBusiness?: HospitalityBusiness | null;
+  // Notice days for leave, days off and availability changes. Missing keys read as 14.
+  policies?: SavedStorePolicies;
   createdAt: string;
   updatedAt: string;
 }
