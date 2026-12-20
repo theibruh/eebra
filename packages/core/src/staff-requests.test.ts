@@ -12,6 +12,7 @@ import {
   requestsOverlap,
 } from "./staff-requests.ts";
 import { DEFAULT_STORE_POLICIES } from "./store-policies.ts";
+import { timeOffCellWords, timeOffConflicts, timeOffOn, type TimeOffItem } from "./staff-requests.ts";
 
 const TODAY = "2026-12-20";
 const base = { kind: "annualLeave", startDate: "2027-01-10", endDate: "2027-01-14" };
@@ -160,4 +161,51 @@ test("a new record is pending, keyed by start date and person, and carries the n
   assert.equal(record.GSI1SK, "2027-01-05#R");
   assert.equal(record.status, "pending");
   assert.equal(record.daysGiven, 16);
+});
+
+const leave = (fields: Partial<TimeOffItem> = {}): TimeOffItem => ({
+  requestId: "R1",
+  staffId: "P1",
+  kind: "annualLeave",
+  startDate: "2027-01-05",
+  endDate: "2027-01-07",
+  status: "approved",
+  shortNotice: false,
+  ...fields,
+});
+
+test("time off covers a person's days inclusively, and approved wins over waiting", () => {
+  const items = [leave({ requestId: "W", status: "pending", kind: "unavailable" }), leave({ requestId: "A" })];
+  assert.equal(timeOffOn(items, "P1", "2027-01-05")?.requestId, "A");
+  assert.equal(timeOffOn(items, "P1", "2027-01-07")?.requestId, "A");
+  assert.equal(timeOffOn(items, "P1", "2027-01-08"), null);
+  assert.equal(timeOffOn(items, "P2", "2027-01-06"), null);
+  assert.equal(timeOffOn([leave({ status: "pending" })], "P1", "2027-01-06")?.status, "pending");
+  assert.equal(timeOffOn([leave({ status: "rejected" }), leave({ status: "cancelled" })], "P1", "2027-01-06"), null);
+});
+
+test("grid words say what it is and whether it is still waiting", () => {
+  assert.equal(timeOffCellWords(leave()), "Annual leave");
+  assert.equal(timeOffCellWords(leave({ kind: "unavailable" })), "Can't work");
+  assert.equal(timeOffCellWords(leave({ kind: "personalLeave" })), "Sick leave");
+  assert.equal(timeOffCellWords(leave({ kind: "other" })), "On leave");
+  assert.equal(timeOffCellWords(leave({ status: "pending" })), "Asked: Annual leave");
+});
+
+test("a shift on approved time off must be fixed, one on waiting time off is only checked", () => {
+  const shifts = [
+    { staffId: "P1", date: "2027-01-04" },
+    { staffId: "P1", date: "2027-01-05" },
+    { staffId: "P2", date: "2027-01-05" },
+  ];
+  const approved = timeOffConflicts(shifts, [leave()]);
+  assert.equal(approved.length, 1);
+  assert.equal(approved[0]?.severity, "mustFix");
+  assert.equal(approved[0]?.date, "2027-01-05");
+  assert.equal(approved[0]?.kind, "timeOff");
+  assert.match(approved[0]?.text ?? "", /approved request for annual leave/);
+  const waiting = timeOffConflicts(shifts, [leave({ status: "pending", kind: "unavailable" })]);
+  assert.equal(waiting[0]?.severity, "check");
+  assert.match(waiting[0]?.text ?? "", /not answered yet/);
+  assert.deepEqual(timeOffConflicts(shifts, []), []);
 });

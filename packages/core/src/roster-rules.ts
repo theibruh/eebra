@@ -28,7 +28,9 @@ export type RosterRuleKind =
   | "breakAfterLongDays"
   | "tooManyLongDays"
   | "fullTimeDaysOff"
-  | "fullTimeDaysInARow";
+  | "fullTimeDaysInARow"
+  // A shift on a day the person has asked for, or been approved for, time off
+  | "timeOff";
 
 export type RosterRuleSeverity = "mustFix" | "check";
 

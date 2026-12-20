@@ -7,6 +7,7 @@
 
 import { addDays, isCalendarDate } from "./roster-week.ts";
 import { checkNotice, daysBetween, type StorePolicies } from "./store-policies.ts";
+import type { RosterWarning } from "./roster-rules.ts";
 
 export const REQUEST_KINDS = ["unavailable", "annualLeave", "personalLeave", "other"] as const;
 export type RequestKind = (typeof REQUEST_KINDS)[number];
@@ -274,4 +275,73 @@ export function buildRequestRecord(input: {
     createdByManager: input.byManager,
     updatedAt: input.at,
   };
+}
+
+// ---------------------------------------------------------------- time off on the roster
+
+// What the roster week sends about a request: no note, no names of who decided
+export interface TimeOffItem {
+  requestId: string;
+  staffId: string;
+  kind: RequestKind;
+  startDate: string;
+  endDate: string;
+  status: RequestStatus;
+  shortNotice: boolean;
+}
+
+const KIND_NOUNS: Record<RequestKind, string> = {
+  unavailable: "time they can't work",
+  annualLeave: "annual leave",
+  personalLeave: "sick or carer's leave",
+  other: "other leave",
+};
+
+// Short words for a grid cell
+const KIND_CELL_WORDS: Record<RequestKind, string> = {
+  unavailable: "Can't work",
+  annualLeave: "Annual leave",
+  personalLeave: "Sick leave",
+  other: "On leave",
+};
+
+// The time off that covers a person's day. An approved request wins over one still waiting.
+export function timeOffOn(items: readonly TimeOffItem[], staffId: string, date: string): TimeOffItem | null {
+  let waiting: TimeOffItem | null = null;
+  for (const item of items) {
+    if (item.staffId !== staffId || !requestCoversDate(item, date) || !isActiveStatus(item.status)) continue;
+    if (item.status === "approved") return item;
+    waiting = item;
+  }
+  return waiting;
+}
+
+// "Annual leave" for approved time off, "Asked: Annual leave" while it waits
+export function timeOffCellWords(item: TimeOffItem): string {
+  return item.status === "approved" ? KIND_CELL_WORDS[item.kind] : `Asked: ${KIND_CELL_WORDS[item.kind]}`;
+}
+
+// A warning for every worked shift that falls on a day of approved or waiting time off. Approved is
+// something to fix (red), waiting is something to check (amber). Never a cost.
+export function timeOffConflicts(
+  shifts: readonly { staffId: string; date: string }[],
+  items: readonly TimeOffItem[],
+): RosterWarning[] {
+  const warnings: RosterWarning[] = [];
+  for (const shift of shifts) {
+    const item = timeOffOn(items, shift.staffId, shift.date);
+    if (!item) continue;
+    const approved = item.status === "approved";
+    warnings.push({
+      staffId: shift.staffId,
+      date: shift.date,
+      kind: "timeOff",
+      severity: approved ? "mustFix" : "check",
+      text: approved
+        ? `has an approved request for ${KIND_NOUNS[item.kind]}, and a shift on that day`
+        : `has asked for ${KIND_NOUNS[item.kind]} (not answered yet), and a shift on that day`,
+      clause: "Time off request",
+    });
+  }
+  return warnings;
 }
