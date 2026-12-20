@@ -507,3 +507,10 @@ WAGE ENGINE (Ticket 7)
 └── 6. Lock in
       every agreed shift becomes a permanent test
       final report lists coverage and any gaps
+### Availability as built (20 Dec 2026)
+
+- One item per proposed or approved weekly pattern: `STORE#<id>` / `AVAIL#<staffId>#<effectiveFrom>#<availabilityId>`. No new index: a person is `begins_with AVAIL#<staffId>#`, the store is `begins_with AVAIL#`.
+- Same status steps and override trail as time off requests (pending, approved, rejected, cancelled). A person has one waiting change at a time, and one active change per start day.
+- Nothing on record means free any time. The pattern in force on a day is the latest approved one that has started.
+- The roster week answer carries the approved patterns in force that week, and the browser flags shifts outside them (`availabilityConflicts`): amber "check" for most people, red "must fix" for Restaurant and Hospitality part timers (clause 10.7(a)).
+- Needs attention counts waiting changes per store. Routes: `/my/availability` (staff) and `/stores/:storeId/availability` (owners and managers).
