@@ -1340,7 +1340,7 @@ export function RosterPage() {
           // A locked week can't take a new shift, so its empty cells say nothing
           <span aria-hidden="true">{weekLocked ? "" : "+ Add"}</span>
         )}
-        {renderSelect(member, date, "storePickerSelect rosterBlockSelect", hover)}
+        {renderSelect(member, date, "pickerSelect rosterBlockSelect", hover)}
       </div>
     );
   }
@@ -2213,7 +2213,7 @@ export function RosterPage() {
                           {renderSelect(
                             member,
                             day,
-                            `textField storePickerSelect rosterSelect${
+                            `textField pickerSelect rosterSelect${
                               !shift
                                 ? ""
                                 : shift.absence

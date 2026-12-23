@@ -193,7 +193,7 @@ export function MyAvailabilityPage() {
               <label className="fieldLabel" htmlFor="avail-store">
                 Store
               </label>
-              <select id="avail-store" className="textField storePickerSelect" value={storeId} disabled={sending} onChange={(event) => chooseStore(event.target.value)}>
+              <select id="avail-store" className="textField pickerSelect" value={storeId} disabled={sending} onChange={(event) => chooseStore(event.target.value)}>
                 {places.map((choice) => (
                   <option key={choice.storeId} value={choice.storeId}>
                     {choice.storeName}

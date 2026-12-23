@@ -229,7 +229,7 @@ export function StandingShiftsGrid({
         ) : (
           <span aria-hidden="true">+ Add</span>
         )}
-        {renderSelect(member, dayKey, "storePickerSelect rosterBlockSelect")}
+        {renderSelect(member, dayKey, "pickerSelect rosterBlockSelect")}
       </div>
     );
   }
@@ -385,7 +385,7 @@ export function StandingShiftsGrid({
                   {personNote(member)}
                 </div>
                 <div className="rosterPick">
-                  {renderSelect(member, chosenDay, `textField storePickerSelect rosterSelect${tint}`)}
+                  {renderSelect(member, chosenDay, `textField pickerSelect rosterSelect${tint}`)}
                   <span className="rosterTimes">
                     {template ? `${formatClockTime(template.startTime)} to ${formatClockTime(template.endTime)}` : ""}
                   </span>

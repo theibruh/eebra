@@ -374,7 +374,7 @@ export function StoresPage() {
                 </label>
                 <select
                   id="storeWeekStartInput"
-                  className="textField storePickerSelect"
+                  className="textField pickerSelect"
                   value={weekStartDraft}
                   onChange={(event) => setWeekStartDraft(Number(event.target.value))}
                 >

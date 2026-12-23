@@ -257,7 +257,7 @@ export function AvailabilityPage() {
                     <label className="fieldLabel" htmlFor="set-person">
                       Person
                     </label>
-                    <select id="set-person" className="textField storePickerSelect" value={formStaffId} disabled={saving} onChange={(event) => pickPerson(event.target.value)}>
+                    <select id="set-person" className="textField pickerSelect" value={formStaffId} disabled={saving} onChange={(event) => pickPerson(event.target.value)}>
                       {staffRows.map((person) => (
                         <option key={person.staffId} value={person.staffId}>
                           {person.fullName}
