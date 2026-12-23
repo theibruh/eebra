@@ -5,7 +5,9 @@ import {
   MY_ROSTER_WEEKS_BACK,
   agreeRefusal,
   agreementSortKey,
+  MY_CHANGES_CEILING,
   isChangeStillCurrent,
+  keepMyChanges,
   myChangesFrom,
   myRosterWeekStarts,
   type HistoryForWeek,
@@ -117,4 +119,18 @@ test("agreeing is refused for a day already past and for a replaced change", () 
   assert.equal(agreeRefusal(change, true, "2026-12-24"), null);
   assert.equal(agreeRefusal(change, true, "2026-12-25"), "dayPassed");
   assert.equal(agreeRefusal(change, false, "2026-12-23"), "replaced");
+});
+
+test("changes still waiting come first and are never cut off by many newer settled ones", () => {
+  const settled = Array.from({ length: MY_CHANGES_CEILING + 20 }, (_unused, index) => ({
+    publishAt: `2026-12-${String(10 + (index % 10)).padStart(2, "0")}T01:00:${String(index % 60).padStart(2, "0")}.000Z`,
+    date: "2026-12-22",
+    agreedAt: "2026-12-20T00:00:00.000Z",
+    cannotAgree: null,
+  }));
+  const waiting = { publishAt: "2026-12-01T01:00:00.000Z", date: "2026-12-30", agreedAt: null, cannotAgree: null };
+  const kept = keepMyChanges([...settled, waiting]);
+  assert.equal(kept.length, MY_CHANGES_CEILING);
+  assert.equal(kept[0], waiting);
+  for (let index = 2; index < kept.length; index++) assert.ok(kept[index - 1]!.publishAt >= kept[index]!.publishAt);
 });

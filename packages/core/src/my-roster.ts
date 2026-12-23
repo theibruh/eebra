@@ -119,3 +119,19 @@ export function agreeRefusal(change: PublishedChange, current: boolean, today: s
   if (!current) return "replaced";
   return null;
 }
+
+// The Changes list as sent to the person: ones still waiting for their agreement first (so a long run of newer,
+// settled changes never pushes one out), then the rest, each group newest publish first, then by day.
+// Cut to MY_CHANGES_CEILING.
+export function keepMyChanges<T extends { publishAt: string; date: string; agreedAt: string | null; cannotAgree: AgreeRefusal | null }>(
+  changes: readonly T[],
+): T[] {
+  const waiting = (change: T) => change.agreedAt === null && change.cannotAgree === null;
+  return [...changes]
+    .sort((left, right) => {
+      if (waiting(left) !== waiting(right)) return waiting(left) ? -1 : 1;
+      if (left.publishAt !== right.publishAt) return right.publishAt.localeCompare(left.publishAt);
+      return left.date.localeCompare(right.date);
+    })
+    .slice(0, MY_CHANGES_CEILING);
+}
