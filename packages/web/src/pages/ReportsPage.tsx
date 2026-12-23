@@ -171,14 +171,16 @@ export function ReportsPage() {
   }
 
   const people = period ? [...period.people].sort((left, right) => nameOf(left.staffId).localeCompare(nameOf(right.staffId))) : [];
-  const shown = period?.clocked ?? period?.rostered ?? null;
+  // The headline is clocked only when every week has clock times; otherwise it would leave out the weeks without
+  const allClocked = !!period?.clocked && period.weeksWithClockTimes === period.weekCount;
+  const shown = period ? (allClocked ? period.clocked : period.rostered) : null;
   const bandAside =
     ready && period && storeCostable && shown ? (
       <div className="readCard reportsCostCard">
-        <p className="reportsCostLabel">{period.clocked ? "Estimated wage cost, clocked" : "Estimated wage cost, rostered"}</p>
+        <p className="reportsCostLabel">{allClocked ? "Estimated wage cost, clocked" : "Estimated wage cost, rostered"}</p>
         <p className="reportsCostValue">{formatCents(shown.cents)}</p>
         <p className="reportsCostLine">Plus super {formatCents(shown.superCents)}</p>
-        {period.clocked && <p className="reportsCostLine">Rostered {formatCents(period.rostered.cents)}</p>}
+        {allClocked && <p className="reportsCostLine">Rostered {formatCents(period.rostered.cents)}</p>}
       </div>
     ) : undefined;
 
@@ -288,6 +290,7 @@ export function ReportsPage() {
                 {clockedShown
                   ? `Clocked: ${period.weeksWithClockTimes} of ${period.weekCount} ${period.weekCount === 1 ? "week has" : "weeks have"} clock times.`
                   : "No clock times in this period yet."}
+                {clockedShown && period.weeksWithClockTimes < period.weekCount && " Clocked figures and the difference cover only the weeks with clock times."}
                 {mode === "month" && " A week that runs into the next month is costed as a whole week, then cut to this month's days."}
               </p>
               {period.clockedUsesRoster && <p className="reportsQuiet">Days not clocked yet use the roster in the clocked estimate.</p>}
@@ -322,7 +325,8 @@ export function ReportsPage() {
                     </thead>
                     <tbody>
                       {people.map((person) => {
-                        const difference = person.clocked ? person.clocked.cents - person.rostered.cents : null;
+                        // Against the same weeks as rostered, so weeks with no clock times don't count as savings
+                        const difference = person.clocked ? person.clocked.cents - person.rosteredClockedWeeks.cents : null;
                         return (
                           <tr key={person.staffId}>
                             <td className="storeNameCell">
@@ -354,8 +358,8 @@ export function ReportsPage() {
                             <td>{formatHours(period.clocked.hours)}</td>
                             <td>{formatCents(period.clocked.cents)}</td>
                             <td>
-                              {period.clocked.cents - period.rostered.cents >= 0 ? "+" : "\u2212"}
-                              {formatCents(Math.abs(period.clocked.cents - period.rostered.cents))}
+                              {period.clocked.cents - period.rosteredClockedWeeks.cents >= 0 ? "+" : "\u2212"}
+                              {formatCents(Math.abs(period.clocked.cents - period.rosteredClockedWeeks.cents))}
                             </td>
                           </>
                         )}
@@ -376,6 +380,7 @@ export function ReportsPage() {
                   </table>
                 </div>
               )}
+              <p className="reportsQuiet">Hours are hours worked. Pay for minimum shift top ups is in the cost and in the worked hours file.</p>
               {people.some((person) => !person.costed) && (
                 <p className="reportsQuiet">Totals are for people Eebra can cost. Others show their hours only; fix their pay details on the Staff page.</p>
               )}
