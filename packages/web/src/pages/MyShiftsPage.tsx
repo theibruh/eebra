@@ -6,6 +6,7 @@ import { MY_ROSTER_WEEKS_BACK } from "@eebra/core/my-roster";
 import { AppFrame } from "../components/AppFrame";
 import { OwnerContact } from "../components/OwnerContact";
 import { FirstTimeTip } from "../components/FirstTimeTip";
+import { MyClockedHours } from "../components/MyClockedHours";
 import { useFirstTip } from "../hooks/use-first-tip";
 import {
   ApiRejection,
@@ -395,6 +396,8 @@ export function MyShiftsPage() {
               </section>
             );
           })}
+
+          <MyClockedHours />
 
           <section className="readCard">
             <h2 className="cardTitle">Time off</h2>

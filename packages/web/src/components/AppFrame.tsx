@@ -34,6 +34,7 @@ const TEAM_ENTRIES: NavEntry[] = [
   { label: "Staff", to: "/staff", placement: "more" },
   { label: "Requests", to: "/requests", placement: "more" },
   { label: "Availability", to: "/availability", placement: "more" },
+  { label: "Clock times", to: "/times", placement: "more" },
   { label: "Managers", to: "/managers", placement: "more" },
 ];
 

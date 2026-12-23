@@ -1,5 +1,7 @@
 import type { StorePolicies } from "@eebra/core/store-policies";
 import type { KioskSettings } from "@eebra/core/clock-times";
+import type { RecordPayStatus } from "@eebra/core/clock-pay";
+import type { StoreTimeZone } from "@eebra/core/kiosk";
 import type { AvailabilityPattern, WeekAvailability } from "@eebra/core/staff-availability";
 import type { RequestKind, RequestOverride, RequestStatus, TimeOffItem } from "@eebra/core/staff-requests";
 import { fetchAuthSession } from "aws-amplify/auth";
@@ -1065,4 +1067,89 @@ export function decideClockTime(
     "POST",
     body,
   );
+}
+
+// Clock times for a store's week (owners and managers): the records and the decisions made on them
+export interface ClockTimeRecordView {
+  date: string;
+  staffId: string;
+  timeId: string;
+  fullName: string;
+  inAt: string;
+  breaks: { startAt: string; endAt: string | null }[];
+  outAt: string | null;
+  status: "open" | "closed" | "noClockOut";
+  // Open 16 hours or more: a forgotten clock out
+  forgotten: boolean;
+  rostered: {
+    date: string;
+    startTime: string;
+    endTime: string;
+    unpaidBreakMinutes: number;
+    templateName: string;
+    startAt: string;
+    endAt: string;
+  } | null;
+  earlyStartMinutes: number | null;
+  lateFinishMinutes: number | null;
+  needsDecision: ClockDecisionKind[];
+  overstayMinutesNow: number | null;
+  workedMinutes: number;
+}
+
+export interface ClockTimeDecisionView extends ClockDecisionView {
+  date: string;
+  staffId: string;
+  timeId: string;
+}
+
+export interface ClockTimesWeekView {
+  weekStart: string;
+  timeZone: StoreTimeZone | null;
+  serverTime: string;
+  records: ClockTimeRecordView[];
+  decisions: ClockTimeDecisionView[];
+}
+
+export function fetchClockTimes(storeId: string, weekStart: string): Promise<ClockTimesWeekView> {
+  return callApi<ClockTimesWeekView>(`/stores/${encodeURIComponent(storeId)}/times?weekStart=${encodeURIComponent(weekStart)}`);
+}
+
+// A staff member's own clocked hours against the published roster, hours only
+export interface MyClockedTime {
+  date: string;
+  timeId: string;
+  inAt: string;
+  breaks: { startAt: string; endAt: string | null }[];
+  outAt: string | null;
+  stillIn: boolean;
+  workedMinutes: number;
+  pay: {
+    status: RecordPayStatus;
+    paidMinutes: number;
+    paidStartAt: string | null;
+    paidEndAt: string | null;
+    startFrom: "clockIn" | "rostered";
+    endFrom: "clockOut" | "rostered" | "setFinish" | null;
+    waitingOnManager: boolean;
+  };
+}
+
+export interface MyTimesWeek {
+  weekStart: string;
+  published: boolean;
+  shifts: { date: string; templateName: string; startTime: string; endTime: string; unpaidBreakMinutes: number; paidMinutes: number }[];
+  times: MyClockedTime[];
+}
+
+export interface MyTimesPlace {
+  storeId: string;
+  storeName: string;
+  staffId: string;
+  timeZone: StoreTimeZone | null;
+  weeks: MyTimesWeek[];
+}
+
+export function fetchMyTimes(today: string): Promise<{ today: string; places: MyTimesPlace[] }> {
+  return callApi<{ today: string; places: MyTimesPlace[] }>(`/my/times?today=${encodeURIComponent(today)}`);
 }

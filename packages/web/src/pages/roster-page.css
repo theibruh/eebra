@@ -9,6 +9,13 @@
   min-width: var(--touch-min);
 }
 
+/* The link between the Roster and Clock times pages, a full touch target */
+.rosterWeekBar a.linkButton {
+  display: inline-flex;
+  align-items: center;
+  margin-left: auto;
+}
+
 .rosterWeekLabel {
   margin: 0;
   min-width: 170px;

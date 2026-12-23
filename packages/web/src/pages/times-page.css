@@ -1,0 +1,45 @@
+/* Clock times page: a card per day, a person per row, label left and value right */
+.timesDay { margin-top: var(--gap-md); }
+.timesList { list-style: none; margin: 0; padding: 0; }
+.timesPerson { padding: 12px 0; border-top: 1px solid var(--border-hairline); }
+.timesPerson:first-child { border-top: none; padding-top: 0; }
+.timesName { margin: 0 0 6px; font-weight: 600; }
+.timesRemoved { font-weight: 400; color: var(--text-secondary); }
+.timesRecord { margin-top: 6px; }
+.timesRow {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--gap-md);
+  padding: 4px 0;
+  overflow-wrap: anywhere;
+}
+.timesRow > span:last-child { text-align: right; }
+.timesLabel { color: var(--text-secondary); flex-shrink: 0; }
+.timesPaid { font-weight: 600; }
+.timesWaiting { color: var(--text-secondary); }
+.timesQuiet { margin: 4px 0; color: var(--text-secondary); }
+.timesNotes { display: grid; gap: var(--gap-sm); margin-top: var(--gap-sm); }
+.timesFlags { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0; }
+.timesFlag {
+  display: inline-block;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  border: 1px solid currentColor;
+  background: #ffffff;
+}
+.timesFlag-amber { color: #8a5a00; background: #fdf3dc; }
+.timesFlag-red { color: var(--danger-text); background: #fbe9ec; }
+.timesFlag-teal { color: var(--teal); }
+.timesDecision { margin: 2px 0; font-size: 14px; color: var(--text-secondary); }
+.timesCostCard { text-align: right; }
+.timesCostLabel { margin: 0; font-size: 13px; color: var(--text-secondary); }
+.timesCostValue { margin: 2px 0; font-size: 24px; font-weight: 700; font-family: var(--font-brand); }
+.timesCostLine { margin: 0; font-size: 13px; color: var(--text-secondary); }
+
+@media (max-width: 1024px), (pointer: coarse) and (max-width: 1400px) {
+  .timesCostCard { text-align: left; }
+  .timesRow { flex-wrap: wrap; }
+  .timesRow > span:last-child { text-align: left; }
+}

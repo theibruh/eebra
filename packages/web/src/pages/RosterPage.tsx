@@ -1713,6 +1713,9 @@ export function RosterPage() {
                 This week
               </button>
             )}
+            <Link className="linkButton" to={`/times?store=${selectedStoreId}&week=${weekStart}`}>
+              Clock times
+            </Link>
           </div>
 
           {teamPhase !== "failed" && weekPhase !== "failed" && !ready && <p>Loading your roster</p>}
