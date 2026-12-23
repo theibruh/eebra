@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { AppFrame } from "../components/AppFrame";
 import { FirstTimeTip } from "../components/FirstTimeTip";
 import { useFirstTip } from "../hooks/use-first-tip";
+import { KioskDevices } from "../components/KioskDevices";
 import { OwnerContact } from "../components/OwnerContact";
 import {
   OpeningHoursFields,
@@ -39,6 +40,7 @@ import {
   type WhoAmIPayload,
 } from "../api-client";
 import "../components/store-picker.css";
+import "../components/kiosk-devices.css";
 import "./stores-page.css";
 
 type LoadPhase = "loading" | "ready" | "failed";
@@ -102,6 +104,7 @@ export function StoresPage() {
 
   const [pendingRemovalId, setPendingRemovalId] = useState<string | null>(null);
   const [removingId, setRemovingId] = useState<string | null>(null);
+  const [kioskStoreId, setKioskStoreId] = useState<string | null>(null);
   const [rowProblem, setRowProblem] = useState("");
 
   useEffect(() => {
@@ -262,8 +265,9 @@ export function StoresPage() {
   }
 
   const formIsOpen = formTarget.kind !== "closed";
-  const tip = useFirstTip(loadPhase === "ready" && isOwner ? profile : null, [
-    { id: "storesOpeningHours", when: !formIsOpen && storeRows.some((row) => row.openingHours === null) },
+  const tip = useFirstTip(loadPhase === "ready" && (isOwner || isManager) ? profile : null, [
+    { id: "storesOpeningHours", when: isOwner && !formIsOpen && storeRows.some((row) => row.openingHours === null) },
+    { id: "storesKiosk", when: !formIsOpen && storeRows.length > 0 },
   ]);
 
   return (
@@ -521,6 +525,34 @@ export function StoresPage() {
             </tbody>
           </table>
         </div>
+      )}
+
+      {loadPhase === "ready" && (isOwner || isManager) && storeRows.length > 0 && (
+        <section className="readCard kioskSection">
+          <h2 className="cardTitle">Kiosk devices</h2>
+          {tip.tipId === "storesKiosk" && (
+            <FirstTimeTip onDismiss={tip.dismiss}>
+              Put a tablet on the wall so staff can clock in with a PIN. Open Kiosks on the tablet itself and turn on kiosk mode
+            </FirstTimeTip>
+          )}
+          <p className="fieldHint">A kiosk is a tablet on the wall where staff clock in with a PIN.</p>
+          {storeRows.map((row) => (
+            <div key={row.storeId} className="kioskStoreRow">
+              <div className="kioskStoreHead">
+                <span className="kioskStoreName">{row.name}</span>
+                <button
+                  type="button"
+                  className="secondaryButton"
+                  aria-expanded={kioskStoreId === row.storeId}
+                  onClick={() => setKioskStoreId(kioskStoreId === row.storeId ? null : row.storeId)}
+                >
+                  {kioskStoreId === row.storeId ? "Hide kiosks" : "Kiosks"}
+                </button>
+              </div>
+              {kioskStoreId === row.storeId && <KioskDevices storeId={row.storeId} storeName={row.name} />}
+            </div>
+          ))}
+        </section>
       )}
     </AppFrame>
   );

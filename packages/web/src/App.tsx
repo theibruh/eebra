@@ -17,6 +17,7 @@ import { MyRequestsPage } from "./pages/MyRequestsPage";
 import { AvailabilityPage } from "./pages/AvailabilityPage";
 import { MyAvailabilityPage } from "./pages/MyAvailabilityPage";
 import { RequestsPage } from "./pages/RequestsPage";
+import { KioskPage } from "./pages/KioskPage";
 import { ErrorScroller } from "./components/ErrorScroller";
 
 function MembersOnly({ children }: { children: ReactElement }) {
@@ -60,6 +61,7 @@ export function App() {
     <>
     <ErrorScroller />
     <Routes>
+      <Route path="/kiosk" element={<KioskPage />} />
       <Route path="/login" element={<VisitorsOnly><LoginPage /></VisitorsOnly>} />
       <Route path="/signup" element={<VisitorsOnly><SignupPage /></VisitorsOnly>} />
       <Route path="/forgot-password" element={<VisitorsOnly><ForgotPasswordPage /></VisitorsOnly>} />

@@ -4,6 +4,7 @@ import { AppFrame } from "../components/AppFrame";
 import { OwnerContact } from "../components/OwnerContact";
 import { StorePicker } from "../components/StorePicker";
 import { StandingShiftsGrid } from "../components/StandingShiftsGrid";
+import { StaffPinCell } from "../components/StaffPinBox";
 import { StaffInviteCard, StaffSignInCell, inviteNotice } from "../components/StaffSignIn";
 import { StaffPhoneList, StaffPhonePerson } from "../components/StaffPhoneList";
 import {
@@ -27,6 +28,8 @@ import {
   createStaffMember,
   fetchShiftTemplates,
   fetchStaff,
+  fetchPins,
+  type PinInfo,
   removeStaffMember,
   updateStaffMember,
   type ShiftTemplateView,
@@ -248,6 +251,17 @@ export function StaffPage() {
     if (rowProblem) rowProblemRef.current?.scrollIntoView({ block: "nearest" });
   }, [rowProblem]);
 
+  const [pins, setPins] = useState<Record<string, PinInfo>>({});
+
+  function changePin(staffId: string, info: PinInfo | null) {
+    setPins((current) => {
+      const next = { ...current };
+      if (info) next[staffId] = info;
+      else delete next[staffId];
+      return next;
+    });
+  }
+
   useEffect(() => {
     if (!selectedStoreId) {
       setStaffPhase("idle");
@@ -260,9 +274,15 @@ export function StaffPage() {
     setTemplates([]);
 
     // Templates are for the Standing shifts tab, loaded together so switching tabs is instant
-    Promise.all([fetchStaff(selectedStoreId), fetchShiftTemplates(selectedStoreId)])
-      .then(([fetched, fetchedTemplates]) => {
+    // A failed PIN list only hides PIN states, so it never blocks the staff list
+    Promise.all([
+      fetchStaff(selectedStoreId),
+      fetchShiftTemplates(selectedStoreId),
+      fetchPins(selectedStoreId).catch(() => [] as PinInfo[]),
+    ])
+      .then(([fetched, fetchedTemplates, fetchedPins]) => {
         if (abandoned) return;
+        setPins(Object.fromEntries(fetchedPins.map((pin) => [pin.staffId, pin])));
         setStaffRows(sortByFullName(fetched));
         setTemplates([...fetchedTemplates].sort((left, right) => left.startTime.localeCompare(right.startTime)));
         setStaffPhase("ready");
@@ -476,6 +496,7 @@ export function StaffPage() {
   const tip = useFirstTip(canManage ? profile : null, [
     { id: "staffTap", when: onStaffList && phoneLayout },
     { id: "staffStandingTab", when: onStaffList && templates.length > 0 },
+    { id: "staffKioskPin", when: onStaffList },
   ]);
 
   // The open person was deleted, or the address names someone not in this store: back to the list
@@ -572,6 +593,12 @@ export function StaffPage() {
                 Standing shifts
               </button>
             </div>
+          )}
+
+          {tip.tipId === "staffKioskPin" && (
+            <FirstTimeTip onDismiss={tip.dismiss}>
+              Give each person a kiosk PIN so they can clock in on the wall tablet
+            </FirstTimeTip>
           )}
 
           {tip.tipId === "staffStandingTab" && (
@@ -783,6 +810,8 @@ export function StaffPage() {
                     key={openPersonRow.staffId}
                     storeId={selectedStoreId}
                     row={openPersonRow}
+                    pinInfo={pins[openPersonRow.staffId] ?? null}
+                    onPinChange={changePin}
                     age={ageFromBirthDate(openPersonRow.dateOfBirth)}
                     levelText={levelLabel(openPersonRow)}
                     agreedText={agreedText(openPersonRow)}
@@ -829,6 +858,7 @@ export function StaffPage() {
                         <th scope="col">Max hours</th>
                         <th scope="col">Contact</th>
                         <th scope="col">Sign in</th>
+                        <th scope="col">Kiosk PIN</th>
                         <th scope="col">
                           <span className="visuallyHidden">Actions</span>
                         </th>
@@ -900,6 +930,15 @@ export function StaffPage() {
                                 setAccessNotice("");
                                 setRowProblem(message);
                               }}
+                            />
+                          </td>
+                          <td>
+                            <StaffPinCell
+                              storeId={selectedStoreId}
+                              staffId={row.staffId}
+                              fullName={row.fullName}
+                              info={pins[row.staffId] ?? null}
+                              onChange={changePin}
                             />
                           </td>
                           <td>

@@ -1,0 +1,37 @@
+.kioskScreen {
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  padding: max(24px, env(safe-area-inset-top)) 24px max(24px, env(safe-area-inset-bottom));
+  text-align: center;
+  background: var(--cream-pale);
+}
+.kioskHeading {
+  margin: 0;
+  font-size: clamp(32px, 6vw, 64px);
+  line-height: 1.1;
+  overflow-wrap: anywhere;
+}
+.kioskReady {
+  margin: 0;
+  font-size: clamp(22px, 3.5vw, 36px);
+  color: var(--success);
+  font-weight: 600;
+}
+.kioskNote {
+  margin: 0;
+  font-size: clamp(18px, 2.5vw, 26px);
+}
+.kioskButton {
+  min-height: 56px;
+  min-width: 220px;
+  font-size: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+}

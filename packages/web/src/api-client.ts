@@ -752,3 +752,90 @@ export function decideStoreAvailability(change: AvailabilityView, action: "appro
     { action, ...(reason ? { reason } : {}) },
   );
 }
+
+// Kiosk devices: wall tablets that only show the clock in screen for one store
+export interface KioskView {
+  deviceId: string;
+  label: string;
+  createdAt: string;
+  createdByEmail: string;
+  lastSeenAt: string | null;
+  revokedAt: string | null;
+  revokedByEmail: string | null;
+}
+
+function kioskRoute(storeId: string): string {
+  return `/stores/${encodeURIComponent(storeId)}/kiosks`;
+}
+
+export async function fetchKiosks(storeId: string): Promise<KioskView[]> {
+  const listing = await callApi<{ kiosks: KioskView[] }>(kioskRoute(storeId));
+  return listing.kiosks;
+}
+
+// The key comes back once only. The caller must save it on the tablet straight away.
+export function createKiosk(storeId: string, label: string): Promise<{ kiosk: KioskView; key: string }> {
+  return callApi<{ kiosk: KioskView; key: string }>(kioskRoute(storeId), "POST", { label });
+}
+
+export async function revokeKiosk(storeId: string, deviceId: string): Promise<KioskView> {
+  const reply = await callApi<{ kiosk: KioskView }>(
+    `${kioskRoute(storeId)}/${encodeURIComponent(deviceId)}/revoke`,
+    "POST",
+    {},
+  );
+  return reply.kiosk;
+}
+
+// Kiosk PINs. The list says who has one, never what it is.
+export interface PinInfo {
+  staffId: string;
+  setAt: string;
+  setByEmail: string;
+}
+
+export interface PinSaved extends PinInfo {
+  // Only present when Eebra made the PIN, and only this once
+  pin?: string;
+}
+
+function pinRoute(storeId: string): string {
+  return `/stores/${encodeURIComponent(storeId)}/pins`;
+}
+
+export async function fetchPins(storeId: string): Promise<PinInfo[]> {
+  const listing = await callApi<{ pins: PinInfo[] }>(pinRoute(storeId));
+  return listing.pins;
+}
+
+export function savePin(storeId: string, staffId: string, choice: { pin: string } | { generate: true }): Promise<PinSaved> {
+  return callApi<PinSaved>(`${pinRoute(storeId)}/${encodeURIComponent(staffId)}`, "PUT", choice);
+}
+
+export async function clearPin(storeId: string, staffId: string): Promise<void> {
+  await callApi<void>(`${pinRoute(storeId)}/${encodeURIComponent(staffId)}`, "DELETE");
+}
+
+export interface KioskMe {
+  storeId: string;
+  storeName: string;
+  timeZone: string | null;
+  label: string;
+  staff: { staffId: string; displayName: string }[];
+}
+
+// The kiosk has no Cognito sign in, only its own key
+export async function fetchKioskMe(key: string): Promise<KioskMe> {
+  let reply: Response;
+  try {
+    reply = await fetch(`${apiRoot}/kiosk/me`, { headers: { "X-Eebra-Kiosk": key } });
+  } catch (cause) {
+    console.error("[api] GET /kiosk/me got no reply", cause);
+    throw new ApiRejection(0, UNREACHABLE_MESSAGE);
+  }
+  if (!reply.ok) {
+    const failureBody = await reply.json().catch(() => null);
+    throw new ApiRejection(reply.status, failureBody?.error ?? "That didn't work. Try again.");
+  }
+  return (await reply.json()) as KioskMe;
+}
