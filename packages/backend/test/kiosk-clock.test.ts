@@ -272,7 +272,7 @@ describe("kiosk clock in and out", () => {
     assert.equal(timeRecords(world.storeA2).length, 1);
   });
 
-  it("keeps the open record with its name when the person is deleted while clocked in", async () => {
+  it("closes the open record as missing a clock out when the person is deleted while clocked in", async () => {
     const made = await makeKiosk();
     await setPin(world.staffA1Other, "5937");
     await clock(made.key, "clockIn", world.staffA1Other, "5937");
@@ -280,7 +280,9 @@ describe("kiosk clock in and out", () => {
     assert.equal(deleted.status, 204, deleted.text);
     assert.equal(dynamo.get(`STORE#${world.storeA1}`, `OPENTIME#${world.staffA1Other}`), undefined);
     const [record] = timeRecords();
-    assert.equal(record!.status, "open");
+    assert.equal(record!.status, "noClockOut");
+    assert.equal(record!.outAt, null, "no finish time is guessed");
+    assert.deepEqual(record!.needsDecision, ["unrostered", "missingClockOut"]);
     assert.equal(record!.fullName, "Bo Beta");
     assert.equal((await clock(made.key, "clockOut", world.staffA1Other, "5937")).status, 404);
   });
@@ -324,5 +326,88 @@ describe("kiosk clock in and out", () => {
     assert.equal(reply.status, 201);
     assert.equal(reply.body.record.rostered?.date, shift.date);
     assert.equal(reply.body.record.date, shift.date);
+  });
+
+  it("closes a forgotten clock out from yesterday as missing a clock out, and lets them clock in", async () => {
+    const made = await makeKiosk();
+    await setPin(world.staffA1, "4821");
+    await clock(made.key, "clockIn");
+    const [open] = timeRecords();
+    dynamo.put({ ...open!, inAt: new Date(Date.now() - 17 * 3600000).toISOString() });
+    const status = await kioskCall("POST", "/kiosk/status", made.key, { staffId: world.staffA1, pin: "4821" });
+    assert.equal(status.body.state, "out");
+    assert.match(status.body.missedClockOut, /had no clock out, so a manager will set the finish time/);
+    const old = dynamo.get(`STORE#${world.storeA1}`, String(open!.SK))!;
+    assert.equal(old.status, "noClockOut");
+    assert.equal(old.outAt, null);
+    assert.ok((old.needsDecision as string[]).includes("missingClockOut"));
+    const fresh = await clock(made.key, "clockIn");
+    assert.equal(fresh.status, 201, fresh.text);
+    assert.equal(timeRecords().length, 2);
+  });
+
+  it("tells a clock out on a forgotten record what happened instead of saving a 17 hour shift", async () => {
+    const made = await makeKiosk();
+    await setPin(world.staffA1, "4821");
+    await clock(made.key, "clockIn");
+    const [open] = timeRecords();
+    dynamo.put({ ...open!, inAt: new Date(Date.now() - 17 * 3600000).toISOString() });
+    const out = await clock(made.key, "clockOut");
+    assert.equal(out.status, 409);
+    assert.equal(out.body.reason, "missedClockOut");
+    assert.match(out.body.error, /You're not clocked in now/);
+    assert.equal(timeRecords()[0]!.status, "noClockOut");
+  });
+
+  it("tells a second clock out tap when the first one landed", async () => {
+    const made = await makeKiosk();
+    await setPin(world.staffA1, "4821");
+    await clock(made.key, "clockIn");
+    assert.equal((await clock(made.key, "clockOut")).status, 200);
+    const again = await clock(made.key, "clockOut");
+    assert.equal(again.status, 409);
+    assert.equal(again.body.reason, "alreadyOut");
+    assert.match(again.body.error, /^You clocked out at \d{1,2}:\d{2}(am|pm)$/);
+  });
+
+  it("closes once when two clock outs land at the same moment", async () => {
+    const made = await makeKiosk();
+    const other = await makeKiosk(world.storeA1, "Back room");
+    await setPin(world.staffA1, "4821");
+    await clock(made.key, "clockIn");
+    const replies = await Promise.all([clock(made.key, "clockOut"), clock(other.key, "clockOut")]);
+    assert.equal(replies.filter((reply) => reply.status === 200).length, 1, JSON.stringify(replies.map((reply) => reply.body)));
+    const refused = replies.find((reply) => reply.status !== 200)!;
+    assert.equal(refused.status, 409);
+    assert.equal(refused.body.state ?? "out", "out");
+    const [record] = timeRecords();
+    assert.equal((record!.punches as unknown[]).length, 2);
+  });
+
+  it("counts wrong PINs on the clock route toward the lockout", async () => {
+    const made = await makeKiosk();
+    await setPin(world.staffA1, "4821");
+    let last = null;
+    for (let attempt = 0; attempt < 5; attempt += 1) last = await clock(made.key, "clockIn", world.staffA1, "9999");
+    assert.equal(last!.status, 423);
+    const right = await clock(made.key, "clockIn");
+    assert.equal(right.status, 423);
+    assert.equal(timeRecords().length, 0);
+  });
+
+  it("keeps a store with clock records from being deleted, with a plain reason", async () => {
+    setStore(world.storeA2, { jurisdiction: "NSW" });
+    const made = await makeKiosk(world.storeA2, "A two counter");
+    const person = seedStaff(world.a, world.storeA2, { fullName: "Cy Gamma" });
+    await setPin(person, "5937", world.storeA2);
+    await clock(made.key, "clockIn", person, "5937");
+    await clock(made.key, "clockOut", person, "5937");
+    const refused = await call("DELETE", `/stores/${world.storeA2}`, { token: world.a.owner.token });
+    assert.equal(refused.status, 409);
+    assert.match(refused.body.error, /switched on|clock in records/);
+    await call("POST", `/stores/${world.storeA2}/kiosks/${made.kiosk.deviceId}/revoke`, { token: world.a.owner.token, body: {} });
+    const again = await call("DELETE", `/stores/${world.storeA2}`, { token: world.a.owner.token });
+    assert.equal(again.status, 409);
+    assert.match(again.body.error, /clock in records/);
   });
 });

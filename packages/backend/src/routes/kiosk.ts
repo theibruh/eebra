@@ -5,6 +5,7 @@ import {
   DeleteCommand,
   DynamoDBDocumentClient,
   GetCommand,
+  QueryCommand,
   TransactWriteCommand,
   UpdateCommand,
 } from "@aws-sdk/lib-dynamodb";
@@ -32,10 +33,12 @@ import {
   decisionsNeeded,
   earlyStartMinutes,
   isClockAction,
+  isStaleOpen,
   kioskSettingsOf,
   lateFinishMinutes,
   matchRosteredShift,
   planClockAction,
+  sinceWords,
   workedMinutes,
   type ClockAction,
   type ClockBreak,
@@ -43,8 +46,7 @@ import {
   type RosteredCandidate,
   type RosteredMatch,
 } from "@eebra/core/clock-times";
-import { weekStartFor } from "@eebra/core/roster-week";
-import { formatClockTime } from "@eebra/core/shift-math";
+import { addDays, weekStartFor } from "@eebra/core/roster-week";
 import type { RosterShiftRecord, StaffRecord } from "@eebra/core/types";
 import { kioskGuard, readKiosk, type KioskContext } from "../middleware/kiosk-guard";
 import { pinMatches } from "../kiosk-secrets";
@@ -88,7 +90,7 @@ kioskRouter.get("/me", async (_req, res) => {
 });
 
 export type PinCheck =
-  | { ok: true; staffId: string; displayName: string }
+  | { ok: true; staffId: string; displayName: string; fullName: string }
   | { ok: false; status: number; body: Record<string, unknown> };
 
 type ItemKey = { PK: string; SK: string };
@@ -218,7 +220,7 @@ export async function checkKioskPin(kiosk: KioskContext, staffId: unknown, pin: 
       releaseTry(pinKey, { ...EMPTY_LOCKOUT, recentLocks: personClaim.before.recentLocks, firstLockAt: personClaim.before.firstLockAt }, personClaim.version),
       releaseTry(deviceKey, deviceClaim.before, deviceClaim.version),
     ]);
-    return { ok: true, staffId, displayName: kioskDisplayName(person.fullName) };
+    return { ok: true, staffId, displayName: kioskDisplayName(person.fullName), fullName: person.fullName };
   }
 
   const personWait = lockSecondsLeft(personClaim.after, now);
@@ -247,7 +249,7 @@ kioskRouter.post("/check-pin", async (req, res) => {
   res.json({ staffId: check.staffId, displayName: check.displayName });
 });
 
-// ---------------------------------------------------------------- clock in, breaks and clock out
+// Clock in, breaks and clock out
 
 // One clock record per shift worked: PK STORE#<storeId>, SK TIME#<date>#<staffId>#<timeId>. The date is the day of
 // the rostered shift it belongs to, or the store's own date at clock in when there is none, so a night shift
@@ -266,7 +268,8 @@ export interface ClockRecord {
   inAt: string;
   breaks: ClockBreak[];
   outAt: string | null;
-  status: "open" | "closed";
+  // noClockOut: closed with no clock out (forgotten for 16 hours, or the person was deleted); outAt stays null
+  status: "open" | "closed" | "noClockOut";
   // Every tap, with the kiosk it came from, in order
   punches: { action: ClockAction; at: string; deviceId: string }[];
   // The roster shift at clock in (the roster as it stood then, draft or published), or null when unrostered
@@ -299,6 +302,76 @@ const NO_TIME_ZONE = {
   reason: "noTimeZone",
 };
 const CLASH = { error: "Something changed at the same moment. Try again", reason: "busy" };
+
+// The person's open record, if any. One left open 16 hours (a forgotten clock out) is closed here as missing a
+// clock out, with no finish time guessed, and handed back as staleClosed so the kiosk can say so.
+async function readOpenState(storeId: string, staffId: string, nowIso: string): Promise<{ open: ClockRecord | null; staleClosed: ClockRecord | null }> {
+  const open = await readOpenRecord(storeId, staffId);
+  if (!open || !isStaleOpen(open, Date.parse(nowIso))) return { open, staleClosed: null };
+  const closed = await closeWithoutClockOut(open, nowIso);
+  // Someone else changed it a moment ago: read again and go with what is there now
+  if (!closed) return { open: await readOpenRecord(storeId, staffId), staleClosed: null };
+  return { open: null, staleClosed: closed };
+}
+
+// The two writes that close an open record with no clock out and free the person to clock in again.
+// Used for a forgotten clock out and when a manager deletes someone who is clocked in.
+export function closeWithoutClockOutItems(record: ClockRecord, nowIso: string) {
+  const needs = record.needsDecision.includes("missingClockOut") ? record.needsDecision : [...record.needsDecision, "missingClockOut"];
+  return [
+    {
+      Update: {
+        TableName: kioskRouteTableName,
+        Key: { PK: record.PK, SK: record.SK },
+        UpdateExpression: "SET #status = :closedStatus, needsDecision = :needs, version = :next, updatedAt = :now",
+        ConditionExpression: "version = :seen AND #status = :open",
+        ExpressionAttributeNames: { "#status": "status" },
+        ExpressionAttributeValues: { ":closedStatus": "noClockOut", ":needs": needs, ":next": record.version + 1, ":now": nowIso, ":seen": record.version, ":open": "open" },
+      },
+    },
+    {
+      Delete: {
+        TableName: kioskRouteTableName,
+        Key: { PK: record.PK, SK: `OPENTIME#${record.staffId}` },
+        ConditionExpression: "timeSK = :timeSK",
+        ExpressionAttributeValues: { ":timeSK": record.SK },
+      },
+    },
+  ];
+}
+
+async function closeWithoutClockOut(record: ClockRecord, nowIso: string): Promise<ClockRecord | null> {
+  try {
+    await kioskRouteDocClient.send(new TransactWriteCommand({ TransactItems: closeWithoutClockOutItems(record, nowIso) }));
+  } catch (caught) {
+    if (caught instanceof TransactionCanceledException) return null;
+    throw caught;
+  }
+  const needs: DecisionKind[] = record.needsDecision.includes("missingClockOut") ? record.needsDecision : [...record.needsDecision, "missingClockOut"];
+  return { ...record, status: "noClockOut", needsDecision: needs, version: record.version + 1, updatedAt: nowIso };
+}
+
+// The person's latest record closed in the last few minutes, so a second Clock out tap hears what the first did
+const RECENT_OUT_MINUTES = 10;
+async function readRecentClockOut(kiosk: KioskContext, staffId: string, zone: StoreTimeZone, now: number): Promise<ClockRecord | null> {
+  const today = localMomentIn(zone, now).date;
+  const found: ClockRecord[] = [];
+  for (const date of [addDays(today, -1), today, addDays(today, 1)]) {
+    const page = await kioskRouteDocClient.send(
+      new QueryCommand({
+        TableName: kioskRouteTableName,
+        KeyConditionExpression: "PK = :storePartition AND begins_with(SK, :prefix)",
+        ExpressionAttributeValues: { ":storePartition": `STORE#${kiosk.storeId}`, ":prefix": `TIME#${date}#${staffId}#` },
+        ConsistentRead: true,
+      }),
+    );
+    found.push(...((page.Items ?? []) as ClockRecord[]));
+  }
+  const recent = found
+    .filter((record) => record.outAt !== null && now - Date.parse(record.outAt) <= RECENT_OUT_MINUTES * 60000)
+    .sort((left, right) => Date.parse(right.outAt!) - Date.parse(left.outAt!));
+  return recent[0] ?? null;
+}
 
 async function readOpenRecord(storeId: string, staffId: string): Promise<ClockRecord | null> {
   const partition = `STORE#${storeId}`;
@@ -335,7 +408,9 @@ async function readNearbyShifts(kiosk: KioskContext, staffId: string, zone: Stor
   }));
   const found: RosterShiftRecord[] = [];
   let pending: Record<string, unknown>[] | undefined = keys;
-  for (let round = 0; pending && pending.length > 0 && round < 5; round += 1) {
+  for (let round = 0; pending && pending.length > 0; round += 1) {
+    // Never quietly treat someone as unrostered because the table was too busy to answer
+    if (round >= 5) throw new Error("Could not read the roster for a clock in");
     const batch = await kioskRouteDocClient.send(new BatchGetCommand({ RequestItems: { [kioskRouteTableName]: { Keys: pending } } }));
     found.push(...((batch.Responses?.[kioskRouteTableName] ?? []) as RosterShiftRecord[]));
     pending = batch.UnprocessedKeys?.[kioskRouteTableName]?.Keys as Record<string, unknown>[] | undefined;
@@ -381,7 +456,10 @@ kioskRouter.post("/status", async (req, res) => {
   if (!sendPinCheck(res, check) || !check.ok) return;
   const now = Date.now();
   const nowIso = new Date(now).toISOString();
-  const [open, nearby] = await Promise.all([readOpenRecord(kiosk.storeId, check.staffId), readNearbyShifts(kiosk, check.staffId, zone, now)]);
+  const [{ open, staleClosed }, nearby] = await Promise.all([
+    readOpenState(kiosk.storeId, check.staffId, nowIso),
+    readNearbyShifts(kiosk, check.staffId, zone, now),
+  ]);
   const matched = open ? open.rostered : matchRosteredShift(zone, now, nearby);
   res.set("Cache-Control", "no-store");
   res.json({
@@ -391,10 +469,15 @@ kioskRouter.post("/status", async (req, res) => {
     allowedActions: allowedActions(open),
     open: open ? recordSummary(open, nowIso) : null,
     shift: matched ? { date: matched.date, startTime: matched.startTime, endTime: matched.endTime, templateName: matched.templateName } : null,
+    missedClockOut: staleClosed ? missedClockOutWords(zone, staleClosed, nowIso) : null,
     serverTime: nowIso,
     timeZone: zone,
   });
 });
+
+function missedClockOutWords(zone: StoreTimeZone, record: ClockRecord, nowIso: string): string {
+  return `Your clock in from ${sinceWords(zone, record.inAt, nowIso)} had no clock out, so a manager will set the finish time`;
+}
 
 // Clock in, start a break, end a break or clock out. The PIN is checked every time and the time is the server's.
 kioskRouter.post("/clock", async (req, res) => {
@@ -417,14 +500,27 @@ kioskRouter.post("/clock", async (req, res) => {
   const partition = `STORE#${kiosk.storeId}`;
   res.set("Cache-Control", "no-store");
 
-  const open = await readOpenRecord(kiosk.storeId, staffId);
   const now = Date.now();
   const nowIso = new Date(now).toISOString();
+  const { open, staleClosed } = await readOpenState(kiosk.storeId, staffId, nowIso);
   const plan = planClockAction(open, action, nowIso, zone);
   if (!plan.ok) {
+    let error = plan.message;
+    let reason: string = plan.reason;
+    if (plan.reason === "notIn" && staleClosed) {
+      error = `${missedClockOutWords(zone, staleClosed, nowIso)}. You're not clocked in now`;
+      reason = "missedClockOut";
+    } else if (plan.reason === "notIn" && action === "clockOut") {
+      // A second Clock out tap: say what the first one did, not "clock in first"
+      const recent = await readRecentClockOut(kiosk, staffId, zone, now);
+      if (recent) {
+        error = `You clocked out at ${sinceWords(zone, recent.outAt!, nowIso)}`;
+        reason = "alreadyOut";
+      }
+    }
     res.status(409).json({
-      error: plan.message,
-      reason: plan.reason,
+      error,
+      reason,
       state: clockStateOf(open),
       allowedActions: allowedActions(open),
       open: open ? recordSummary(open, nowIso) : null,
@@ -439,10 +535,7 @@ kioskRouter.post("/clock", async (req, res) => {
     const timeId = ulid();
     const date = rostered ? rostered.date : localMomentIn(zone, now).date;
     const timeSK = `TIME#${date}#${staffId}#${timeId}`;
-    const staffLookup = await kioskRouteDocClient.send(
-      new GetCommand({ TableName: kioskRouteTableName, Key: { PK: partition, SK: `STAFF#${staffId}` }, ProjectionExpression: "fullName" }),
-    );
-    const fullName = typeof staffLookup.Item?.fullName === "string" ? staffLookup.Item.fullName : check.displayName;
+    const fullName = check.fullName;
     const record: ClockRecord = {
       PK: partition,
       SK: timeSK,
@@ -507,7 +600,7 @@ kioskRouter.post("/clock", async (req, res) => {
       const now2 = await readOpenRecord(kiosk.storeId, staffId);
       if (now2) {
         res.status(409).json({
-          error: `You're already clocked in, since ${formatClockTime(localMomentIn(zone, Date.parse(now2.inAt)).time)}`,
+          error: `You're already clocked in, since ${sinceWords(zone, now2.inAt, nowIso)}`,
           reason: "alreadyIn",
           state: clockStateOf(now2),
           allowedActions: allowedActions(now2),
@@ -518,7 +611,7 @@ kioskRouter.post("/clock", async (req, res) => {
       res.status(409).json(CLASH);
       return;
     }
-    sendClockAnswer(res, action, record, zone, check.displayName, nowIso);
+    sendClockAnswer(res, action, record, zone, check.displayName, nowIso, staleClosed);
     return;
   }
 
@@ -582,13 +675,28 @@ kioskRouter.post("/clock", async (req, res) => {
     }
   } catch (caught) {
     if (!(caught instanceof ConditionalCheckFailedException) && !(caught instanceof TransactionCanceledException)) throw caught;
-    res.status(409).json(CLASH);
+    // Two taps at the same moment: answer with where the person stands now
+    const latest = await readOpenRecord(kiosk.storeId, staffId);
+    res.status(409).json({
+      ...CLASH,
+      state: clockStateOf(latest),
+      allowedActions: allowedActions(latest),
+      open: latest ? recordSummary(latest, nowIso) : null,
+    });
     return;
   }
-  sendClockAnswer(res, action, next, zone, check.displayName, nowIso);
+  sendClockAnswer(res, action, next, zone, check.displayName, nowIso, null);
 });
 
-function sendClockAnswer(res: Response, action: ClockAction, record: ClockRecord, zone: StoreTimeZone, displayName: string, nowIso: string): void {
+function sendClockAnswer(
+  res: Response,
+  action: ClockAction,
+  record: ClockRecord,
+  zone: StoreTimeZone,
+  displayName: string,
+  nowIso: string,
+  staleClosed: ClockRecord | null,
+): void {
   const stillOpen = record.status === "open" ? record : null;
   res.status(action === "clockIn" ? 201 : 200).json({
     action,
@@ -598,5 +706,6 @@ function sendClockAnswer(res: Response, action: ClockAction, record: ClockRecord
     state: clockStateOf(stillOpen),
     allowedActions: allowedActions(stillOpen),
     record: recordSummary(record, nowIso),
+    missedClockOut: staleClosed ? missedClockOutWords(zone, staleClosed, nowIso) : null,
   });
 }

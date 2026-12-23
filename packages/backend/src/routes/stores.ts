@@ -567,6 +567,20 @@ storesRouter.delete("/:id", ownersOnly, async (req, res) => {
     return;
   }
 
+  // Clock in records are time and wage records Eebra keeps, so a store that has any stays
+  const clockProbe = await storeDocClient.send(
+    new QueryCommand({
+      TableName: storeTableName,
+      KeyConditionExpression: "PK = :storePartition AND begins_with(SK, :timePrefix)",
+      ExpressionAttributeValues: { ":storePartition": `STORE#${storeId}`, ":timePrefix": "TIME#" },
+      Limit: 1,
+    }),
+  );
+  if ((clockProbe.Items?.length ?? 0) > 0) {
+    res.status(409).json({ error: "This store has clock in records, which Eebra keeps as time and wage records, so it can't be deleted." });
+    return;
+  }
+
   // Anything else stored under STORE#<id> (staff, shifts, rosters) blocks the delete: one probe before
   // the kiosk records and one after them
   const probes = await Promise.all(

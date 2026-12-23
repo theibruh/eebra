@@ -26,6 +26,7 @@ import {
 import { normalizeStandingShifts } from "@eebra/core/standing-shifts";
 import { addDays } from "@eebra/core/roster-week";
 import { queryAllPages } from "../query-pages";
+import { closeWithoutClockOutItems, type ClockRecord } from "./kiosk";
 import { requireStoreAccess, readGatedStore, readGatedStoreId } from "../middleware/store-gate";
 import { AWARD_LABELS } from "@eebra/core/store-wage-settings";
 import {
@@ -640,6 +641,20 @@ staffRouter.delete("/:staffId", async (req, res) => {
     }
   }
 
+  // Someone deleted while clocked in: their open clock record is closed as missing a clock out in the same
+  // write (no finish time guessed), so a manager sets it and it never stays open with nothing to close it
+  const openPointer = await staffDocClient.send(
+    new GetCommand({ TableName: staffTableName, Key: { PK: `STORE#${storeIdFrom(res)}`, SK: `OPENTIME#${staffId}` }, ConsistentRead: true }),
+  );
+  let openClockItems: ReturnType<typeof closeWithoutClockOutItems> | null = null;
+  if (openPointer.Item && typeof openPointer.Item.timeSK === "string") {
+    const openLookup = await staffDocClient.send(
+      new GetCommand({ TableName: staffTableName, Key: { PK: `STORE#${storeIdFrom(res)}`, SK: openPointer.Item.timeSK }, ConsistentRead: true }),
+    );
+    const openRecord = openLookup.Item as ClockRecord | undefined;
+    if (openRecord && openRecord.status === "open") openClockItems = closeWithoutClockOutItems(openRecord, new Date().toISOString());
+  }
+
   try {
     // Their kiosk PIN goes in the same write. A PIN left behind would do nothing (the kiosk needs the
     // Staff list entry), but it would block the store's delete.
@@ -655,9 +670,7 @@ staffRouter.delete("/:staffId", async (req, res) => {
             },
           },
           { Delete: { TableName: staffTableName, Key: { PK: `STORE#${storeIdFrom(res)}`, SK: `PIN#${staffId}` } } },
-          // Someone deleted while clocked in: the pointer to their open clock record goes, the record itself
-          // stays open with their name on it for a manager to finish
-          { Delete: { TableName: staffTableName, Key: { PK: `STORE#${storeIdFrom(res)}`, SK: `OPENTIME#${staffId}` } } },
+          ...(openClockItems ?? [{ Delete: { TableName: staffTableName, Key: { PK: `STORE#${storeIdFrom(res)}`, SK: `OPENTIME#${staffId}` } } }]),
         ],
       }),
     );
