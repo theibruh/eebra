@@ -1,3 +1,4 @@
+import { describeError } from "../safe-log";
 import { Router, type Request, type Response } from "express";
 import { DynamoDBClient, ConditionalCheckFailedException, TransactionCanceledException } from "@aws-sdk/client-dynamodb";
 import {
@@ -926,7 +927,7 @@ staffRouter.post("/:staffId/access", async (req, res) => {
       } catch (caught) {
         // Undo the Cognito login so the email can be invited again
         await deleteCognitoLogin(email).catch((undoErr: unknown) => {
-          console.error("Could not undo the Cognito user after a failed staff invite:", undoErr);
+          console.error("Could not undo the Cognito user after a failed staff invite:", describeError(undoErr));
         });
         if (refusedAt(caught, 2)) {
           res.status(409).json({ error: fullMessage });

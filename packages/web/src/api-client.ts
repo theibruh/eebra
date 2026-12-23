@@ -142,7 +142,9 @@ const UNREACHABLE_MESSAGE = "Couldn't reach Eebra. Check your connection and try
 function messageForUser(status: number, serverMessage: string | undefined): string {
   if (status === 401) return "Your sign in has expired. Sign out and sign in again.";
   // A 429 from Eebra itself (such as the daily invite email limit) explains itself
-  if (status === 429) return serverMessage ?? "Eebra is temporarily unavailable. Try again in a moment.";
+  if (status === 429) return serverMessage ?? "Eebra is temporarily unavailable. Try again in a minute.";
+  // A busy or switched off service answers 502, 503 or 504 before any of our code runs
+  if (status === 502 || status === 503 || status === 504) return "Eebra is temporarily unavailable. Try again in a minute.";
   if (status >= 500) return "Something went wrong on our end. Try again.";
   return serverMessage ?? "That didn't work. Try again.";
 }

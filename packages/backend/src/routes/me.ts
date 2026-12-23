@@ -1,3 +1,4 @@
+import { describeError } from "../safe-log";
 import { Router } from "express";
 import { ConditionalCheckFailedException, DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { BatchGetCommand, DynamoDBDocumentClient, GetCommand, QueryCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
@@ -53,7 +54,7 @@ async function readOwnerEmail(orgId: string): Promise<string | null> {
         }),
       )
       .catch((err: unknown) => {
-        if (!(err instanceof ConditionalCheckFailedException)) console.error("Could not save the owner email:", err);
+        if (!(err instanceof ConditionalCheckFailedException)) console.error("Could not save the owner email:", describeError(err));
       });
   }
   return found;
@@ -73,7 +74,7 @@ async function recordFirstSignIn(auth: AuthenticatedContext): Promise<void> {
       }),
     )
     .catch((err: unknown) => {
-      if (!(err instanceof ConditionalCheckFailedException)) console.error("Could not record the first sign in:", err);
+      if (!(err instanceof ConditionalCheckFailedException)) console.error("Could not record the first sign in:", describeError(err));
     });
 }
 

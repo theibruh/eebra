@@ -266,7 +266,7 @@ export function RequestsPage() {
                     <label className="fieldLabel" htmlFor="enter-person">
                       Person
                     </label>
-                    <select id="enter-person" className="textField storePickerSelect" value={formStaffId} disabled={saving} onChange={(event) => setFormStaffId(event.target.value)}>
+                    <select id="enter-person" className="textField pickerSelect" value={formStaffId} disabled={saving} onChange={(event) => setFormStaffId(event.target.value)}>
                       {staffRows.map((person) => (
                         <option key={person.staffId} value={person.staffId}>
                           {person.fullName}
@@ -278,7 +278,7 @@ export function RequestsPage() {
                     <label className="fieldLabel" htmlFor="enter-kind">
                       What is it
                     </label>
-                    <select id="enter-kind" className="textField storePickerSelect" value={formKind} disabled={saving} onChange={(event) => setFormKind(event.target.value as RequestKind)}>
+                    <select id="enter-kind" className="textField pickerSelect" value={formKind} disabled={saving} onChange={(event) => setFormKind(event.target.value as RequestKind)}>
                       {REQUEST_KINDS.map((choice) => (
                         <option key={choice} value={choice}>
                           {REQUEST_KIND_LABELS[choice]}

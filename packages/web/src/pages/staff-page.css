@@ -1,7 +1,3 @@
-.staffPicker {
-  max-width: 320px;
-}
-
 .staffFormCard {
   display: flex;
   flex-direction: column;

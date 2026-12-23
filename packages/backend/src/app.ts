@@ -1,3 +1,4 @@
+import { describeError } from "./safe-log";
 import express from "express";
 import cors from "cors";
 import { healthRouter } from "./routes/health";
@@ -81,6 +82,6 @@ eebraApp.use((err: unknown, _req: express.Request, res: express.Response, next: 
     res.status(clientStatus).json({ error: CLIENT_ERROR_MESSAGES[clientStatus] ?? "The request could not be processed" });
     return;
   }
-  console.error("Unhandled error:", err);
+  console.error("Unhandled error:", describeError(err));
   res.status(500).json({ error: "Internal server error" });
 });

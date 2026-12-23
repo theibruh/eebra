@@ -133,7 +133,7 @@ export function StoreWageFields({ draft, disabled, onChange }: StoreWageFieldsPr
         </label>
         <select
           id="storeAwardInput"
-          className="textField storePickerSelect"
+          className="textField pickerSelect"
           value={draft.awardCode}
           disabled={disabled}
           onChange={(event) => {
@@ -178,7 +178,7 @@ export function StoreWageFields({ draft, disabled, onChange }: StoreWageFieldsPr
           </label>
           <select
             id="storeBusinessInput"
-            className="textField storePickerSelect"
+            className="textField pickerSelect"
             value={draft.hospitalityBusiness}
             disabled={disabled}
             onChange={(event) =>
@@ -203,7 +203,7 @@ export function StoreWageFields({ draft, disabled, onChange }: StoreWageFieldsPr
           </label>
           <select
             id="storeSpanInput"
-            className="textField storePickerSelect"
+            className="textField pickerSelect"
             value={draft.spanException}
             disabled={disabled}
             onChange={(event) => onChange({ ...draft, spanException: event.target.value as StoreSpanException | "" })}
@@ -225,7 +225,7 @@ export function StoreWageFields({ draft, disabled, onChange }: StoreWageFieldsPr
         </label>
         <select
           id="storeStateInput"
-          className="textField storePickerSelect"
+          className="textField pickerSelect"
           value={draft.jurisdiction}
           disabled={disabled}
           onChange={(event) => pickState(event.target.value)}
@@ -246,7 +246,7 @@ export function StoreWageFields({ draft, disabled, onChange }: StoreWageFieldsPr
           </label>
           <select
             id="storeRegionInput"
-            className="textField storePickerSelect"
+            className="textField pickerSelect"
             value={draft.holidayRegion}
             disabled={disabled}
             onChange={(event) => onChange({ ...draft, holidayRegion: event.target.value as HolidayRegionId | "" })}
