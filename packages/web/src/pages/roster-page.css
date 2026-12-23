@@ -810,6 +810,147 @@
   border-left-color: var(--success);
 }
 
+/* Suggest cheapest roster: the preview card, cream like the other boxes that need a decision */
+.rosterSuggestCard {
+  background: var(--cream-pale);
+  border: 1px solid var(--border);
+  border-left: var(--strip-width) solid var(--teal);
+  border-radius: var(--radius-md);
+  padding: var(--pad-card);
+  display: grid;
+  gap: var(--gap-md);
+}
+
+.rosterSuggestCard p {
+  margin: 0;
+}
+
+.rosterSuggestTitle {
+  margin: 0;
+  font-size: 18px;
+}
+
+.rosterSuggestMoney {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap-sm) var(--gap-lg);
+  margin: 0;
+}
+
+.rosterSuggestMoney dt {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.rosterSuggestMoney dd {
+  margin: 0;
+  font-family: var(--font-brand);
+  font-size: 22px;
+  font-weight: 700;
+}
+
+.rosterSuggestSaving {
+  color: var(--success);
+}
+
+.rosterSuggestSuper {
+  display: block;
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--text-secondary);
+}
+
+.rosterSuggestOption {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  min-height: var(--touch-min);
+}
+
+.rosterSuggestOption input {
+  width: 22px;
+  height: 22px;
+  margin: 2px 0 0;
+  flex: none;
+}
+
+.rosterSuggestOption small,
+.rosterSuggestWhat small {
+  display: block;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.rosterSuggestList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 420px;
+  overflow-y: auto;
+}
+
+.rosterSuggestList li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px var(--gap-md);
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+}
+
+.rosterSuggestDay {
+  flex: 0 0 110px;
+  color: var(--text-secondary);
+}
+
+.rosterSuggestWhat {
+  flex: 1 1 240px;
+}
+
+.rosterSuggestGaps {
+  border-left: var(--strip-width) solid var(--warning);
+  background: #fff7e6;
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  display: grid;
+  gap: 6px;
+}
+
+.rosterSuggestGaps ul {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.rosterSuggestGapsTitle {
+  font-weight: 600;
+}
+
+.rosterSuggestNote,
+.rosterSuggestNone {
+  font-size: 14px;
+  color: var(--text-secondary);
+}
+
+.rosterSuggestButtons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap-sm);
+}
+
+@media (max-width: 1024px), (pointer: coarse) and (max-width: 1400px) {
+  .rosterSuggestButtons button {
+    flex: 1 1 140px;
+  }
+
+  .rosterSuggestDay {
+    flex-basis: 100%;
+  }
+
+  .rosterSuggestList {
+    max-height: none;
+  }
+}
+
 @media (max-width: 1024px), (pointer: coarse) and (max-width: 1400px) {
   .rosterWide {
     display: none;
