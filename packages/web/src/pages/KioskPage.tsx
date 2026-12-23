@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { signIn, signOut } from "aws-amplify/auth";
-import { localMomentIn, type StoreTimeZone } from "@eebra/core/kiosk";
+import { localMomentIn, parseKioskKey, type StoreTimeZone } from "@eebra/core/kiosk";
 import { formatClockTime, formatDuration } from "@eebra/core/shift-math";
 import {
   ApiRejection,
@@ -10,6 +10,7 @@ import {
   fetchKioskStatus,
   fetchWhoAmI,
   forgetWhoAmI,
+  revokeKiosk,
   sendKioskClock,
   type KioskClockAction,
   type KioskClockDone,
@@ -29,7 +30,7 @@ type LoadState =
 // What the ready kiosk is showing. The PIN only lives in memory until the screen goes back to the names.
 type Screen =
   | { kind: "names" }
-  | { kind: "pin"; staffId: string; displayName: string }
+  | { kind: "pin"; staffId: string; displayName: string; problem?: string }
   | { kind: "actions"; pin: string; status: KioskStatus }
   | { kind: "done"; done: KioskClockDone }
   | { kind: "info"; displayName: string; message: string }
@@ -39,7 +40,7 @@ type Screen =
 // Back to the names after this long without a tap, so nobody walks off leaving their screen open
 const IDLE_MS = 20_000;
 // The thank you screen goes back on its own after this long
-const DONE_MS = 5_000;
+const DONE_MS = 8_000;
 // The name list is read again at most this often, which also notices a kiosk switched off
 const REFRESH_MS = 5 * 60_000;
 
@@ -50,12 +51,26 @@ const ACTION_WORDS: Record<KioskClockAction, { button: string; done: string }> =
   clockOut: { button: "Clock out", done: "Clocked out" },
 };
 
+// The tap may have reached Eebra before the Wi-Fi dropped, so these never say it wasn't saved. Tapping again is
+// safe: a move already saved comes back as "You're already clocked in, since 8:51am".
 const NO_CONNECTION: Record<KioskClockAction, string> = {
-  clockIn: "No connection. Your clock in wasn't saved, try again",
-  breakStart: "No connection. Your break wasn't saved, try again",
-  breakEnd: "No connection. Your break wasn't saved, try again",
-  clockOut: "No connection. Your clock out wasn't saved, try again",
+  clockIn: "No connection. Your clock in might not have saved. Tap again to check",
+  breakStart: "No connection. Your break might not have saved. Tap again to check",
+  breakEnd: "No connection. Your break might not have saved. Tap again to check",
+  clockOut: "No connection. Your clock out might not have saved. Tap again to check",
 };
+
+// True while the screen that sent a request is still showing, so a slow reply never lands on the next person
+function useStillShowing() {
+  const showing = useRef(true);
+  useEffect(() => {
+    showing.current = true;
+    return () => {
+      showing.current = false;
+    };
+  }, []);
+  return showing;
+}
 
 function zoneOf(me: KioskMe): StoreTimeZone | null {
   return (me.timeZone as StoreTimeZone | null) ?? null;
@@ -68,36 +83,48 @@ function storeTime(zone: StoreTimeZone | null, iso: string): string {
 }
 
 // Keeps the tablet's screen on while the kiosk is showing. Browsers drop the lock when the page is hidden,
-// so it is asked for again whenever the page comes back. Without the Screen Wake Lock API the help panel
-// says to set the tablet's own auto lock to never.
+// so it is asked for again when the page comes back, and on the next tap after a refusal (some browsers only
+// allow it after a tap). Returns whether a lock is held right now; the help panel always gives the tablet's
+// own auto lock setting as the backup, since some home screen apps accept the lock and still dim.
 function useWakeLock(active: boolean): boolean {
-  const supported = typeof navigator !== "undefined" && "wakeLock" in navigator;
+  const [held, setHeld] = useState(false);
   useEffect(() => {
-    if (!active || !supported) return;
+    if (!active || typeof navigator === "undefined" || !("wakeLock" in navigator)) return;
     let lock: WakeLockSentinel | null = null;
     let abandoned = false;
     const ask = async () => {
-      if (document.visibilityState !== "visible") return;
+      if (document.visibilityState !== "visible" || (lock && !lock.released)) return;
       try {
         const next = await navigator.wakeLock.request("screen");
-        if (abandoned) void next.release();
-        else lock = next;
+        if (abandoned) {
+          void next.release();
+          return;
+        }
+        lock = next;
+        setHeld(true);
+        next.addEventListener("release", () => {
+          if (!abandoned) setHeld(false);
+        });
       } catch {
-        // Refused (low battery or power saving): the help panel covers the fallback
+        // Refused (low battery, power saving or no tap yet): asked again on the next tap
+        if (!abandoned) setHeld(false);
       }
     };
     void ask();
     const onVisible = () => {
       if (document.visibilityState === "visible") void ask();
     };
+    const onTap = () => void ask();
     document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("pointerdown", onTap);
     return () => {
       abandoned = true;
       document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("pointerdown", onTap);
       if (lock) void lock.release();
     };
-  }, [active, supported]);
-  return supported;
+  }, [active]);
+  return held;
 }
 
 // The kiosk's own manifest and home screen tags, only while this page shows, so adding it to the home screen
@@ -130,8 +157,10 @@ export function KioskPage() {
   const [attempt, setAttempt] = useState(0);
   const [screen, setScreen] = useState<Screen>({ kind: "names" });
   const loadedAt = useRef(0);
+  // Eebra's clock minus the tablet's, so the wall clock matches the time punches are saved with
+  const [clockOffset, setClockOffset] = useState(0);
   useKioskHeadTags();
-  const wakeLockSupported = useWakeLock(load.phase === "ready");
+  const wakeLockHeld = useWakeLock(load.phase === "ready");
 
   useEffect(() => {
     const key = readKioskKey();
@@ -144,6 +173,7 @@ export function KioskPage() {
       .then((me) => {
         if (abandoned) return;
         loadedAt.current = Date.now();
+        if (me.serverTime) setClockOffset(Date.parse(me.serverTime) - Date.now());
         setLoad({ phase: "ready", me, key });
       })
       .catch((caught: unknown) => {
@@ -162,6 +192,14 @@ export function KioskPage() {
     // Read the names again now and then, so new PINs appear and a switched off kiosk stops
     if (Date.now() - loadedAt.current > REFRESH_MS) setAttempt((n) => n + 1);
   }, []);
+
+  // A kiosk resting on the names still reads them again every few minutes, so new PINs show and a kiosk
+  // switched off stops
+  useEffect(() => {
+    if (load.phase !== "ready" || screen.kind !== "names") return;
+    const timer = window.setInterval(() => setAttempt((n) => n + 1), REFRESH_MS);
+    return () => window.clearInterval(timer);
+  }, [load.phase, screen.kind]);
 
   // Idle: any screen but the names goes back after a short while with no taps. The leave screen is a
   // manager typing a password, so it gets longer.
@@ -233,7 +271,8 @@ export function KioskPage() {
           setScreen={setScreen}
           backToNames={backToNames}
           onRefused={onRefused}
-          wakeLockSupported={wakeLockSupported}
+          wakeLockHeld={wakeLockHeld}
+          clockOffset={clockOffset}
         />
       )}
     </main>
@@ -247,10 +286,11 @@ interface ReadyProps {
   setScreen: (screen: Screen) => void;
   backToNames: () => void;
   onRefused: () => void;
-  wakeLockSupported: boolean;
+  wakeLockHeld: boolean;
+  clockOffset: number;
 }
 
-function ReadyKiosk({ me, kioskKey, screen, setScreen, backToNames, onRefused, wakeLockSupported }: ReadyProps) {
+function ReadyKiosk({ me, kioskKey, screen, setScreen, backToNames, onRefused, wakeLockHeld, clockOffset }: ReadyProps) {
   const zone = zoneOf(me);
   if (!zone) {
     return (
@@ -260,7 +300,7 @@ function ReadyKiosk({ me, kioskKey, screen, setScreen, backToNames, onRefused, w
         <button type="button" className="kioskTextButton" onClick={() => setScreen({ kind: "help" })}>
           Help and leave kiosk mode
         </button>
-        {screen.kind === "help" && <HelpPanel me={me} wakeLockSupported={wakeLockSupported} onClose={backToNames} onLeave={() => setScreen({ kind: "leave" })} />}
+        {screen.kind === "help" && <HelpPanel me={me} wakeLockHeld={wakeLockHeld} onClose={backToNames} onLeave={() => setScreen({ kind: "leave" })} />}
         {screen.kind === "leave" && <LeavePanel me={me} onClose={backToNames} />}
       </div>
     );
@@ -272,8 +312,14 @@ function ReadyKiosk({ me, kioskKey, screen, setScreen, backToNames, onRefused, w
     case "leave":
       return (
         <>
-          <NamesScreen me={me} zone={zone} onPick={(staffId, displayName) => setScreen({ kind: "pin", staffId, displayName })} onHelp={() => setScreen({ kind: "help" })} />
-          {screen.kind === "help" && <HelpPanel me={me} wakeLockSupported={wakeLockSupported} onClose={backToNames} onLeave={() => setScreen({ kind: "leave" })} />}
+          <NamesScreen
+            me={me}
+            zone={zone}
+            clockOffset={clockOffset}
+            onPick={(staffId, displayName) => setScreen({ kind: "pin", staffId, displayName })}
+            onHelp={() => setScreen({ kind: "help" })}
+          />
+          {screen.kind === "help" && <HelpPanel me={me} wakeLockHeld={wakeLockHeld} onClose={backToNames} onLeave={() => setScreen({ kind: "leave" })} />}
           {screen.kind === "leave" && <LeavePanel me={me} onClose={backToNames} />}
         </>
       );
@@ -283,6 +329,7 @@ function ReadyKiosk({ me, kioskKey, screen, setScreen, backToNames, onRefused, w
           kioskKey={kioskKey}
           staffId={screen.staffId}
           displayName={screen.displayName}
+          firstProblem={screen.problem ?? ""}
           onCancel={backToNames}
           onRefused={onRefused}
           onStatus={(pin, status) => setScreen({ kind: "actions", pin, status })}
@@ -299,6 +346,7 @@ function ReadyKiosk({ me, kioskKey, screen, setScreen, backToNames, onRefused, w
           onRefused={onRefused}
           onDone={(done) => setScreen({ kind: "done", done })}
           onInfo={(message) => setScreen({ kind: "info", displayName: screen.status.displayName, message })}
+          onPinAgain={(problem) => setScreen({ kind: "pin", staffId: screen.status.staffId, displayName: screen.status.displayName, problem })}
         />
       );
     case "done":
@@ -316,28 +364,37 @@ function ReadyKiosk({ me, kioskKey, screen, setScreen, backToNames, onRefused, w
   }
 }
 
-// Shows the store's own time, ticking each half minute
-function StoreClock({ zone }: { zone: StoreTimeZone }) {
-  const [now, setNow] = useState(() => Date.now());
+// Shows the store's own time on Eebra's clock, checked every few seconds so a new minute shows promptly
+function StoreClock({ zone, offset }: { zone: StoreTimeZone; offset: number }) {
+  const [now, setNow] = useState(() => Date.now() + offset);
   useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
+    setNow(Date.now() + offset);
+    const timer = window.setInterval(() => setNow(Date.now() + offset), 5_000);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [offset]);
   return <p className="kioskClock">{formatClockTime(localMomentIn(zone, now).time)}</p>;
 }
 
 function NamesScreen({
   me,
   zone,
+  clockOffset,
   onPick,
   onHelp,
 }: {
   me: KioskMe;
   zone: StoreTimeZone;
+  clockOffset: number;
   onPick: (staffId: string, displayName: string) => void;
   onHelp: () => void;
 }) {
   const [search, setSearch] = useState("");
+  // Half typed searches clear themselves, so the next person sees every name
+  useEffect(() => {
+    if (!search) return;
+    const timer = window.setTimeout(() => setSearch(""), IDLE_MS);
+    return () => window.clearTimeout(timer);
+  }, [search]);
   const shown = useMemo(() => {
     const term = search.trim().toLowerCase();
     return term ? me.staff.filter((person) => person.displayName.toLowerCase().includes(term)) : me.staff;
@@ -348,7 +405,7 @@ function NamesScreen({
       <header className="kioskTop">
         <div>
           <p className="kioskStoreName">{me.storeName}</p>
-          <StoreClock zone={zone} />
+          <StoreClock zone={zone} offset={clockOffset} />
         </div>
         <button type="button" className="kioskTextButton" onClick={onHelp}>
           Help
@@ -395,6 +452,7 @@ function PinScreen({
   kioskKey,
   staffId,
   displayName,
+  firstProblem,
   onCancel,
   onRefused,
   onStatus,
@@ -402,13 +460,15 @@ function PinScreen({
   kioskKey: string;
   staffId: string;
   displayName: string;
+  firstProblem: string;
   onCancel: () => void;
   onRefused: () => void;
   onStatus: (pin: string, status: KioskStatus) => void;
 }) {
   const [pin, setPin] = useState("");
-  const [problem, setProblem] = useState("");
+  const [problem, setProblem] = useState(firstProblem);
   const [sending, setSending] = useState(false);
+  const showing = useStillShowing();
 
   const press = (digit: string) => {
     setProblem("");
@@ -421,8 +481,9 @@ function PinScreen({
     setProblem("");
     try {
       const status = await fetchKioskStatus(kioskKey, staffId, pin);
-      onStatus(pin, status);
+      if (showing.current) onStatus(pin, status);
     } catch (caught) {
+      if (!showing.current) return;
       setPin("");
       setSending(false);
       if (caught instanceof KioskRejection && caught.statusCode === 401) {
@@ -440,10 +501,13 @@ function PinScreen({
   // A keyboard works too, for tablets with one attached
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      if (!/^[0-9]$/.test(event.key) && !["Backspace", "Enter", "Escape"].includes(event.key)) return;
+      event.preventDefault();
+      if (sending) return;
       if (/^[0-9]$/.test(event.key)) press(event.key);
       else if (event.key === "Backspace") setPin((current) => current.slice(0, -1));
       else if (event.key === "Enter") void submit();
-      else if (event.key === "Escape") onCancel();
+      else onCancel();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -452,12 +516,12 @@ function PinScreen({
   return (
     <div className="kioskPinLayout">
       <div className="kioskPinSide">
-        <button type="button" className="kioskTextButton" onClick={onCancel}>
+        <button type="button" className="kioskTextButton" onClick={onCancel} disabled={sending}>
           Not you? Back to names
         </button>
         <h1 className="kioskPrompt">Hi {displayName}</h1>
         <p className="kioskNote">Type your PIN</p>
-        <div className="kioskDots" aria-label={`${pin.length} digits typed`}>
+        <div className="kioskDots" role="status" aria-live="polite" aria-label={`${pin.length} digits typed`}>
           {Array.from({ length: Math.max(4, pin.length) }, (_, index) => (
             <span key={index} className={index < pin.length ? "kioskDot kioskDotFilled" : "kioskDot"} />
           ))}
@@ -492,11 +556,12 @@ function ActionsScreen({
   kioskKey,
   zone,
   pin,
-  status,
+  status: initialStatus,
   onCancel,
   onRefused,
   onDone,
   onInfo,
+  onPinAgain,
 }: {
   kioskKey: string;
   zone: StoreTimeZone;
@@ -506,17 +571,23 @@ function ActionsScreen({
   onRefused: () => void;
   onDone: (done: KioskClockDone) => void;
   onInfo: (message: string) => void;
+  onPinAgain: (problem: string) => void;
 }) {
   const [sending, setSending] = useState<KioskClockAction | null>(null);
   const [problem, setProblem] = useState("");
+  // Fresh standing after a clash, so the buttons always match what is saved
+  const [status, setStatus] = useState(initialStatus);
+  const showing = useStillShowing();
 
   async function act(action: KioskClockAction) {
     if (sending) return;
     setSending(action);
     setProblem("");
     try {
-      onDone(await sendKioskClock(kioskKey, status.staffId, pin, action));
+      const done = await sendKioskClock(kioskKey, status.staffId, pin, action);
+      if (showing.current) onDone(done);
     } catch (caught) {
+      if (!showing.current) return;
       setSending(null);
       if (caught instanceof KioskRejection) {
         if (caught.statusCode === 401) {
@@ -526,6 +597,15 @@ function ActionsScreen({
         if (caught.statusCode === 0) {
           setProblem(NO_CONNECTION[action]);
           return;
+        }
+        // The PIN no longer works (changed, locked or the person removed): drop it and ask again
+        if (caught.statusCode === 403 || caught.statusCode === 404 || caught.statusCode === 423) {
+          onPinAgain(caught.message);
+          return;
+        }
+        if (caught.standing) {
+          const standing = caught.standing;
+          setStatus((current) => ({ ...current, ...standing }));
         }
         // Already done (a second tap, or a reply lost on the way back): say what is saved
         if (caught.statusCode === 409 && caught.reason !== "busy" && caught.reason !== "noTimeZone") {
@@ -547,7 +627,7 @@ function ActionsScreen({
 
   return (
     <div className="kioskActions">
-      <button type="button" className="kioskTextButton" onClick={onCancel}>
+      <button type="button" className="kioskTextButton" onClick={onCancel} disabled={sending !== null}>
         Not you? Back to names
       </button>
       <h1 className="kioskPrompt">Hi {status.displayName}</h1>
@@ -621,10 +701,25 @@ function DoneScreen({ zone, done, onClose }: { zone: StoreTimeZone; done: KioskC
   );
 }
 
-function HelpPanel({ me, wakeLockSupported, onClose, onLeave }: { me: KioskMe; wakeLockSupported: boolean; onClose: () => void; onLeave: () => void }) {
+// Moves focus into an overlay and closes it with Escape
+function useOverlay(onClose: () => void) {
+  const panel = useRef<HTMLDivElement & HTMLFormElement>(null);
+  useEffect(() => {
+    panel.current?.focus();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  return panel;
+}
+
+function HelpPanel({ me, wakeLockHeld, onClose, onLeave }: { me: KioskMe; wakeLockHeld: boolean; onClose: () => void; onLeave: () => void }) {
+  const panel = useOverlay(onClose);
   return (
     <div className="kioskOverlay" role="dialog" aria-modal="true" aria-label="Kiosk help">
-      <div className="kioskPanel">
+      <div className="kioskPanel" ref={panel} tabIndex={-1}>
         <h2 className="kioskPanelHeading">Setting up this kiosk</h2>
         <p>
           This tablet is the kiosk "{me.label}" for {me.storeName}. Staff tap their name, type their PIN and clock in. The time saved is
@@ -641,12 +736,15 @@ function HelpPanel({ me, wakeLockSupported, onClose, onLeave }: { me: KioskMe; w
         </ul>
         <h3>Make it a wall kiosk</h3>
         <ul>
-          <li>Add it to the home screen (Share, Add to Home Screen on iPad; the menu, Add to home screen on Android) so it opens full screen.</li>
+          <li>
+            To open it full screen, add Eebra to the home screen first (Share, Add to Home Screen on iPad; the menu, Add to home screen
+            on Android). Then open it from the home screen, sign in there and turn kiosk mode on inside it. On iPad the home screen app
+            keeps its own storage, so a kiosk turned on in Safari isn't seen by it.
+          </li>
           <li>Use a lockable wall or bench mount with the charger plugged in all the time.</li>
           <li>
-            {wakeLockSupported
-              ? "Eebra keeps the screen on while this page is open."
-              : "This browser can't keep the screen on by itself. Set the tablet's Auto-Lock or Screen timeout to Never."}
+            {wakeLockHeld ? "Eebra is keeping the screen on right now. " : "This browser isn't keeping the screen on by itself right now. "}
+            As a backup, set the tablet's Auto-Lock or Screen timeout to Never.
           </li>
         </ul>
         <h3>Lost or stolen tablet</h3>
@@ -664,10 +762,11 @@ function HelpPanel({ me, wakeLockSupported, onClose, onLeave }: { me: KioskMe; w
   );
 }
 
-// Leaving needs a manager of this store or the owner to sign in. The kiosk stays switched on in the list
-// until someone switches it off on the Stores page, which this screen says.
+// Leaving needs a manager of this store or the owner of this business to sign in. The key is then
+// forgotten on the tablet and the kiosk switched off, since nothing could use it again.
 function LeavePanel({ me, onClose }: { me: KioskMe; onClose: () => void }) {
   const navigate = useNavigate();
+  const panel = useOverlay(onClose);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [problem, setProblem] = useState("");
@@ -690,13 +789,24 @@ function LeavePanel({ me, onClose }: { me: KioskMe; onClose: () => void }) {
         return;
       }
       const who = await fetchWhoAmI();
-      const allowed = who.role === "owner" || (who.role === "manager" && who.storeIds.includes(me.storeId));
+      const sameBusiness = me.orgId === undefined || who.orgId === me.orgId;
+      const allowed = sameBusiness && (who.role === "owner" || (who.role === "manager" && who.storeIds.includes(me.storeId)));
       if (!allowed) {
         await signOut().catch(() => undefined);
         forgetWhoAmI();
         setProblem("Only the owner or a manager of this store can leave kiosk mode");
         setBusy(false);
         return;
+      }
+      const deviceId = parseKioskKey(readKioskKey())?.deviceId;
+      if (deviceId) {
+        try {
+          await revokeKiosk(me.storeId, deviceId);
+        } catch {
+          setProblem("Couldn't switch the kiosk off. Check the Wi-Fi and try again");
+          setBusy(false);
+          return;
+        }
       }
       clearKioskKey();
       navigate(`/stores?store=${encodeURIComponent(me.storeId)}`, { replace: true });
@@ -712,20 +822,20 @@ function LeavePanel({ me, onClose }: { me: KioskMe; onClose: () => void }) {
 
   return (
     <div className="kioskOverlay" role="dialog" aria-modal="true" aria-label="Leave kiosk mode">
-      <form className="kioskPanel" onSubmit={handleSubmit}>
+      <form className="kioskPanel" onSubmit={handleSubmit} ref={panel} tabIndex={-1} autoComplete="off">
         <h2 className="kioskPanelHeading">Leave kiosk mode</h2>
         <p>The owner or a manager of {me.storeName} signs in to turn this tablet back into a normal Eebra screen.</p>
-        <p className="kioskSmall">Leaving doesn't switch the kiosk off. To stop it for good, switch it off under Kiosk devices on the Stores page.</p>
+        <p className="kioskSmall">This also switches the kiosk off. Don't let the tablet save your password.</p>
         <label className="kioskField">
           Email
-          <input className="textField" type="email" autoComplete="username" value={email} onChange={(event) => setEmail(event.target.value)} required />
+          <input className="textField" type="email" autoComplete="off" value={email} onChange={(event) => setEmail(event.target.value)} required />
         </label>
         <label className="kioskField">
           Password
           <input
             className="textField"
             type="password"
-            autoComplete="current-password"
+            autoComplete="off"
             value={password}
             onChange={(event) => setPassword(event.target.value)}
             required

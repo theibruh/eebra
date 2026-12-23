@@ -823,6 +823,9 @@ export async function clearPin(storeId: string, staffId: string): Promise<void> 
 }
 
 export interface KioskMe {
+  // Older API answers may leave these two out
+  orgId?: string;
+  serverTime?: string;
   storeId: string;
   storeName: string;
   timeZone: string | null;
@@ -834,7 +837,7 @@ export interface KioskMe {
 export async function fetchKioskMe(key: string): Promise<KioskMe> {
   let reply: Response;
   try {
-    reply = await fetch(`${apiRoot}/kiosk/me`, { headers: { "X-Eebra-Kiosk": key } });
+    reply = await fetchWithTimeout(`${apiRoot}/kiosk/me`, { headers: { "X-Eebra-Kiosk": key }, cache: "no-store" });
   } catch (cause) {
     console.error("[api] GET /kiosk/me got no reply", cause);
     throw new ApiRejection(0, UNREACHABLE_MESSAGE);
@@ -885,19 +888,34 @@ export interface KioskClockDone {
   missedClockOut: string | null;
 }
 
-// A kiosk refusal keeps the server's reason (wrongPin, alreadyIn and so on) so the screen can pick its words
+// A kiosk refusal keeps the server's reason (wrongPin, alreadyIn and so on) so the screen can pick its words,
+// and where the person stands now when the server sent it (a clash or a move that doesn't fit)
 export class KioskRejection extends ApiRejection {
   readonly reason: string | null;
-  constructor(statusCode: number, message: string, reason: string | null) {
+  readonly standing: Pick<KioskStatus, "state" | "allowedActions" | "open"> | null;
+  constructor(statusCode: number, message: string, reason: string | null, standing: Pick<KioskStatus, "state" | "allowedActions" | "open"> | null = null) {
     super(statusCode, message);
     this.reason = reason;
+    this.standing = standing;
+  }
+}
+
+// A wall tablet on weak Wi-Fi can wait a long time for nothing, so kiosk calls give up after 15 seconds
+const KIOSK_TIMEOUT_MS = 15_000;
+async function fetchWithTimeout(url: string, init: RequestInit): Promise<Response> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), KIOSK_TIMEOUT_MS);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    window.clearTimeout(timer);
   }
 }
 
 async function kioskPost<T>(key: string, path: string, body: unknown): Promise<T> {
   let reply: Response;
   try {
-    reply = await fetch(`${apiRoot}${path}`, {
+    reply = await fetchWithTimeout(`${apiRoot}${path}`, {
       method: "POST",
       headers: { "X-Eebra-Kiosk": key, "Content-Type": "application/json" },
       body: JSON.stringify(body),
@@ -909,7 +927,11 @@ async function kioskPost<T>(key: string, path: string, body: unknown): Promise<T
   }
   const parsed = await reply.json().catch(() => null);
   if (!reply.ok) {
-    throw new KioskRejection(reply.status, parsed?.error ?? "That didn't work. Try again.", typeof parsed?.reason === "string" ? parsed.reason : null);
+    const standing =
+      parsed && typeof parsed.state === "string" && Array.isArray(parsed.allowedActions)
+        ? { state: parsed.state, allowedActions: parsed.allowedActions, open: parsed.open ?? null }
+        : null;
+    throw new KioskRejection(reply.status, parsed?.error ?? "That didn't work. Try again.", typeof parsed?.reason === "string" ? parsed.reason : null, standing);
   }
   return parsed as T;
 }

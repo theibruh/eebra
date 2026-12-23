@@ -15,6 +15,9 @@
   -webkit-user-select: none;
   user-select: none;
   -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+  /* Fast taps never zoom the page */
+  touch-action: manipulation;
   box-sizing: border-box;
 }
 .kioskScreen input {
@@ -37,12 +40,6 @@
   font-size: clamp(30px, 5.5vw, 60px);
   line-height: 1.1;
   overflow-wrap: anywhere;
-}
-.kioskReady {
-  margin: 0;
-  font-size: clamp(22px, 3.5vw, 36px);
-  color: var(--success);
-  font-weight: 600;
 }
 .kioskNote {
   margin: 0;
@@ -302,6 +299,7 @@
   overflow-y: auto;
 }
 .kioskPanel {
+  outline: none;
   width: min(100%, 640px);
   display: flex;
   flex-direction: column;
