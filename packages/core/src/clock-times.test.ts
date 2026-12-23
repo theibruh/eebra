@@ -16,6 +16,7 @@ import {
   mergeKioskSettings,
   planClockAction,
   readKioskSettingsPatch,
+  rosterCandidateFor,
   shiftMoments,
   sinceWords,
   workedMinutes,
@@ -152,6 +153,21 @@ test("a clock in just before midnight matches the shift that starts after it", (
   // Late in a night shift that began yesterday, the shift still matches
   const night = shift("2027-01-04", "22:00", "06:00");
   assert.equal(matchRosteredShift(SYD, Date.parse("2027-01-04T18:00:00.000Z"), [night])?.date, "2027-01-04");
+});
+
+test("a published week holds people to the published times, the draft only for sick calls and added shifts", () => {
+  const cell = (startTime: string, endTime: string) => ({ date: "2027-01-05", startTime, endTime, unpaidBreakMinutes: 30, templateName: "Open" });
+  // Moved in the draft but not published: they were told 9:00
+  assert.equal(rosterCandidateFor(cell("12:00", "20:00"), cell("09:00", "17:00"))?.startTime, "09:00");
+  // Called in to cover after publishing: only the draft has it
+  assert.equal(rosterCandidateFor(cell("12:00", "20:00"), null)?.startTime, "12:00");
+  // Taken off the draft but never republished: still the published shift they were told about
+  assert.equal(rosterCandidateFor(null, cell("09:00", "17:00"))?.startTime, "09:00");
+  // A sick call on the day: not rostered to work it, whatever the published copy says
+  assert.equal(rosterCandidateFor({ ...cell("09:00", "17:00"), absence: { reason: "sick" } }, cell("09:00", "17:00"))?.absent, true);
+  // absence null is an undone sick call
+  assert.equal(rosterCandidateFor({ ...cell("09:00", "17:00"), absence: null }, null)?.absent, false);
+  assert.equal(rosterCandidateFor(null, null), null);
 });
 
 test("early and late are whole minutes and only past the window need a manager", () => {
