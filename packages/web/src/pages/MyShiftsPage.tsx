@@ -139,7 +139,11 @@ function WeekBlock({
         </ul>
       )}
       {week && week.shifts.length === 0 && <p className="myWeekQuiet">You're not rostered on this week.</p>}
-      {!week && <p className="myWeekQuiet">Your manager hasn't published this week yet.</p>}
+      {!week && (
+        <p className="myWeekQuiet">
+          {weekStart < currentWeek ? "This week wasn't published." : "Your manager hasn't published this week yet."}
+        </p>
+      )}
     </section>
   );
 }
@@ -147,12 +151,16 @@ function WeekBlock({
 function ChangeItem({
   change,
   storeName,
+  saving,
   busy,
   onAgree,
 }: {
   change: MyRosterChange;
   // Only given when the person works at more than one store
   storeName: string | null;
+  // This change is being saved
+  saving: boolean;
+  // Any change is being saved, so no second tap goes out meanwhile
   busy: boolean;
   onAgree: () => void;
 }) {
@@ -175,7 +183,7 @@ function ChangeItem({
       {isWaiting(change) && (
         <>
           <button type="button" className="primaryButton myAgreeButton" disabled={busy} onClick={onAgree}>
-            {busy ? "Saving" : "I agree to this change"}
+            {saving ? "Saving" : "I agree to this change"}
           </button>
           <p className="myChangeQuiet">Can't do it? Talk to your manager instead.</p>
         </>
@@ -193,7 +201,8 @@ export function MyShiftsPage() {
   const [failureText, setFailureText] = useState("");
   const [attemptCount, setAttemptCount] = useState(0);
   const [tipSeen, setTipSeen] = useState(readTipSeen);
-  const [showEarlierWeeks, setShowEarlierWeeks] = useState(false);
+  // Stores whose earlier weeks are open
+  const [earlierOpen, setEarlierOpen] = useState<Set<string>>(new Set());
   const [showEarlierChanges, setShowEarlierChanges] = useState(false);
   // The change being saved, so a second tap can't send it twice
   const [agreeing, setAgreeing] = useState<string | null>(null);
@@ -332,7 +341,8 @@ export function MyShiftsPage() {
                       key={changeKey(change)}
                       change={change}
                       storeName={manyStores ? (storeNames.get(change.storeId) ?? null) : null}
-                      busy={agreeing === changeKey(change)}
+                      saving={agreeing === changeKey(change)}
+                      busy={agreeing !== null}
                       onAgree={() => void agree(change)}
                     />
                   ))}
@@ -360,6 +370,7 @@ export function MyShiftsPage() {
                           key={changeKey(change)}
                           change={change}
                           storeName={manyStores ? (storeNames.get(change.storeId) ?? null) : null}
+                          saving={false}
                           busy={false}
                           onAgree={() => undefined}
                         />
@@ -375,6 +386,7 @@ export function MyShiftsPage() {
             const currentWeek = place.weekStarts[MY_ROSTER_WEEKS_BACK] ?? place.weekStarts[0]!;
             const ahead = place.weekStarts.filter((weekStart) => weekStart >= currentWeek);
             const behind = place.weekStarts.filter((weekStart) => weekStart < currentWeek).reverse();
+            const earlierShown = earlierOpen.has(place.storeId);
             const weekOf = (weekStart: string) =>
               roster?.weeks.find((week) => week.storeId === place.storeId && week.weekStart === weekStart);
             return (
@@ -386,12 +398,19 @@ export function MyShiftsPage() {
                 <button
                   type="button"
                   className="secondaryButton myToggleButton"
-                  aria-expanded={showEarlierWeeks}
-                  onClick={() => setShowEarlierWeeks((shown) => !shown)}
+                  aria-expanded={earlierShown}
+                  onClick={() =>
+                    setEarlierOpen((current) => {
+                      const next = new Set(current);
+                      if (next.has(place.storeId)) next.delete(place.storeId);
+                      else next.add(place.storeId);
+                      return next;
+                    })
+                  }
                 >
-                  {showEarlierWeeks ? "Hide earlier weeks" : "Show earlier weeks"}
+                  {earlierShown ? "Hide earlier weeks" : "Show earlier weeks"}
                 </button>
-                {showEarlierWeeks &&
+                {earlierShown &&
                   behind.map((weekStart) => (
                     <WeekBlock key={weekStart} place={place} weekStart={weekStart} week={weekOf(weekStart)} currentWeek={currentWeek} today={today} />
                   ))}

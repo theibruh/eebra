@@ -491,7 +491,7 @@ export function fetchPublishHistory(storeId: string, weekStart: string, before: 
   return callApi<PublishHistoryPage>(`${rosterRoute(storeId, weekStart)}/history${query}`);
 }
 
-// ---------------------------------------------------------------- my roster (a staff member's own shifts)
+// My roster (a staff member's own shifts)
 
 export interface MyShiftView {
   date: string;
