@@ -121,14 +121,15 @@ describe("rosters", () => {
       put("01ARZ3NDEKTSV4RRFFQ69G5FB2", addDaysTo(pastWeek, -20), "approved");
       put("01ARZ3NDEKTSV4RRFFQ69G5FB3", addDaysTo(pastWeek, 3), "approved");
       put("01ARZ3NDEKTSV4RRFFQ69G5FB4", addDaysTo(pastWeek, 7), "approved");
+      put("01ARZ3NDEKTSV4RRFFQ69G5FB7", addDaysTo(pastWeek, 8), "approved");
       put("01ARZ3NDEKTSV4RRFFQ69G5FB5", addDaysTo(pastWeek, -5), "pending");
       put("01ARZ3NDEKTSV4RRFFQ69G5FB6", addDaysTo(pastWeek, -5), "rejected", otherStaff);
       const reply = await call("GET", week(pastWeek), { token });
       assert.equal(reply.status, 200, reply.text);
       assert.deepEqual(
         reply.body.availability.map((item: { effectiveFrom: string }) => item.effectiveFrom).sort(),
-        [addDaysTo(pastWeek, -20), addDaysTo(pastWeek, 3)].sort(),
-        "the pattern in force and the one that starts mid week",
+        [addDaysTo(pastWeek, -20), addDaysTo(pastWeek, 3), addDaysTo(pastWeek, 7)].sort(),
+        "the pattern in force, the one that starts mid week, and one from the morning after (for an overnight last shift)",
       );
       assert.ok(!JSON.stringify(reply.body.availability).includes("private"));
     });
@@ -417,6 +418,97 @@ describe("rosters", () => {
       const reply = await fill(futureWeek);
       assert.equal(reply.status, 200, reply.text);
       assert.ok(reply.body.skipped.some((skip: { reason: string }) => skip.reason === "dayOff") || reply.body.added.length === 1);
+    });
+    const putRequest = (id: string, start: string, end: string, status: string, who = staffId) =>
+      dynamo.put({
+        PK: `STORE#${storeId}`, SK: `REQUEST#${start}#${id}`, GSI1PK: `REQ#${storeId}#${who}`, GSI1SK: `${start}#${id}`,
+        orgId: org.orgId, storeId, requestId: id, staffId: who, kind: "annualLeave", startDate: start, endDate: end,
+        note: null, status, daysGiven: 20, daysRequired: 14, shortNotice: false, createdAt: "x", createdByUserId: "u",
+        createdByEmail: "e@example.com", createdByManager: false, updatedAt: "x",
+      });
+    const putAvailability = (id: string, from: string, status: string, days: Record<string, unknown>, who = staffId) =>
+      dynamo.put({
+        PK: `STORE#${storeId}`, SK: `AVAIL#${who}#${from}#${id}`, orgId: org.orgId, storeId, availabilityId: id, staffId: who,
+        days, effectiveFrom: from, note: null, status, daysGiven: 20, daysRequired: 14, shortNotice: false, createdAt: "x",
+        createdByUserId: "u", createdByEmail: "e@example.com", createdByManager: false, updatedAt: "x",
+      });
+    const reasons = (reply: { body: { skipped: Array<{ date: string; staffId: string; reason: string }> } }) =>
+      reply.body.skipped.map((skip) => [skip.date, skip.staffId, skip.reason]);
+
+    it("skips days of approved time off, including leave that started before the week, but not a request still waiting", async () => {
+      // Leave from ten days before the week to its Monday, approved
+      putRequest("01ARZ3NDEKTSV4RRFFQ69G5FC1", addDaysTo(futureWeek, -10), futureWeek, "approved");
+      // Tuesday asked for but not answered yet, and a rejected and a cancelled request on Tuesday
+      putRequest("01ARZ3NDEKTSV4RRFFQ69G5FC2", addDaysTo(futureWeek, 1), addDaysTo(futureWeek, 1), "pending");
+      putRequest("01ARZ3NDEKTSV4RRFFQ69G5FC3", addDaysTo(futureWeek, 1), addDaysTo(futureWeek, 1), "rejected");
+      putRequest("01ARZ3NDEKTSV4RRFFQ69G5FC4", addDaysTo(futureWeek, 1), addDaysTo(futureWeek, 1), "cancelled");
+      // Someone else's approved leave on Tuesday changes nothing for this person
+      putRequest("01ARZ3NDEKTSV4RRFFQ69G5FC5", addDaysTo(futureWeek, 1), addDaysTo(futureWeek, 1), "approved", otherStaff);
+      const reply = await fill(futureWeek);
+      assert.equal(reply.status, 200, reply.text);
+      assert.deepEqual(reply.body.added.map((shift: { date: string }) => shift.date), [addDaysTo(futureWeek, 1)]);
+      assert.deepEqual(reasons(reply), [[futureWeek, staffId, "timeOff"]]);
+      assert.equal(dynamo.get(`STORE#${storeId}`, `ROSTER#${futureWeek}#SHIFT#${futureWeek}#${staffId}`), undefined);
+    });
+
+    it("writes nothing, not even a week header, when every standing shift is on leave", async () => {
+      putRequest("01ARZ3NDEKTSV4RRFFQ69G5FC6", futureWeek, addDaysTo(futureWeek, 6), "approved");
+      const reply = await fill(futureWeek);
+      assert.equal(reply.status, 200, reply.text);
+      assert.equal(reply.body.added.length, 0);
+      assert.equal(reply.body.skipped.length, 2);
+      assert.equal(dynamo.partition(`STORE#${storeId}`, "ROSTER#").length, 0, "no empty header left behind");
+    });
+
+    it("skips a standing shift outside approved availability, using the pattern in force each day", async () => {
+      const anyTime = { from: "00:00", to: "24:00" };
+      const everyDay = { "1": anyTime, "2": anyTime, "3": anyTime, "4": anyTime, "5": anyTime, "6": anyTime, "7": anyTime };
+      // In force before the week: any time. From the week's Tuesday: afternoons only on Tuesdays.
+      putAvailability("01ARZ3NDEKTSV4RRFFQ69G5FD1", addDaysTo(futureWeek, -40), "approved", everyDay);
+      putAvailability("01ARZ3NDEKTSV4RRFFQ69G5FD2", addDaysTo(futureWeek, 1), "approved", { ...everyDay, "2": { from: "13:00", to: "24:00" } });
+      // A waiting change that rules out Mondays does not count yet, nor a rejected one
+      putAvailability("01ARZ3NDEKTSV4RRFFQ69G5FD3", addDaysTo(futureWeek, -5), "pending", { ...everyDay, "1": null });
+      putAvailability("01ARZ3NDEKTSV4RRFFQ69G5FD4", addDaysTo(futureWeek, -4), "rejected", { ...everyDay, "1": null });
+      const reply = await fill(futureWeek);
+      assert.equal(reply.status, 200, reply.text);
+      assert.deepEqual(reply.body.added.map((shift: { date: string }) => shift.date), [futureWeek]);
+      assert.deepEqual(reasons(reply), [[addDaysTo(futureWeek, 1), staffId, "outsideAvailability"]]);
+    });
+
+    it("skips leave on the last day of the week only, and checks an overnight Sunday shift into the next week's availability", async () => {
+      const record = dynamo.get(`STORE#${storeId}`, `STAFF#${staffId}`)!;
+      dynamo.put({ ...record, standingShifts: { "1": null, "2": null, "3": null, "4": null, "5": null, "6": templateId, "7": lateTemplate } });
+      const other = dynamo.get(`STORE#${storeId}`, `STAFF#${otherStaff}`)!;
+      dynamo.put({ ...other, standingShifts: { "1": null, "2": null, "3": null, "4": null, "5": null, "6": null, "7": lateTemplate } });
+      const sunday = addDaysTo(futureWeek, 6);
+      putRequest("01ARZ3NDEKTSV4RRFFQ69G5FC7", sunday, addDaysTo(sunday, 3), "approved");
+      const anyTime = { from: "00:00", to: "24:00" };
+      const everyDay = { "1": anyTime, "2": anyTime, "3": anyTime, "4": anyTime, "5": anyTime, "6": anyTime, "7": anyTime };
+      // Bo can work any time, but from the Monday after the week not before 6am, so Sunday 6pm to 2am no longer fits
+      putAvailability("01ARZ3NDEKTSV4RRFFQ69G5FD6", addDaysTo(futureWeek, -40), "approved", everyDay, otherStaff);
+      putAvailability("01ARZ3NDEKTSV4RRFFQ69G5FD7", addDaysTo(futureWeek, 7), "approved", { ...everyDay, "1": { from: "06:00", to: "24:00" } }, otherStaff);
+      const reply = await fill(futureWeek);
+      assert.equal(reply.status, 200, reply.text);
+      assert.deepEqual(reply.body.added.map((shift: { date: string; staffId: string }) => [shift.date, shift.staffId]), [[addDaysTo(futureWeek, 5), staffId]]);
+      assert.deepEqual(
+        reasons(reply).sort(),
+        [[sunday, otherStaff, "outsideAvailability"], [sunday, staffId, "timeOff"]].sort(),
+      );
+      const weekView = await call("GET", week(futureWeek), { token });
+      assert.ok(
+        weekView.body.availability.some((item: { effectiveFrom: string }) => item.effectiveFrom === addDaysTo(futureWeek, 7)),
+        "the week sends the pattern from the morning after, so the browser plan agrees",
+      );
+    });
+
+    it("fills as usual for someone with no availability on record", async () => {
+      const anyTime = { from: "00:00", to: "24:00" };
+      putAvailability("01ARZ3NDEKTSV4RRFFQ69G5FD5", addDaysTo(futureWeek, -40), "approved", {
+        "1": null, "2": null, "3": anyTime, "4": anyTime, "5": anyTime, "6": anyTime, "7": anyTime,
+      }, otherStaff);
+      const reply = await fill(futureWeek);
+      assert.equal(reply.body.added.length, 2);
+      assert.deepEqual(reply.body.skipped, []);
     });
   });
 

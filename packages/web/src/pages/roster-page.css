@@ -793,6 +793,12 @@
   margin: 0;
 }
 
+/* Nothing to fill: the same box, greyed, so the Fill button is always findable */
+.rosterFillQuiet {
+  border-left-color: var(--border-cool);
+  color: var(--text-muted);
+}
+
 .rosterFillDone {
   border-left-color: var(--success);
 }

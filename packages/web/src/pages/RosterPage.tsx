@@ -169,19 +169,28 @@ const SKIP_WORDS: Record<FillSkipReason, string> = {
   filled: "already filled",
   closed: "on a closed day",
   past: "on a day already past",
-  templateRemoved: "use a deleted shift",
+  templateRemoved: "with a deleted shift",
   dayOff: "on someone's rostered day off",
+  timeOff: "on approved time off",
+  outsideAvailability: "outside the hours the person said they can work",
 };
+
+// "1 already filled, 1 on a closed day"
+function describeSkips(skipped: readonly SkippedShift[]): string {
+  const counts = new Map<FillSkipReason, number>();
+  for (const item of skipped) counts.set(item.reason, (counts.get(item.reason) ?? 0) + 1);
+  return [...counts].map(([reason, count]) => `${count} ${SKIP_WORDS[reason]}`).join(", ");
+}
 
 // "Added 10 shifts. Skipped 2: 1 already filled, 1 on a closed day."
 function describeFill(addedCount: number, skipped: SkippedShift[]): string {
   const added = addedCount === 1 ? "Added 1 shift." : `Added ${addedCount} shifts.`;
   if (skipped.length === 0) return added;
-  const counts = new Map<FillSkipReason, number>();
-  for (const item of skipped) counts.set(item.reason, (counts.get(item.reason) ?? 0) + 1);
-  const parts = [...counts].map(([reason, count]) => `${count} ${SKIP_WORDS[reason]}`);
-  return `${added} Skipped ${skipped.length}: ${parts.join(", ")}.`;
+  return `${added} Skipped ${skipped.length}: ${describeSkips(skipped)}.`;
 }
+
+// Skips worth naming before a fill: a person away or unavailable. Filled cells and past days are expected.
+const SKIPS_TO_MENTION: ReadonlySet<FillSkipReason> = new Set(["dayOff", "timeOff", "outsideAvailability", "templateRemoved"]);
 
 function formatDay(calendarDate: string, options: Intl.DateTimeFormatOptions): string {
   return new Intl.DateTimeFormat("en-AU", { ...options, timeZone: "UTC" }).format(
@@ -1350,11 +1359,17 @@ export function RosterPage() {
           standingShifts: member.standingShifts,
           dayOffPattern: dayOffPatternThatCounts(chosenStore?.awardCode ?? null, member.employmentType, member.dayOffPattern),
         })),
-        templateIds: new Set(team.templates.map((template) => template.templateId)),
+        templates: new Map(team.templates.map((template) => [template.templateId, template])),
         filledCells: new Set(week.shifts.map((shift) => fillCellKey(shift.date, shift.staffId))),
+        timeOff: week.timeOff,
+        availability: week.availability,
       })
     : { add: [], skipped: [] };
   const fillPeople = new Set(fillPlan.add.map((planned) => planned.staffId)).size;
+  const fillSkipsToMention = fillPlan.skipped.filter((item) => SKIPS_TO_MENTION.has(item.reason));
+  const anyStandingShifts = team.staff.some((member) =>
+    Object.values(member.standingShifts ?? {}).some((templateId) => templateId !== null),
+  );
 
   async function fillFromStanding() {
     const fillingFor = weekKey;
@@ -1790,9 +1805,32 @@ export function RosterPage() {
                   {fillPlan.add.length === 1 ? "1 empty cell" : `${fillPlan.add.length} empty cells`}
                 </strong>{" "}
                 this week for {fillPeople === 1 ? "1 person" : `${fillPeople} people`}.
+                {fillSkipsToMention.length > 0 && ` It will skip ${describeSkips(fillSkipsToMention)}.`}
               </p>
               <button type="button" className="primaryButton" disabled={filling} onClick={() => void fillFromStanding()}>
                 {filling ? "Filling" : "Fill from standing shifts"}
+              </button>
+            </div>
+          )}
+
+          {/* Always there, greyed, so managers know the fill exists even when it has nothing to add */}
+          {ready && hasTeam && !weekLocked && fillPlan.add.length === 0 && (
+            <div className="rosterFillBanner rosterFillQuiet">
+              <p>
+                {anyStandingShifts ? (
+                  <>
+                    Standing shifts have nothing to fill this week
+                    {fillSkipsToMention.length > 0 ? ` (${describeSkips(fillSkipsToMention)})` : ""}.
+                  </>
+                ) : (
+                  <>
+                    Nobody has standing shifts yet, so there is nothing to fill.{" "}
+                    <Link to={`/staff?store=${encodeURIComponent(selectedStoreId)}&tab=standing`}>Set standing shifts</Link>
+                  </>
+                )}
+              </p>
+              <button type="button" className="primaryButton" disabled>
+                Nothing to fill
               </button>
             </div>
           )}
