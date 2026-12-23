@@ -170,7 +170,8 @@ export function optimiseRoster(input: OptimiserInput): OptimiserResult {
   }
   // The night before the week, for cover on its first morning
   const dayBefore = addDays(weekStart, -1);
-  const overnightBefore = input.nearbyShifts.filter((shift) => shift.date === dayBefore && isWorkedShift(shift));
+  // Shifts of people no longer on the team are left out, as on the roster page
+  const overnightBefore = input.nearbyShifts.filter((shift) => shift.date === dayBefore && isWorkedShift(shift) && personById.has(shift.staffId));
 
   // The working state: this week's shifts by cell
   const original = new Map<string, OptimiserShift>();
@@ -267,17 +268,18 @@ export function optimiseRoster(input: OptimiserInput): OptimiserResult {
   // Roster rule warnings for one person, as keys, cached until their shifts change
   const ruleCache = new Map<string, { version: number; mustFix: Set<string>; check: Set<string> }>();
   const ruleKeysOf = (person: OptimiserPerson, shifts: RosterCostShift[]) => {
-    const warnings = checkRosterRules({
-      awardCode,
-      weekStart,
-      people: [person],
-      shifts: shifts.filter(isWorkedShift),
-    });
+    const worked = shifts.filter(isWorkedShift);
     const mustFix = new Set<string>();
     const check = new Set<string>();
-    for (const warning of warnings) {
-      const key = `${warning.date ?? "week"}|${warning.kind}`;
-      (warning.severity === "mustFix" ? mustFix : check).add(key);
+    // This week, and next week too, since a late Sunday shift can break a rule on next Monday (rest, days in a row)
+    for (const [label, start] of [["this", weekStart], ["next", addDays(weekStart, 7)]] as const) {
+      const warnings = checkRosterRules({ awardCode, weekStart: start, people: [person], shifts: worked });
+      for (const warning of warnings) {
+        // The text carries the counts ("1 day off", "6 days in a row"), so a rule already broken that gets
+        // worse reads as a new warning, even when it has no date or is flagged on a run's first day only
+        const key = `${label}|${warning.date ?? "week"}|${warning.kind}|${warning.text}`;
+        (warning.severity === "mustFix" ? mustFix : check).add(key);
+      }
     }
     return { mustFix, check };
   };
@@ -587,7 +589,7 @@ export function optimiseRoster(input: OptimiserInput): OptimiserResult {
           bump(owner.staffId);
         }
         if (swap === null) continue;
-        lift(cell, "notNeeded");
+        lift(cell, "cheaper");
         place(newShift(swap.person, shift.date, swap.template), "cheaper");
         changed = true;
       }
@@ -630,12 +632,13 @@ function changesBetween(
     if (was === now) continue;
     const origin = origins.get(cell);
     if (was && now) {
-      if (was.templateId === now.templateId) continue;
+      // The same shift as saved (a saved copy that no longer matches its template counts as different)
+      if (was.templateId === now.templateId && was.startTime === now.startTime && was.endTime === now.endTime && was.unpaidBreakMinutes === now.unpaidBreakMinutes) continue;
       changes.push({ kind: "replace", staffId: now.staffId, date: now.date, templateId: now.templateId, previousTemplateId: was.templateId, why: "cheaper" });
     } else if (now) {
-      changes.push({ kind: "add", staffId: now.staffId, date: now.date, templateId: now.templateId, previousTemplateId: null, why: origin?.why === "standing" ? "standing" : "cover" });
+      changes.push({ kind: "add", staffId: now.staffId, date: now.date, templateId: now.templateId, previousTemplateId: null, why: origin?.why === "standing" || origin?.why === "cheaper" ? origin.why : "cover" });
     } else if (was) {
-      changes.push({ kind: "remove", staffId: was.staffId, date: was.date, templateId: null, previousTemplateId: was.templateId, why: "notNeeded" });
+      changes.push({ kind: "remove", staffId: was.staffId, date: was.date, templateId: null, previousTemplateId: was.templateId, why: origin?.why === "cheaper" ? "cheaper" : "notNeeded" });
     }
   }
   return changes.sort((left, right) => compareText(left.date, right.date) || compareText(left.staffId, right.staffId));

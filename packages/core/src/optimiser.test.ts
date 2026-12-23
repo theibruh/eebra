@@ -205,8 +205,8 @@ test("with rearrange on, swaps a draft shift for a cheaper person and never cost
   assert.deepEqual(
     result.changes.map((change) => [change.kind, change.staffId, change.why]),
     [
-      ["remove", "ADULT", "notNeeded"],
-      ["add", "JUNIOR", "cover"],
+      ["remove", "ADULT", "cheaper"],
+      ["add", "JUNIOR", "cheaper"],
     ],
   );
   assert.deepEqual(result.gapsLeft, []);
@@ -350,15 +350,23 @@ function applied(base: OptimiserInput, result: ReturnType<typeof optimiseRoster>
   return [...cells.values()];
 }
 
+// Must fix warnings this week and next, with their text, so a rule already broken that gets worse counts as new
 function mustFixKeys(base: OptimiserInput, shifts: OptimiserShift[]): Set<string> {
-  if (!base.store.awardCode) return new Set();
-  const warnings = checkRosterRules({
-    awardCode: base.store.awardCode,
-    weekStart: base.weekStart,
-    people: base.people,
-    shifts: [...shifts, ...base.nearbyShifts].filter((shift) => !shift.absence),
-  });
-  return new Set(warnings.filter((warning) => warning.severity === "mustFix").map((warning) => `${warning.staffId}|${warning.date}|${warning.kind}`));
+  const awardCode = base.store.awardCode;
+  if (!awardCode) return new Set();
+  const keys = new Set<string>();
+  for (const weekStart of [base.weekStart, addDays(base.weekStart, 7)]) {
+    const warnings = checkRosterRules({
+      awardCode,
+      weekStart,
+      people: base.people,
+      shifts: [...shifts, ...base.nearbyShifts].filter((shift) => !shift.absence),
+    });
+    for (const warning of warnings) {
+      if (warning.severity === "mustFix") keys.add(`${weekStart}|${warning.staffId}|${warning.date}|${warning.kind}|${warning.text}`);
+    }
+  }
+  return keys;
 }
 
 function assertNoNewMustFix(base: OptimiserInput, result: ReturnType<typeof optimiseRoster>) {
@@ -375,12 +383,12 @@ function seeded(seed: number): () => number {
   };
 }
 
-const AWARD_LEVELS = { MA000003: "L1", MA000004: "L1" } as const;
+const AWARD_LEVELS = { MA000003: "L1", MA000004: "L1", MA000119: "L1", MA000009: "L1" } as const;
 
 function randomWeek(seed: number, rearrange: boolean): OptimiserInput {
   const random = seeded(seed);
   const pick = <T,>(items: readonly T[]): T => items[Math.floor(random() * items.length)]!;
-  const awardCode = pick(["MA000003", "MA000004"] as const);
+  const awardCode = pick(["MA000003", "MA000004", "MA000119", "MA000009"] as const);
   const templates: OptimiserTemplate[] = [
     DAY_SHIFT,
     MORNING,
@@ -412,7 +420,7 @@ function randomWeek(seed: number, rearrange: boolean): OptimiserInput {
   const shifts: OptimiserShift[] = [];
   for (const member of people) {
     for (const date of DAYS) {
-      if (random() < 0.2) {
+      if (random() < 0.35) {
         const absent = random() < 0.1;
         shifts.push(shiftFrom(member.staffId, date, pick(templates), absent ? { absence: { reason: "sick", paidLeave: false } } : {}));
       }
@@ -442,8 +450,8 @@ function randomWeek(seed: number, rearrange: boolean): OptimiserInput {
   };
 }
 
-test("invariants hold on 60 generated weeks, with and without rearrange", () => {
-  for (let seed = 1; seed <= 30; seed++) {
+test("invariants hold on 80 generated weeks, with and without rearrange", () => {
+  for (let seed = 1; seed <= 40; seed++) {
     for (const rearrange of [false, true]) {
       const base = randomWeek(seed, rearrange);
       const result = optimiseRoster(base);
@@ -534,5 +542,34 @@ test("a store with 30 staff and 10 shifts finishes inside its budget", () => {
   const rearranged = optimiseRoster({ ...filled, shifts: applied(filled, result), rearrange: true });
   assert.ok(weekTotal(rearranged.after) <= weekTotal(rearranged.before));
   assert.deepEqual(rearranged.gapsLeft, []);
+  assert.equal(rearranged.stoppedEarly, false);
   console.log(`rearranging it: ${rearranged.changes.length} changes, ${rearranged.costChecks} wage engine runs, stopped early ${rearranged.stoppedEarly}`);
+});
+
+test("never makes a must fix rule worse: a Restaurant part timer with one day off already keeps it", () => {
+  const restaurant = { ...input().store, awardCode: "MA000119" as const, openingHours: hoursOn({ open: "09:00", close: "17:00", minStaff: 1 }, "1", "2", "3", "4", "5", "6", "7") };
+  const partTimer = person("PT", { employmentType: "partTime", classification: { awardCode: "MA000119", levelId: "L1" } });
+  // Working Monday to Saturday: one day off, which already breaks the two days off rule
+  const draft = DAYS.slice(0, 6).map((date) => shiftFrom("PT", date, MORNING));
+  const base = input({ store: restaurant, people: [partTimer], templates: [MORNING, AFTERNOON], shifts: draft, today: DAY_BEFORE });
+  const result = optimiseRoster(base);
+  assert.ok(!result.changes.some((change) => change.date === SUNDAY && change.kind !== "remove"), "took their last day off");
+  assertNoNewMustFix(base, result);
+});
+
+test("never breaks a rule in next week: no late Sunday before an early start next Monday", () => {
+  const restaurant = { ...input().store, awardCode: "MA000119" as const, openingHours: hoursOn({ open: "18:00", close: "24:00", minStaff: 1 }, "7") };
+  const fullTimer = person("FT", { employmentType: "fullTime", classification: { awardCode: "MA000119", levelId: "L1" } });
+  const nextMonday = addDays(WEEK, 7);
+  const base = input({
+    store: restaurant,
+    people: [fullTimer],
+    templates: [LATE],
+    nearbyShifts: [{ staffId: "FT", date: nextMonday, startTime: "06:00", endTime: "14:00", unpaidBreakMinutes: 30 }],
+  });
+  const result = optimiseRoster(base);
+  assert.deepEqual(result.changes, []);
+  assert.equal(result.gapsLeft.length, 1);
+  // Without next Monday's shift it is fine
+  assert.equal(optimiseRoster({ ...base, nearbyShifts: [] }).changes.length, 1);
 });
