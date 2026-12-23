@@ -67,6 +67,12 @@ function WeekHours({ place, week, title, today }: { place: MyTimesPlace; week: M
                       <span>No clock in</span>
                     </div>
                   )}
+                  {!zone && times.length > 0 && (
+                    <div className="myHoursRow">
+                      <span className="myHoursLabel">Clocked</span>
+                      <span>Ask your manager to set the store's state to see these times</span>
+                    </div>
+                  )}
                   {zone &&
                     times.map((time) => (
                       <div key={time.timeId}>

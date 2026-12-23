@@ -1094,7 +1094,8 @@ export interface ClockTimeRecordView {
   lateFinishMinutes: number | null;
   needsDecision: ClockDecisionKind[];
   overstayMinutesNow: number | null;
-  workedMinutes: number;
+  // Null with no clock out
+  workedMinutes: number | null;
 }
 
 export interface ClockTimeDecisionView extends ClockDecisionView {
@@ -1123,7 +1124,8 @@ export interface MyClockedTime {
   breaks: { startAt: string; endAt: string | null }[];
   outAt: string | null;
   stillIn: boolean;
-  workedMinutes: number;
+  // Null with no clock out
+  workedMinutes: number | null;
   pay: {
     status: RecordPayStatus;
     paidMinutes: number;

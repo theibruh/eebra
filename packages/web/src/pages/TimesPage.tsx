@@ -62,7 +62,8 @@ function weeksBetween(fromWeekStart: string, toWeekStart: string): number {
 const PROBLEM_WORDS: Record<ClockedProblem["kind"], string> = {
   rosterDayDiffers: "clocked in before midnight for a shift starting after it, so time outside the roster isn't costed as overtime",
   tooLong: "has clock times longer than a day, which can't be costed. Check the times in the inbox",
-  otherWeek: "has a shift that started in the week before, so it is costed in that week",
+  otherWeek: "has a shift that started in the week next to this one, so it is costed in that week",
+  clocksChanged: "worked across a daylight saving change, so this estimate may be out by up to an hour",
 };
 
 const WAITING_WORDS: Record<Exclude<RecordPay["status"], "paid">, string> = {
@@ -199,7 +200,8 @@ export function TimesPage() {
   const decisions = ready ? load.times!.decisions : [];
   const rosterShifts = ready ? load.roster!.shifts : [];
   const missing = ready && zone && estimates ? shiftsWithNoClockIn(zone, rosterShifts, records.map(toPayRecord), estimates.nowMillis) : [];
-  const waitingCount = records.reduce(
+  // Only this week's days: the records either side are read for the estimate
+  const waitingCount = records.filter((record) => days.includes(record.date)).reduce(
     (sum, record) => sum + record.needsDecision.filter((kind) => !decisions.some((decision) => decision.timeId === record.timeId && decision.kind === kind)).length,
     0,
   );
@@ -399,7 +401,7 @@ export function TimesPage() {
                     <p className="timesQuiet">Today and later days use the roster until people clock in, so the two estimates only differ by what has happened so far.</p>
                   )}
                   <p className="timesQuiet">
-                    Paid from the real clock times unless you chose otherwise in the inbox. Breaks under 20 minutes are paid rest breaks. Clock ins with no
+                    Paid from the real clock times unless you chose otherwise in the inbox. Breaks under 30 minutes are paid rest breaks. Clock ins with no
                     shift cost nothing until approved, and a missing clock out until you set the finish.
                   </p>
                   {clockedPeople && clockedPeople.uncostedCount > 0 && (
