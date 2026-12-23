@@ -24,6 +24,8 @@ import {
 } from "@eebra/core/store-wage-settings";
 import { mergeStorePolicies, readStorePoliciesPatch, storePoliciesOf, type SavedStorePolicies } from "@eebra/core/store-policies";
 import { kioskSettingsOf, mergeKioskSettings, readKioskSettingsPatch, type SavedKioskSettings } from "@eebra/core/clock-times";
+import { storeTimeZone } from "@eebra/core/kiosk";
+import { SUPPORT_EMAIL } from "@eebra/core/constants";
 
 const storeDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 const storeTableName = process.env.EEBRA_TABLE_NAME!;
@@ -439,6 +441,24 @@ storesRouter.patch("/:id", ownersOnly, async (req, res) => {
     // All six are written together, so a cleared dependant (say Broken Hill
     // after a move out of NSW) is saved as well
     const settings = wageOutcome.settings;
+    // Clock records are read in the store's time zone (from its state), so once anyone has clocked in
+    // a change of zone would move every saved shift by hours and change its pay
+    if (storeTimeZone(current) !== storeTimeZone(settings)) {
+      const clockProbe = await storeDocClient.send(
+        new QueryCommand({
+          TableName: storeTableName,
+          KeyConditionExpression: "PK = :storePartition AND begins_with(SK, :timePrefix)",
+          ExpressionAttributeValues: { ":storePartition": `STORE#${storeId}`, ":timePrefix": "TIME#" },
+          Limit: 1,
+        }),
+      );
+      if ((clockProbe.Items?.length ?? 0) > 0) {
+        res.status(409).json({
+          error: `People have clocked in at this store, so its state (and time zone) can't change. If the state is wrong, contact Eebra support at ${SUPPORT_EMAIL}`,
+        });
+        return;
+      }
+    }
     setClauses.push(
       "awardCode = :awardCode",
       "jurisdiction = :jurisdiction",
