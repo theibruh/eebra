@@ -159,11 +159,18 @@ export function RosterSuggest(props: RosterSuggestProps) {
     return template ? `${template.name} ${formatClockTime(template.startTime)} to ${formatClockTime(template.endTime)}` : "a shift";
   };
   const nameOf = (staffId: string) => staffNames.get(staffId) ?? "Someone";
+  // The shift in the draft, with the times it was saved with (its template may have changed since)
+  const previousWords = (change: OptimiserChange) => {
+    const template = change.previousTemplateId ? templateById.get(change.previousTemplateId) : undefined;
+    const times = change.previousTimes;
+    if (!times) return shiftWords(change.previousTemplateId);
+    return `${template?.name ?? "their shift"} ${formatClockTime(times.startTime)} to ${formatClockTime(times.endTime)}`;
+  };
   const changeWords = (change: OptimiserChange) => {
     const name = nameOf(change.staffId);
     if (change.kind === "add") return `Add ${name}, ${shiftWords(change.templateId)}`;
-    if (change.kind === "remove") return `Take ${name} off ${shiftWords(change.previousTemplateId)}`;
-    return `Change ${name} from ${shiftWords(change.previousTemplateId)} to ${shiftWords(change.templateId)}`;
+    if (change.kind === "remove") return `Take ${name} off ${previousWords(change)}`;
+    return `Change ${name} from ${previousWords(change)} to ${shiftWords(change.templateId)}`;
   };
 
   if (blocked) {
