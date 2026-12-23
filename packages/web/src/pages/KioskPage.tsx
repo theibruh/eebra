@@ -18,6 +18,7 @@ import {
   type KioskStatus,
 } from "../api-client";
 import { clearKioskKey, readKioskKey } from "../kiosk-key";
+import { useSession } from "../session-keeper";
 import "./kiosk-page.css";
 
 type LoadState =
@@ -766,6 +767,7 @@ function HelpPanel({ me, wakeLockHeld, onClose, onLeave }: { me: KioskMe; wakeLo
 // forgotten on the tablet and the kiosk switched off, since nothing could use it again.
 function LeavePanel({ me, onClose }: { me: KioskMe; onClose: () => void }) {
   const navigate = useNavigate();
+  const { recheck } = useSession();
   const panel = useOverlay(onClose);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -809,6 +811,9 @@ function LeavePanel({ me, onClose }: { me: KioskMe; onClose: () => void }) {
         }
       }
       clearKioskKey();
+      // The app still thinks nobody is signed in (kiosk mode began signed out), so without this the next page
+      // would bounce to the sign in page while the manager's session sits there for anyone to walk into
+      await recheck();
       navigate("/stores", { replace: true });
     } catch (caught) {
       setPassword("");
