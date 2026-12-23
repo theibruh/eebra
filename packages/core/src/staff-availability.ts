@@ -255,6 +255,11 @@ export interface AvailabilityPerson {
 // they said is a check.
 const PART_TIME_AVAILABILITY_AWARDS = ["MA000119", "MA000009"];
 
+// True when working outside approved availability is something to fix for this person, not just a check
+export function availabilityIsMustFix(employmentType: AvailabilityPerson["employmentType"], awardCode: string | null): boolean {
+  return employmentType === "partTime" && awardCode !== null && PART_TIME_AVAILABILITY_AWARDS.includes(awardCode);
+}
+
 // A warning for each worked shift outside the person's approved availability. Never a cost.
 export function availabilityConflicts(
   shifts: readonly AvailabilityShift[],
@@ -266,7 +271,7 @@ export function availabilityConflicts(
   const warnings: RosterWarning[] = [];
   for (const shift of shifts) {
     if (shiftInsideAvailability(shift, patterns)) continue;
-    const mustFix = typeById.get(shift.staffId) === "partTime" && awardCode !== null && PART_TIME_AVAILABILITY_AWARDS.includes(awardCode);
+    const mustFix = availabilityIsMustFix(typeById.get(shift.staffId) ?? null, awardCode);
     warnings.push({
       staffId: shift.staffId,
       date: shift.date,
