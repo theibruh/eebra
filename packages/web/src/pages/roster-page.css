@@ -909,7 +909,7 @@
 
 .rosterSuggestGaps {
   border-left: var(--strip-width) solid var(--warning);
-  background: #fff7e6;
+  background: #ffffff;
   border-radius: var(--radius-sm);
   padding: 10px 12px;
   display: grid;

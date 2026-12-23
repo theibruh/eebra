@@ -16,7 +16,7 @@ import {
   type ShiftTickOffers,
 } from "@eebra/core/roster-cost";
 import { checkRosterRules, type RosterWarning } from "@eebra/core/roster-rules";
-import { availabilityConflicts, type AvailabilityPattern } from "@eebra/core/staff-availability";
+import { availabilityConflicts, shiftInsideAvailability, type AvailabilityPattern } from "@eebra/core/staff-availability";
 import { timeOffCellWords, timeOffConflicts, timeOffOn, type TimeOffItem } from "@eebra/core/staff-requests";
 import { changeNoticeRule } from "@eebra/core/roster-lifecycle";
 import {
@@ -1433,8 +1433,25 @@ export function RosterPage() {
       if (shiftsSignatureOf(fetched.shifts.filter((shift) => teamIds.has(shift.staffId))) !== signature) {
         return "The roster changed since the suggestion, so nothing was saved. Suggest again to see changes for the roster as it is now.";
       }
-      // Take shifts off first, so nobody passes their max hours part way through
-      const ordered = [...changes].sort((left, right) => Number(left.kind !== "remove") - Number(right.kind !== "remove"));
+      // Time off or availability approved since the suggestion was made
+      const templateTimes = new Map(team.templates.map((template) => [template.templateId, template]));
+      const clash = changes.find((change) => {
+        if (change.kind === "remove" || change.templateId === null) return false;
+        const template = templateTimes.get(change.templateId);
+        if (!template) return true;
+        return (
+          timeOffOn(fetched.timeOff ?? [], change.staffId, change.date) !== null ||
+          !shiftInsideAvailability(
+            { staffId: change.staffId, date: change.date, startTime: template.startTime, endTime: template.endTime },
+            fetched.availability ?? [],
+          )
+        );
+      });
+      if (clash) {
+        return "Time off, availability or shifts changed since the suggestion, so nothing was saved. Suggest again.";
+      }
+      // New shifts go in before any are taken off, so a stop part way never leaves a day with fewer people on
+      const ordered = [...changes].sort((left, right) => Number(left.kind === "remove") - Number(right.kind === "remove"));
       let saved = 0;
       for (const change of ordered) {
         progress(saved, ordered.length);

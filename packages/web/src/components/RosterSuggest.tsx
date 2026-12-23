@@ -67,6 +67,16 @@ const STATUS_WORDS: Partial<Record<OptimiserResult["status"], string>> = {
 // Runs the optimiser in a worker; falls back to running it on the page if workers aren't available
 function runOptimiser(input: OptimiserInput, workerRef: { current: Worker | null }): Promise<OptimiserReply> {
   return new Promise((resolve) => {
+    // On the page itself, for a browser that can't start the worker. The pause lets "Working it out" show first.
+    const runHere = () => {
+      window.setTimeout(() => {
+        import("@eebra/core/optimiser")
+          .then(({ optimiseRoster }) => resolve({ ok: true, result: optimiseRoster(input) }))
+          .catch((caught: unknown) =>
+            resolve({ ok: false, message: caught instanceof Error ? caught.message : "The suggestion failed. Reload the page and try again." }),
+          );
+      }, 30);
+    };
     let worker: Worker | null = null;
     try {
       worker = new Worker(new URL("../optimiser-worker.ts", import.meta.url), { type: "module" });
@@ -74,26 +84,22 @@ function runOptimiser(input: OptimiserInput, workerRef: { current: Worker | null
       worker = null;
     }
     if (!worker) {
-      // Let the page paint "Working it out" first
-      window.setTimeout(() => {
-        void import("@eebra/core/optimiser").then(({ optimiseRoster }) => {
-          try {
-            resolve({ ok: true, result: optimiseRoster(input) });
-          } catch (caught) {
-            resolve({ ok: false, message: caught instanceof Error ? caught.message : "The suggestion failed" });
-          }
-        });
-      }, 30);
+      runHere();
       return;
     }
     workerRef.current = worker;
-    const done = (reply: OptimiserReply) => {
+    let settled = false;
+    const finish = (next: () => void) => {
+      if (settled) return;
+      settled = true;
       worker?.terminate();
       if (workerRef.current === worker) workerRef.current = null;
-      resolve(reply);
+      next();
     };
-    worker.addEventListener("message", (event: MessageEvent<OptimiserReply>) => done(event.data));
-    worker.addEventListener("error", () => done({ ok: false, message: "The suggestion failed to run. Reload the page and try again." }));
+    worker.addEventListener("message", (event: MessageEvent<OptimiserReply>) => finish(() => resolve(event.data)));
+    // A worker that fails to load (an older browser) or can't read the week: work it out on the page instead
+    worker.addEventListener("error", () => finish(runHere));
+    worker.addEventListener("messageerror", () => finish(runHere));
     worker.postMessage(input);
   });
 }
@@ -107,6 +113,8 @@ export function RosterSuggest(props: RosterSuggestProps) {
   // A run that finishes after the page moved on is ignored
   const runCount = useRef(0);
 
+  const titleRef = useRef<HTMLHeadingElement>(null);
+
   useEffect(
     () => () => {
       runCount.current += 1;
@@ -114,6 +122,12 @@ export function RosterSuggest(props: RosterSuggestProps) {
     },
     [],
   );
+
+  // The card replaces the button, so move focus to its heading for keyboard and screen reader users
+  const previewShown = phase.kind === "preview";
+  useEffect(() => {
+    if (previewShown) titleRef.current?.focus({ preventScroll: true });
+  }, [previewShown]);
 
   async function suggest(withRearrange: boolean) {
     const runId = ++runCount.current;
@@ -175,7 +189,7 @@ export function RosterSuggest(props: RosterSuggestProps) {
     return (
       <>
         <div className="rosterFillBanner rosterSuggest">
-          <p>
+          <p role="status">
             {phase.kind === "applying"
               ? `Saving ${phase.done + 1 > phase.total ? phase.total : phase.done + 1} of ${phase.total} changes`
               : phase.kind === "working"
@@ -209,7 +223,7 @@ export function RosterSuggest(props: RosterSuggestProps) {
 
   return (
     <section className="rosterSuggestCard" aria-labelledby="rosterSuggestTitle">
-      <h2 id="rosterSuggestTitle" className="rosterSuggestTitle">
+      <h2 id="rosterSuggestTitle" className="rosterSuggestTitle" tabIndex={-1} ref={titleRef}>
         Suggested changes
       </h2>
       {statusWords ? (
