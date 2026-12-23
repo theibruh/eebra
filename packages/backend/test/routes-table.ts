@@ -77,6 +77,8 @@ export function allRoutes(w: World): Route[] {
     // A kiosk tablet uses its own key, never a person's sign in, so every token sweep must be refused (kiosk.test.ts covers the key)
     { label: "GET /kiosk/me", method: "GET", path: "/kiosk/me", kind: "kiosk" },
     { label: "POST /kiosk/check-pin", method: "POST", path: "/kiosk/check-pin", body: { staffId: ids.staff, pin: "4821" }, kind: "kiosk" },
+    { label: "POST /kiosk/status", method: "POST", path: "/kiosk/status", body: { staffId: ids.staff, pin: "4821" }, kind: "kiosk" },
+    { label: "POST /kiosk/clock", method: "POST", path: "/kiosk/clock", body: { staffId: ids.staff, pin: "4821", action: "clockIn" }, kind: "kiosk" },
     store("GET availability", "GET", `${a1}/availability?today=${today}`),
     store("POST availability", "POST", `${a1}/availability`, { staffId: ids.staff, days: WEEK_DAYS, effectiveFrom: later, today }),
     store("POST availability decision", "POST", `${a1}/availability/${ids.staff}/${later}/${SPARE_REQUEST_ID}/decision`, { action: "reject" }),

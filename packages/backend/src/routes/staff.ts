@@ -655,6 +655,9 @@ staffRouter.delete("/:staffId", async (req, res) => {
             },
           },
           { Delete: { TableName: staffTableName, Key: { PK: `STORE#${storeIdFrom(res)}`, SK: `PIN#${staffId}` } } },
+          // Someone deleted while clocked in: the pointer to their open clock record goes, the record itself
+          // stays open with their name on it for a manager to finish
+          { Delete: { TableName: staffTableName, Key: { PK: `STORE#${storeIdFrom(res)}`, SK: `OPENTIME#${staffId}` } } },
         ],
       }),
     );

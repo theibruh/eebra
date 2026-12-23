@@ -21,6 +21,7 @@ import {
   type StoreWageSettingsPatch,
 } from "@eebra/core/store-wage-settings";
 import { mergeStorePolicies, readStorePoliciesPatch, storePoliciesOf, type SavedStorePolicies } from "@eebra/core/store-policies";
+import { kioskSettingsOf, mergeKioskSettings, readKioskSettingsPatch, type SavedKioskSettings } from "@eebra/core/clock-times";
 
 const storeDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 const storeTableName = process.env.EEBRA_TABLE_NAME!;
@@ -50,6 +51,8 @@ interface ParsedStoreFields {
   wage: StoreWageSettingsPatch;
   // Only the notice settings sent; merged into the saved ones
   policies?: SavedStorePolicies;
+  // Only the kiosk settings sent; merged into the saved ones
+  kioskSettings?: SavedKioskSettings;
 }
 
 type ParseOutcome =
@@ -65,6 +68,7 @@ function toStoreView(record: StoreRecord) {
     openingHours: record.openingHours ?? null,
     ...storeWageSettingsOf(record),
     policies: storePoliciesOf(record),
+    kioskSettings: kioskSettingsOf(record),
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,
   };
@@ -223,6 +227,14 @@ function readStoreFields(rawBody: unknown): ParseOutcome {
     fields.policies = policiesReading.patch;
   }
 
+  if ("kioskSettings" in body) {
+    const kioskReading = readKioskSettingsPatch(body.kioskSettings);
+    if (!kioskReading.ok) {
+      return kioskReading;
+    }
+    fields.kioskSettings = kioskReading.patch;
+  }
+
   return { ok: true, fields };
 }
 
@@ -327,6 +339,9 @@ storesRouter.post("/", ownersOnly, async (req, res) => {
   if (outcome.fields.policies) {
     freshRecord.policies = mergeStorePolicies({}, outcome.fields.policies);
   }
+  if (outcome.fields.kioskSettings) {
+    freshRecord.kioskSettings = mergeKioskSettings({}, outcome.fields.kioskSettings);
+  }
 
   await storeDocClient.send(
     new PutCommand({
@@ -351,9 +366,17 @@ storesRouter.patch("/:id", ownersOnly, async (req, res) => {
     res.status(400).json({ error: outcome.message });
     return;
   }
-  const { name, address, weekStartDay, openingHours, wage, policies } = outcome.fields;
+  const { name, address, weekStartDay, openingHours, wage, policies, kioskSettings } = outcome.fields;
   const wageSent = hasWageSettings(wage);
-  if (name === undefined && address === undefined && weekStartDay === undefined && openingHours === undefined && policies === undefined && !wageSent) {
+  if (
+    name === undefined &&
+    address === undefined &&
+    weekStartDay === undefined &&
+    openingHours === undefined &&
+    policies === undefined &&
+    kioskSettings === undefined &&
+    !wageSent
+  ) {
     res.status(400).json({ error: "Nothing to update" });
     return;
   }
@@ -443,6 +466,19 @@ storesRouter.patch("/:id", ownersOnly, async (req, res) => {
     }
     setClauses.push("policies = :storePolicies");
     valueMap[":storePolicies"] = mergeStorePolicies(current, policies);
+    valueMap[":readVersion"] = current.updatedAt;
+    lockedOnVersion = true;
+  }
+
+  // The kiosk settings are merged the same way. Records already clocked keep the settings they started with.
+  if (kioskSettings !== undefined) {
+    const current = await loadSaved();
+    if (!current) {
+      res.status(404).json({ error: "Store not found" });
+      return;
+    }
+    setClauses.push("kioskSettings = :kioskSettings");
+    valueMap[":kioskSettings"] = mergeKioskSettings(current, kioskSettings);
     valueMap[":readVersion"] = current.updatedAt;
     lockedOnVersion = true;
   }
