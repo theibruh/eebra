@@ -120,7 +120,8 @@ function weekCostOf(overrides: Partial<WeekCostInput>) {
 
 test("a casual weekday shift is one ordinary row at 125%, hand checked", () => {
   const result = weekCostOf({ shifts: [{ shiftDate: TUESDAY, startTime: "09:00", endTime: "13:00" }] });
-  const rows = payTypeRows(result.shifts[0]!);
+  const { rows, adjustmentCents } = payTypeRows(result.shifts[0]!);
+  assert.equal(adjustmentCents, 0);
   assert.equal(rows.length, 1);
   assert.equal(rows[0]!.percent, 125);
   assert.equal(rows[0]!.hours, 4);
@@ -139,6 +140,8 @@ test("pay type rows always add up to the paid hours and the shift's pay", () => 
     // A Sunday and a public holiday (Good Friday 26 March 2027 is the next week, so cost that week)
     { shifts: [{ shiftDate: "2027-03-14", startTime: "09:00", endTime: "17:00", unpaidBreakMinutes: 30 }] },
     { payPeriodStart: "2027-03-22", shifts: [{ shiftDate: "2027-03-26", startTime: "09:00", endTime: "17:00", unpaidBreakMinutes: 30 }] },
+    // A break longer than the ordinary part at the start of a late shift
+    { shifts: [{ shiftDate: TUESDAY, startTime: "21:45", endTime: "02:00", unpaidBreakMinutes: 40 }] },
     // A full timer working six days, the sixth all overtime
     {
       employmentType: "fullTime",
@@ -148,13 +151,20 @@ test("pay type rows always add up to the paid hours and the shift's pay", () => 
   for (const overrides of cases) {
     const result = weekCostOf(overrides);
     for (const shiftCost of result.shifts) {
-      const rows = payTypeRows(shiftCost);
+      const { rows, adjustmentCents } = payTypeRows(shiftCost);
       const hours = rows.reduce((sum, row) => sum + row.hours, 0);
-      const cents = rows.reduce((sum, row) => sum + row.cents, 0);
+      const cents = rows.reduce((sum, row) => sum + row.cents, 0) + adjustmentCents;
       const expectedHours = shiftCost.ordinaryHours + shiftCost.overtimeHours + shiftCost.minimumEngagementHours;
       assert.ok(Math.abs(hours - expectedHours) < 1e-6, `${JSON.stringify(overrides.shifts?.[0])}: ${hours} hours, expected ${expectedHours}`);
       assert.equal(cents, shiftCost.totalCents);
-      for (const row of rows) assert.ok(row.hours >= -1e-9, "no negative hours");
+      for (const row of rows) {
+        assert.ok(row.hours > 0, "no empty or negative hours");
+        // Each row's estimate is its own hours at its own percent (within a cent per piece of rounding)
+        const expected = (shiftCost.base.permanentHourlyCents * row.percent * row.hours) / 100;
+        assert.ok(Math.abs(row.cents - expected) <= 3, `${row.payType}: ${row.cents} against ${expected}`);
+      }
+      // The rows never come to more than the shift's pay: any difference is a separate amount
+      assert.ok(adjustmentCents >= 0, `adjustment ${adjustmentCents}`);
     }
   }
 });
@@ -244,6 +254,42 @@ test("export hours equal paid clocked hours for a costed person, over a busy wee
   assert.ok(hourRows.some((row) => /overtime/i.test(row.payType)), "the sixth and seventh days are overtime");
 });
 
+test("a break longer than the cheapest part of the shift: hours at their own rates plus an adjustment amount", () => {
+  const records = [
+    clock(TUESDAY, "21:45", "02:00", { outAt: at("2027-03-10", "02:00"), breaks: [{ startAt: at(TUESDAY, "23:00"), endAt: at(TUESDAY, "23:40") }] }),
+  ];
+  const shifts = [shift(TUESDAY, "21:45", "02:00", { unpaidBreakMinutes: 40 })];
+  const records2 = records.map((record) => ({ ...record, rostered: { ...record.rostered!, endAt: at("2027-03-10", "02:00"), unpaidBreakMinutes: 40 } }));
+  const weeks = costReportWeeks(input({ shifts, records: records2 }));
+  const exported = payrollExport(weeks, { from: WEEK, to: "2027-03-14" });
+  const costed = weeks[0]!.clocked!.cost.people[0]!;
+  assert.ok(costed.status === "costed");
+  const total = exported.rows.reduce((sum, row) => sum + (row.estimateCents ?? 0) + (row.amountCents ?? 0), 0);
+  assert.equal(total, costed.totalCents);
+  const hours = exported.rows.reduce((sum, row) => sum + (row.hours ?? 0), 0);
+  assert.ok(Math.abs(hours - (4.25 - 40 / 60)) < 1e-6, `${hours}`);
+});
+
+test("a shift started on the week's last night and still going holds the week back", () => {
+  // Rostered Monday 15 March from midnight, clocked in Sunday 14 March at 11:55pm and still in at 1am
+  const nextMonday = "2027-03-15";
+  const open = clock(nextMonday, "00:00", "06:00", { inAt: at("2027-03-14", "23:55"), outAt: null, status: "open", timeId: "NIGHT" });
+  const weeks = costReportWeeks(input({ records: [clock(TUESDAY, "09:00", "13:00"), open], nowMillis: Date.parse(at(nextMonday, "01:00")) }));
+  assert.equal(weeks[0]!.finished, false);
+});
+
+test("a full timer who missed a rostered shift: the guaranteed hours line is flagged to check, with no amount", () => {
+  const fullTimer = person({ employmentType: "fullTime" });
+  const days = ["08", "09", "10", "11", "12"];
+  const shifts = days.map((day) => shift(`2027-03-${day}`, "09:00", "16:36"));
+  const records = days.slice(0, 3).map((day) => clock(`2027-03-${day}`, "09:00", "16:36"));
+  const exported = payrollExport(costReportWeeks(input({ people: [fullTimer], shifts, records })), { from: WEEK, to: "2027-03-14" });
+  const line = exported.rows.find((row) => row.kind === "guaranteedHours");
+  assert.ok(line, "a guaranteed hours line");
+  assert.match(line.payType, /^Check/);
+  assert.equal(line.estimateCents, null);
+});
+
 // Period summaries
 
 test("a month takes only its own days from a week it shares with the next month", () => {
@@ -283,6 +329,8 @@ test("rostered and clocked side by side, with clock weeks counted", () => {
   assert.equal(period.weeksWithClockTimes, 1);
   assert.equal(period.rostered.hours, 8);
   assert.equal(period.clocked?.hours, 4);
+  // The difference compares the clocked week with the same week as rostered, not with both weeks
+  assert.equal(period.rosteredClockedWeeks.hours, 4);
   assert.equal(period.people.length, 1);
 });
 
@@ -321,6 +369,8 @@ test("the payroll and cost CSVs carry names safely and every row", () => {
   assert.ok(lines[1]!.startsWith("'=Main st,"));
   assert.ok(lines[1]!.includes('"Lee, Sam"'));
   assert.ok(lines[1]!.includes(",4,"));
+  // Money and hours are numbers, never quoted or prefixed
+  assert.doesNotMatch(payroll, /'-?\d/);
   assert.ok(lines[1]!.includes(",139.05,"));
   const cost = costCsv(summarisePeriod(weeks, range), "Main st", () => "Sam");
   const costLines = cost.trim().split("\r\n");

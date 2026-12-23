@@ -75,6 +75,8 @@ export interface ReportWeek {
   waitingRecords: number;
   // Early starts or late finishes no manager has decided yet (paid from the real times meanwhile)
   undecidedRecords: number;
+  // People with a rostered shift this week that nobody clocked in for
+  noClockIn: ReadonlySet<string>;
 }
 
 export function costReportWeeks(input: ReportInput): ReportWeek[] {
@@ -95,9 +97,22 @@ export function costReportWeeks(input: ReportInput): ReportWeek[] {
         if (pay.undecided.length > 0) undecidedRecords += 1;
       }
     }
-    const finished = today !== null && weekEnd < today && !(clocked?.usesRosterForLaterDays ?? false);
+    // Someone still clocked in on a record of this week, or of the day after it (a shift that started on the
+    // week's last night), may still add hours to this week
+    const stillIn = input.records.some(
+      (record) =>
+        record.date >= weekStart &&
+        record.date <= addDays(weekEnd, 1) &&
+        recordPay(record, input.decisions, input.nowMillis).status === "stillIn",
+    );
+    const finished = today !== null && weekEnd < today && !stillIn && !(clocked?.usesRosterForLaterDays ?? false);
     const rosterShifts = input.shifts.filter((shift) => isWithinWeek(shift.date, weekStart));
-    return { weekStart, weekEnd, today, rostered, rosterShifts, clocked, finished, waitingRecords, undecidedRecords };
+    // Rostered days (person and date) with a clock record, so a rostered shift nobody clocked in for can be told apart
+    const clockedDays = new Set(input.records.flatMap((record) => (record.rostered ? [`${record.staffId}|${record.rostered.date}`] : [])));
+    const noClockIn = new Set(
+      rosterShifts.filter((shift) => isWorkedShift(shift) && !clockedDays.has(`${shift.staffId}|${shift.date}`)).map((shift) => shift.staffId),
+    );
+    return { weekStart, weekEnd, today, rostered, rosterShifts, clocked, finished, waitingRecords, undecidedRecords, noClockIn };
   });
 }
 
@@ -170,6 +185,8 @@ export interface PersonPeriodCost {
   rostered: Slice;
   // Null when no week in the range has clock times
   clocked: Slice | null;
+  // The rostered cost of only the weeks that have clock times, so the difference compares like with like
+  rosteredClockedWeeks: Slice;
 }
 
 export interface PeriodCost {
@@ -178,6 +195,7 @@ export interface PeriodCost {
   // Costed people only. Hours of people who can't be costed are on their own lines.
   rostered: Slice;
   clocked: Slice | null;
+  rosteredClockedWeeks: Slice;
   // How many of the weeks touching the range have clock times, out of how many weeks
   weeksWithClockTimes: number;
   weekCount: number;
@@ -199,7 +217,7 @@ export function summarisePeriod(weeks: readonly ReportWeek[], range: ReportRange
   const entry = (staffId: string): PersonPeriodCost => {
     let found = people.get(staffId);
     if (!found) {
-      found = { staffId, costed: true, reason: null, rostered: emptySlice(), clocked: null };
+      found = { staffId, costed: true, reason: null, rostered: emptySlice(), clocked: null, rosteredClockedWeeks: emptySlice() };
       people.set(staffId, found);
     }
     return found;
@@ -210,6 +228,7 @@ export function summarisePeriod(weeks: readonly ReportWeek[], range: ReportRange
     people: [],
     rostered: emptySlice(),
     clocked: null,
+    rosteredClockedWeeks: emptySlice(),
     weeksWithClockTimes: 0,
     weekCount: touching.length,
     clockedUsesRoster: false,
@@ -247,14 +266,19 @@ export function summarisePeriod(weeks: readonly ReportWeek[], range: ReportRange
         }
         if (slice.cents === 0 && slice.hours === 0) continue;
         const target = entry(staffId);
-        if (side === "rostered") addSlice(target.rostered, slice);
-        else addSlice((target.clocked ??= emptySlice()), slice);
+        if (side === "rostered") {
+          addSlice(target.rostered, slice);
+          if (week.clocked) addSlice(target.rosteredClockedWeeks, slice);
+        } else {
+          addSlice((target.clocked ??= emptySlice()), slice);
+        }
       }
     }
   }
   if (summary.weeksWithClockTimes > 0) summary.clocked = emptySlice();
   for (const person of people.values()) {
     addSlice(summary.rostered, person.rostered);
+    addSlice(summary.rosteredClockedWeeks, person.rosteredClockedWeeks);
     if (person.clocked && summary.clocked) addSlice(summary.clocked, person.clocked);
     summary.people.push(person);
   }
@@ -275,7 +299,7 @@ function clockedSideShifts(week: ReportWeek): RosterCostShift[] {
 
 // The worked hours export
 
-export type ExportRowKind = "hours" | "allowance" | "leave" | "guaranteedHours" | "notCosted";
+export type ExportRowKind = "hours" | "adjustment" | "allowance" | "leave" | "guaranteedHours" | "notCosted";
 
 export interface ExportRow {
   weekStart: string;
@@ -317,9 +341,12 @@ interface PayTypeRow {
   cents: number;
 }
 
-// One costed shift split by pay type exactly as the engine paid it, with the unpaid break taken off the lowest
-// percent first (where the engine takes it off), so the hours are the paid hours and the cents add up to the shift
-export function payTypeRows(shift: WeekShiftCost): PayTypeRow[] {
+// One costed shift split by pay type as the engine paid it. The unpaid break comes off the lowest percent rows
+// first (where the engine takes it off), each row losing the break hours at its own rate, so every row's estimate is
+// its hours at its own percent. The engine takes the whole break off at the lowest percent, so when the break is
+// longer than the lowest row (or higher duties pay sits on the shift outside its pieces) the rows add up to a little
+// less than the shift's pay: `adjustmentCents` is that difference, exported as its own amount so nothing is lost.
+export function payTypeRows(shift: WeekShiftCost): { rows: PayTypeRow[]; adjustmentCents: number } {
   const groups = new Map<string, PayTypeRow>();
   for (const segment of shift.segments) {
     const key = `${segment.bandLabel}|${segment.percent}`;
@@ -330,18 +357,19 @@ export function payTypeRows(shift: WeekShiftCost): PayTypeRow[] {
   }
   const rows = [...groups.values()];
   let breakHours = shift.breakDeductionCents > 0 ? (shift.shift.unpaidBreakMinutes ?? 0) / 60 : 0;
-  let breakCents = shift.breakDeductionCents;
   const lowestFirst = [...rows].sort((left, right) => left.percent - right.percent);
   for (const row of lowestFirst) {
     if (breakHours <= HOURS_EPSILON) break;
+    if (row.hours <= HOURS_EPSILON) continue;
     const taken = Math.min(row.hours, breakHours);
-    const takenCents = taken >= breakHours - HOURS_EPSILON ? breakCents : Math.round((breakCents * taken) / breakHours);
+    const takenCents = taken >= row.hours - HOURS_EPSILON ? row.cents : Math.round((row.cents * taken) / row.hours);
     row.hours -= taken;
     row.cents -= takenCents;
     breakHours -= taken;
-    breakCents -= takenCents;
   }
-  return rows.filter((row) => row.hours > HOURS_EPSILON || row.cents !== 0);
+  const kept = rows.filter((row) => row.hours > HOURS_EPSILON);
+  const keptCents = kept.reduce((sum, row) => sum + row.cents, 0);
+  return { rows: kept, adjustmentCents: shift.totalCents - keptCents };
 }
 
 function leftOutReason(week: ReportWeek): LeftOutReason | null {
@@ -378,7 +406,8 @@ export function payrollExport(weeks: readonly ReportWeek[], range: ReportRange):
         const date = shiftCost.shift.shiftDate;
         if (!inRange(date)) continue;
         const note = `${shiftCost.shift.startTime} to ${shiftCost.shift.endTime}`;
-        for (const row of payTypeRows(shiftCost)) {
+        const split = payTypeRows(shiftCost);
+        for (const row of split.rows) {
           result.rows.push({
             ...base,
             date,
@@ -391,6 +420,21 @@ export function payrollExport(weeks: readonly ReportWeek[], range: ReportRange):
             amountCents: null,
             estimateCents: row.cents,
             note,
+          });
+        }
+        if (split.adjustmentCents !== 0) {
+          result.rows.push({
+            ...base,
+            date,
+            staffId,
+            kind: "adjustment",
+            payType: "Adjustment to Eebra's estimate",
+            percent: null,
+            baseHourlyCents: null,
+            hours: null,
+            amountCents: split.adjustmentCents,
+            estimateCents: null,
+            note: `${note}. The unpaid break taken off at the shift's lowest rate, or higher duties pay. Check against your payroll`,
           });
         }
       }
@@ -413,18 +457,23 @@ export function payrollExport(weeks: readonly ReportWeek[], range: ReportRange):
       }
       const shortfall = weekCost.guaranteedHoursShortfall;
       if (shortfall && shortfall.hours > HOURS_EPSILON && inRange(week.weekEnd)) {
+        // Rostered shifts nobody clocked in for (and no sick call) make a shortfall too: then it is for the payroll
+        // person to check, not money owed
+        const missed = week.noClockIn.has(staffId);
         result.rows.push({
           ...base,
           date: week.weekEnd,
           staffId,
           kind: "guaranteedHours",
-          payType: "Guaranteed hours not worked",
+          payType: missed ? "Check: guaranteed hours not worked" : "Guaranteed hours not worked",
           percent: 100,
           baseHourlyCents: null,
           hours: shortfall.hours,
           amountCents: null,
-          estimateCents: shortfall.cents,
-          note: "For the whole week: their guaranteed hours are paid even when not rostered",
+          estimateCents: missed ? null : shortfall.cents,
+          note: missed
+            ? "For the whole week: under their guaranteed hours, but they missed a rostered shift with no sick call recorded. Decide whether it is paid"
+            : "For the whole week: their guaranteed hours are paid even when not rostered",
         });
       }
     }
@@ -484,12 +533,13 @@ export function toCsv(rows: readonly (readonly (string | number | null)[])[]): s
   return `\uFEFF${rows.map((row) => row.map(csvCell).join(",")).join("\r\n")}\r\n`;
 }
 
-function dollars(cents: number | null): string | null {
-  return cents === null ? null : (cents / 100).toFixed(2);
+// Numbers stay numbers, so a negative amount is never treated as text that could be a formula
+function dollars(cents: number | null): number | null {
+  return cents === null ? null : Math.round(cents) / 100;
 }
 
-function hoursText(hours: number | null): string | null {
-  return hours === null ? null : String(Math.round(hours * 10000) / 10000);
+function hoursText(hours: number | null): number | null {
+  return hours === null ? null : Math.round(hours * 10000) / 10000;
 }
 
 export const PAYROLL_CSV_HEADER = [
