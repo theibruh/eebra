@@ -1,3 +1,4 @@
+import { describeError } from "./safe-log";
 import { DynamoDBClient, TransactionCanceledException } from "@aws-sdk/client-dynamodb";
 import {
   BatchGetCommand,
@@ -299,7 +300,7 @@ export async function clearLinksOfDeletedLogin(login: UserRecord): Promise<void>
         }),
       )
       .catch((err: unknown) => {
-        console.error("Could not clear a staff link after removing a login:", err);
+        console.error("Could not clear a staff link after removing a login:", describeError(err));
       });
   }
 }

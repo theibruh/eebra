@@ -1,3 +1,4 @@
+import { describeError } from "../safe-log";
 import { Router, type Request, type Response, type NextFunction } from "express";
 import { DynamoDBClient, ConditionalCheckFailedException } from "@aws-sdk/client-dynamodb";
 import {
@@ -299,7 +300,7 @@ managersRouter.post("/", async (req, res) => {
   } catch (err) {
     // Undo the Cognito account so the email can be invited again
     await cognito.send(new AdminDeleteUserCommand({ UserPoolId: userPoolId, Username: email })).catch((undoErr) => {
-      console.error("Could not undo the Cognito user after a failed invite:", undoErr);
+      console.error("Could not undo the Cognito user after a failed invite:", describeError(undoErr));
     });
     throw err;
   }

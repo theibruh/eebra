@@ -1,3 +1,5 @@
+import { describeError } from "../safe-log";
+import { WEEKDAY_NAMES } from "@eebra/core/roster-week";
 import { Router, type Request, type Response, type NextFunction } from "express";
 import { DynamoDBClient, ConditionalCheckFailedException } from "@aws-sdk/client-dynamodb";
 import {
@@ -39,7 +41,6 @@ const DEFAULT_MIN_STAFF = 1;
 // Allowed as a closing time only, so a store can trade right up to midnight
 const MIDNIGHT_CLOSE = "24:00";
 const DAY_HOURS_KEYS = new Set(["open", "close", "minStaff"]);
-const WEEKDAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 
 interface ParsedStoreFields {
   name?: string;
@@ -266,7 +267,7 @@ async function dropStoreFromManagers(orgId: string, storeId: string): Promise<vo
       ),
     );
   } catch (err) {
-    console.error("Could not remove a deleted store from managers:", err);
+    console.error("Could not remove a deleted store from managers:", describeError(err));
   }
 }
 
