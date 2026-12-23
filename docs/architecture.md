@@ -596,6 +596,30 @@ flowchart LR
 - Worked hours export (`payrollExport`, `payrollCsv`): clock times after decisions only, never roster hours. A week goes in only once it is over in the store's own time, nobody is still clocked in for it and it has clock records; the others are listed as left out with the reason (no clock times, not over yet, store has no state). Each costed shift is split by pay type exactly as the engine paid it (ordinary, each penalty, each overtime rate, public holiday, rostered day off, rest breach, minimum engagement top ups as extra hours), the unpaid break taken off the lowest rate first like the engine, so hours equal paid hours and the estimates add up to the shift's pay. Where the engine takes a break longer than the shift's cheapest part off at that cheapest rate (or higher duties pay sits outside the pieces), the hours rows are each priced at their own rate and the difference goes as an "Adjustment to Eebra's estimate" amount, so every row is hours times its own rate and nothing is lost. A week is held back while anyone is still clocked in on a record of the week or of the day after it. Guaranteed hours not worked is flagged "Check" with no amount when the person missed a rostered shift with no sick call. Allowances go as amounts, paid personal leave and guaranteed hours not worked as hours at the base rate, people Eebra can't cost as plain "Hours worked (not costed)" with the reason. Records waiting on a manager are left out and counted. Columns: store, week starting, date, staff ID, person, pay type, percent of base rate, base rate per hour, hours (4 decimals), allowance amount, Eebra estimate, note. This is the shape a later Xero export sends.
 - CSV safety (`csvCell`): text starting with = + - @ (or a tab or return) gets a leading quote so a spreadsheet can't run it; commas, quotes and line breaks are quoted; a byte order mark and Windows line endings for Excel.
 
+## Suggest cheapest roster, the optimiser (Ticket 9, 24 Dec 2026)
+
+No new route, no new data and no new AWS resources. The optimiser is a plain search in `@eebra/core/optimiser` (no AI), run in a web worker in the browser on the week the Roster page already loaded. Apply saves through the existing assign (PUT) and clear (DELETE) routes, one change at a time, so a 20 change suggestion is 20 small requests, never more than one at once (the account Lambda limit is 10).
+
+```mermaid
+flowchart LR
+  subgraph Browser[Owner or manager browser, Roster page]
+    Page[1 Suggest cheapest roster]
+    Worker[2 Web worker: optimiseRoster]
+    Preview[3 Preview: changes, cost before and after, gaps left]
+  end
+  Page -->|week, staff, shift templates, time off, availability already loaded| Worker
+  Worker --> Preview
+  Preview -->|4 Apply: GET the week again, stop if it changed| Api[API Lambda]
+  Preview -->|5 PUT or DELETE each shift, new shifts first| Api
+  Api --> Table[(STORE partition, ROSTER items)]
+```
+
+- Steps: (1) part timers' standing shifts (their agreed hours) go into empty boxes; (2) cover gaps are filled one shift at a time, picking the person and shift with the lowest extra wages plus super per person minute of gap covered, priced by `costRosterWeek` one person at a time; (3) shifts cover doesn't need are dropped and shifts are swapped for cheaper ones, only when strictly cheaper and neither the shift's day nor the next is worse covered.
+- Never: today or a past day, a locked week, a closed day, a sick call or cover shift, approved or waiting time off (also the next day for a shift past midnight), outside approved availability, a rostered day off, past max weekly hours, over the person's own shift the day before or after, a person Eebra can't cost, or any new must fix roster rule this week or next (warnings compared with their wording, so a rule already broken that gets worse counts as new). A swap never adds a rule to check; a cover pick prefers people who add none.
+- Rearrange (off by default): also drops or swaps draft shifts, but never a ticked shift, a part timer's agreed shift, or a shift wholly outside opening hours (stocktake, setting up).
+- Deterministic: input sorted, a counted budget of 8000 wage engine runs (not a timer), so the same week always gives the same answer. A 30 person, 10 shift, 7 day store takes about 5,500 runs and under a second in the tests.
+- Apply: loads the week again; if any shift changed (signature of date, person, shift, times, sick call, cover and `updatedAt`), the week is locked, or time off or availability now clash, nothing is saved. Otherwise new and changed shifts are saved before any are taken off, and a failure stops with "Saved N of M". On a published week the changes are unpublished changes as usual. Each save is conditional: the PUT carries `expectUpdatedAt` (null: the box must still be empty; a stamp: the shift there must still be that one) and the DELETE `?expectUpdatedAt=<stamp>`, so an edit another manager saves in the same seconds (a sick call, say) is never overwritten; that save answers 409 and Apply stops. Both are optional, so the grid's own picks work as before.
+
 ## Data model
 
 One DynamoDB table, keys `PK` and `SK`, plus index `gsi1` on `GSI1PK` and `GSI1SK`. IDs are ULIDs.

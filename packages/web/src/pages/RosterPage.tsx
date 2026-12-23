@@ -16,7 +16,7 @@ import {
   type ShiftTickOffers,
 } from "@eebra/core/roster-cost";
 import { checkRosterRules, type RosterWarning } from "@eebra/core/roster-rules";
-import { availabilityConflicts, type AvailabilityPattern } from "@eebra/core/staff-availability";
+import { availabilityConflicts, shiftInsideAvailability, type AvailabilityPattern } from "@eebra/core/staff-availability";
 import { timeOffCellWords, timeOffConflicts, timeOffOn, type TimeOffItem } from "@eebra/core/staff-requests";
 import { changeNoticeRule } from "@eebra/core/roster-lifecycle";
 import {
@@ -31,6 +31,8 @@ import type { AbsenceCost } from "@eebra/core/roster-cost";
 import { AppFrame } from "../components/AppFrame";
 import { OwnerContact } from "../components/OwnerContact";
 import { RosterStatusBar } from "../components/RosterStatusBar";
+import { RosterSuggest } from "../components/RosterSuggest";
+import type { OptimiserChange, OptimiserInput } from "@eebra/core/optimiser";
 import { FirstTimeTip } from "../components/FirstTimeTip";
 import { useFirstTip } from "../hooks/use-first-tip";
 import { usePhoneLayout } from "../hooks/use-phone-layout";
@@ -40,7 +42,9 @@ import { useOwnerStores } from "../hooks/use-owner-stores";
 import {
   ApiRejection,
   assignRosterShift,
+  assignRosterShiftIfUnchanged,
   clearRosterShift,
+  clearRosterShiftIfUnchanged,
   tickRosterShift,
   fetchRosterWeek,
   fillRosterWeek,
@@ -192,6 +196,17 @@ function formatStamp(iso: string): string {
 function weeksBetween(fromWeekStart: string, toWeekStart: string): number {
   const dayCount = (Date.parse(`${toWeekStart}T00:00:00Z`) - Date.parse(`${fromWeekStart}T00:00:00Z`)) / 86_400_000;
   return Math.round(dayCount / 7);
+}
+
+// Everything about the week's shifts that a suggestion depends on, so a suggestion made on an older roster
+// is never applied
+function shiftsSignatureOf(list: readonly RosterShiftView[]): string {
+  return list
+    .map((shift) =>
+      [shift.date, shift.staffId, shift.templateId, shift.startTime, shift.endTime, shift.absence ? "away" : "", shift.coversStaffId ?? "", shift.updatedAt].join("|"),
+    )
+    .sort()
+    .join(";");
 }
 
 function cellKey(staffId: string, date: string): string {
@@ -1377,6 +1392,105 @@ export function RosterPage() {
     }
   }
 
+  // Suggest cheapest roster: the week as the optimiser sees it. Shifts of removed staff are left out, as on the grid.
+  const shiftsSignature = shiftsSignatureOf(shifts);
+  function optimiserInputFor(rearrange: boolean): OptimiserInput {
+    return {
+      store: chosenStore ?? { awardCode: null, jurisdiction: null, holidayRegion: null, spanException: null, inBrokenHill: false, hospitalityBusiness: null, weekStartDay, openingHours: null },
+      weekStart,
+      today,
+      locked: weekLocked,
+      people: team.staff,
+      templates: team.templates,
+      shifts,
+      nearbyShifts: week.nearbyShifts,
+      timeOff: week.timeOff,
+      availability: week.availability,
+      rearrange,
+    };
+  }
+
+  // Saves a suggestion one change at a time through the usual routes, only if the week is still as it was
+  // when the suggestion was made. Answers the line to show afterwards.
+  async function applySuggestion(
+    changes: OptimiserChange[],
+    signature: string,
+    progress: (done: number, total: number) => void,
+  ): Promise<string> {
+    const applyingFor = weekKey;
+    const applyStore = selectedStoreId;
+    const applyWeek = weekStart;
+    const teamIds = new Set(team.staff.map((member) => member.staffId));
+    setFilling(true);
+    setSaveProblem("");
+    try {
+      let fetched: RosterWeekView;
+      try {
+        fetched = await fetchRosterWeek(applyStore, applyWeek);
+      } catch (caught) {
+        return `Nothing was saved. ${describeFailure(caught)}`;
+      }
+      setWeek((current) => (current.key !== applyingFor ? current : { ...current, ...weekPartsOf(fetched) }));
+      if (fetched.status === "locked") return "This week was locked meanwhile, so nothing was saved.";
+      if (shiftsSignatureOf(fetched.shifts.filter((shift) => teamIds.has(shift.staffId))) !== signature) {
+        return "The roster changed since the suggestion, so nothing was saved. Suggest again to see changes for the roster as it is now.";
+      }
+      // Time off or availability approved since the suggestion was made
+      const templateTimes = new Map(team.templates.map((template) => [template.templateId, template]));
+      const clash = changes.find((change) => {
+        if (change.kind === "remove" || change.templateId === null) return false;
+        const template = templateTimes.get(change.templateId);
+        if (!template) return true;
+        return (
+          timeOffOn(fetched.timeOff ?? [], change.staffId, change.date) !== null ||
+          !shiftInsideAvailability(
+            { staffId: change.staffId, date: change.date, startTime: template.startTime, endTime: template.endTime },
+            fetched.availability ?? [],
+          )
+        );
+      });
+      if (clash) {
+        return "Time off, availability or shifts changed since the suggestion, so nothing was saved. Suggest again.";
+      }
+      // New shifts go in before any are taken off, so a stop part way never leaves a day with fewer people on
+      const ordered = [...changes].sort((left, right) => Number(left.kind === "remove") - Number(right.kind === "remove"));
+      // Each save is refused (409) if its box changed after this check, so an edit another manager makes
+      // meanwhile, such as a sick call, is never overwritten
+      const savedStamps = new Map(fetched.shifts.map((shift) => [cellKey(shift.staffId, shift.date), shift.updatedAt]));
+      let saved = 0;
+      for (const change of ordered) {
+        progress(saved, ordered.length);
+        const key = cellKey(change.staffId, change.date);
+        const stamp = savedStamps.get(key) ?? null;
+        try {
+          let result: RosterShiftView | undefined;
+          if (change.kind === "remove" || change.templateId === null) {
+            if (stamp !== null) await clearRosterShiftIfUnchanged(applyStore, applyWeek, change.date, change.staffId, stamp);
+          } else {
+            result = await assignRosterShiftIfUnchanged(applyStore, applyWeek, change.date, change.staffId, change.templateId, stamp);
+          }
+          setWeek((current) => {
+            if (current.key !== applyingFor) return current;
+            const others = current.shifts.filter((shift) => cellKey(shift.staffId, shift.date) !== key);
+            return { ...current, shifts: result ? [...others, result] : others };
+          });
+          saved += 1;
+        } catch (caught) {
+          try {
+            const again = await fetchRosterWeek(applyStore, applyWeek);
+            setWeek((current) => (current.key !== applyingFor ? current : { ...current, ...weekPartsOf(again) }));
+          } catch {
+            // The message below is enough
+          }
+          return `Saved ${saved} of ${ordered.length} changes, then stopped: ${describeFailure(caught)}`;
+        }
+      }
+      return saved === 1 ? "1 change saved." : `${saved} changes saved.`;
+    } finally {
+      setFilling(false);
+    }
+  }
+
   function chooseStore(nextStoreId: string) {
     setSaveProblem("");
     pickStore(nextStoreId);
@@ -1423,6 +1537,25 @@ export function RosterPage() {
     return status === "uncovered" || status === "short";
   });
   const anyNobodyOn = problemDays.some((date) => coverByDate.get(date)?.cover.status === "uncovered");
+
+  // Why Suggest cheapest roster can't run here, if it can't
+  let suggestBlocked: { text: string; linkTo: string | null; linkText: string } | null = null;
+  if (!storeCostable) {
+    suggestBlocked = {
+      text: "Suggestions need the store's award and state, so Eebra can price each shift.",
+      linkTo: isOwner ? "/stores" : null,
+      linkText: "Set them",
+    };
+  } else if (!openingHours) {
+    suggestBlocked = {
+      text: "Suggestions need opening hours, so Eebra knows how many people the store needs on.",
+      linkTo: isOwner ? "/stores" : null,
+      linkText: "Set opening hours",
+    };
+  } else if (days.every((date) => date <= today)) {
+    suggestBlocked = { text: "Every day this week has started or passed, so there is nothing left to suggest.", linkTo: null, linkText: "" };
+  }
+  const suggestUseful = !suggestBlocked && problemDays.some((date) => date > today);
 
   // The cream band's wage cost card, and an amber box when the store or someone can't be costed
   let bandAside: ReactNode = null;
@@ -1499,6 +1632,7 @@ export function RosterPage() {
   const tip = useFirstTip(canManage ? profile : null, [
     { id: "rosterTapShift", when: canEditWeek },
     { id: "rosterFill", when: canEditWeek && fillPlan.add.length > 0 },
+    { id: "rosterSuggest", when: canEditWeek && suggestUseful },
     { id: "rosterPublish", when: canEditWeek && week.lifecycle.status === "draft" && shifts.length > 0 },
     { id: "rosterSickCall", when: canEditWeek && shifts.length > 0 },
     // Phones show every tick box under the day list already
@@ -1509,6 +1643,8 @@ export function RosterPage() {
       ? "Pick a shift beside each person to put them on, or pick another to change it"
       : "Click an empty box to add a shift, or click a shift to change it, clear it or record a sick call",
     rosterFill: "Fill from standing shifts puts everyone's usual shifts into the empty boxes in one tap. Nothing already on the roster is replaced",
+    rosterSuggest:
+      "Gaps in cover? Suggest cheapest roster fills them with the cheapest people who are free. You see every change, and the cost, before anything is saved",
     rosterPublish: "Staff only see this roster once you press Publish. Changes after that wait for Publish changes",
     rosterSickCall: `Someone can't come in? Tap their shift and pick "Called in sick"`,
     rosterCostChip: "A chip with an arrow on a shift opens a box under the grid, for things only you know, like extra hours agreed in writing",
@@ -1845,6 +1981,21 @@ export function RosterPage() {
             <p className="bannerNotice rosterFillDone" role="status">
               {fillResult.text}
             </p>
+          )}
+
+          {ready && hasTeam && !weekLocked && (
+            <RosterSuggest
+              key={weekKey}
+              shiftsSignature={shiftsSignature}
+              buildInput={optimiserInputFor}
+              published={week.lifecycle.status === "published"}
+              blocked={suggestBlocked}
+              staffNames={staffNames}
+              templates={team.templates}
+              describeCover={(cover) => cover.gaps.map((gap) => describeGap(gap, cover.minStaff)).join(", ")}
+              busy={filling || busyCells.length > 0}
+              onApply={applySuggestion}
+            />
           )}
 
           {ready && hasTeam && !openingHours && (

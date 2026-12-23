@@ -439,6 +439,29 @@ export function assignRosterShift(
   );
 }
 
+// For changes worked out from an earlier view of the week: expectUpdatedAt null means the box must still be
+// empty, a stamp means the shift there must still be that one, otherwise the server answers 409
+export function assignRosterShiftIfUnchanged(
+  storeId: string,
+  weekStart: string,
+  date: string,
+  staffId: string,
+  templateId: string,
+  expectUpdatedAt: string | null,
+): Promise<RosterShiftView> {
+  return callApi<RosterShiftView>(rosterShiftRoute(storeId, weekStart, date, staffId), "PUT", { templateId, expectUpdatedAt });
+}
+
+export async function clearRosterShiftIfUnchanged(
+  storeId: string,
+  weekStart: string,
+  date: string,
+  staffId: string,
+  expectUpdatedAt: string,
+): Promise<void> {
+  await callApi<void>(`${rosterShiftRoute(storeId, weekStart, date, staffId)}?expectUpdatedAt=${encodeURIComponent(expectUpdatedAt)}`, "DELETE");
+}
+
 export interface ShiftTickChange {
   extraHoursAgreed?: boolean;
   noSchoolToday?: boolean;

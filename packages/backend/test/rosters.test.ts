@@ -255,6 +255,71 @@ describe("rosters", () => {
       assert.equal((await call("DELETE", cell(futureWeek, addDaysTo(futureWeek, 1)), { token })).status, 204);
       assert.equal(dynamo.partition(`STORE#${storeId}`, "ROSTER#").length, 0);
     });
+
+    it("with expectUpdatedAt, clears only the shift it expects and refuses one changed or cleared meanwhile", async () => {
+      const date = addDaysTo(pastWeek, 2);
+      const first = await assign(pastWeek, date);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      const second = await assign(pastWeek, date, lateTemplate);
+      const stale = await call("DELETE", `${cell(pastWeek, date)}?expectUpdatedAt=${encodeURIComponent(first.body.updatedAt)}`, { token });
+      assert.equal(stale.status, 409, stale.text);
+      assert.equal(dynamo.partition(`STORE#${storeId}`, `ROSTER#${pastWeek}#SHIFT#`).length, 1, "the newer shift stays");
+      const fresh = await call("DELETE", `${cell(pastWeek, date)}?expectUpdatedAt=${encodeURIComponent(second.body.updatedAt)}`, { token });
+      assert.equal(fresh.status, 204, fresh.text);
+      assert.equal(dynamo.partition(`STORE#${storeId}`, `ROSTER#${pastWeek}#SHIFT#`).length, 0);
+      const gone = await call("DELETE", `${cell(pastWeek, date)}?expectUpdatedAt=${encodeURIComponent(second.body.updatedAt)}`, { token });
+      assert.equal(gone.status, 409, "already cleared counts as changed");
+    });
+
+    it("refuses a bad expectUpdatedAt and any other query field", async () => {
+      const date = addDaysTo(pastWeek, 2);
+      await assign(pastWeek, date);
+      for (const query of ["expectUpdatedAt=yesterday", "expectUpdatedAt=", "other=1", "expectUpdatedAt=2026-01-01T00:00:00.000Z&expectUpdatedAt=2026-01-01T00:00:00.000Z"]) {
+        const reply = await call("DELETE", `${cell(pastWeek, date)}?${query}`, { token });
+        assert.equal(reply.status, 400, query);
+      }
+      assert.equal(dynamo.partition(`STORE#${storeId}`, `ROSTER#${pastWeek}#SHIFT#`).length, 1);
+    });
+  });
+
+  describe("assigning with expectUpdatedAt", () => {
+    it("null puts a shift only into an empty box", async () => {
+      const date = addDaysTo(pastWeek, 2);
+      const empty = await assign(pastWeek, date, templateId, staffId, { expectUpdatedAt: null });
+      assert.equal(empty.status, 200, empty.text);
+      const filled = await assign(pastWeek, date, lateTemplate, staffId, { expectUpdatedAt: null });
+      assert.equal(filled.status, 409);
+      assert.match(filled.body.error, /already has a shift/);
+      const saved = dynamo.partition(`STORE#${storeId}`, `ROSTER#${pastWeek}#SHIFT#`);
+      assert.equal(saved.length, 1);
+      assert.equal(saved[0]!.templateId, templateId, "the first shift was kept");
+    });
+
+    it("a stamp replaces only the shift it expects, never one changed meanwhile, such as a sick call", async () => {
+      const date = addDaysTo(pastWeek, 2);
+      const first = await assign(pastWeek, date);
+      const sick = await call("PATCH", cell(pastWeek, date), {
+        token,
+        body: { updatedAt: first.body.updatedAt, absence: { reason: "sick", note: null, paidLeave: false } },
+      });
+      assert.equal(sick.status, 200, sick.text);
+      const stale = await assign(pastWeek, date, lateTemplate, staffId, { expectUpdatedAt: first.body.updatedAt });
+      assert.equal(stale.status, 409);
+      assert.match(stale.body.error, /just changed somewhere else/);
+      assert.equal((dynamo.get(`STORE#${storeId}`, `ROSTER#${pastWeek}#SHIFT#${date}#${staffId}`)!.absence as { reason: string } | undefined)?.reason, "sick");
+      const fresh = await assign(pastWeek, date, lateTemplate, staffId, { expectUpdatedAt: sick.body.updatedAt });
+      assert.equal(fresh.status, 200, fresh.text);
+      assert.equal(fresh.body.templateName, "Late");
+    });
+
+    it("refuses a bad stamp, and a stamp together with a cover", async () => {
+      const date = addDaysTo(pastWeek, 2);
+      assert.equal((await assign(pastWeek, date, templateId, staffId, { expectUpdatedAt: "soon" })).status, 400);
+      assert.equal((await assign(pastWeek, date, templateId, staffId, { expectUpdatedAt: 5 })).status, 400);
+      const both = await assign(pastWeek, date, templateId, staffId, { expectUpdatedAt: "2026-01-01T00:00:00.000Z", coversStaffId: otherStaff });
+      assert.equal(both.status, 400);
+      assert.equal(dynamo.partition(`STORE#${storeId}`, "ROSTER#").length, 0);
+    });
   });
 
   describe("ticks, sick calls and cover", () => {

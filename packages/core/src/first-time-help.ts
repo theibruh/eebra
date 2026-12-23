@@ -11,6 +11,7 @@ export const TIP_IDS = [
   "rosterFill",
   "rosterPublish",
   "rosterCostChip",
+  "rosterSuggest",
   // Staff page
   "staffStandingTab",
   "staffTap",

@@ -396,6 +396,18 @@ rostersRouter.get("/:weekStart", async (req, res) => {
   });
 });
 
+const STAMP_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?Z$/;
+
+type ExpectedStamp = { ok: true; stamp: string | null | undefined } | { ok: false; message: string };
+
+// Reads an optional expectUpdatedAt: missing (no check), null (the cell must be empty) or a saved updatedAt
+function readExpectedStamp(raw: unknown): ExpectedStamp {
+  if (raw === undefined) return { ok: true, stamp: undefined };
+  if (raw === null) return { ok: true, stamp: null };
+  if (typeof raw === "string" && STAMP_PATTERN.test(raw)) return { ok: true, stamp: raw };
+  return { ok: false, message: "expectUpdatedAt must be null or the shift's updatedAt" };
+}
+
 // Assigns a template to one cell. With coversStaffId the cell must be empty and the covered person's
 // shift that day must be marked absent, both checked in the same transaction.
 rostersRouter.put("/:weekStart/shifts/:date/:staffId", async (req, res) => {
@@ -411,9 +423,20 @@ rostersRouter.put("/:weekStart/shifts/:date/:staffId", async (req, res) => {
     res.status(400).json({ error: "A valid template id is required" });
     return;
   }
-  const unknownKey = Object.keys(fields).find((key) => key !== "templateId" && key !== "coversStaffId");
+  const unknownKey = Object.keys(fields).find((key) => key !== "templateId" && key !== "coversStaffId" && key !== "expectUpdatedAt");
   if (unknownKey !== undefined) {
     res.status(400).json({ error: `Unknown field: ${unknownKey}` });
+    return;
+  }
+  // Optional, for changes made from an older view of the week (Suggest cheapest roster): null means the cell
+  // must still be empty, a stamp means the shift there must still be the one with that updatedAt
+  const expected = readExpectedStamp(fields.expectUpdatedAt);
+  if (!expected.ok) {
+    res.status(400).json({ error: expected.message });
+    return;
+  }
+  if (expected.stamp !== undefined && expected.stamp !== null && fields.coversStaffId !== undefined) {
+    res.status(400).json({ error: "A cover shift goes into an empty box, so it can't replace a shift" });
     return;
   }
   // Optional: this new shift covers for someone away that day. Then the cell must be empty, so cover
@@ -479,7 +502,11 @@ rostersRouter.put("/:weekStart/shifts/:date/:staffId", async (req, res) => {
             Put: {
               TableName: rosterTableName,
               Item: shiftRecord,
-              ...(coversStaffId !== null ? { ConditionExpression: "attribute_not_exists(PK)" } : {}),
+              ...(coversStaffId !== null || expected.stamp === null
+                ? { ConditionExpression: "attribute_not_exists(PK)" }
+                : typeof expected.stamp === "string"
+                  ? { ConditionExpression: "updatedAt = :expected", ExpressionAttributeValues: { ":expected": expected.stamp } }
+                  : {}),
             },
           },
           ...(coversStaffId !== null ? [coveredShiftCheck(storePartition, weekStart, shiftPath.date, coversStaffId)] : []),
@@ -492,7 +519,12 @@ rostersRouter.put("/:weekStart/shifts/:date/:staffId", async (req, res) => {
       return;
     }
     if (conditionFailedAt(caught, 1)) {
-      res.status(409).json({ error: `${staffMember.fullName} already has a shift that day. Reload to see it` });
+      res.status(409).json({
+        error:
+          typeof expected.stamp === "string"
+            ? `${staffMember.fullName}'s shift that day was just changed somewhere else. Reload to see it`
+            : `${staffMember.fullName} already has a shift that day. Reload to see it`,
+      });
       return;
     }
     if (conditionFailedAt(caught, 2)) {
@@ -617,6 +649,20 @@ rostersRouter.delete("/:weekStart/shifts/:date/:staffId", async (req, res) => {
   const shiftPath = checkShiftPath(req.params.date, req.params.staffId, weekStart, res);
   if (!shiftPath) return;
 
+  // Optional ?expectUpdatedAt=<stamp>: only clear the shift if it is still the one with that updatedAt
+  // (Suggest cheapest roster), so a shift changed meanwhile is never cleared by mistake
+  const unknownQuery = Object.keys(req.query).find((key) => key !== "expectUpdatedAt");
+  if (unknownQuery !== undefined) {
+    res.status(400).json({ error: `Unknown query field: ${unknownQuery}` });
+    return;
+  }
+  const expected = readExpectedStamp(req.query.expectUpdatedAt);
+  if (!expected.ok || expected.stamp === null) {
+    res.status(400).json({ error: expected.ok ? "expectUpdatedAt must be the shift's updatedAt" : expected.message });
+    return;
+  }
+  const expectedStamp = expected.stamp;
+
   const storePartition = `STORE#${readGatedStore(res).storeId}`;
   // Clearing a shift moves the week's updatedAt, so a publish can tell the week changed. Clearing an
   // empty cell is not an error, so the grid can retry safely, and it leaves the week untouched.
@@ -640,7 +686,9 @@ rostersRouter.delete("/:weekStart/shifts/:date/:staffId", async (req, res) => {
             Delete: {
               TableName: rosterTableName,
               Key: { PK: storePartition, SK: rosterShiftKey(weekStart, shiftPath.date, shiftPath.staffId) },
-              ConditionExpression: "attribute_exists(PK)",
+              ...(expectedStamp === undefined
+                ? { ConditionExpression: "attribute_exists(PK)" }
+                : { ConditionExpression: "updatedAt = :expected", ExpressionAttributeValues: { ":expected": expectedStamp } }),
             },
           },
         ],
@@ -649,6 +697,10 @@ rostersRouter.delete("/:weekStart/shifts/:date/:staffId", async (req, res) => {
   } catch (caught) {
     if (conditionFailedAt(caught, 0)?.existed) {
       res.status(409).json({ error: LOCKED_MESSAGE });
+      return;
+    }
+    if (expectedStamp !== undefined && conditionFailedAt(caught, 1)) {
+      res.status(409).json({ error: "This shift was just changed or cleared somewhere else. Reload to see it" });
       return;
     }
     if (conditionFailedAt(caught, 0) || conditionFailedAt(caught, 1)) {
