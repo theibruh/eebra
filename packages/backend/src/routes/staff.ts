@@ -649,6 +649,11 @@ staffRouter.delete("/:staffId", async (req, res) => {
         ConditionExpression: "attribute_exists(PK) AND attribute_not_exists(userId)",
       }),
     );
+    // Their kiosk PIN goes too. A PIN left behind would do nothing (the kiosk needs the Staff list entry),
+    // but it would block the store's delete.
+    await staffDocClient.send(
+      new DeleteCommand({ TableName: staffTableName, Key: { PK: `STORE#${storeIdFrom(res)}`, SK: `PIN#${staffId}` } }),
+    );
     res.status(204).end();
   } catch (caught) {
     if (caught instanceof ConditionalCheckFailedException) {

@@ -13,7 +13,7 @@ export interface Route {
   path: string;
   body?: unknown;
   // What kind of route it is, which decides who may use it
-  kind: "storeScoped" | "ownerOnly" | "team" | "me" | "my" | "self";
+  kind: "storeScoped" | "ownerOnly" | "team" | "me" | "my" | "self" | "kiosk";
   // The store the path belongs to, for store scoped routes
   store?: "A1" | "A2";
 }
@@ -68,6 +68,15 @@ export function allRoutes(w: World): Route[] {
     store("GET requests", "GET", `${a1}/requests?today=${today}`),
     store("POST request", "POST", `${a1}/requests`, { staffId: ids.staff, kind: "unavailable", startDate: later, endDate: later, today }),
     store("POST request decision", "POST", `${a1}/requests/${today}/${SPARE_REQUEST_ID}/decision`, { action: "reject" }),
+    store("GET kiosks", "GET", `${a1}/kiosks`),
+    store("POST kiosk", "POST", `${a1}/kiosks`, { label: "Front counter" }),
+    store("POST kiosk revoke", "POST", `${a1}/kiosks/${SPARE_REQUEST_ID}/revoke`, {}),
+    store("GET pins", "GET", `${a1}/pins`),
+    store("PUT pin", "PUT", `${a1}/pins/${ids.staff}`, { pin: "4821" }),
+    store("DELETE pin", "DELETE", `${a1}/pins/${ids.staff}`),
+    // A kiosk tablet uses its own key, never a person's sign in, so every token sweep must be refused (kiosk.test.ts covers the key)
+    { label: "GET /kiosk/me", method: "GET", path: "/kiosk/me", kind: "kiosk" },
+    { label: "POST /kiosk/check-pin", method: "POST", path: "/kiosk/check-pin", body: { staffId: ids.staff, pin: "4821" }, kind: "kiosk" },
     store("GET availability", "GET", `${a1}/availability?today=${today}`),
     store("POST availability", "POST", `${a1}/availability`, { staffId: ids.staff, days: WEEK_DAYS, effectiveFrom: later, today }),
     store("POST availability decision", "POST", `${a1}/availability/${ids.staff}/${later}/${SPARE_REQUEST_ID}/decision`, { action: "reject" }),

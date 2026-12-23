@@ -11,6 +11,9 @@ import { managersRouter } from "./routes/managers";
 import { myRequestsRouter, storeRequestsRouter } from "./routes/requests";
 import { myAvailabilityRouter, storeAvailabilityRouter } from "./routes/availability";
 import { myRosterRouter } from "./routes/my-roster";
+import { kiosksRouter } from "./routes/kiosks";
+import { kioskPinsRouter } from "./routes/kiosk-pins";
+import { kioskRouter } from "./routes/kiosk";
 import { authGuard } from "./middleware/auth-guard";
 import "./augmentations";
 
@@ -27,6 +30,8 @@ eebraApp.use("/managers", authGuard, managersRouter);
 eebraApp.use("/my/requests", authGuard, myRequestsRouter);
 eebraApp.use("/my/availability", authGuard, myAvailabilityRouter);
 eebraApp.use("/my/roster", authGuard, myRosterRouter);
+// A kiosk tablet signs in with its own key (kioskGuard inside the router), never a person's token
+eebraApp.use("/kiosk", kioskRouter);
 
 // The store scoped mounts must come before /stores, otherwise the owner only stores router would catch their paths first
 eebraApp.use("/stores/:storeId/staff", authGuard, staffRouter);
@@ -34,6 +39,8 @@ eebraApp.use("/stores/:storeId/shift-templates", authGuard, shiftTemplatesRouter
 eebraApp.use("/stores/:storeId/rosters", authGuard, rostersRouter);
 eebraApp.use("/stores/:storeId/requests", authGuard, storeRequestsRouter);
 eebraApp.use("/stores/:storeId/availability", authGuard, storeAvailabilityRouter);
+eebraApp.use("/stores/:storeId/kiosks", authGuard, kiosksRouter);
+eebraApp.use("/stores/:storeId/pins", authGuard, kioskPinsRouter);
 eebraApp.use("/stores", authGuard, storesRouter);
 
 // Anything that matched no route
