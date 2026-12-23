@@ -15,6 +15,7 @@ import {
   type ShiftTemplateDetails,
   type ShiftTemplateView,
 } from "../api-client";
+import { FormField } from "../components/FormField";
 import "./stores-page.css";
 import "./shift-templates-page.css";
 
@@ -70,43 +71,6 @@ function draftFromTemplate(row: ShiftTemplateView): TemplateFormDraft {
     endTime: row.endTime,
     unpaidBreakMinutes: String(row.unpaidBreakMinutes),
   };
-}
-
-interface LabeledInputProps {
-  fieldId: string;
-  label: string;
-  value: string;
-  onChange: (next: string) => void;
-  inputType?: "text" | "time" | "number";
-  maxLength?: number;
-  hint?: string;
-  autoFocus?: boolean;
-  min?: number;
-  max?: number;
-  step?: number;
-}
-
-function LabeledInput(props: LabeledInputProps) {
-  return (
-    <div>
-      <label className="fieldLabel" htmlFor={props.fieldId}>
-        {props.label}
-      </label>
-      <input
-        id={props.fieldId}
-        className="textField"
-        type={props.inputType ?? "text"}
-        value={props.value}
-        maxLength={props.maxLength}
-        autoFocus={props.autoFocus}
-        min={props.min}
-        max={props.max}
-        step={props.step}
-        onChange={(event) => props.onChange(event.target.value)}
-      />
-      {props.hint && <p className="fieldHint">{props.hint}</p>}
-    </div>
-  );
 }
 
 export function ShiftTemplatesPage() {
@@ -368,7 +332,7 @@ export function ShiftTemplatesPage() {
                     </p>
                   )}
                   <div className="shiftFormGrid">
-                    <LabeledInput
+                    <FormField
                       fieldId="shiftName"
                       label="Shift name"
                       value={draft.name}
@@ -377,14 +341,14 @@ export function ShiftTemplatesPage() {
                       hint="For example Open, Mid or Close."
                       onChange={(next) => setDraftField("name", next)}
                     />
-                    <LabeledInput
+                    <FormField
                       fieldId="shiftStart"
                       label="Start time"
                       inputType="time"
                       value={draft.startTime}
                       onChange={(next) => setDraftField("startTime", next)}
                     />
-                    <LabeledInput
+                    <FormField
                       fieldId="shiftEnd"
                       label="End time"
                       inputType="time"
@@ -392,7 +356,7 @@ export function ShiftTemplatesPage() {
                       hint="An end time earlier than the start means the shift runs past midnight."
                       onChange={(next) => setDraftField("endTime", next)}
                     />
-                    <LabeledInput
+                    <FormField
                       fieldId="shiftBreak"
                       label="Unpaid break in minutes"
                       inputType="number"
