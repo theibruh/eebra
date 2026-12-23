@@ -37,7 +37,7 @@ function record(overrides: Partial<PayClockRecord> = {}): PayClockRecord {
     breaks: [],
     outAt: at(TUESDAY, "13:00"),
     status: "closed",
-    rostered: { date: TUESDAY, startTime: "09:00", endTime: "13:00", startAt: at(TUESDAY, "09:00"), endAt: at(TUESDAY, "13:00") },
+    rostered: { date: TUESDAY, startTime: "09:00", endTime: "13:00", unpaidBreakMinutes: 0, startAt: at(TUESDAY, "09:00"), endAt: at(TUESDAY, "13:00") },
     needsDecision: [],
     ...overrides,
   };
@@ -128,16 +128,18 @@ test("an early start or late finish paid by the roster only once a manager choos
   assert.equal(recordPay(early, [decision("earlyStart", "rostered", { timeId: "OTHER" })], AFTER_WEEK).paidMinutes, 310);
 });
 
-test("breaks of 20 minutes or more come off, shorter ones are paid rest breaks, and only the part inside the paid time", () => {
+test("breaks of 30 minutes or more come off, shorter ones are paid rest breaks, and only the part inside the paid time", () => {
   const breaks = [
     { startAt: at(TUESDAY, "10:00"), endAt: at(TUESDAY, "10:10") },
-    { startAt: at(TUESDAY, "11:00", 30), endAt: at(TUESDAY, "11:30", 10) },
+    { startAt: at(TUESDAY, "11:00", 30), endAt: at(TUESDAY, "11:40", 10) },
   ];
   const pay = recordPay(record({ breaks }), [], AFTER_WEEK);
-  // The 10 minute break is paid; the long one is 11:01 to 11:30 once rounded in the person's favour
-  assert.equal(pay.unpaidBreakMinutes, 29);
-  assert.equal(pay.paidMinutes, 240 - 29);
-  assert.equal(PAID_BREAK_UNDER_MINUTES, 20);
+  // The 10 minute break is paid; the long one is 11:01 to 11:40 once rounded in the person's favour
+  assert.equal(pay.unpaidBreakMinutes, 39);
+  assert.equal(pay.paidMinutes, 240 - 39);
+  assert.equal(PAID_BREAK_UNDER_MINUTES, 30);
+  // A 20 minute rest break (Restaurant and Hospitality) is paid
+  assert.equal(recordPay(record({ breaks: [{ startAt: at(TUESDAY, "10:00"), endAt: at(TUESDAY, "10:20") }] }), [], AFTER_WEEK).paidMinutes, 240);
   // A break before a rostered start that is being paid from the roster doesn't come off twice
   const before = recordPay(
     record({ inAt: at(TUESDAY, "08:00"), breaks: [{ startAt: at(TUESDAY, "08:10"), endAt: at(TUESDAY, "09:10") }], needsDecision: ["earlyStart"] }),
@@ -198,7 +200,7 @@ test("a shift past midnight keeps the day it started, and the engine gets the sa
     date: "2027-03-12",
     inAt: at("2027-03-12", "22:00"),
     outAt: at("2027-03-13", "02:00"),
-    rostered: { date: "2027-03-12", startTime: "22:00", endTime: "02:00", startAt: at("2027-03-12", "22:00"), endAt: at("2027-03-13", "02:00") },
+    rostered: { date: "2027-03-12", startTime: "22:00", endTime: "02:00", unpaidBreakMinutes: 0, startAt: at("2027-03-12", "22:00"), endAt: at("2027-03-13", "02:00") },
   });
   const { shifts } = clockedShifts(SYD, [night], [], [], AFTER_WEEK);
   assert.equal(shifts[0]!.date, "2027-03-12");
@@ -224,7 +226,7 @@ test("a clock in before midnight for a shift starting after it says the roster t
     date: "2027-03-10",
     inAt: at(TUESDAY, "23:50"),
     outAt: at("2027-03-10", "04:00"),
-    rostered: { date: "2027-03-10", startTime: "00:30", endTime: "04:00", startAt: at("2027-03-10", "00:30"), endAt: at("2027-03-10", "04:00") },
+    rostered: { date: "2027-03-10", startTime: "00:30", endTime: "04:00", unpaidBreakMinutes: 0, startAt: at("2027-03-10", "00:30"), endAt: at("2027-03-10", "04:00") },
     needsDecision: ["earlyStart"],
   });
   const { shifts, problems } = clockedShifts(SYD, [early], [], [], AFTER_WEEK);
@@ -278,15 +280,15 @@ test("worked example 2: a part timer 30 minutes early is paid that half hour as 
   near(fromRoster, 4 * PERMANENT_CENTS);
 });
 
-test("worked example 3: a 20 minute meal break instead of the rostered 30 costs 10 more minutes, a 15 minute one is paid", () => {
-  const roster = [rosterShift(TUESDAY, "09:00", "17:00", { unpaidBreakMinutes: 30 })];
-  const rostered = { date: TUESDAY, startTime: "09:00", endTime: "17:00", startAt: at(TUESDAY, "09:00"), endAt: at(TUESDAY, "17:00") };
+test("worked example 3: a 30 minute meal break instead of the rostered hour costs 30 more minutes, a 20 minute one is paid", () => {
+  const roster = [rosterShift(TUESDAY, "09:00", "17:00", { unpaidBreakMinutes: 60 })];
+  const rostered = { date: TUESDAY, startTime: "09:00", endTime: "17:00", unpaidBreakMinutes: 60, startAt: at(TUESDAY, "09:00"), endAt: at(TUESDAY, "17:00") };
+  const thirty = record({ outAt: at(TUESDAY, "17:00"), rostered, breaks: [{ startAt: at(TUESDAY, "12:00"), endAt: at(TUESDAY, "12:30") }] });
+  near(weekCents(weekInput({ shifts: roster, records: [thirty] })), 7.5 * CASUAL_CENTS);
   const twenty = record({ outAt: at(TUESDAY, "17:00"), rostered, breaks: [{ startAt: at(TUESDAY, "12:00"), endAt: at(TUESDAY, "12:20") }] });
-  near(weekCents(weekInput({ shifts: roster, records: [twenty] })), (460 / 60) * CASUAL_CENTS);
-  const fifteen = record({ outAt: at(TUESDAY, "17:00"), rostered, breaks: [{ startAt: at(TUESDAY, "12:00"), endAt: at(TUESDAY, "12:15") }] });
-  near(weekCents(weekInput({ shifts: roster, records: [fifteen] })), 8 * CASUAL_CENTS);
+  near(weekCents(weekInput({ shifts: roster, records: [twenty] })), 8 * CASUAL_CENTS);
   const asRostered = costRosterWeek(weekInput({ shifts: roster })).weekCents;
-  near(asRostered, 7.5 * CASUAL_CENTS);
+  near(asRostered, 7 * CASUAL_CENTS);
 });
 
 test("worked example 4: no rostered shift, approved, is paid; waiting or not approved costs nothing", () => {
@@ -341,4 +343,88 @@ test("invariants: never negative, more clocked minutes never cost less", () => {
     assert.ok(result >= previous, `${minutes} minutes cost ${result}, less than ${previous}`);
     previous = result;
   }
+});
+
+// Review fixes, 24 Dec 2026
+
+test("someone still clocked in, or a mistaken clock in with no shift, keeps today's roster shift in the estimate", () => {
+  const open = record({ outAt: null, status: "open" });
+  const stillIn = costClockedWeek(weekInput({ records: [open], today: TUESDAY, nowMillis: Date.parse(at(TUESDAY, "11:00")) }));
+  near(stillIn.cost.weekCents, 4 * CASUAL_CENTS);
+  assert.equal(stillIn.usesRosterForLaterDays, true);
+  const mistake = record({ timeId: "M", rostered: null, inAt: at(TUESDAY, "07:00"), outAt: at(TUESDAY, "07:02"), needsDecision: ["unrostered"] });
+  const withMistake = costClockedWeek(weekInput({ records: [mistake], today: TUESDAY, nowMillis: Date.parse(at(TUESDAY, "08:00")) }));
+  near(withMistake.cost.weekCents, 4 * CASUAL_CENTS);
+});
+
+test("a gap under 30 minutes between two records is paid, and records more than an hour apart are separate shifts", () => {
+  const first = record({ timeId: "A", outAt: at(TUESDAY, "11:00") });
+  const shortGap = record({ timeId: "B", inAt: at(TUESDAY, "11:25"), outAt: at(TUESDAY, "13:00") });
+  const merged = clockedShifts(SYD, [first, shortGap], [], [], AFTER_WEEK).shifts;
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0]!.unpaidBreakMinutes, 0);
+  const morning = record({ timeId: "A", outAt: at(TUESDAY, "10:00") });
+  const afternoon = record({ timeId: "B", inAt: at(TUESDAY, "14:00"), outAt: at(TUESDAY, "15:00") });
+  const apart = clockedShifts(SYD, [morning, afternoon], [], [], AFTER_WEEK).shifts;
+  assert.equal(apart.length, 2);
+  // Each is a casual shift of its own, topped up to the 3 hour minimum on its own (Fast Food 10.2)
+  near(weekCents(weekInput({ records: [morning, afternoon] })), 6 * CASUAL_CENTS, 6);
+});
+
+test("an approved clock in with no shift is all outside the roster: overtime for a Fast Food full timer, ordinary for a casual", () => {
+  const unrostered = record({ rostered: null, inAt: at(TUESDAY, "10:00"), outAt: at(TUESDAY, "14:00"), needsDecision: ["unrostered"] });
+  const approve = [decision("unrostered", "approve")];
+  const fullTimer = costClockedWeek(weekInput({ people: [person({ employmentType: "fullTime" })], shifts: [], records: [unrostered], decisions: approve }));
+  assert.equal(fullTimer.cost.shifts.get(shiftKey(TUESDAY, "P1"))!.overtimeHours, 4);
+  const casual = costClockedWeek(weekInput({ shifts: [], records: [unrostered], decisions: approve }));
+  assert.equal(casual.cost.shifts.get(shiftKey(TUESDAY, "P1"))!.overtimeHours, 0);
+});
+
+test("extra hours agreed in writing cover the rostered shift only, never everything clocked", () => {
+  const partTimer = person({ employmentType: "partTime", standingShifts: { ...emptyStandingShifts(), "2": "T4" } });
+  const roster = [rosterShift(TUESDAY, "09:00", "15:00", { extraHoursAgreed: true })];
+  const rostered = { date: TUESDAY, startTime: "09:00", endTime: "15:00", unpaidBreakMinutes: 0, startAt: at(TUESDAY, "09:00"), endAt: at(TUESDAY, "15:00") };
+  const long = record({ rostered, outAt: at(TUESDAY, "17:00"), needsDecision: ["lateFinish"] });
+  const { shifts } = clockedShifts(SYD, [long], [], roster, AFTER_WEEK);
+  assert.equal(shifts[0]!.agreedPaidMinutes, 360);
+  const result = costClockedWeek(weekInput({ people: [partTimer], shifts: roster, records: [long] }));
+  assert.equal(result.cost.shifts.get(shiftKey(TUESDAY, "P1"))!.overtimeHours, 2);
+});
+
+test("two clocked shifts on one day share that day's agreed hours (Retail part timer)", () => {
+  const retail = { ...weekInput().store, awardCode: "MA000004" as const };
+  const partTimer = person({ employmentType: "partTime", classification: { awardCode: "MA000004", levelId: "L1" }, standingShifts: { ...emptyStandingShifts(), "2": "T4" } });
+  const morning = record({ timeId: "A" });
+  const evening = record({ timeId: "B", rostered: null, inAt: at(TUESDAY, "15:00"), outAt: at(TUESDAY, "19:00"), needsDecision: ["unrostered"] });
+  const result = costClockedWeek(weekInput({ store: retail, people: [partTimer], records: [morning, evening], decisions: [decision("unrostered", "approve", { timeId: "B" })] }));
+  assert.equal(result.cost.shifts.get(shiftKey(TUESDAY, "P1"))!.overtimeHours, 4);
+});
+
+test("a shift clocked across the clocks going back is flagged", () => {
+  const night = record({
+    date: "2027-04-03",
+    inAt: at("2027-04-03", "22:00"),
+    outAt: new Date(Date.parse(at("2027-04-03", "22:00")) + 9 * 3600000).toISOString(),
+    rostered: null,
+    needsDecision: ["unrostered"],
+  });
+  const { problems } = clockedShifts(SYD, [night], [decision("unrostered", "approve")], [], Date.parse("2027-04-10T00:00:00Z"));
+  assert.deepEqual(problems, [{ staffId: "P1", date: "2027-04-03", kind: "clocksChanged" }]);
+});
+
+test("a shift clocked in just before midnight for the first day of the next week is costed in the week it started", () => {
+  const monday = "2027-03-15";
+  const early = record({
+    date: monday,
+    inAt: at("2027-03-14", "23:50"),
+    outAt: at(monday, "06:00"),
+    rostered: { date: monday, startTime: "00:00", endTime: "06:00", unpaidBreakMinutes: 0, startAt: at(monday, "00:00"), endAt: at(monday, "06:00") },
+    needsDecision: [],
+  });
+  const thisWeek = costClockedWeek(weekInput({ shifts: [], records: [early] }));
+  assert.equal(thisWeek.shifts.length, 1);
+  assert.ok(thisWeek.cost.weekCents > 0);
+  const nextWeek = costClockedWeek(weekInput({ weekStart: monday, shifts: [rosterShift(monday, "00:00", "06:00")], records: [early] }));
+  assert.equal(nextWeek.cost.weekCents, 0);
+  assert.ok(nextWeek.problems.some((problem) => problem.kind === "otherWeek"));
 });
