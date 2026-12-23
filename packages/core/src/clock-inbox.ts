@@ -1,0 +1,292 @@
+import { localMomentIn, utcFromLocal, type StoreTimeZone } from "./kiosk.ts";
+import { WEEKDAY_NAMES, isCalendarDate, isoWeekday } from "./roster-week.ts";
+import { formatClockTime, isClockTime } from "./shift-math.ts";
+import { readReason } from "./staff-requests.ts";
+import type { ClockBreak, DecisionKind } from "./clock-times.ts";
+
+// The manager's inbox for clock times: notes about early starts, late finishes, clock ins with no shift,
+// forgotten clock outs and people locked out of the kiosk, the decisions a manager makes on them, and the
+// plain words both the API and the website show. Pure, so both share it. Nothing here edits a clock time.
+
+// Notes
+
+// personHeld: a person locked out of the kiosk for the day after too many wrong PINs (no decision, a new PIN fixes it)
+export type NoteKind = DecisionKind | "personHeld";
+export const NOTE_KINDS: readonly NoteKind[] = ["earlyStart", "lateFinish", "unrostered", "missingClockOut", "personHeld"];
+
+// PK STORE#<storeId>, SK NOTE#<createdAt>#<noteId>. Written once when the thing happened, never reworded.
+// A note that needs a decision carries GSI1PK DECIDE#<storeId> until it is decided, so the waiting ones are one
+// small query. readBy holds who has seen it.
+export interface ClockNoteRecord {
+  PK: string;
+  SK: string;
+  orgId: string;
+  storeId: string;
+  noteId: string;
+  kind: NoteKind;
+  createdAt: string;
+  staffId: string;
+  // Name when the note was written, so it still reads right if the person is deleted later
+  fullName: string;
+  timeZone: StoreTimeZone;
+  // The clock record it is about (null for a kiosk lockout)
+  timeSK: string | null;
+  inAt: string | null;
+  outAt: string | null;
+  rosteredStartAt: string | null;
+  rosteredEndAt: string | null;
+  // Minutes early or late
+  minutes: number | null;
+  readBy: string[];
+  needsDecision: boolean;
+  resolvedAt?: string;
+  resolvedByEmail?: string;
+  resolvedChoice?: DecisionChoice;
+  resolvedFinishAt?: string | null;
+  GSI1PK?: string;
+  GSI1SK?: string;
+}
+
+// Owners plus up to 100 managers can each read a note once, so the list stays small
+export const READ_BY_CEILING = 120;
+// How many notes the inbox shows from each store, newest first
+export const INBOX_NOTES_PER_STORE = 50;
+// How many notes one "mark as read" may name
+export const MARK_READ_CEILING = 100;
+
+export function decisionGsiKey(storeId: string): string {
+  return `DECIDE#${storeId}`;
+}
+
+// Decisions
+
+export type DecisionChoice = "clockIn" | "clockOut" | "rostered" | "approve" | "reject" | "setFinish";
+
+export const DECISION_CHOICES: Record<DecisionKind, readonly DecisionChoice[]> = {
+  // Pay from the real clock in, or from the rostered start
+  earlyStart: ["clockIn", "rostered"],
+  // Pay to the real clock out, or to the rostered finish
+  lateFinish: ["clockOut", "rostered"],
+  unrostered: ["approve", "reject"],
+  missingClockOut: ["setFinish"],
+};
+
+export function isDecisionKind(raw: unknown): raw is DecisionKind {
+  return typeof raw === "string" && raw in DECISION_CHOICES;
+}
+
+// A reason is needed whenever the choice pays less than the clock shows, or sets a time the clock never saved
+export function reasonNeeded(choice: DecisionChoice): boolean {
+  return choice === "rostered" || choice === "reject" || choice === "setFinish";
+}
+
+export interface ClockDecisionInput {
+  kind: DecisionKind;
+  choice: DecisionChoice;
+  reason: string | null;
+  // Only for setFinish: the store's own date and time they finished
+  finishDate: string | null;
+  finishTime: string | null;
+}
+
+export type ClockDecisionReading = { ok: true; input: ClockDecisionInput } | { ok: false; message: string };
+
+export function readClockDecision(body: Record<string, unknown>): ClockDecisionReading {
+  if (!isDecisionKind(body.kind)) return { ok: false, message: "Kind must be earlyStart, lateFinish, unrostered or missingClockOut" };
+  const kind = body.kind;
+  const choices = DECISION_CHOICES[kind];
+  if (typeof body.choice !== "string" || !(choices as readonly string[]).includes(body.choice)) {
+    return { ok: false, message: `Choice must be ${choices.join(" or ")}` };
+  }
+  const choice = body.choice as DecisionChoice;
+  const reasonReading = readReason(body.reason);
+  if (!reasonReading.ok) return { ok: false, message: reasonReading.message };
+  if (reasonNeeded(choice) && reasonReading.reason === null) return { ok: false, message: "Add a reason for this choice" };
+  let finishDate: string | null = null;
+  let finishTime: string | null = null;
+  if (choice === "setFinish") {
+    if (typeof body.finishDate !== "string" || !isCalendarDate(body.finishDate)) return { ok: false, message: "Finish date must be YYYY-MM-DD" };
+    if (typeof body.finishTime !== "string" || !isClockTime(body.finishTime)) return { ok: false, message: "Finish time must be HH:MM" };
+    finishDate = body.finishDate;
+    finishTime = body.finishTime;
+  } else if (body.finishDate !== undefined || body.finishTime !== undefined) {
+    return { ok: false, message: "A finish time is only set for a missing clock out" };
+  }
+  return { ok: true, input: { kind, choice, reason: reasonReading.reason, finishDate, finishTime } };
+}
+
+// The longest shift a manager can set for a forgotten clock out
+export const LONGEST_SET_SHIFT_HOURS = 24;
+
+export type FinishPlan = { ok: true; finishAt: string } | { ok: false; message: string };
+
+// Checks a finish time a manager sets on a record closed with no clock out: after the clock in and every break
+// start, within 24 hours of the clock in, and not in the future.
+export function planFinish(
+  record: { inAt: string; breaks: ClockBreak[] },
+  zone: StoreTimeZone,
+  finishDate: string,
+  finishTime: string,
+  nowMillis: number,
+): FinishPlan {
+  const finish = utcFromLocal(zone, finishDate, finishTime);
+  const inAt = Date.parse(record.inAt);
+  if (finish <= inAt) return { ok: false, message: `The finish must be after they clocked in at ${momentWords(zone, record.inAt)}` };
+  for (const piece of record.breaks) {
+    if (finish < Date.parse(piece.startAt)) return { ok: false, message: `The finish must be after their break started at ${momentWords(zone, piece.startAt)}` };
+  }
+  if (finish - inAt > LONGEST_SET_SHIFT_HOURS * 3600000) return { ok: false, message: `The finish must be within ${LONGEST_SET_SHIFT_HOURS} hours of the clock in` };
+  if (finish > nowMillis) return { ok: false, message: "The finish can't be in the future" };
+  return { ok: true, finishAt: new Date(finish).toISOString() };
+}
+
+// Overstay: still clocked in this many minutes past the rostered finish, or null when not overstaying
+export function overstayNow(
+  record: { status: string; rostered: { endAt: string } | null; overstayMinutes: number },
+  nowMillis: number,
+): number | null {
+  if (record.status !== "open" || !record.rostered) return null;
+  const past = Math.floor((nowMillis - Date.parse(record.rostered.endAt)) / 60000);
+  return past > record.overstayMinutes ? past : null;
+}
+
+// Words
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+// "Tue 24 Dec"
+export function dayWords(date: string): string {
+  const [, month, day] = date.split("-").map(Number) as [number, number, number];
+  return `${WEEKDAY_NAMES[isoWeekday(date) - 1]!.slice(0, 3)} ${day} ${MONTHS[month - 1]}`;
+}
+
+// "8:51am" in the store's own time
+export function timeWords(zone: StoreTimeZone, iso: string): string {
+  return formatClockTime(localMomentIn(zone, Date.parse(iso)).time);
+}
+
+// "8:51am Tue 24 Dec"
+export function momentWords(zone: StoreTimeZone, iso: string): string {
+  const local = localMomentIn(zone, Date.parse(iso));
+  return `${formatClockTime(local.time)} ${dayWords(local.date)}`;
+}
+
+function minutesWords(minutes: number): string {
+  if (minutes < 60) return `${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  const hourPart = `${hours} ${hours === 1 ? "hour" : "hours"}`;
+  return rest === 0 ? hourPart : `${hourPart} ${rest} min`;
+}
+
+export interface NoteChoice {
+  choice: DecisionChoice;
+  label: string;
+}
+
+export interface NoteWords {
+  title: string;
+  detail: string;
+  // The question a manager answers, or null when nothing needs deciding
+  question: string | null;
+  hint: string | null;
+  choices: NoteChoice[];
+}
+
+function firstName(fullName: string): string {
+  return fullName.trim().split(/\s+/)[0] || "Someone";
+}
+
+// What a note says, worked out when read so wording fixes reach old notes too
+export function noteWords(note: Pick<ClockNoteRecord, "kind" | "fullName" | "timeZone" | "inAt" | "outAt" | "rosteredStartAt" | "rosteredEndAt" | "minutes" | "createdAt">): NoteWords {
+  const zone = note.timeZone;
+  const name = firstName(note.fullName);
+  if (note.kind === "earlyStart" && note.inAt && note.rosteredStartAt) {
+    const clocked = timeWords(zone, note.inAt);
+    const rostered = timeWords(zone, note.rosteredStartAt);
+    return {
+      title: `${name} clocked in ${minutesWords(note.minutes ?? 0)} early`,
+      detail: `Clocked in ${momentWords(zone, note.inAt)}, rostered from ${rostered}`,
+      question: `Pay from ${clocked} or from ${rostered}?`,
+      hint: `Pay from ${rostered} only if they weren't asked to start early and did no work before then. Otherwise pay from when they clocked in.`,
+      choices: [
+        { choice: "clockIn", label: `Pay from ${clocked}` },
+        { choice: "rostered", label: `Pay from ${rostered}` },
+      ],
+    };
+  }
+  if (note.kind === "lateFinish" && note.outAt && note.rosteredEndAt) {
+    const clocked = timeWords(zone, note.outAt);
+    const rostered = timeWords(zone, note.rosteredEndAt);
+    return {
+      title: `${name} clocked out ${minutesWords(note.minutes ?? 0)} late`,
+      detail: `Clocked out ${momentWords(zone, note.outAt)}, rostered until ${rostered}`,
+      question: `Pay to ${clocked} or to ${rostered}?`,
+      hint: `Pay to ${rostered} only if they weren't asked to stay and did no work after then. Otherwise pay until they clocked out.`,
+      choices: [
+        { choice: "clockOut", label: `Pay to ${clocked}` },
+        { choice: "rostered", label: `Pay to ${rostered}` },
+      ],
+    };
+  }
+  if (note.kind === "unrostered" && note.inAt) {
+    return {
+      title: `${name} clocked in with no rostered shift`,
+      detail: `Clocked in ${momentWords(zone, note.inAt)}`,
+      question: "Approve these hours?",
+      hint: "Approve if they were asked to work. Not approved hours stay on record but aren't paid.",
+      choices: [
+        { choice: "approve", label: "Approve" },
+        { choice: "reject", label: "Don't approve" },
+      ],
+    };
+  }
+  if (note.kind === "missingClockOut" && note.inAt) {
+    return {
+      title: `${name} didn't clock out`,
+      detail: `Clocked in ${momentWords(zone, note.inAt)} and never clocked out`,
+      question: "What time did they finish?",
+      hint: "Ask them, or check the roster. The time you set is saved with your name and reason.",
+      choices: [{ choice: "setFinish", label: "Set finish time" }],
+    };
+  }
+  if (note.kind === "personHeld") {
+    return {
+      title: `${name} is locked out of the kiosk`,
+      detail: `Too many wrong PINs on ${dayWords(localMomentIn(zone, Date.parse(note.createdAt)).date)}. Set a new PIN for them on the Staff page`,
+      question: null,
+      hint: null,
+      choices: [],
+    };
+  }
+  return { title: `${name}: a clock time to check`, detail: "", question: null, hint: null, choices: [] };
+}
+
+// "Sam is still clocked in, 25 minutes past their 5:00pm finish"
+export function overstayWords(fullName: string, zone: StoreTimeZone, rosteredEndAt: string, minutesPast: number): string {
+  return `${firstName(fullName)} is still clocked in, ${minutesWords(minutesPast)} past their ${timeWords(zone, rosteredEndAt)} finish`;
+}
+
+// What a made decision says, for the note once decided: "Paid from 9:00am", "Not approved", "Finish set to 5:30pm"
+export function decidedWords(
+  note: Pick<ClockNoteRecord, "kind" | "timeZone" | "inAt" | "outAt" | "rosteredStartAt" | "rosteredEndAt">,
+  choice: DecisionChoice,
+  finishAt: string | null,
+): string {
+  const zone = note.timeZone;
+  const at = (iso: string | null) => (iso ? timeWords(zone, iso) : "");
+  if (choice === "clockIn") return `Paid from ${at(note.inAt)}`;
+  if (choice === "clockOut") return `Paid to ${at(note.outAt)}`;
+  if (choice === "rostered") return note.kind === "lateFinish" ? `Paid to ${at(note.rosteredEndAt)}` : `Paid from ${at(note.rosteredStartAt)}`;
+  if (choice === "approve") return "Approved";
+  if (choice === "reject") return "Not approved";
+  return finishAt ? `Finish set to ${momentWords(zone, finishAt)}` : "Finish set";
+}
+
+// The store date a clock record key belongs to, from TIME#<date>#<staffId>#<timeId>
+export function readTimeKey(date: unknown, staffId: unknown, timeId: unknown, idPattern: RegExp): string | null {
+  if (typeof date !== "string" || !isCalendarDate(date)) return null;
+  if (typeof staffId !== "string" || !idPattern.test(staffId)) return null;
+  if (typeof timeId !== "string" || !idPattern.test(timeId)) return null;
+  return `TIME#${date}#${staffId}#${timeId}`;
+}
