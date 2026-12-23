@@ -42,7 +42,9 @@ import { useOwnerStores } from "../hooks/use-owner-stores";
 import {
   ApiRejection,
   assignRosterShift,
+  assignRosterShiftIfUnchanged,
   clearRosterShift,
+  clearRosterShiftIfUnchanged,
   tickRosterShift,
   fetchRosterWeek,
   fillRosterWeek,
@@ -1452,15 +1454,21 @@ export function RosterPage() {
       }
       // New shifts go in before any are taken off, so a stop part way never leaves a day with fewer people on
       const ordered = [...changes].sort((left, right) => Number(left.kind === "remove") - Number(right.kind === "remove"));
+      // Each save is refused (409) if its box changed after this check, so an edit another manager makes
+      // meanwhile, such as a sick call, is never overwritten
+      const savedStamps = new Map(fetched.shifts.map((shift) => [cellKey(shift.staffId, shift.date), shift.updatedAt]));
       let saved = 0;
       for (const change of ordered) {
         progress(saved, ordered.length);
         const key = cellKey(change.staffId, change.date);
+        const stamp = savedStamps.get(key) ?? null;
         try {
-          const result =
-            change.kind === "remove" || change.templateId === null
-              ? (await clearRosterShift(applyStore, applyWeek, change.date, change.staffId), undefined)
-              : await assignRosterShift(applyStore, applyWeek, change.date, change.staffId, change.templateId);
+          let result: RosterShiftView | undefined;
+          if (change.kind === "remove" || change.templateId === null) {
+            if (stamp !== null) await clearRosterShiftIfUnchanged(applyStore, applyWeek, change.date, change.staffId, stamp);
+          } else {
+            result = await assignRosterShiftIfUnchanged(applyStore, applyWeek, change.date, change.staffId, change.templateId, stamp);
+          }
           setWeek((current) => {
             if (current.key !== applyingFor) return current;
             const others = current.shifts.filter((shift) => cellKey(shift.staffId, shift.date) !== key);
