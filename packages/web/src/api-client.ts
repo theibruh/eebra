@@ -1116,6 +1116,23 @@ export function fetchClockTimes(storeId: string, weekStart: string): Promise<Clo
   return callApi<ClockTimesWeekView>(`/stores/${encodeURIComponent(storeId)}/times?weekStart=${encodeURIComponent(weekStart)}`);
 }
 
+// Raw data for the wage cost report: up to 6 whole roster weeks, costed in the browser
+export interface CostReportView {
+  from: string;
+  weekStarts: string[];
+  timeZone: StoreTimeZone | null;
+  serverTime: string;
+  shifts: NearbyShiftView[];
+  records: (Omit<ClockTimeRecordView, "forgotten" | "earlyStartMinutes" | "lateFinishMinutes" | "overstayMinutesNow" | "workedMinutes" | "rostered"> & {
+    rostered: Omit<NonNullable<ClockTimeRecordView["rostered"]>, "templateName"> | null;
+  })[];
+  decisions: { timeId: string; kind: ClockDecisionKind; choice: ClockDecisionChoice; finishAt: string | null }[];
+}
+
+export function fetchCostReport(storeId: string, from: string, weeks: number): Promise<CostReportView> {
+  return callApi<CostReportView>(`/stores/${encodeURIComponent(storeId)}/reports/costs?from=${encodeURIComponent(from)}&weeks=${weeks}`);
+}
+
 // A staff member's own clocked hours against the published roster, hours only
 export interface MyClockedTime {
   date: string;
