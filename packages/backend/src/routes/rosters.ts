@@ -348,7 +348,8 @@ rostersRouter.get("/:weekStart", async (req, res) => {
     .filter(
       (record) =>
         record.status === "approved" &&
-        record.effectiveFrom <= weekEnd &&
+        // The day after the week too: an overnight shift on the last day is checked into that morning
+        record.effectiveFrom <= addDays(weekEnd, 1) &&
         (record.effectiveFrom > weekStart || inForceFrom.get(record.staffId) === record.effectiveFrom),
     )
     .map((record) => ({ staffId: record.staffId, effectiveFrom: record.effectiveFrom, days: record.days }));
@@ -388,7 +389,8 @@ rostersRouter.get("/:weekStart", async (req, res) => {
     nearbyShifts: otherShifts.map(toNearbyShift),
     // Approved and waiting time off that touches this week, for the blocked days on the grid
     timeOff,
-    // Approved availability patterns in force this week, for the roster's outside availability warnings
+    // Approved availability patterns in force this week (and from the morning after it), for the roster's
+    // outside availability warnings and the fill banner
     availability,
   });
 });
