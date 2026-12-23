@@ -148,7 +148,7 @@ describe("clock times", () => {
       seedDecision(monday, "earlyStart", "rostered");
       const before = seedRecord({ date: addDaysTo(WEEK, -1), inAt: at(addDaysTo(WEEK, -1), "22:00"), outAt: at(WEEK, "02:00") });
       seedRecord({ date: addDaysTo(WEEK, -2), inAt: at(addDaysTo(WEEK, -2), "09:00"), outAt: at(addDaysTo(WEEK, -2), "13:00") });
-      seedRecord({ date: addDaysTo(WEEK, 7), inAt: at(addDaysTo(WEEK, 7), "09:00"), outAt: at(addDaysTo(WEEK, 7), "13:00") });
+      seedRecord({ date: addDaysTo(WEEK, 8), inAt: at(addDaysTo(WEEK, 8), "09:00"), outAt: at(addDaysTo(WEEK, 8), "13:00") });
       const reply = await week();
       assert.equal(reply.status, 200, reply.text);
       assert.equal(reply.body.timeZone, ZONE);
@@ -187,6 +187,45 @@ describe("clock times", () => {
       assert.equal((await week(WEEK, otherOrg.owner.token)).status, 404);
     });
 
+    it("reads the day after the week too, since a shift clocked in before midnight Sunday starts in this week", async () => {
+      const nextMonday = addDaysTo(WEEK, 7);
+      const early = seedRecord({ date: nextMonday, inAt: at(addDaysTo(WEEK, 6), "23:50"), outAt: at(nextMonday, "06:00") });
+      seedRecord({ date: addDaysTo(WEEK, 8), inAt: at(addDaysTo(WEEK, 8), "09:00"), outAt: at(addDaysTo(WEEK, 8), "13:00") });
+      const reply = await week();
+      assert.deepEqual(reply.body.records.map((record: { timeId: string }) => record.timeId), [early.timeId]);
+    });
+
+    it("gives no worked minutes for a record closed with no clock out", async () => {
+      seedRecord({ date: WEEK, inAt: at(WEEK, "09:00"), outAt: null, status: "noClockOut", needsDecision: ["missingClockOut"] });
+      const reply = await week();
+      assert.equal(reply.body.records[0].workedMinutes, null);
+    });
+
+    it("never lets a manager decide their own clock times, but the owner can decide anyone's", async () => {
+      const working = seedManager(org, [storeId], "worker");
+      const userKey = { PK: `ORG#${org.orgId}`, SK: `USER#${working.userId}` };
+      dynamo.put({ ...dynamo.get(userKey.PK, userKey.SK)!, staffLinks: [{ storeId, staffId: bo }] });
+      const own = seedRecord({ staffId: bo, date: WEEK, inAt: at(WEEK, "10:00"), outAt: at(WEEK, "12:00"), rostered: false, needsDecision: ["unrostered"] });
+      const path = `/stores/${storeId}/times/${own.date}/${bo}/${own.timeId}/decision`;
+      const refused = await call("POST", path, { token: working.token, body: { kind: "unrostered", choice: "approve" } });
+      assert.equal(refused.status, 403, refused.text);
+      assert.equal(dynamo.partition(`STORE#${storeId}`, "DECISION#").length, 0);
+      const someoneElse = seedRecord({ date: WEEK, inAt: at(WEEK, "14:00"), outAt: at(WEEK, "15:00"), rostered: false, needsDecision: ["unrostered"] });
+      const allowed = await call("POST", `/stores/${storeId}/times/${someoneElse.date}/${alex}/${someoneElse.timeId}/decision`, {
+        token: working.token,
+        body: { kind: "unrostered", choice: "approve" },
+      });
+      assert.equal(allowed.status, 201, allowed.text);
+      assert.equal((await call("POST", path, { token: org.owner.token, body: { kind: "unrostered", choice: "approve" } })).status, 201);
+    });
+
+    it("deleting someone clears a pointer left with no open record behind it", async () => {
+      const closed = seedRecord({ date: WEEK, inAt: at(WEEK, "09:00"), outAt: at(WEEK, "13:00") });
+      dynamo.put({ PK: `STORE#${storeId}`, SK: `OPENTIME#${bo}`, staffId: bo, timeSK: closed.SK.replace(alex, bo), inAt: closed.inAt });
+      const reply = await call("DELETE", `/stores/${storeId}/staff/${bo}`, { token: org.owner.token });
+      assert.equal(reply.status, 204, reply.text);
+      assert.equal(dynamo.get(`STORE#${storeId}`, `OPENTIME#${bo}`), undefined);
+    });
     it("still reaches the decision route behind it", async () => {
       const record = seedRecord({ date: WEEK, inAt: at(WEEK, "10:00"), outAt: at(WEEK, "12:00"), rostered: false, needsDecision: ["unrostered"] });
       const reply = await call("POST", `/stores/${storeId}/times/${record.date}/${alex}/${record.timeId}/decision`, {

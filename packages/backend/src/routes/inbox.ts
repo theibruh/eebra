@@ -306,6 +306,12 @@ clockTimesRouter.post("/:date/:staffId/:timeId/decision", async (req, res) => {
     res.status(404).json({ error: "Clock record not found" });
     return;
   }
+  // A manager who also works shifts never decides their own pay. The owner, who answers to nobody in Eebra, can.
+  const caller = req.auth!;
+  if (caller.role !== "owner" && caller.staffLinks.some((link) => link.storeId === storeId && link.staffId === record.staffId)) {
+    res.status(403).json({ error: "Someone else has to decide your own clock times. Ask the owner or another manager" });
+    return;
+  }
   if (!record.needsDecision.includes(kind)) {
     res.status(409).json({ error: "This clock time doesn't need that decision" });
     return;

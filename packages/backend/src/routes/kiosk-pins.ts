@@ -26,6 +26,8 @@ export interface KioskPinRecord {
   setByEmail: string;
   // Wrong PINs for this person, over every kiosk of the store
   pinLockout?: LockoutState;
+  // Moves on every lockout write, so two writes at once never land over each other
+  pinLockVersion?: number;
 }
 
 // Owners and managers of the store set, reset and clear kiosk PINs. Mounted at /stores/:storeId/pins.
@@ -94,6 +96,8 @@ kioskPinsRouter.put("/:staffId", async (req, res) => {
     setByEmail: caller.email,
     // A new PIN also lifts a lockout, which is how a manager lets a locked out person back in
     pinLockout: EMPTY_LOCKOUT,
+    // A fresh version, so a wrong PIN counted at this same moment can't write its old count over the reset
+    pinLockVersion: Date.now(),
   };
   try {
     // Saved only while the person is still on the Staff list, so a PIN is never left for someone deleted

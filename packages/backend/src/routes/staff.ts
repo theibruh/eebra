@@ -647,12 +647,14 @@ staffRouter.delete("/:staffId", async (req, res) => {
     new GetCommand({ TableName: staffTableName, Key: { PK: `STORE#${storeIdFrom(res)}`, SK: `OPENTIME#${staffId}` }, ConsistentRead: true }),
   );
   let openClockItems: ReturnType<typeof closeWithoutClockOutItems> | null = null;
+  let stalePointerSK: string | null = null;
   if (openPointer.Item && typeof openPointer.Item.timeSK === "string") {
     const openLookup = await staffDocClient.send(
       new GetCommand({ TableName: staffTableName, Key: { PK: `STORE#${storeIdFrom(res)}`, SK: openPointer.Item.timeSK }, ConsistentRead: true }),
     );
     const openRecord = openLookup.Item as ClockRecord | undefined;
     if (openRecord && openRecord.status === "open") openClockItems = closeWithoutClockOutItems(openRecord, new Date().toISOString());
+    else stalePointerSK = openPointer.Item.timeSK;
   }
 
   try {
@@ -670,7 +672,30 @@ staffRouter.delete("/:staffId", async (req, res) => {
             },
           },
           { Delete: { TableName: staffTableName, Key: { PK: `STORE#${storeIdFrom(res)}`, SK: `PIN#${staffId}` } } },
-          ...(openClockItems ?? [{ Delete: { TableName: staffTableName, Key: { PK: `STORE#${storeIdFrom(res)}`, SK: `OPENTIME#${staffId}` } } }]),
+          // No open record was seen. A pointer left behind with no open record goes (only that same one), and with
+          // none the write is refused if they clock in at this moment, so a new record is never left with nothing
+          // pointing at it
+          ...(openClockItems ??
+            (stalePointerSK
+              ? [
+                  {
+                    Delete: {
+                      TableName: staffTableName,
+                      Key: { PK: `STORE#${storeIdFrom(res)}`, SK: `OPENTIME#${staffId}` },
+                      ConditionExpression: "timeSK = :seenTimeSK",
+                      ExpressionAttributeValues: { ":seenTimeSK": stalePointerSK },
+                    },
+                  },
+                ]
+              : [
+                  {
+                    ConditionCheck: {
+                      TableName: staffTableName,
+                      Key: { PK: `STORE#${storeIdFrom(res)}`, SK: `OPENTIME#${staffId}` },
+                      ConditionExpression: "attribute_not_exists(PK)",
+                    },
+                  },
+                ])),
         ],
       }),
     );
@@ -679,7 +704,7 @@ staffRouter.delete("/:staffId", async (req, res) => {
     if (caught instanceof ConditionalCheckFailedException || caught instanceof TransactionCanceledException) {
       const stillThere = await readStaffRecord(storeIdFrom(res), staffId);
       if (stillThere) {
-        res.status(409).json({ error: "This person was just given a sign in. Reload and try again" });
+        res.status(409).json({ error: stillThere.userId ? "This person was just given a sign in. Reload and try again" : "This person clocked in or out at that moment. Reload and try again" });
         return;
       }
       res.status(404).json({ error: "Staff member not found" });

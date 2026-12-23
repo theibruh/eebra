@@ -24,7 +24,8 @@ const DEFAULT_WEEK_START_DAY = 1;
 export const MY_TIMES_WEEKS_BACK = 2;
 
 // Clock records and decisions whose record date is from `from` to `to`. A record's date is the rostered day (or the
-// store date at clock in), so one day before the week is read too: its shift may have started in this week.
+// store date at clock in), and its shift can start the day before (clocked in just before midnight) or the day after
+// (clocked in late, past midnight), so a week reads one day either side.
 function readClockRange(storeId: string, from: string, to: string, staffId: string | null) {
   const filter = staffId
     ? { FilterExpression: "staffId = :me", ExpressionAttributeValues: { ":store": `STORE#${storeId}`, ":me": staffId } }
@@ -68,7 +69,7 @@ storeTimesRouter.get("/", requireStoreAccess, async (req, res) => {
   }
   const storeId = readGatedStoreId(res);
   const { orgId } = req.auth!;
-  const [records, decisions] = await readClockRange(storeId, addDays(weekStart, -1), addDays(weekStart, 6), null);
+  const [records, decisions] = await readClockRange(storeId, addDays(weekStart, -1), addDays(weekStart, 7), null);
   const now = Date.now();
   const nowIso = new Date(now).toISOString();
 
@@ -106,7 +107,8 @@ storeTimesRouter.get("/", requireStoreAccess, async (req, res) => {
         lateFinishMinutes: record.lateFinishMinutes,
         needsDecision: record.needsDecision,
         overstayMinutesNow: overstayNow(record, now),
-        workedMinutes: workedMinutes(record, nowIso),
+        // Null with no clock out (forgotten or closed without one): the time so far would only keep growing
+        workedMinutes: record.status === "noClockOut" || (record.status === "open" && isStaleOpen(record, now)) ? null : workedMinutes(record, nowIso),
       })),
     decisions: decisions
       .filter((decision) => decision.orgId === orgId)
@@ -203,7 +205,8 @@ async function readMyTimes(auth: AuthenticatedContext, link: StaffLink, today: s
             breaks: record.breaks,
             outAt: record.outAt,
             stillIn: pay.status === "stillIn",
-            workedMinutes: workedMinutes(record, nowIso),
+            // Null with no clock out (forgotten or closed without one): the time so far would only keep growing
+            workedMinutes: record.status === "noClockOut" || (record.status === "open" && isStaleOpen(record, now)) ? null : workedMinutes(record, nowIso),
             pay: {
               status: pay.status,
               paidMinutes: pay.paidMinutes,
