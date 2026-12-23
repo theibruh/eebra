@@ -1,0 +1,18 @@
+/* Reports page: the period buttons, the person table and the downloads box */
+.reportsMode { display: inline-flex; gap: var(--gap-sm); }
+.reportsTable th:not(:first-child),
+.reportsTable td:not(:first-child) { text-align: right; white-space: nowrap; }
+.reportsTable tfoot td {
+  font-weight: 600;
+  background: var(--cream-pale);
+  border-top: 1px solid var(--border);
+}
+.reportsReason { display: block; font-weight: 400; font-size: 13px; color: var(--text-secondary); }
+.reportsOver { color: var(--danger-text); }
+.reportsQuiet { margin: var(--gap-sm) 0; color: var(--text-secondary); }
+.reportsExport { margin-top: var(--gap-md); display: grid; gap: var(--gap-sm); }
+.reportsExport .storeFormActions button { min-height: 44px; }
+.reportsCostCard { text-align: right; }
+.reportsCostLabel { margin: 0; font-size: 13px; color: var(--text-secondary); }
+.reportsCostValue { margin: 2px 0; font-size: 24px; font-weight: 700; font-family: var(--font-brand); }
+.reportsCostLine { margin: 0; font-size: 13px; color: var(--text-secondary); }

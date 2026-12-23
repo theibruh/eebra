@@ -22,6 +22,8 @@ export const TIP_IDS = [
   "shiftsFirstShift",
   // Inbox (clock time decisions)
   "inboxDecide",
+  // Reports page
+  "reportsPeriod",
   // My shifts (staff)
   "myAgreeChange",
   "myTimeOff",

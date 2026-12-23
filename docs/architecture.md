@@ -572,6 +572,30 @@ flowchart LR
 - The week (`costClockedWeek`): today and earlier days use the clock records in place of the roster shift; later days, today's shifts nobody has clocked in for yet, and shifts someone is still clocked in for use the roster. Sick calls cost as on the roster. Weeks around it (rest breaks, the 6th day, roster cycles) stay as rostered. Flags shown on the page: started the day before the rostered day (outside roster overtime not costed), longer than a day, started in the week next door, worked across a daylight saving change.
 - Web: `pages/TimesPage.tsx` at `/times` (drawer entry "Clock times", link from the Roster week bar): the estimate card in the cream band ("Estimated wage cost from clocked times", plus super, roster estimate and the difference), a waiting decisions line linking to the inbox, then a card per day with each person's rostered shift, clocked times, flags (early, late finish, no shift, no clock in, no clock out, past their finish), decisions with who made them, and paid hours. `components/MyClockedHours.tsx` on My shifts: per week, rostered so far against paid, and each day's rostered shift, clocked times and paid hours.
 
+## Wage cost reports and the worked hours export (Ticket 10 steps 1 and 2, 24 Dec 2026)
+
+Nothing about money is stored and no new AWS resources. One new read only route sends the raw data for up to 6 whole roster weeks (a calendar month touches at most 6); the browser costs every week with the same engine as the roster and the Clock times page (`@eebra/core/wage-report`), cuts the weeks to the week or month asked for, and builds the CSV files in the browser. Three Queries on the store partition per call, plus the existing staff and shift template GETs, so a month is 3 API calls, not one per week (the account Lambda limit is 10 at once).
+
+```mermaid
+flowchart LR
+  subgraph Browser[Owner or manager browser]
+    Reports[1 Reports page, drawer entry]
+    Cost[4 costReportWeeks, summarisePeriod, payrollExport in the browser]
+    Csv[5 CSV downloads: wage cost, worked hours for payroll]
+  end
+  Reports -->|2 GET staff, GET shift templates| Api[API Lambda]
+  Reports -->|3 GET /stores/:storeId/reports/costs?from=&weeks=| Api
+  Api -->|ROSTER shifts 3 weeks before to the week after, TIME and DECISION a day either side| Table[(STORE partition)]
+  Reports --> Cost --> Csv
+```
+
+- `GET /stores/:storeId/reports/costs?from=&weeks=` (owners, managers of the store; staff 403; another business 404; `from` on the store's week start day; `weeks` 1 to 6; any other query field 400): `weekStarts`, `timeZone` (null with no state), `serverTime`, `shifts` (roster shifts from 3 weeks before `from` to the week after the last week, times, break, ticks and absence reason and paid flag only, never the sick call note), `records` (clock records a day either side, never the kiosk ids or punch list) and `decisions` (kind, choice, finish only: never the reason or who decided).
+- Periods: a week is one roster week. A month is every roster week touching it, each costed whole (so the pay period rule and the 6th day still work), then cut to the month's days. Shifts, leave and dated allowances go by their date; weekly allowances and guaranteed hours not rostered go to the period holding the week's last day; super is shared by the share of the week's wages inside the period (overtime carries no super, so a week with overtime on one side of a month boundary shifts a few cents of super between the months; the week's total is right). A week starting before 1 July is costed wholly at the old rates, even its July days.
+- Rostered against clocked: the rostered estimate is the roster as it stands (draft or published); the clocked one is `costClockedWeek`, only for weeks with clock records ("N of M weeks have clock times"). The difference compares the clocked weeks with the same weeks as rostered, and the headline only says clocked when every week has clock times.
+- People Eebra can't cost (missing award, level or type, or an annualised wage) and people removed from the Staff list keep their hours with the reason, never money.
+- Worked hours export (`payrollExport`, `payrollCsv`): clock times after decisions only, never roster hours. A week goes in only once it is over in the store's own time, nobody is still clocked in for it and it has clock records; the others are listed as left out with the reason (no clock times, not over yet, store has no state). Each costed shift is split by pay type exactly as the engine paid it (ordinary, each penalty, each overtime rate, public holiday, rostered day off, rest breach, minimum engagement top ups as extra hours), the unpaid break taken off the lowest rate first like the engine, so hours equal paid hours and the estimates add up to the shift's pay. Where the engine takes a break longer than the shift's cheapest part off at that cheapest rate (or higher duties pay sits outside the pieces), the hours rows are each priced at their own rate and the difference goes as an "Adjustment to Eebra's estimate" amount, so every row is hours times its own rate and nothing is lost. A week is held back while anyone is still clocked in on a record of the week or of the day after it. Guaranteed hours not worked is flagged "Check" with no amount when the person missed a rostered shift with no sick call. Allowances go as amounts, paid personal leave and guaranteed hours not worked as hours at the base rate, people Eebra can't cost as plain "Hours worked (not costed)" with the reason. Records waiting on a manager are left out and counted. Columns: store, week starting, date, staff ID, person, pay type, percent of base rate, base rate per hour, hours (4 decimals), allowance amount, Eebra estimate, note. This is the shape a later Xero export sends.
+- CSV safety (`csvCell`): text starting with = + - @ (or a tab or return) gets a leading quote so a spreadsheet can't run it; commas, quotes and line breaks are quoted; a byte order mark and Windows line endings for Excel.
+
 ## Data model
 
 One DynamoDB table, keys `PK` and `SK`, plus index `gsi1` on `GSI1PK` and `GSI1SK`. IDs are ULIDs.
