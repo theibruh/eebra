@@ -1,7 +1,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { fetchAuthSession, signOut } from "aws-amplify/auth";
-import { forgetWhoAmI } from "./api-client";
+import { forgetInbox, forgetWhoAmI } from "./api-client";
 
 type SessionPhase = "checking" | "signedOut" | "signedIn";
 
@@ -31,6 +31,8 @@ export function SessionKeeper({ children }: { children: ReactNode }) {
   const leave = useCallback(async () => {
     await signOut();
     forgetWhoAmI();
+    // The next person on this browser never sees the last one's inbox count
+    forgetInbox();
     setPhase("signedOut");
   }, []);
 

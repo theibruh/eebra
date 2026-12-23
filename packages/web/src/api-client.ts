@@ -943,3 +943,114 @@ export function fetchKioskStatus(key: string, staffId: string, pin: string): Pro
 export function sendKioskClock(key: string, staffId: string, pin: string, action: KioskClockAction): Promise<KioskClockDone> {
   return kioskPost<KioskClockDone>(key, "/kiosk/clock", { staffId, pin, action });
 }
+
+// The clock time inbox (owners and managers)
+
+export type InboxNoteKind = "earlyStart" | "lateFinish" | "unrostered" | "missingClockOut" | "personHeld";
+export type ClockDecisionKind = Exclude<InboxNoteKind, "personHeld">;
+export type ClockDecisionChoice = "clockIn" | "clockOut" | "rostered" | "approve" | "reject" | "setFinish";
+
+export interface InboxNote {
+  storeId: string;
+  storeName: string;
+  noteId: string;
+  createdAt: string;
+  kind: InboxNoteKind;
+  staffId: string;
+  fullName: string;
+  timeZone: string;
+  // The clock record it is about, null for a kiosk lockout
+  time: { date: string; staffId: string; timeId: string } | null;
+  inAt: string | null;
+  outAt: string | null;
+  rosteredStartAt: string | null;
+  rosteredEndAt: string | null;
+  unread: boolean;
+  waiting: boolean;
+  words: {
+    title: string;
+    detail: string;
+    question: string | null;
+    hint: string | null;
+    choices: { choice: ClockDecisionChoice; label: string }[];
+  };
+  resolved: { at: string; byEmail: string | null; words: string } | null;
+}
+
+export interface InboxOverstay {
+  storeId: string;
+  storeName: string;
+  staffId: string;
+  fullName: string;
+  inAt: string;
+  rosteredEndAt: string;
+  minutesPast: number;
+  words: string;
+}
+
+export interface InboxPayload {
+  notes: InboxNote[];
+  live: InboxOverstay[];
+  unreadCount: number;
+  waitingCount: number;
+  serverTime: string;
+}
+
+// The bell and the inbox page share one answer for a few seconds, so moving between pages doesn't ask again
+const INBOX_REUSE_MS = 15000;
+let recentInbox: { promise: Promise<InboxPayload>; askedAt: number } | null = null;
+const INBOX_CHANGED = "eebra:inboxChanged";
+
+export function fetchInbox(fresh = false): Promise<InboxPayload> {
+  const now = Date.now();
+  if (!fresh && recentInbox && now - recentInbox.askedAt < INBOX_REUSE_MS) return recentInbox.promise;
+  const promise = callApi<InboxPayload>("/inbox");
+  const entry = { promise, askedAt: now };
+  recentInbox = entry;
+  promise.catch(() => {
+    if (recentInbox === entry) recentInbox = null;
+  });
+  return promise;
+}
+
+// Tells the bell the inbox changed (notes read, a decision made), so it asks again
+export function announceInboxChange(): void {
+  recentInbox = null;
+  window.dispatchEvent(new Event(INBOX_CHANGED));
+}
+
+export function onInboxChange(listener: () => void): () => void {
+  window.addEventListener(INBOX_CHANGED, listener);
+  return () => window.removeEventListener(INBOX_CHANGED, listener);
+}
+
+export function forgetInbox(): void {
+  recentInbox = null;
+}
+
+export function markNotesRead(notes: Pick<InboxNote, "storeId" | "createdAt" | "noteId">[]): Promise<{ marked: number }> {
+  return callApi<{ marked: number }>("/inbox/read", "POST", {
+    notes: notes.map((note) => ({ storeId: note.storeId, createdAt: note.createdAt, noteId: note.noteId })),
+  });
+}
+
+export interface ClockDecisionView {
+  kind: ClockDecisionKind;
+  choice: ClockDecisionChoice;
+  reason: string | null;
+  finishAt: string | null;
+  decidedAt: string;
+  decidedByEmail: string;
+}
+
+export function decideClockTime(
+  note: InboxNote,
+  body: { kind: ClockDecisionKind; choice: ClockDecisionChoice; reason?: string; finishDate?: string; finishTime?: string },
+): Promise<{ decision: ClockDecisionView }> {
+  const time = note.time!;
+  return callApi<{ decision: ClockDecisionView }>(
+    `/stores/${encodeURIComponent(note.storeId)}/times/${time.date}/${time.staffId}/${time.timeId}/decision`,
+    "POST",
+    body,
+  );
+}

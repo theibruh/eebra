@@ -207,6 +207,15 @@ function toLine(storeId: string, item: AttentionItem, isOwner: boolean): Attenti
         to: `/availability?store=${encodeURIComponent(storeId)}`,
         goWords: "Open availability",
       };
+    case "pendingClockDecisions":
+      return {
+        key: "clockDecisions",
+        dot: "attentionDotShort",
+        text: `${item.count === 1 ? "1 clock time needs" : `${item.count} clock times need`} a decision`,
+        detail: "Early starts, late finishes, clock ins with no shift or a missing clock out",
+        to: `/inbox?store=${encodeURIComponent(storeId)}`,
+        goWords: "Open inbox",
+      };
     case "removedStaffShifts":
       return {
         key: `removed|${item.weekStart}`,
