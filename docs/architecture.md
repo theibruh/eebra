@@ -253,9 +253,10 @@ Each staff member can have a usual week: a shift template for each weekday, or n
 1. Picking a cell on the Standing shifts tab sends `PATCH /stores/:storeId/staff/:staffId` with only the changed days, such as `{ standingShifts: { "3": "<templateId>" } }`.
 2. The API checks the template is in the store, merges the days into the saved week and writes it, only if nobody changed the person since it read them (409 otherwise).
 3. The Roster page sends `POST /stores/:storeId/rosters/:weekStart/fill` with the browser's `today`.
-4. The API reads the store's staff, shift templates and the week's existing shifts (three Queries).
-5. `planStandingFill` decides what to add. It skips days before today, closed days, cells that already hold a shift and templates that were deleted.
+4. The API reads the store's staff, shift templates, the week's existing shifts, the time off requests touching the week and the store's availability records (five Queries, 24 Dec 2026: the last two added).
+5. `planStandingFill` decides what to add. It skips days before today, closed days, rostered days off, days of approved time off (`timeOff`; a request still waiting does not stop it), cells that already hold a shift, templates that were deleted, and shifts outside the person's approved availability on that date (`outsideAvailability`, a shift past midnight is checked into the next morning too). The Roster page runs the same plan in the browser, so the fill banner names these skips before the button is pressed, and the banner stays on screen greyed with "Nothing to fill" when there is nothing to add.
 6. The API writes each new shift with a check that the cell is still empty, ten at a time, and returns what was added and what was skipped and why.
+7. The Standing shifts tab loads `GET /stores/:storeId/availability` and marks each usual shift outside the approved availability in force today, or outside an approved change that starts later (`standingAvailabilityNotes`). Red for Restaurant and Hospitality part timers, amber for everyone else.
 
 No new AWS resources. A fill is one Lambda run with at most one write per person per day.
 
