@@ -93,9 +93,10 @@ export function planStandingFill(input: StandingFillInput): { add: PlannedShift[
       let reason: FillSkipReason | null = null;
       if (date < input.today) reason = "past";
       else if (input.openingHours && input.openingHours[weekdayKey] === null) reason = "closed";
+      // A cell already holding a shift is reported as filled first: the fill never touches it, whatever the reason
+      else if (input.filledCells.has(fillCellKey(date, member.staffId))) reason = "filled";
       else if (isDayOffOn(member.dayOffPattern ?? null, date)) reason = "dayOff";
       else if (timeOffOn(input.timeOff, member.staffId, date)?.status === "approved") reason = "timeOff";
-      else if (input.filledCells.has(fillCellKey(date, member.staffId))) reason = "filled";
       else {
         const template = input.templates.get(templateId);
         if (!template) reason = "templateRemoved";

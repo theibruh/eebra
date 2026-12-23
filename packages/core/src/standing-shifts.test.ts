@@ -133,11 +133,11 @@ test("time off for someone else, or leave covering part of the week, only skips 
   assert.deepEqual(span.add.map((item) => item.date), ["2026-12-25"]);
 });
 
-test("a filled cell on a leave day is reported as leave, a past day as past", () => {
+test("a filled cell on a leave day is reported as filled, a past day as past", () => {
   const plan = planStandingFill(
     input({ today: "2026-12-22", timeOff: [leave({ startDate: "2026-12-21", endDate: "2026-12-23" })], filledCells: new Set([fillCellKey("2026-12-23", "A")]) }),
   );
-  assert.deepEqual(plan.skipped.map((item) => [item.date, item.reason]), [["2026-12-21", "past"], ["2026-12-23", "timeOff"]]);
+  assert.deepEqual(plan.skipped.map((item) => [item.date, item.reason]), [["2026-12-21", "past"], ["2026-12-23", "filled"]]);
 });
 
 test("skips a shift outside approved availability, and fills when nothing is on record", () => {
@@ -219,8 +219,37 @@ test("standing shift notes: in force today, a later change, severity by award an
   assert.ok(noAward.every((note) => note.severity === "check"));
 });
 
-test("standing shift notes skip deleted templates and days off", () => {
+test("standing shift notes skip deleted templates", () => {
   const staff = [{ staffId: "A", employmentType: null, standingShifts: { ...emptyStandingShifts(), "6": "GONE" } }];
   const availability: AvailabilityPattern[] = [{ staffId: "A", effectiveFrom: "2026-01-01", days: WEEKDAYS_ONLY }];
   assert.deepEqual(standingAvailabilityNotes({ today: "2026-12-24", staff, templates: TEMPLATES, availability, awardCode: null }), []);
+});
+
+test("standing shift notes: clashing today and with a later change gives one note from today", () => {
+  const staff = [{ staffId: "A", employmentType: "casual" as const, standingShifts: { ...emptyStandingShifts(), "6": "OPEN" } }];
+  const availability: AvailabilityPattern[] = [
+    { staffId: "A", effectiveFrom: "2026-01-01", days: WEEKDAYS_ONLY },
+    { staffId: "A", effectiveFrom: "2027-02-01", days: { ...WEEKDAYS_ONLY, "1": null } },
+  ];
+  assert.deepEqual(standingAvailabilityNotes({ today: "2026-12-24", staff, templates: TEMPLATES, availability, awardCode: null }), [
+    { staffId: "A", dayKey: "6", severity: "check", fromDate: null },
+  ]);
+});
+
+test("an overnight Sunday shift is checked against the pattern that starts on the Monday after", () => {
+  const late: ReadonlyMap<string, StandingTemplateTimes> = new Map([["LATE", { startTime: "20:00", endTime: "02:00" }]]);
+  const staff = [{ staffId: "A", standingShifts: { ...emptyStandingShifts(), "7": "LATE" } }];
+  const anyTime: WeekAvailability = { "1": ANY, "2": ANY, "3": ANY, "4": ANY, "5": ANY, "6": ANY, "7": ANY };
+  const plan = planStandingFill(
+    input({
+      staff,
+      templates: late,
+      openingHours: null,
+      availability: [
+        { staffId: "A", effectiveFrom: "2026-01-01", days: anyTime },
+        { staffId: "A", effectiveFrom: "2026-12-28", days: { ...anyTime, "1": { from: "06:00", to: "24:00" } } },
+      ],
+    }),
+  );
+  assert.deepEqual(plan.skipped.map((item) => [item.date, item.reason]), [["2026-12-27", "outsideAvailability"]]);
 });
