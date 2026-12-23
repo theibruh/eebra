@@ -324,4 +324,48 @@ describe("clock time inbox and decisions", () => {
     assert.equal(removed.status, 204, removed.text);
     assert.deepEqual(dynamo.partition(`STORE#${storeId}`, ""), []);
   });
+  it("notes a missing clock out when someone clocked in is deleted, and the decision still works on their record", async () => {
+    const key = await makeKiosk();
+    await setPin(world.staffA1Other);
+    assert.equal((await clock(key, "clockIn", world.staffA1Other)).status, 201);
+    const removed = await call("DELETE", `/stores/${world.storeA1}/staff/${world.staffA1Other}`, { token: world.a.owner.token });
+    assert.equal(removed.status, 204, removed.text);
+    const record = timeRecord();
+    assert.equal(record.status, "noClockOut");
+    const missing = notes().filter((note) => note.kind === "missingClockOut");
+    assert.equal(missing.length, 1);
+    assert.equal(missing[0]!.fullName, "Bo Beta");
+    const inbox = await call("GET", "/inbox", { token: world.a.owner.token });
+    assert.match(inbox.body.notes.find((note: { kind: string }) => note.kind === "missingClockOut").words.title, /^Bo didn't clock out$/);
+    const made = await call("POST", decisionPath(record), { token: world.a.owner.token, body: { kind: "unrostered", choice: "approve" } });
+    assert.equal(made.status, 201, made.text);
+  });
+
+  it("decides a record made before the inbox existed (no note to settle)", async () => {
+    const key = await makeKiosk();
+    await setPin(world.staffA1);
+    assert.equal((await clock(key, "clockIn")).status, 201);
+    const record = timeRecord();
+    const { noteKeys: _dropped, ...older } = record;
+    dynamo.put(older);
+    for (const note of notes()) dynamo.remove(note.PK as string, note.SK as string);
+    const made = await call("POST", decisionPath(record), { token: world.a.owner.token, body: { kind: "unrostered", choice: "approve" } });
+    assert.equal(made.status, 201, made.text);
+    assert.equal(dynamo.partition(`STORE#${world.storeA1}`, "DECISION#").length, 1);
+  });
+
+  it("refuses a manager taken off a store from reading or deciding its clock times", async () => {
+    await earlyClockIn();
+    const record = timeRecord();
+    const inbox = await call("GET", "/inbox", { token: world.managerA1.token });
+    const note = inbox.body.notes[0];
+    // The owner takes store A1 away from the manager
+    const changed = await call("PATCH", `/managers/${world.managerA1.userId}`, { token: world.a.owner.token, body: { storeIds: [world.storeA2] } });
+    assert.equal(changed.status, 200, changed.text);
+    const read = await call("POST", "/inbox/read", { token: world.managerA1.token, body: { notes: [{ storeId: note.storeId, createdAt: note.createdAt, noteId: note.noteId }] } });
+    assert.equal(read.body.marked, 0);
+    const decided = await call("POST", decisionPath(record), { token: world.managerA1.token, body: { kind: "earlyStart", choice: "clockIn" } });
+    assert.equal(decided.status, 403);
+    assert.deepEqual((await call("GET", "/inbox", { token: world.managerA1.token })).body.notes, []);
+  });
 });

@@ -607,16 +607,7 @@ storesRouter.delete("/:id", ownersOnly, async (req, res) => {
     // A switched off kiosk is never switched on again, so no condition is needed
     await storeDocClient.send(new DeleteCommand({ TableName: storeTableName, Key: { PK: kiosk.PK, SK: kiosk.SK } }));
   }
-  // Inbox notes left with no clock records (a kiosk lockout) go with the store
-  const notes = await queryAllPages<{ PK: string; SK: string }>(storeDocClient, {
-    TableName: storeTableName,
-    KeyConditionExpression: "PK = :storePartition AND begins_with(SK, :notePrefix)",
-    ExpressionAttributeValues: { ":storePartition": `STORE#${storeId}`, ":notePrefix": "NOTE#" },
-    ProjectionExpression: "PK, SK",
-  });
-  for (const note of notes) {
-    await storeDocClient.send(new DeleteCommand({ TableName: storeTableName, Key: { PK: note.PK, SK: note.SK } }));
-  }
+
 
   try {
     await storeDocClient.send(
@@ -627,6 +618,7 @@ storesRouter.delete("/:id", ownersOnly, async (req, res) => {
       }),
     );
     await dropStoreFromManagers(req.auth!.orgId, storeId);
+    await dropStoreNotes(storeId);
     res.status(204).end();
   } catch (caught) {
     if (caught instanceof ConditionalCheckFailedException) {
@@ -636,3 +628,21 @@ storesRouter.delete("/:id", ownersOnly, async (req, res) => {
     throw caught;
   }
 });
+
+// Inbox notes left with no clock records (a kiosk lockout) go once the store is gone. Nobody can read them then,
+// so a failure here only leaves unreachable notes behind.
+async function dropStoreNotes(storeId: string): Promise<void> {
+  try {
+    const notes = await queryAllPages<{ PK: string; SK: string }>(storeDocClient, {
+      TableName: storeTableName,
+      KeyConditionExpression: "PK = :storePartition AND begins_with(SK, :notePrefix)",
+      ExpressionAttributeValues: { ":storePartition": `STORE#${storeId}`, ":notePrefix": "NOTE#" },
+      ProjectionExpression: "PK, SK",
+    });
+    for (const note of notes) {
+      await storeDocClient.send(new DeleteCommand({ TableName: storeTableName, Key: { PK: note.PK, SK: note.SK } }));
+    }
+  } catch (caught) {
+    console.error("Could not remove a deleted store's inbox notes", caught instanceof Error ? caught.name : "unknown");
+  }
+}

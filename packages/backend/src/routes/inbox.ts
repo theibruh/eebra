@@ -28,6 +28,8 @@ const inboxTableName = process.env.EEBRA_TABLE_NAME!;
 
 // A note's created time in a path or body: an ISO time as the server writes it
 const ISO_MOMENT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+// Waiting notes shown from each store beyond its newest notes. The count is always the full number.
+const WAITING_NOTES_PER_STORE = 200;
 
 // PK STORE#<storeId>, SK DECISION#<date>#<staffId>#<timeId>#<kind>: one manager decision on a clock record,
 // never edited or deleted. The clock record keeps its real times untouched; pay reads both.
@@ -82,7 +84,9 @@ async function readOpenRecords(storeId: string, nowIso: string): Promise<ClockRe
   const records: ClockRecord[] = [];
   for (let start = 0; start < pointers.length; start += 100) {
     let pending: Record<string, unknown>[] | undefined = pointers.slice(start, start + 100).map((pointer) => ({ PK: `STORE#${storeId}`, SK: pointer.timeSK }));
-    for (let round = 0; pending && pending.length > 0 && round < 5; round += 1) {
+    for (let round = 0; pending && pending.length > 0; round += 1) {
+      // Never quietly miss someone's overstay or forgotten clock out because the table was too busy
+      if (round >= 5) throw new Error("Could not read the open clock records");
       const batch = await inboxDocClient.send(new BatchGetCommand({ RequestItems: { [inboxTableName]: { Keys: pending } } }));
       records.push(...((batch.Responses?.[inboxTableName] ?? []) as ClockRecord[]));
       pending = batch.UnprocessedKeys?.[inboxTableName]?.Keys as Record<string, unknown>[] | undefined;
@@ -92,8 +96,13 @@ async function readOpenRecords(storeId: string, nowIso: string): Promise<ClockRe
   for (const record of records) {
     if (record.status !== "open") continue;
     if (isStaleOpen(record, Date.parse(nowIso))) {
-      // Someone else may have closed it a moment ago; either way it is no longer open
-      await closeWithoutClockOut(record, nowIso);
+      // Someone else may have closed it a moment ago; either way it is no longer open. A failed close is
+      // tried again on the next read or kiosk tap, so it never stops the inbox loading.
+      try {
+        await closeWithoutClockOut(record, nowIso);
+      } catch (caught) {
+        console.error("Could not close a forgotten clock out from the inbox", caught instanceof Error ? caught.name : "unknown");
+      }
       continue;
     }
     open.push(record);
@@ -101,8 +110,8 @@ async function readOpenRecords(storeId: string, nowIso: string): Promise<ClockRe
   return open;
 }
 
-async function readStoreNotes(storeId: string): Promise<ClockNoteRecord[]> {
-  const [newest, waiting] = await Promise.all([
+async function readStoreNotes(storeId: string): Promise<{ notes: ClockNoteRecord[]; waitingCount: number }> {
+  const [newest, waiting, waitingKeys] = await Promise.all([
     inboxDocClient.send(
       new QueryCommand({
         TableName: inboxTableName,
@@ -112,19 +121,32 @@ async function readStoreNotes(storeId: string): Promise<ClockNoteRecord[]> {
         Limit: INBOX_NOTES_PER_STORE,
       }),
     ),
-    // Every note still waiting for a decision, however old, so none drops off the list
-    queryAllPages<ClockNoteRecord>(inboxDocClient, {
+    // Notes still waiting for a decision, however old, so they don't drop off the list (the newest ones, capped)
+    inboxDocClient.send(
+      new QueryCommand({
+        TableName: inboxTableName,
+        IndexName: "gsi1",
+        KeyConditionExpression: "GSI1PK = :waiting",
+        ExpressionAttributeValues: { ":waiting": decisionGsiKey(storeId) },
+        ScanIndexForward: false,
+        Limit: WAITING_NOTES_PER_STORE,
+      }),
+    ),
+    // And how many there are, keys only
+    queryAllPages<{ PK: string }>(inboxDocClient, {
       TableName: inboxTableName,
       IndexName: "gsi1",
       KeyConditionExpression: "GSI1PK = :waiting",
       ExpressionAttributeValues: { ":waiting": decisionGsiKey(storeId) },
+      ProjectionExpression: "PK",
     }),
   ]);
   const byId = new Map<string, ClockNoteRecord>();
   // The table read is the latest; the index can lag a moment behind a decision
-  for (const note of waiting) byId.set(note.noteId, note);
+  // (the index can lag a moment behind a decision; deciding again then answers "already decided")
+  for (const note of (waiting.Items ?? []) as ClockNoteRecord[]) byId.set(note.noteId, note);
   for (const note of (newest.Items ?? []) as ClockNoteRecord[]) byId.set(note.noteId, note);
-  return [...byId.values()];
+  return { notes: [...byId.values()], waitingCount: waitingKeys.length };
 }
 
 function timeKeyParts(timeSK: string | null): { date: string; staffId: string; timeId: string } | null {
@@ -153,7 +175,7 @@ function noteView(note: ClockNoteRecord, storeName: string, userId: string) {
     waiting,
     words: noteWords(note),
     resolved: note.resolvedAt
-      ? { at: note.resolvedAt, byEmail: note.resolvedByEmail ?? null, words: decidedWords(note, note.resolvedChoice ?? "approve", note.resolvedFinishAt ?? null) }
+      ? { at: note.resolvedAt, byEmail: note.resolvedByEmail ?? null, words: note.resolvedChoice ? decidedWords(note, note.resolvedChoice, note.resolvedFinishAt ?? null) : "Decided" }
       : null,
   };
 }
@@ -176,7 +198,7 @@ inboxRouter.get("/", async (req, res) => {
   const perStore = await Promise.all(
     stores.map(async (store) => {
       const open = await readOpenRecords(store.storeId, nowIso);
-      const notes = await readStoreNotes(store.storeId);
+      const { notes, waitingCount } = await readStoreNotes(store.storeId);
       const live = open.flatMap((record) => {
         const past = overstayNow(record, now);
         if (past === null || !record.rostered) return [];
@@ -193,7 +215,7 @@ inboxRouter.get("/", async (req, res) => {
           },
         ];
       });
-      return { notes: notes.map((note) => noteView(note, store.name, userId)), live };
+      return { notes: notes.map((note) => noteView(note, store.name, userId)), live, waitingCount };
     }),
   );
   const notes = perStore.flatMap((part) => part.notes).sort((left, right) => right.createdAt.localeCompare(left.createdAt) || right.noteId.localeCompare(left.noteId));
@@ -203,7 +225,7 @@ inboxRouter.get("/", async (req, res) => {
     notes,
     live,
     unreadCount: notes.filter((note) => note.unread).length,
-    waitingCount: notes.filter((note) => note.waiting).length,
+    waitingCount: perStore.reduce((sum, part) => sum + part.waitingCount, 0),
     serverTime: nowIso,
   });
 });
