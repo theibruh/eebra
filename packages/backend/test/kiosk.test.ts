@@ -164,7 +164,7 @@ describe("kiosk devices and PINs", () => {
     assert.equal(typed.body.pin, undefined, "a typed PIN is not sent back");
     const made = await call("PUT", `/stores/${world.storeA1}/pins/${world.staffA1}`, { token: world.a.owner.token, body: { generate: true } });
     assert.equal(made.status, 200);
-    assert.match(made.body.pin, /^[0-9]{4}$/);
+    assert.match(made.body.pin, /^[0-9]{6}$/);
   });
 
   it("refuses easy or broken PINs and PINs for people who aren't there", async () => {
@@ -214,6 +214,58 @@ describe("kiosk devices and PINs", () => {
     // A manager setting a new PIN lets them back in
     await setPin(world.staffA1, "6048");
     assert.equal((await kioskCall("POST", "/kiosk/check-pin", made.key, { staffId: world.staffA1, pin: "6048" })).status, 200);
+  });
+
+  it("counts every wrong PIN sent at the same moment", async () => {
+    await setPin(world.staffA1, "4821");
+    const made = await makeKiosk();
+    const replies = await Promise.all(
+      Array.from({ length: 10 }, () => kioskCall("POST", "/kiosk/check-pin", made.key, { staffId: world.staffA1, pin: "9999" })),
+    );
+    // Some may be told the kiosk is busy, but no more than 5 are ever checked
+    const checked = replies.filter((reply) => reply.status === 403).length;
+    assert.ok(checked <= 4, `${checked} wrong PINs were checked without a lock`);
+    const after = await kioskCall("POST", "/kiosk/check-pin", made.key, { staffId: world.staffA1, pin: "4821" });
+    const lockedNow = replies.some((reply) => reply.status === 423);
+    if (lockedNow) assert.equal(after.status, 423);
+  });
+
+  it("holds a person locked three times in a day until a manager sets a new PIN", async () => {
+    await setPin(world.staffA1, "4821");
+    const made = await makeKiosk();
+    for (let lock = 0; lock < 3; lock += 1) {
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        await kioskCall("POST", "/kiosk/check-pin", made.key, { staffId: world.staffA1, pin: "9999" });
+      }
+      if (lock < 2) {
+        // Wind the lock back as if 15 minutes had passed
+        const saved = dynamo.get(`STORE#${world.storeA1}`, `PIN#${world.staffA1}`)!;
+        const lockout = saved.pinLockout as Record<string, unknown>;
+        dynamo.put({ ...saved, pinLockout: { ...lockout, lockedUntil: new Date(Date.now() - 1000).toISOString() } });
+      }
+    }
+    const held = await kioskCall("POST", "/kiosk/check-pin", made.key, { staffId: world.staffA1, pin: "4821" });
+    assert.equal(held.status, 423);
+    assert.equal(held.body.reason, "personHeld");
+    await setPin(world.staffA1, "5937");
+    assert.equal((await kioskCall("POST", "/kiosk/check-pin", made.key, { staffId: world.staffA1, pin: "5937" })).status, 200);
+  });
+
+  it("deletes switched off kiosks with their store, but not while one is switched on", async () => {
+    // Store A2 has nothing else in it
+    const made = await makeKiosk(undefined, world.storeA2);
+    const refused = await call("DELETE", `/stores/${world.storeA2}`, { token: world.a.owner.token });
+    assert.equal(refused.status, 409);
+    assert.match(refused.body.error, /kiosk/);
+    await call("POST", `/stores/${world.storeA2}/kiosks/${made.kiosk.deviceId}/revoke`, { token: world.a.owner.token, body: {} });
+    // A2 still has a template, so the delete waits for that
+    const stillTemplate = await call("DELETE", `/stores/${world.storeA2}`, { token: world.a.owner.token });
+    assert.equal(stillTemplate.status, 409);
+    assert.ok(dynamo.get(`STORE#${world.storeA2}`, `KIOSK#${made.kiosk.deviceId}`), "the kiosk record stays while the store stays");
+    for (const item of dynamo.partition(`STORE#${world.storeA2}`, "TEMPLATE#")) dynamo.remove(String(item.PK), String(item.SK));
+    const deleted = await call("DELETE", `/stores/${world.storeA2}`, { token: world.a.owner.token });
+    assert.equal(deleted.status, 204, deleted.text);
+    assert.deepEqual(dynamo.partition(`STORE#${world.storeA2}`), []);
   });
 
   it("pauses a kiosk after 20 wrong PINs over everyone", async () => {

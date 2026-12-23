@@ -1,5 +1,5 @@
 import { Router, type Response } from "express";
-import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
+import { DynamoDBClient, ConditionalCheckFailedException } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient, GetCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import {
   DEVICE_LOCKOUT,
@@ -12,6 +12,7 @@ import {
   storeTimeZone,
   triesLeft,
   PIN_SHAPE,
+  type LockoutRule,
   type LockoutState,
 } from "@eebra/core/kiosk";
 import type { StaffRecord } from "@eebra/core/types";
@@ -60,29 +61,87 @@ export type PinCheck =
   | { ok: true; staffId: string; displayName: string }
   | { ok: false; status: number; body: Record<string, unknown> };
 
-async function saveLockout(key: { PK: string; SK: string }, state: LockoutState): Promise<void> {
-  await kioskRouteDocClient.send(
-    new UpdateCommand({
-      TableName: kioskRouteTableName,
-      Key: key,
-      UpdateExpression: "SET pinLockout = :state",
-      // Never brings back a PIN or kiosk removed a moment ago
-      ConditionExpression: "attribute_exists(PK)",
-      ExpressionAttributeValues: { ":state": state },
-    }),
-  ).catch((caught: unknown) => {
-    if ((caught as { name?: string }).name !== "ConditionalCheckFailedException") throw caught;
-  });
+type ItemKey = { PK: string; SK: string };
+
+// Counts a try before the PIN is checked, so tries sent at the same moment are each counted.
+// Each write is conditional on the version read, and a clash reads again.
+type Claim =
+  | { kind: "claimed"; before: LockoutState; after: LockoutState; version: number }
+  | { kind: "locked"; state: LockoutState; seconds: number }
+  | { kind: "missing" }
+  | { kind: "busy" };
+
+const CLAIM_ATTEMPTS = 5;
+
+async function claimTry(key: ItemKey, rule: LockoutRule, now: number): Promise<Claim> {
+  for (let attempt = 0; attempt < CLAIM_ATTEMPTS; attempt += 1) {
+    const lookup = await kioskRouteDocClient.send(
+      new GetCommand({ TableName: kioskRouteTableName, Key: key, ConsistentRead: true, ProjectionExpression: "PK, pinLockout, pinLockVersion" }),
+    );
+    if (!lookup.Item) return { kind: "missing" };
+    const before = readLockout(lookup.Item.pinLockout);
+    const seconds = lockSecondsLeft(before, now);
+    if (seconds > 0) return { kind: "locked", state: before, seconds };
+    const seen = typeof lookup.Item.pinLockVersion === "number" ? lookup.Item.pinLockVersion : 0;
+    const after = afterWrongTry(before, rule, now);
+    try {
+      await kioskRouteDocClient.send(
+        new UpdateCommand({
+          TableName: kioskRouteTableName,
+          Key: key,
+          UpdateExpression: "SET pinLockout = :after, pinLockVersion = :next",
+          ConditionExpression: "attribute_exists(PK) AND (attribute_not_exists(pinLockVersion) OR pinLockVersion = :seen)",
+          ExpressionAttributeValues: { ":after": after, ":next": seen + 1, ":seen": seen },
+        }),
+      );
+      return { kind: "claimed", before, after, version: seen + 1 };
+    } catch (caught) {
+      if (!(caught instanceof ConditionalCheckFailedException)) throw caught;
+    }
+  }
+  return { kind: "busy" };
 }
 
-function lockedAnswer(seconds: number, who: "person" | "kiosk"): PinCheck {
+// Puts a counted try back after the right PIN, unless another try was counted since (then it stays counted)
+async function releaseTry(key: ItemKey, state: LockoutState, claimedVersion: number): Promise<void> {
+  try {
+    await kioskRouteDocClient.send(
+      new UpdateCommand({
+        TableName: kioskRouteTableName,
+        Key: key,
+        UpdateExpression: "SET pinLockout = :state, pinLockVersion = :next",
+        ConditionExpression: "pinLockVersion = :claimed",
+        ExpressionAttributeValues: { ":state": state, ":next": claimedVersion + 1, ":claimed": claimedVersion },
+      }),
+    );
+  } catch (caught) {
+    if (!(caught instanceof ConditionalCheckFailedException)) throw caught;
+  }
+}
+
+function lockedAnswer(state: LockoutState, seconds: number, who: "person" | "kiosk"): PinCheck {
   const minutes = Math.max(1, Math.ceil(seconds / 60));
+  const wait = `${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
+  if (who === "person" && state.heldForManager) {
+    return {
+      ok: false,
+      status: 423,
+      body: { error: "Too many wrong PINs today. Ask a manager to set a new PIN for you", reason: "personHeld", retryAfterSeconds: seconds },
+    };
+  }
   const error =
     who === "person"
-      ? `Too many wrong PINs. Try again in ${minutes} ${minutes === 1 ? "minute" : "minutes"} or ask a manager to reset your PIN`
-      : `This kiosk is paused after too many wrong PINs. Try again in ${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
+      ? `Too many wrong PINs. Try again in ${wait} or ask a manager to set a new PIN`
+      : `This kiosk is paused after too many wrong PINs. Try again in ${wait}`;
   return { ok: false, status: 423, body: { error, reason: who === "person" ? "personLocked" : "kioskLocked", retryAfterSeconds: seconds } };
 }
+
+const BUSY: PinCheck = { ok: false, status: 409, body: { error: "The kiosk is busy. Try again", reason: "busy" } };
+const NO_PIN: PinCheck = {
+  ok: false,
+  status: 404,
+  body: { error: "You don't have a kiosk PIN yet. Ask a manager to set one", reason: "noPin" },
+};
 
 // Checks one person's PIN on this kiosk, counting wrong tries per person and per kiosk.
 // Clock in, breaks and clock out call this first. The PIN is never logged or saved.
@@ -94,55 +153,55 @@ export async function checkKioskPin(kiosk: KioskContext, staffId: unknown, pin: 
     return { ok: false, status: 400, body: { error: "A PIN is 4 to 6 digits" } };
   }
   const now = Date.now();
+  const partition = `STORE#${kiosk.storeId}`;
+  const deviceKey = { PK: partition, SK: `KIOSK#${kiosk.deviceId}` };
+  const pinKey = { PK: partition, SK: `PIN#${staffId}` };
 
-  // The kiosk's own count is read fresh, since the guard's copy may be a moment old
-  const deviceKey = { PK: `STORE#${kiosk.storeId}`, SK: `KIOSK#${kiosk.deviceId}` };
-  const [deviceLookup, pinLookup, staffLookup] = await Promise.all([
-    kioskRouteDocClient.send(new GetCommand({ TableName: kioskRouteTableName, Key: deviceKey, ConsistentRead: true })),
-    kioskRouteDocClient.send(
-      new GetCommand({ TableName: kioskRouteTableName, Key: { PK: `STORE#${kiosk.storeId}`, SK: `PIN#${staffId}` }, ConsistentRead: true }),
-    ),
-    kioskRouteDocClient.send(
-      new GetCommand({
-        TableName: kioskRouteTableName,
-        Key: { PK: `STORE#${kiosk.storeId}`, SK: `STAFF#${staffId}` },
-        ProjectionExpression: "staffId, fullName",
-      }),
-    ),
-  ]);
-  const deviceLockout = readLockout(deviceLookup.Item?.pinLockout);
-  const deviceWait = lockSecondsLeft(deviceLockout, now);
-  if (deviceWait > 0) return lockedAnswer(deviceWait, "kiosk");
-
-  const pinRecord = pinLookup.Item as KioskPinRecord | undefined;
+  // Nobody to guess for: not counted, since there is no PIN to find (and the name list shows who has one)
+  const staffLookup = await kioskRouteDocClient.send(
+    new GetCommand({ TableName: kioskRouteTableName, Key: { PK: partition, SK: `STAFF#${staffId}` }, ProjectionExpression: "staffId, fullName" }),
+  );
   const person = staffLookup.Item as Pick<StaffRecord, "staffId" | "fullName"> | undefined;
-  if (!pinRecord || !person) {
-    return { ok: false, status: 404, body: { error: "You don't have a kiosk PIN yet. Ask a manager to set one", reason: "noPin" } };
-  }
-  const personLockout = readLockout(pinRecord.pinLockout);
-  const personWait = lockSecondsLeft(personLockout, now);
-  if (personWait > 0) return lockedAnswer(personWait, "person");
+  if (!person) return NO_PIN;
 
-  if (await pinMatches(pin, pinRecord)) {
-    if (personLockout.failures > 0) await saveLockout({ PK: pinRecord.PK, SK: pinRecord.SK }, EMPTY_LOCKOUT);
+  const deviceClaim = await claimTry(deviceKey, DEVICE_LOCKOUT, now);
+  if (deviceClaim.kind === "busy") return BUSY;
+  // The guard has just read the kiosk, so missing means switched off and removed a moment ago
+  if (deviceClaim.kind === "missing") return { ok: false, status: 401, body: { error: "This kiosk was switched off" } };
+  if (deviceClaim.kind === "locked") return lockedAnswer(deviceClaim.state, deviceClaim.seconds, "kiosk");
+
+  const personClaim = await claimTry(pinKey, PERSON_LOCKOUT, now);
+  if (personClaim.kind !== "claimed") {
+    // Not a real guess, so the kiosk's count goes back
+    await releaseTry(deviceKey, deviceClaim.before, deviceClaim.version);
+    if (personClaim.kind === "busy") return BUSY;
+    if (personClaim.kind === "missing") return NO_PIN;
+    return lockedAnswer(personClaim.state, personClaim.seconds, "person");
+  }
+
+  const pinLookup = await kioskRouteDocClient.send(
+    new GetCommand({ TableName: kioskRouteTableName, Key: pinKey, ConsistentRead: true, ProjectionExpression: "pinHash, pinSalt, pinScheme" }),
+  );
+  if (pinLookup.Item && (await pinMatches(pin, pinLookup.Item))) {
+    // A right PIN clears the person's wrong tries and gives the kiosk its try back
+    await Promise.all([
+      releaseTry(pinKey, { ...EMPTY_LOCKOUT, recentLocks: personClaim.before.recentLocks, firstLockAt: personClaim.before.firstLockAt }, personClaim.version),
+      releaseTry(deviceKey, deviceClaim.before, deviceClaim.version),
+    ]);
     return { ok: true, staffId, displayName: kioskDisplayName(person.fullName) };
   }
 
-  const nextPerson = afterWrongTry(personLockout, PERSON_LOCKOUT, now);
-  const nextDevice = afterWrongTry(deviceLockout, DEVICE_LOCKOUT, now);
-  await Promise.all([saveLockout({ PK: pinRecord.PK, SK: pinRecord.SK }, nextPerson), saveLockout(deviceKey, nextDevice)]);
-  const personNowWait = lockSecondsLeft(nextPerson, now);
-  if (personNowWait > 0) return lockedAnswer(personNowWait, "person");
-  const deviceNowWait = lockSecondsLeft(nextDevice, now);
-  if (deviceNowWait > 0) return lockedAnswer(deviceNowWait, "kiosk");
-  const left = Math.min(triesLeft(nextPerson, PERSON_LOCKOUT, now), triesLeft(nextDevice, DEVICE_LOCKOUT, now));
+  const personWait = lockSecondsLeft(personClaim.after, now);
+  if (personWait > 0) return lockedAnswer(personClaim.after, personWait, "person");
+  const deviceWait = lockSecondsLeft(deviceClaim.after, now);
+  if (deviceWait > 0) return lockedAnswer(deviceClaim.after, deviceWait, "kiosk");
+  const left = Math.min(triesLeft(personClaim.after, PERSON_LOCKOUT, now), triesLeft(deviceClaim.after, DEVICE_LOCKOUT, now));
   return {
     ok: false,
     status: 403,
     body: { error: `That PIN isn't right. ${left} ${left === 1 ? "try" : "tries"} left`, reason: "wrongPin", triesLeft: left },
   };
 }
-
 function sendPinCheck(res: Response, check: PinCheck): boolean {
   if (check.ok) return true;
   res.status(check.status).json(check.body);

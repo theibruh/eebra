@@ -519,18 +519,42 @@ storesRouter.delete("/:id", ownersOnly, async (req, res) => {
     return;
   }
 
-  // Anything stored under STORE#<id> (staff, shifts, and later rosters) blocks the delete
-  const childProbe = await storeDocClient.send(
-    new QueryCommand({
-      TableName: storeTableName,
-      KeyConditionExpression: "PK = :storePartition",
-      ExpressionAttributeValues: { ":storePartition": `STORE#${storeId}` },
-      Limit: 1,
-    }),
+  // A kiosk still switched on blocks the delete. Switched off kiosks are only a record, and go with the store.
+  const kiosks = await queryAllPages<{ PK: string; SK: string; revokedAt?: string | null }>(storeDocClient, {
+    TableName: storeTableName,
+    KeyConditionExpression: "PK = :storePartition AND begins_with(SK, :kioskPrefix)",
+    ExpressionAttributeValues: { ":storePartition": `STORE#${storeId}`, ":kioskPrefix": "KIOSK#" },
+    ProjectionExpression: "PK, SK, revokedAt",
+  });
+  if (kiosks.some((kiosk) => !kiosk.revokedAt)) {
+    res.status(409).json({ error: "This store still has a kiosk switched on. Switch it off first." });
+    return;
+  }
+
+  // Anything else stored under STORE#<id> (staff, shifts, rosters) blocks the delete: one probe before
+  // the kiosk records and one after them
+  const probes = await Promise.all(
+    [
+      { condition: "PK = :storePartition AND SK < :edge", edge: "KIOSK#" },
+      { condition: "PK = :storePartition AND SK > :edge", edge: "KIOSK#~" },
+    ].map(({ condition, edge }) =>
+      storeDocClient.send(
+        new QueryCommand({
+          TableName: storeTableName,
+          KeyConditionExpression: condition,
+          ExpressionAttributeValues: { ":storePartition": `STORE#${storeId}`, ":edge": edge },
+          Limit: 1,
+        }),
+      ),
+    ),
   );
-  if ((childProbe.Items?.length ?? 0) > 0) {
+  if (probes.some((probe) => (probe.Items?.length ?? 0) > 0)) {
     res.status(409).json({ error: "This store still has staff, shifts or roster data. Remove that first." });
     return;
+  }
+  for (const kiosk of kiosks) {
+    // A switched off kiosk is never switched on again, so no condition is needed
+    await storeDocClient.send(new DeleteCommand({ TableName: storeTableName, Key: { PK: kiosk.PK, SK: kiosk.SK } }));
   }
 
   try {

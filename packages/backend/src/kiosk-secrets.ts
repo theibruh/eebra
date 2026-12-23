@@ -51,10 +51,10 @@ export async function pinMatches(pin: string, saved: { pinHash?: unknown; pinSal
   return expected.length === derived.length && timingSafeEqual(expected, derived);
 }
 
-// A random 4 digit PIN that is not too easy to guess
+// A random 6 digit PIN that is not too easy to guess (a typed one may be 4 to 6 digits)
 export function generatePin(): string {
   for (;;) {
-    const pin = String(randomInt(0, 10000)).padStart(4, "0");
+    const pin = String(randomInt(0, 1_000_000)).padStart(6, "0");
     if (!isWeakPin(pin)) return pin;
   }
 }

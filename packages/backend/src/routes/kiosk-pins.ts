@@ -119,6 +119,7 @@ kioskPinsRouter.put("/:staffId", async (req, res) => {
     throw caught;
   }
   // A PIN the manager typed is never sent back. A made one is shown this once, to tell the person.
+  res.set("Cache-Control", "no-store");
   res.json(generate ? { ...toPinView(record), pin } : toPinView(record));
 });
 

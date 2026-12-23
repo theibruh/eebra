@@ -1,5 +1,5 @@
 import { Router, type Request, type Response } from "express";
-import { DynamoDBClient, ConditionalCheckFailedException } from "@aws-sdk/client-dynamodb";
+import { DynamoDBClient, ConditionalCheckFailedException, TransactionCanceledException } from "@aws-sdk/client-dynamodb";
 import {
   DynamoDBDocumentClient,
   GetCommand,
@@ -641,22 +641,26 @@ staffRouter.delete("/:staffId", async (req, res) => {
   }
 
   try {
+    // Their kiosk PIN goes in the same write. A PIN left behind would do nothing (the kiosk needs the
+    // Staff list entry), but it would block the store's delete.
     await staffDocClient.send(
-      new DeleteCommand({
-        TableName: staffTableName,
-        Key: { PK: `STORE#${storeIdFrom(res)}`, SK: `STAFF#${staffId}` },
-        // Refused if someone gave them a sign in after the read above, so no login is left pointing nowhere
-        ConditionExpression: "attribute_exists(PK) AND attribute_not_exists(userId)",
+      new TransactWriteCommand({
+        TransactItems: [
+          {
+            Delete: {
+              TableName: staffTableName,
+              Key: { PK: `STORE#${storeIdFrom(res)}`, SK: `STAFF#${staffId}` },
+              // Refused if someone gave them a sign in after the read above, so no login is left pointing nowhere
+              ConditionExpression: "attribute_exists(PK) AND attribute_not_exists(userId)",
+            },
+          },
+          { Delete: { TableName: staffTableName, Key: { PK: `STORE#${storeIdFrom(res)}`, SK: `PIN#${staffId}` } } },
+        ],
       }),
-    );
-    // Their kiosk PIN goes too. A PIN left behind would do nothing (the kiosk needs the Staff list entry),
-    // but it would block the store's delete.
-    await staffDocClient.send(
-      new DeleteCommand({ TableName: staffTableName, Key: { PK: `STORE#${storeIdFrom(res)}`, SK: `PIN#${staffId}` } }),
     );
     res.status(204).end();
   } catch (caught) {
-    if (caught instanceof ConditionalCheckFailedException) {
+    if (caught instanceof ConditionalCheckFailedException || caught instanceof TransactionCanceledException) {
       const stillThere = await readStaffRecord(storeIdFrom(res), staffId);
       if (stillThere) {
         res.status(409).json({ error: "This person was just given a sign in. Reload and try again" });

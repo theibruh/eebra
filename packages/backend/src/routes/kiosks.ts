@@ -90,6 +90,7 @@ kiosksRouter.post("/", async (req, res) => {
     new PutCommand({ TableName: kioskTableName, Item: record, ConditionExpression: "attribute_not_exists(PK)" }),
   );
   // The key is shown this once and only its hash is kept, so a lost key means a new kiosk
+  res.set("Cache-Control", "no-store");
   res.status(201).json({ kiosk: toKioskView(record), key: buildKioskKey({ storeId, deviceId, secret }) });
 });
 

@@ -116,6 +116,7 @@ async function noteLastSeen(device: KioskDeviceRecord): Promise<void> {
       }),
     );
   } catch (caught) {
-    if (!(caught instanceof ConditionalCheckFailedException)) throw caught;
+    // Only a note for managers, so a failed write never stops anyone clocking in
+    if (!(caught instanceof ConditionalCheckFailedException)) console.error("Could not note a kiosk's last used time");
   }
 }
