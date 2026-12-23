@@ -5,6 +5,7 @@ import { FirstTimeTip } from "../components/FirstTimeTip";
 import { useFirstTip } from "../hooks/use-first-tip";
 import { useOwnerStores } from "../hooks/use-owner-stores";
 import {
+  ApiRejection,
   announceInboxChange,
   decideClockTime,
   fetchInbox,
@@ -65,6 +66,10 @@ export function InboxPage() {
   // Notes that were new when this visit opened them, so they stay marked new until the next visit
   const [newIds, setNewIds] = useState<ReadonlySet<string>>(new Set());
   const markedRef = useRef<Set<string>>(new Set());
+  // Notes decided on this visit, hidden from the waiting list at once so a second tap can't send a second answer
+  const [decidedIds, setDecidedIds] = useState<ReadonlySet<string>>(new Set());
+  // Only the newest reload's answer is used, so a slow older one never puts back an old list
+  const loadSeq = useRef(0);
 
   const [pending, setPending] = useState<Pending>(null);
   const [reasonText, setReasonText] = useState("");
@@ -85,59 +90,81 @@ export function InboxPage() {
   useEffect(() => {
     if (phase !== "ready") return;
     let abandoned = false;
+    loadSeq.current += 1;
+    const seq = loadSeq.current;
     fetchInbox(true)
       .then((loaded) => {
-        if (abandoned) return;
+        if (abandoned || seq !== loadSeq.current) return;
         setInbox(loaded);
         setLoadPhase("ready");
-        const unread = loaded.notes.filter((note) => note.unread && !markedRef.current.has(note.noteId));
-        if (unread.length === 0) return;
-        setNewIds((current) => new Set([...current, ...unread.map((note) => note.noteId)]));
-        for (const note of unread) markedRef.current.add(note.noteId);
-        // Opening the inbox reads what it shows. A failure only leaves them unread for next time.
-        const batches: InboxNote[][] = [];
-        for (let start = 0; start < unread.length; start += 100) batches.push(unread.slice(start, start + 100));
-        Promise.all(batches.map((batch) => markNotesRead(batch)))
-          .then(() => announceInboxChange())
-          .catch(() => {
-            for (const note of unread) markedRef.current.delete(note.noteId);
-          });
+        setLoadFailure("");
+        // Notes unread when this visit first saw them keep their new dot until the next visit
+        setNewIds((current) => new Set([...current, ...loaded.notes.filter((note) => note.unread).map((note) => note.noteId)]));
       })
       .catch((caught: unknown) => {
-        if (abandoned) return;
+        if (abandoned || seq !== loadSeq.current) return;
         setLoadFailure(describeFailure(caught));
-        setLoadPhase("failed");
+        // A failed background reload keeps the list on screen with a quiet line instead
+        setLoadPhase((current) => (current === "ready" ? "ready" : "failed"));
       });
     return () => {
       abandoned = true;
     };
   }, [phase, attempt]);
 
-  // Coming back to the tab asks again, so an answer from another manager shows up
+  // Coming back to the tab asks again, so an answer from another manager shows up (iPhones often send only
+  // visibilitychange). Never while a choice is open or saving.
   useEffect(() => {
     function handleVisible() {
       if (document.visibilityState === "visible" && !working && pending === null) setAttempt((count) => count + 1);
     }
     window.addEventListener("focus", handleVisible);
-    return () => window.removeEventListener("focus", handleVisible);
+    document.addEventListener("visibilitychange", handleVisible);
+    return () => {
+      window.removeEventListener("focus", handleVisible);
+      document.removeEventListener("visibilitychange", handleVisible);
+    };
   }, [working, pending]);
 
-  const notes = (inbox?.notes ?? []).filter((note) => !storeFilter || note.storeId === storeFilter);
+  const notes = (inbox?.notes ?? [])
+    .filter((note) => !storeFilter || note.storeId === storeFilter)
+    .map((note) => (decidedIds.has(note.noteId) && note.waiting ? { ...note, waiting: false } : note));
   const live = (inbox?.live ?? []).filter((item) => !storeFilter || item.storeId === storeFilter);
   const waiting = notes.filter((note) => note.waiting);
-  const shown = filter === "waiting" ? waiting : notes;
+  // The Waiting list also shows a new note that needs no decision (a kiosk lockout), so it is never missed
+  const toLookAt = notes.filter((note) => note.waiting || (!note.time && newIds.has(note.noteId)));
+  const shown = filter === "waiting" ? toLookAt : notes;
   const manyStores = stores.length > 1;
+  // Waiting notes beyond what the page shows (it lists at most 200 a store)
+  const waitingTotal = storeFilter ? waiting.length : Math.max(inbox?.waitingCount ?? 0, waiting.length);
+
+  // Only notes actually on screen are marked read, so a filtered out one stays new for later
+  const shownUnreadKey = shown
+    .filter((note) => note.unread && !markedRef.current.has(note.noteId))
+    .map((note) => note.noteId)
+    .join(",");
+  useEffect(() => {
+    if (!shownUnreadKey) return;
+    const unread = shown.filter((note) => note.unread && !markedRef.current.has(note.noteId));
+    for (const note of unread) markedRef.current.add(note.noteId);
+    const batches: InboxNote[][] = [];
+    for (let start = 0; start < unread.length; start += 100) batches.push(unread.slice(start, start + 100));
+    Promise.all(batches.map((batch) => markNotesRead(batch)))
+      .then(() => announceInboxChange())
+      .catch(() => {
+        // Left unread for next time
+        for (const note of unread) markedRef.current.delete(note.noteId);
+      });
+    // shown is rebuilt every render; the key says when its unread notes changed
+  }, [shownUnreadKey]);
 
   const tip = useFirstTip(loadPhase === "ready" ? profile : null, [{ id: "inboxDecide", when: waiting.length > 0 }]);
 
   function openChoice(note: InboxNote, choice: ClockDecisionChoice, label: string) {
     setRowProblem("");
     setReasonText("");
-    if (choice === "setFinish" && note.inAt) {
-      const start = localParts(note.inAt, note.timeZone);
-      setFinishDate(start.date);
-      setFinishTime("");
-    }
+    setFinishDate(choice === "setFinish" && note.inAt ? localParts(note.inAt, note.timeZone).date : "");
+    setFinishTime("");
     setPending({ noteId: note.noteId, choice, label });
   }
 
@@ -161,13 +188,14 @@ export function InboxPage() {
         ...(reason ? { reason } : {}),
         ...(pending.choice === "setFinish" ? { finishDate, finishTime } : {}),
       });
+      setDecidedIds((current) => new Set([...current, note.noteId]));
       setPending(null);
       announceInboxChange();
       setAttempt((count) => count + 1);
     } catch (caught) {
       setRowProblem(describeFailure(caught));
-      // Someone else may have decided it: show what is saved now, with the message above the list
-      if (caught instanceof Error && /already decided|changed/i.test(caught.message)) {
+      // Someone else decided it, or it no longer needs this: show what is saved now, with the message above the list
+      if (caught instanceof ApiRejection && (caught.statusCode === 409 || caught.statusCode === 404)) {
         setPending(null);
         announceInboxChange();
         setAttempt((count) => count + 1);
@@ -177,7 +205,7 @@ export function InboxPage() {
     }
   }
 
-  const subtitle = loadPhase === "ready" && inbox ? (waiting.length === 0 ? "Nothing waiting for you" : `${waiting.length} waiting for a decision`) : "";
+  const subtitle = loadPhase === "ready" && inbox ? (waitingTotal === 0 ? "Nothing waiting for you" : `${waitingTotal} waiting for a decision`) : "";
 
   return (
     <AppFrame activeLabel="Inbox" title="Inbox" subtitle={subtitle} profile={profile}>
@@ -218,7 +246,7 @@ export function InboxPage() {
                 aria-pressed={filter === choice}
                 onClick={() => setFilter(choice)}
               >
-                {choice === "waiting" ? `Waiting${waiting.length > 0 ? ` (${waiting.length})` : ""}` : "All"}
+                {choice === "waiting" ? `Waiting${waitingTotal > 0 ? ` (${waitingTotal})` : ""}` : "All"}
               </button>
             ))}
             {manyStores && (
@@ -241,6 +269,7 @@ export function InboxPage() {
               {rowProblem}
             </p>
           )}
+          {loadFailure && <p className="fieldHint">Couldn't check for anything newer. {loadFailure}</p>}
 
           {live.length > 0 && (
             <section className="inboxLive" aria-label="Still clocked in">
@@ -271,7 +300,12 @@ export function InboxPage() {
               return (
                 <li key={note.noteId} className={`requestCard inboxNote${note.waiting ? " inboxNoteWaiting" : ""}`}>
                   <div className="inboxNoteHead">
-                    {isNew && <span className="inboxNewDot" aria-label="New" />}
+                    {isNew && (
+                      <>
+                        <span className="inboxNewDot" aria-hidden="true" />
+                        <span className="visuallyHidden">New</span>
+                      </>
+                    )}
                     <div className="inboxNoteText">
                       <span className="requestTitle">{note.words.title}</span>
                       <span className="requestWho">
@@ -355,7 +389,15 @@ export function InboxPage() {
                         <button type="button" className="primaryButton" disabled={working} onClick={() => void saveChoice(note)}>
                           {working ? "Saving" : "Yes, save"}
                         </button>
-                        <button type="button" className="secondaryButton" disabled={working} onClick={() => setPending(null)}>
+                        <button
+                          type="button"
+                          className="secondaryButton"
+                          disabled={working}
+                          onClick={() => {
+                            setPending(null);
+                            setRowProblem("");
+                          }}
+                        >
                           Back
                         </button>
                       </div>

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { Wordmark } from "./Wordmark";
 import { useSession } from "../session-keeper";
-import { fetchInbox, onInboxChange, type WhoAmIPayload } from "../api-client";
+import { fetchInbox, lastInboxCount, onInboxChange, rememberInboxCount, type InboxPayload, type WhoAmIPayload } from "../api-client";
 
 interface AppFrameProps {
   activeLabel: string;
@@ -95,17 +95,31 @@ const GLYPH_SHAPES: Record<GlyphName, ReactNode> = {
   ),
 };
 
-// How many inbox items need a look: unread notes plus anyone still clocked in past their finish.
+// How many inbox items need a look: decisions waiting, new notes that need none, and anyone still clocked in past their finish.
 // Asked when the page loads, when the tab comes back into view and when the inbox changes. Never on a timer.
+let inboxAskSeq = 0;
+
+// Waiting decisions, new notes that need no decision, and overstays
+function inboxCountOf(inbox: InboxPayload): number {
+  return inbox.waitingCount + inbox.notes.filter((note) => note.unread && !note.waiting).length + inbox.live.length;
+}
+
 function useInboxCount(enabled: boolean): number | null {
-  const [count, setCount] = useState<number | null>(null);
+  // Starts from the last count, so moving between pages doesn't blink the badge off
+  const [count, setCount] = useState<number | null>(lastInboxCount());
   useEffect(() => {
     if (!enabled) return;
     let abandoned = false;
     function ask(fresh: boolean) {
+      inboxAskSeq += 1;
+      const seq = inboxAskSeq;
       fetchInbox(fresh)
         .then((inbox) => {
-          if (!abandoned) setCount(inbox.unreadCount + inbox.live.length);
+          // A slower older answer never replaces a newer one
+          if (abandoned || seq !== inboxAskSeq) return;
+          const next = inboxCountOf(inbox);
+          rememberInboxCount(next);
+          setCount(next);
         })
         .catch(() => {
           // The bell just keeps its last number; the inbox page shows any problem
@@ -135,6 +149,7 @@ function InboxBell({ count, active }: { count: number | null; active: boolean })
       to="/inbox"
       className={`inboxBell${active ? " inboxBellActive" : ""}`}
       aria-label={shown ? `Inbox, ${count} to look at` : "Inbox"}
+      title="Inbox"
       aria-current={active ? "page" : undefined}
     >
       <NavGlyph name="bell" />

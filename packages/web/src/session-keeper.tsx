@@ -20,10 +20,14 @@ export function SessionKeeper({ children }: { children: ReactNode }) {
     try {
       const liveSession = await fetchAuthSession();
       const signedIn = Boolean(liveSession.tokens?.accessToken);
-      if (!signedIn) forgetWhoAmI();
+      if (!signedIn) {
+        forgetWhoAmI();
+        forgetInbox();
+      }
       setPhase(signedIn ? "signedIn" : "signedOut");
     } catch {
       forgetWhoAmI();
+      forgetInbox();
       setPhase("signedOut");
     }
   }, []);

@@ -997,7 +997,7 @@ export interface InboxPayload {
 }
 
 // The bell and the inbox page share one answer for a few seconds, so moving between pages doesn't ask again
-const INBOX_REUSE_MS = 15000;
+const INBOX_REUSE_MS = 60000;
 let recentInbox: { promise: Promise<InboxPayload>; askedAt: number } | null = null;
 const INBOX_CHANGED = "eebra:inboxChanged";
 
@@ -1024,8 +1024,20 @@ export function onInboxChange(listener: () => void): () => void {
   return () => window.removeEventListener(INBOX_CHANGED, listener);
 }
 
+// The bell's last count, kept between pages, gone on sign out
+let rememberedInboxCount: number | null = null;
+
+export function rememberInboxCount(count: number): void {
+  rememberedInboxCount = count;
+}
+
+export function lastInboxCount(): number | null {
+  return rememberedInboxCount;
+}
+
 export function forgetInbox(): void {
   recentInbox = null;
+  rememberedInboxCount = null;
 }
 
 export function markNotesRead(notes: Pick<InboxNote, "storeId" | "createdAt" | "noteId">[]): Promise<{ marked: number }> {

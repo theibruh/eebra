@@ -52,6 +52,8 @@
 }
 
 .inboxFinishFields label { flex: 1 1 160px; min-width: 0; }
+/* iOS Safari date and time fields shrink when empty and can push past their box */
+.inboxFinishFields .textField { min-width: 0; -webkit-appearance: none; appearance: none; }
 
 .inboxLive {
   padding: var(--pad-card);
