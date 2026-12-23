@@ -103,7 +103,7 @@ test("fills a day nobody is on", () => {
   const result = optimiseRoster(input());
   assert.equal(result.status, "ok");
   assert.deepEqual(result.changes, [
-    { kind: "add", staffId: "P1", date: MONDAY, templateId: "T_DAY", previousTemplateId: null, why: "cover" },
+    { kind: "add", staffId: "P1", date: MONDAY, templateId: "T_DAY", previousTemplateId: null, previousTimes: null, why: "cover" },
   ]);
   assert.equal(result.gapsBefore.length, 1);
   assert.equal(result.gapsBefore[0]?.cover.status, "uncovered");
@@ -267,7 +267,7 @@ test("puts a part timer's standing shifts in first, and nobody else's", () => {
     input({ store: { ...input().store, openingHours: hoursOn({ open: "09:00", close: "17:00", minStaff: 1 }, "2", "3") }, people: [partTimer, casual] }),
   );
   const tuesday = open.changes.find((change) => change.date === TUESDAY);
-  assert.deepEqual(tuesday, { kind: "add", staffId: "PT", date: TUESDAY, templateId: "T_DAY", previousTemplateId: null, why: "standing" });
+  assert.deepEqual(tuesday, { kind: "add", staffId: "PT", date: TUESDAY, templateId: "T_DAY", previousTemplateId: null, previousTimes: null, why: "standing" });
   const wednesday = open.changes.find((change) => change.date === WEDNESDAY);
   assert.equal(wednesday?.why, "cover");
   const without = optimiseRoster(
@@ -572,4 +572,16 @@ test("never breaks a rule in next week: no late Sunday before an early start nex
   assert.equal(result.gapsLeft.length, 1);
   // Without next Monday's shift it is fine
   assert.equal(optimiseRoster({ ...base, nearbyShifts: [] }).changes.length, 1);
+});
+test("never makes a Retail run of too many days in a row longer", () => {
+  const retail = { ...input().store, awardCode: "MA000004" as const, openingHours: hoursOn({ open: "09:00", close: "17:00", minStaff: 1 }, "2") };
+  const worker = person("R1", { classification: { awardCode: "MA000004", levelId: "L1" } });
+  // Worked every day last week and this Monday already: Monday is day 8 in a row, which already breaks the rule
+  const lastWeek = weekDates(addDays(WEEK, -7)).map((date) => ({ staffId: "R1", date, startTime: "09:00", endTime: "13:00", unpaidBreakMinutes: 0 }));
+  const base = input({ store: retail, people: [worker], templates: [MORNING], shifts: [shiftFrom("R1", MONDAY, MORNING)], nearbyShifts: lastWeek });
+  const result = optimiseRoster(base);
+  assert.deepEqual(result.changes, [], "Tuesday would be day 9 in a row");
+  // A fresh person is used instead
+  const withOther = optimiseRoster({ ...base, people: [worker, person("R2", { classification: { awardCode: "MA000004", levelId: "L1" } })] });
+  assert.deepEqual(withOther.changes.map((change) => change.staffId), ["R2"]);
 });

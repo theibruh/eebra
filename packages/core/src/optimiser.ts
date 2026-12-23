@@ -89,6 +89,8 @@ export interface OptimiserChange {
   templateId: string | null;
   // The template in the draft, null for an add
   previousTemplateId: string | null;
+  // The times of the shift in the draft, as saved (its template may have changed since), null for an add
+  previousTimes: { startTime: string; endTime: string } | null;
   why: OptimiserChangeWhy;
 }
 
@@ -366,7 +368,12 @@ export function optimiseRoster(input: OptimiserInput): OptimiserResult {
       const shifts = [...personShifts(person.staffId), newShift(person, date, template)];
       const rulesBefore = currentRules(person);
       const rulesAfter = ruleKeysOf(person, shifts);
-      const addsMustFix = [...rulesAfter.mustFix].some((rule) => !rulesBefore.mustFix.has(rule));
+      // A run of too many days in a row is flagged once, on its first day in the week, so a run that was already
+      // too long reads the same when it grows. Asking from the new shift's day flags that day if it joins such a run.
+      const joinsLongRun = checkRosterRules({ awardCode, weekStart, people: [person], shifts: shifts.filter(isWorkedShift), fromDate: date }).some(
+        (warning) => warning.severity === "mustFix" && warning.kind === "tooManyDaysInARow" && warning.date === date,
+      );
+      const addsMustFix = joinsLongRun || [...rulesAfter.mustFix].some((rule) => !rulesBefore.mustFix.has(rule));
       if (!addsMustFix) {
         const deltaCents = costOne(person, shifts) - personCost(person);
         if (Number.isFinite(deltaCents)) {
@@ -634,11 +641,11 @@ function changesBetween(
     if (was && now) {
       // The same shift as saved (a saved copy that no longer matches its template counts as different)
       if (was.templateId === now.templateId && was.startTime === now.startTime && was.endTime === now.endTime && was.unpaidBreakMinutes === now.unpaidBreakMinutes) continue;
-      changes.push({ kind: "replace", staffId: now.staffId, date: now.date, templateId: now.templateId, previousTemplateId: was.templateId, why: "cheaper" });
+      changes.push({ kind: "replace", staffId: now.staffId, date: now.date, templateId: now.templateId, previousTemplateId: was.templateId, previousTimes: { startTime: was.startTime, endTime: was.endTime }, why: "cheaper" });
     } else if (now) {
-      changes.push({ kind: "add", staffId: now.staffId, date: now.date, templateId: now.templateId, previousTemplateId: null, why: origin?.why === "standing" || origin?.why === "cheaper" ? origin.why : "cover" });
+      changes.push({ kind: "add", staffId: now.staffId, date: now.date, templateId: now.templateId, previousTemplateId: null, previousTimes: null, why: origin?.why === "standing" || origin?.why === "cheaper" ? origin.why : "cover" });
     } else if (was) {
-      changes.push({ kind: "remove", staffId: was.staffId, date: was.date, templateId: null, previousTemplateId: was.templateId, why: origin?.why === "cheaper" ? "cheaper" : "notNeeded" });
+      changes.push({ kind: "remove", staffId: was.staffId, date: was.date, templateId: null, previousTemplateId: was.templateId, previousTimes: { startTime: was.startTime, endTime: was.endTime }, why: origin?.why === "cheaper" ? "cheaper" : "notNeeded" });
     }
   }
   return changes.sort((left, right) => compareText(left.date, right.date) || compareText(left.staffId, right.staffId));
