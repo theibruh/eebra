@@ -169,7 +169,7 @@ const SKIP_WORDS: Record<FillSkipReason, string> = {
   filled: "already filled",
   closed: "on a closed day",
   past: "on a day already past",
-  templateRemoved: "use a deleted shift",
+  templateRemoved: "with a deleted shift",
   dayOff: "on someone's rostered day off",
   timeOff: "on approved time off",
   outsideAvailability: "outside the hours the person said they can work",

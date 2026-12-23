@@ -247,6 +247,14 @@ export function StandingShiftsGrid({
         availability,
         awardCode,
       })
+        // A usual shift on a closed day is never filled, so it needs no note. 
+        .filter((note) => !isClosed(note.dayKey))
+        // Person by person as the notes come, then in the grid's day order
+        .sort(
+          (left, right) =>
+            staff.findIndex((member) => member.staffId === left.staffId) - staff.findIndex((member) => member.staffId === right.staffId) ||
+            dayKeys.indexOf(left.dayKey) - dayKeys.indexOf(right.dayKey),
+        )
     : [];
   const noteByCell = new Map(notes.map((note) => [cellKey(note.staffId, note.dayKey), note]));
   const nameById = new Map(staff.map((member) => [member.staffId, member.fullName]));
