@@ -9,6 +9,7 @@ import {
   decisionsNeeded,
   earlyStartMinutes,
   isClockAction,
+  isStaleOpen,
   kioskSettingsOf,
   lateFinishMinutes,
   matchRosteredShift,
@@ -16,6 +17,7 @@ import {
   planClockAction,
   readKioskSettingsPatch,
   shiftMoments,
+  sinceWords,
   workedMinutes,
   type OpenClock,
   type RosteredCandidate,
@@ -168,4 +170,19 @@ test("early and late are whole minutes and only past the window need a manager",
   assert.deepEqual(decisionsNeeded({ rosteredStartAt: null, rosteredEndAt: null, inAt: "2027-01-04T21:59:00.000Z", outAt: null }, 10), [
     "unrostered",
   ]);
+});
+
+test("since words name the day when it isn't today in the store", () => {
+  // 8:51am Monday 4 Jan 2027 in Sydney
+  const inAt = "2027-01-03T21:51:00.000Z";
+  assert.equal(sinceWords(SYD, inAt, "2027-01-04T01:00:00.000Z"), "8:51am");
+  assert.equal(sinceWords(SYD, inAt, "2027-01-05T01:00:00.000Z"), "Mon 8:51am");
+  const stale = planClockAction({ inAt, breaks: [] }, "clockIn", "2027-01-05T01:00:00.000Z", SYD);
+  assert.equal((stale as { message: string }).message, "You're already clocked in, since Mon 8:51am");
+});
+
+test("an open record 16 hours after clock in is a forgotten clock out", () => {
+  const open = { inAt: "2027-01-04T22:00:00.000Z" };
+  assert.equal(isStaleOpen(open, Date.parse("2027-01-05T13:59:00.000Z")), false);
+  assert.equal(isStaleOpen(open, Date.parse("2027-01-05T14:00:00.000Z")), true);
 });

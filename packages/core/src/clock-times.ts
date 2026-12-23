@@ -1,12 +1,12 @@
 import { localMomentIn, utcFromLocal, type StoreTimeZone } from "./kiosk.ts";
-import { addDays } from "./roster-week.ts";
+import { WEEKDAY_NAMES, addDays, isoWeekday } from "./roster-week.ts";
 import { formatClockTime, isClockTime, minuteOfDay } from "./shift-math.ts";
 
 // Clocking in and out on a kiosk: the moves a person can make, the rostered shift a clock in belongs to,
 // and how early or late they were. Pure, so the API and the website share it.
 // Every time is a real server time in UTC. Nothing here rounds a time, ever.
 
-// ---------------------------------------------------------------- store kiosk settings
+// Store kiosk settings
 
 export interface KioskSettings {
   // Clocking in earlier or finishing later than the roster by more than this goes to a manager to decide
@@ -69,7 +69,7 @@ export function mergeKioskSettings(saved: { kioskSettings?: SavedKioskSettings |
   return { ...kioskSettingsOf(saved), ...patch };
 }
 
-// ---------------------------------------------------------------- a person's clock state
+// A person's clock state
 
 export const CLOCK_ACTIONS = ["clockIn", "breakStart", "breakEnd", "clockOut"] as const;
 export type ClockAction = (typeof CLOCK_ACTIONS)[number];
@@ -116,8 +116,21 @@ export type ClockPlan =
   | { ok: true; kind: "close"; breaks: ClockBreak[]; outAt: string }
   | { ok: false; reason: ClockRefusalReason; message: string };
 
-function shortTime(zone: StoreTimeZone, iso: string): string {
-  return formatClockTime(localMomentIn(zone, Date.parse(iso)).time);
+// "8:51am" for a time today in the store, "Mon 8:51am" for another day
+export function sinceWords(zone: StoreTimeZone, iso: string, nowIso: string): string {
+  const then = localMomentIn(zone, Date.parse(iso));
+  const today = localMomentIn(zone, Date.parse(nowIso)).date;
+  const time = formatClockTime(then.time);
+  if (then.date === today) return time;
+  return `${WEEKDAY_NAMES[isoWeekday(then.date) - 1]!.slice(0, 3)} ${time}`;
+}
+
+// An open record this long after its clock in is a forgotten clock out, not a shift still going.
+// The next tap closes it as missing a clock out for a manager to fix, and never guesses a finish time.
+export const STALE_OPEN_HOURS = 16;
+
+export function isStaleOpen(open: { inAt: string }, nowMillis: number): boolean {
+  return nowMillis - Date.parse(open.inAt) >= STALE_OPEN_HOURS * 3600000;
 }
 
 // The one move a clock action makes, or a plain reason it can't. A double tap lands here as a refusal
@@ -125,7 +138,7 @@ function shortTime(zone: StoreTimeZone, iso: string): string {
 export function planClockAction(open: OpenClock | null, action: ClockAction, nowIso: string, zone: StoreTimeZone): ClockPlan {
   const state = clockStateOf(open);
   if (action === "clockIn") {
-    if (open) return { ok: false, reason: "alreadyIn", message: `You're already clocked in, since ${shortTime(zone, open.inAt)}` };
+    if (open) return { ok: false, reason: "alreadyIn", message: `You're already clocked in, since ${sinceWords(zone, open.inAt, nowIso)}` };
     return { ok: true, kind: "open", inAt: nowIso };
   }
   if (!open) {
@@ -134,7 +147,7 @@ export function planClockAction(open: OpenClock | null, action: ClockAction, now
   const breaks = open.breaks.map((piece) => ({ ...piece }));
   const last = breaks[breaks.length - 1];
   if (action === "breakStart") {
-    if (state === "onBreak") return { ok: false, reason: "alreadyOnBreak", message: `You're already on a break, since ${shortTime(zone, last!.startAt)}` };
+    if (state === "onBreak") return { ok: false, reason: "alreadyOnBreak", message: `You're already on a break, since ${sinceWords(zone, last!.startAt, nowIso)}` };
     if (breaks.length >= BREAK_CEILING) {
       return { ok: false, reason: "tooManyBreaks", message: `That's ${BREAK_CEILING} breaks this shift, the most the kiosk records. Ask a manager to note any more` };
     }
@@ -150,7 +163,8 @@ export function planClockAction(open: OpenClock | null, action: ClockAction, now
   return { ok: true, kind: "close", breaks, outAt: nowIso };
 }
 
-// Whole minutes between clock in and clock out, less the breaks. An open record counts up to nowIso.
+// Whole minutes between clock in and clock out, less the breaks. An open record counts up to nowIso,
+// so callers pass the finish they mean for a record closed with no clock out.
 export function workedMinutes(record: { inAt: string; breaks: ClockBreak[]; outAt: string | null }, nowIso: string): number {
   const end = Date.parse(record.outAt ?? nowIso);
   let total = end - Date.parse(record.inAt);
@@ -160,7 +174,7 @@ export function workedMinutes(record: { inAt: string; breaks: ClockBreak[]; outA
   return Math.max(0, Math.floor(total / 60000));
 }
 
-// ---------------------------------------------------------------- the rostered shift a clock in belongs to
+// The rostered shift a clock in belongs to
 
 export interface RosteredCandidate {
   // The day the shift starts on, in the store's own time
@@ -231,9 +245,10 @@ export function candidateDates(zone: StoreTimeZone, nowMillis: number): string[]
   return [addDays(today, -1), today, addDays(today, 1)];
 }
 
-// ---------------------------------------------------------------- early and late
+// Early and late
 
-export type DecisionKind = "earlyStart" | "lateFinish" | "unrostered";
+// missingClockOut: the record was closed with no clock out (forgotten, or the person was deleted), so a manager sets the finish
+export type DecisionKind = "earlyStart" | "lateFinish" | "unrostered" | "missingClockOut";
 
 // Whole minutes the clock in was before the rostered start (0 when on time or late)
 export function earlyStartMinutes(inAt: string, rosteredStartAt: string): number {
