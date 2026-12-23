@@ -29,6 +29,7 @@ import {
   policyPayload,
   type PolicyDraft,
 } from "../components/StorePolicyFields";
+import { WEEKDAY_NAMES } from "@eebra/core/roster-week";
 import { DEFAULT_STORE_POLICIES } from "@eebra/core/store-policies";
 import { DEFAULT_KIOSK_SETTINGS } from "@eebra/core/clock-times";
 import {
@@ -62,15 +63,7 @@ const NAME_CEILING = 80;
 const ADDRESS_CEILING = 200;
 const DEFAULT_WEEK_START_DAY = 1;
 
-const WEEK_DAY_CHOICES = [
-  { value: 1, label: "Monday" },
-  { value: 2, label: "Tuesday" },
-  { value: 3, label: "Wednesday" },
-  { value: 4, label: "Thursday" },
-  { value: 5, label: "Friday" },
-  { value: 6, label: "Saturday" },
-  { value: 7, label: "Sunday" },
-];
+const WEEK_DAY_CHOICES = WEEKDAY_NAMES.map((label, index) => ({ value: index + 1, label }));
 
 function weekDayLabel(dayNumber: number): string {
   return WEEK_DAY_CHOICES.find((choice) => choice.value === dayNumber)?.label ?? "Monday";
