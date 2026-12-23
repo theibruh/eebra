@@ -240,7 +240,7 @@ export function noteWords(note: Pick<ClockNoteRecord, "kind" | "fullName" | "tim
       title: `${name} clocked in with no rostered shift`,
       detail: `Clocked in ${momentWords(zone, note.inAt)}`,
       question: "Approve these hours?",
-      hint: "Hours they worked must be paid. Don't approve only if they did no work, for example they clocked in by mistake.",
+      hint: "Hours they worked must be paid. Choose Don't approve only if they did no work, for example they clocked in by mistake.",
       choices: [
         { choice: "approve", label: "Approve" },
         { choice: "reject", label: "Don't approve" },
