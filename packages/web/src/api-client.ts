@@ -1,4 +1,5 @@
 import type { StorePolicies } from "@eebra/core/store-policies";
+import type { KioskSettings } from "@eebra/core/clock-times";
 import type { AvailabilityPattern, WeekAvailability } from "@eebra/core/staff-availability";
 import type { RequestKind, RequestOverride, RequestStatus, TimeOffItem } from "@eebra/core/staff-requests";
 import { fetchAuthSession } from "aws-amplify/auth";
@@ -53,13 +54,16 @@ export interface StoreDetails {
 }
 
 // The award, state and holiday region ride along on create and edit
-export type StoreChanges = Partial<StoreDetails> & StoreWageSettingsPatch & { policies?: Partial<StorePolicies> };
+export type StoreChanges = Partial<StoreDetails> &
+  StoreWageSettingsPatch & { policies?: Partial<StorePolicies>; kioskSettings?: Partial<KioskSettings> };
 
 // Older stores come back with a null award and state
 export interface StoreView extends StoreDetails, StoreWageSettings {
   storeId: string;
   // Notice days, with the defaults filled in
   policies: StorePolicies;
+  // Kiosk window and overstay minutes, with defaults. Older API answers may leave it out.
+  kioskSettings?: KioskSettings;
   createdAt: string;
   updatedAt: string;
 }
@@ -223,7 +227,9 @@ export async function fetchStores(): Promise<StoreView[]> {
   return listing.stores;
 }
 
-export function createStore(draft: StoreDetails & StoreWageSettingsPatch & { policies?: Partial<StorePolicies> }): Promise<StoreView> {
+export function createStore(
+  draft: StoreDetails & StoreWageSettingsPatch & { policies?: Partial<StorePolicies>; kioskSettings?: Partial<KioskSettings> },
+): Promise<StoreView> {
   return callApi<StoreView>("/stores", "POST", draft);
 }
 
@@ -838,4 +844,80 @@ export async function fetchKioskMe(key: string): Promise<KioskMe> {
     throw new ApiRejection(reply.status, failureBody?.error ?? "That didn't work. Try again.");
   }
   return (await reply.json()) as KioskMe;
+}
+
+// Clocking in and out on the kiosk. Every call sends the PIN again; the server's time is the only time.
+export type KioskClockAction = "clockIn" | "breakStart" | "breakEnd" | "clockOut";
+export type KioskClockState = "out" | "in" | "onBreak";
+
+export interface KioskClockSummary {
+  date: string;
+  inAt: string;
+  breaks: { startAt: string; endAt: string | null }[];
+  outAt: string | null;
+  workedMinutes: number;
+  rostered: { date: string; startTime: string; endTime: string; templateName: string } | null;
+  earlyStartMinutes: number | null;
+  lateFinishMinutes: number | null;
+  needsDecision: string[];
+}
+
+export interface KioskStatus {
+  staffId: string;
+  displayName: string;
+  state: KioskClockState;
+  allowedActions: KioskClockAction[];
+  open: KioskClockSummary | null;
+  shift: { date: string; startTime: string; endTime: string; templateName: string } | null;
+  missedClockOut: string | null;
+  serverTime: string;
+  timeZone: string;
+}
+
+export interface KioskClockDone {
+  action: KioskClockAction;
+  at: string;
+  localTime: string;
+  displayName: string;
+  state: KioskClockState;
+  allowedActions: KioskClockAction[];
+  record: KioskClockSummary;
+  missedClockOut: string | null;
+}
+
+// A kiosk refusal keeps the server's reason (wrongPin, alreadyIn and so on) so the screen can pick its words
+export class KioskRejection extends ApiRejection {
+  readonly reason: string | null;
+  constructor(statusCode: number, message: string, reason: string | null) {
+    super(statusCode, message);
+    this.reason = reason;
+  }
+}
+
+async function kioskPost<T>(key: string, path: string, body: unknown): Promise<T> {
+  let reply: Response;
+  try {
+    reply = await fetch(`${apiRoot}${path}`, {
+      method: "POST",
+      headers: { "X-Eebra-Kiosk": key, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      cache: "no-store",
+    });
+  } catch {
+    // Never log the body: it holds a PIN
+    throw new KioskRejection(0, "No connection", null);
+  }
+  const parsed = await reply.json().catch(() => null);
+  if (!reply.ok) {
+    throw new KioskRejection(reply.status, parsed?.error ?? "That didn't work. Try again.", typeof parsed?.reason === "string" ? parsed.reason : null);
+  }
+  return parsed as T;
+}
+
+export function fetchKioskStatus(key: string, staffId: string, pin: string): Promise<KioskStatus> {
+  return kioskPost<KioskStatus>(key, "/kiosk/status", { staffId, pin });
+}
+
+export function sendKioskClock(key: string, staffId: string, pin: string, action: KioskClockAction): Promise<KioskClockDone> {
+  return kioskPost<KioskClockDone>(key, "/kiosk/clock", { staffId, pin, action });
 }

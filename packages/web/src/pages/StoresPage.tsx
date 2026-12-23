@@ -30,6 +30,14 @@ import {
   type PolicyDraft,
 } from "../components/StorePolicyFields";
 import { DEFAULT_STORE_POLICIES } from "@eebra/core/store-policies";
+import { DEFAULT_KIOSK_SETTINGS } from "@eebra/core/clock-times";
+import {
+  KioskSettingsFields,
+  findKioskSettingsProblem,
+  kioskDraftFromSaved,
+  kioskSettingsPayload,
+  type KioskSettingsDraft,
+} from "../components/KioskSettingsFields";
 import {
   createStore,
   fetchStores,
@@ -99,6 +107,7 @@ export function StoresPage() {
   const [hoursProblem, setHoursProblem] = useState<HoursProblem | null>(null);
   const [wageDraft, setWageDraft] = useState<WageDraft>(() => wageDraftFromSaved(null));
   const [policyDraft, setPolicyDraft] = useState<PolicyDraft>(() => policyDraftFromSaved(DEFAULT_STORE_POLICIES));
+  const [kioskDraft, setKioskDraft] = useState<KioskSettingsDraft>(() => kioskDraftFromSaved(DEFAULT_KIOSK_SETTINGS));
   const [formProblem, setFormProblem] = useState("");
   const [saving, setSaving] = useState(false);
 
@@ -153,6 +162,7 @@ export function StoresPage() {
     setHoursDraft(draftFromSaved(null, true));
     setWageDraft(wageDraftFromSaved(null));
     setPolicyDraft(policyDraftFromSaved(DEFAULT_STORE_POLICIES));
+    setKioskDraft(kioskDraftFromSaved(DEFAULT_KIOSK_SETTINGS));
     setHoursProblem(null);
     setFormProblem("");
     setFormTarget({ kind: "adding" });
@@ -169,6 +179,7 @@ export function StoresPage() {
     setHoursDraft(draftFromSaved(row.openingHours, row.openingHours !== null || startWithHours));
     setWageDraft(wageDraftFromSaved(row));
     setPolicyDraft(policyDraftFromSaved(row.policies));
+    setKioskDraft(kioskDraftFromSaved(row.kioskSettings ?? DEFAULT_KIOSK_SETTINGS));
     setHoursProblem(null);
     setFormProblem("");
     setFormTarget({ kind: "editing", storeId: row.storeId });
@@ -197,6 +208,11 @@ export function StoresPage() {
       setFormProblem(foundPolicyProblem);
       return;
     }
+    const foundKioskProblem = findKioskSettingsProblem(kioskDraft);
+    if (foundKioskProblem) {
+      setFormProblem(foundKioskProblem);
+      return;
+    }
     const foundHoursProblem = findHoursProblem(hoursDraft);
     if (foundHoursProblem) {
       setHoursProblem(foundHoursProblem);
@@ -208,8 +224,14 @@ export function StoresPage() {
         ? (storeRows.find((row) => row.storeId === formTarget.storeId)?.policies ?? DEFAULT_STORE_POLICIES)
         : DEFAULT_STORE_POLICIES;
     const policyChanges = policyPayload(policyDraft, savedPolicies);
+    const savedKioskSettings =
+      formTarget.kind === "editing"
+        ? (storeRows.find((row) => row.storeId === formTarget.storeId)?.kioskSettings ?? DEFAULT_KIOSK_SETTINGS)
+        : DEFAULT_KIOSK_SETTINGS;
+    const kioskChanges = kioskSettingsPayload(kioskDraft, savedKioskSettings);
     const details = {
       ...(policyChanges ? { policies: policyChanges } : {}),
+      ...(kioskChanges ? { kioskSettings: kioskChanges } : {}),
       name: cleanName,
       address: addressValue,
       weekStartDay: weekStartDraft,
@@ -373,6 +395,7 @@ export function StoresPage() {
               </div>
               <StoreWageFields draft={wageDraft} disabled={saving} onChange={setWageDraft} />
               <StorePolicyFields draft={policyDraft} disabled={saving} onChange={setPolicyDraft} />
+              <KioskSettingsFields draft={kioskDraft} disabled={saving} onChange={setKioskDraft} />
               <OpeningHoursFields
                 draft={hoursDraft}
                 problemGroup={hoursProblem?.group ?? null}
@@ -471,6 +494,7 @@ export function StoresPage() {
                     {describePolicies(row.policies).map((line) => (
                       <div key={line}>{line}</div>
                     ))}
+                    <div>Kiosk window: {(row.kioskSettings ?? DEFAULT_KIOSK_SETTINGS).earlyLateWindowMinutes} min</div>
                   </td>
                   <td className={row.address ? undefined : "storeMutedCell"}>
                     {row.address ?? "No address"}
