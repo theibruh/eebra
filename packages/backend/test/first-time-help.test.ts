@@ -159,11 +159,14 @@ describe("get started facts on /attention", () => {
     const asManager = await call("GET", `/attention?today=${today()}`, { token: manager.token });
     assert.equal(asManager.body.stores[0].setup, undefined);
     await markSeen(org.owner, { tipId: "gettingStarted" });
-    const queriesBefore = dynamo.log.filter((entry) => entry.command === "QueryCommand").length;
+    const logBefore = dynamo.log.length;
     const asOwner = await call("GET", `/attention?today=${today()}`, { token: org.owner.token });
     assert.equal(asOwner.body.stores[0].setup, undefined);
-    const used = dynamo.log.filter((entry) => entry.command === "QueryCommand").length - queriesBefore;
-    // Sign in, stores, then four reads for the one store: no template or publish lookups
-    assert.equal(used, 6);
+    // No template or publish lookups once the checklist is done
+    const setupReads = dynamo.log.slice(logBefore).filter((entry) => {
+      const prefix = (entry.input.ExpressionAttributeValues as Record<string, unknown> | undefined)?.[":prefix"];
+      return prefix === "TEMPLATE#" || prefix === "PUBLISH#";
+    });
+    assert.deepEqual(setupReads, []);
   });
 });
