@@ -1,0 +1,570 @@
+// Wage cost reports and the worked hours export for payroll (Ticket 10 steps 1 and 2). Pure, so it runs in the
+// browser on the Reports page with the same engine as the roster: nothing about money is stored.
+//
+// A report covers whole roster weeks (a week is the pay period the engine costs), then keeps only the days inside
+// the period asked for, so a month is the weeks that touch it cut to the month's days. Amounts that belong to a
+// whole week (an allowance paid by the week, guaranteed hours not rostered) go to the period holding the week's
+// last day, the day a payroll run would see them. Super is paid on a week's ordinary earnings, so a week cut by a
+// month boundary has its super shared by the share of its wages inside the month.
+//
+// The export is worked hours only: clock times after a manager's decisions, never roster hours. A week goes in
+// only once it is over in the store's own time, nobody is still clocked in, and it has clock times. Each costed
+// shift is split by pay type exactly as the engine paid it (ordinary, each penalty, each overtime rate, public
+// holiday, rostered day off, rest breach, minimum engagement top ups as extra hours), allowances go as amounts,
+// and people Eebra can't cost go as plain hours with the reason. The same rows are what a later Xero export sends.
+
+import type { WeekShiftCost } from "./awards/week-cost.ts";
+import { costClockedWeek, recordPay, type ClockedShift, type ClockedWeekCost, type PayClockRecord, type PayDecision } from "./clock-pay.ts";
+import { localMomentIn, type StoreTimeZone } from "./kiosk.ts";
+import { costRosterWeek, shiftKey, type PersonCost, type RosterCost, type RosterCostInput, type RosterCostShift } from "./roster-cost.ts";
+import { addDays, isCalendarDate, isWithinWeek, weekStartFor } from "./roster-week.ts";
+import { isWorkedShift } from "./shift-absence.ts";
+import { measureShift } from "./shift-math.ts";
+
+// The longest range one report reads: a calendar month touches at most 6 roster weeks
+export const REPORT_MAX_WEEKS = 6;
+
+export interface ReportRange {
+  from: string;
+  to: string;
+}
+
+// The first and last day of a month given as YYYY-MM, or null when it isn't one
+export function monthRange(month: string): ReportRange | null {
+  if (!/^\d{4}-\d{2}$/.test(month)) return null;
+  const from = `${month}-01`;
+  if (!isCalendarDate(from)) return null;
+  const [year, monthNumber] = month.split("-").map(Number) as [number, number];
+  const nextMonth = monthNumber === 12 ? `${year + 1}-01-01` : `${year}-${String(monthNumber + 1).padStart(2, "0")}-01`;
+  return { from, to: addDays(nextMonth, -1) };
+}
+
+// The start of every roster week that touches the range, oldest first
+export function weeksCovering(range: ReportRange, weekStartDay: number): string[] {
+  const weeks: string[] = [];
+  for (let weekStart = weekStartFor(range.from, weekStartDay); weekStart <= range.to; weekStart = addDays(weekStart, 7)) {
+    weeks.push(weekStart);
+  }
+  return weeks;
+}
+
+export interface ReportInput extends Omit<RosterCostInput, "weekStart"> {
+  // Null when the store has no state yet: then nothing can be costed from clock times
+  zone: StoreTimeZone | null;
+  // Every clock record and decision with a record date from the day before the first week to the day after the last
+  records: readonly PayClockRecord[];
+  decisions: readonly PayDecision[];
+  nowMillis: number;
+  // Roster week starts to cost, each on the store's week start day
+  weekStarts: readonly string[];
+}
+
+export interface ReportWeek {
+  weekStart: string;
+  weekEnd: string;
+  rostered: RosterCost;
+  // This week's roster shifts, worked or not, for the hours of people who can't be costed
+  rosterShifts: RosterCostShift[];
+  // Null when the week has no clock records (or the store has no state)
+  clocked: ClockedWeekCost | null;
+  // The store's own date now, null with no state
+  today: string | null;
+  // The week is over in the store's own time and nobody is still clocked in for it
+  finished: boolean;
+  // Clock records this week that cost nothing yet: waiting for approval (no shift) or for a finish time
+  waitingRecords: number;
+  // Early starts or late finishes no manager has decided yet (paid from the real times meanwhile)
+  undecidedRecords: number;
+}
+
+export function costReportWeeks(input: ReportInput): ReportWeek[] {
+  const today = input.zone ? localMomentIn(input.zone, input.nowMillis).date : null;
+  return input.weekStarts.map((weekStart) => {
+    const weekEnd = addDays(weekStart, 6);
+    const base: RosterCostInput = { ...input, weekStart };
+    const rostered = costRosterWeek(base);
+    const weekRecords = input.records.filter((record) => isWithinWeek(record.date, weekStart));
+    let clocked: ClockedWeekCost | null = null;
+    let waitingRecords = 0;
+    let undecidedRecords = 0;
+    if (input.zone && today && weekRecords.length > 0) {
+      clocked = costClockedWeek({ ...base, zone: input.zone, records: input.records, decisions: input.decisions, today, nowMillis: input.nowMillis });
+      for (const record of weekRecords) {
+        const pay = recordPay(record, input.decisions, input.nowMillis);
+        if (pay.status === "waitingApproval" || pay.status === "waitingFinish") waitingRecords += 1;
+        if (pay.undecided.length > 0) undecidedRecords += 1;
+      }
+    }
+    const finished = today !== null && weekEnd < today && !(clocked?.usesRosterForLaterDays ?? false);
+    const rosterShifts = input.shifts.filter((shift) => isWithinWeek(shift.date, weekStart));
+    return { weekStart, weekEnd, today, rostered, rosterShifts, clocked, finished, waitingRecords, undecidedRecords };
+  });
+}
+
+// One person's cost from one week, cut to a range
+interface Slice {
+  hours: number;
+  cents: number;
+  superCents: number;
+}
+
+function emptySlice(): Slice {
+  return { hours: 0, cents: 0, superCents: 0 };
+}
+
+// What a costed person's week puts inside the range: shifts and leave by their date, allowances by their date (or
+// the week's last day), guaranteed hours not rostered on the week's last day, super by the share of wages inside
+function personSlice(cost: RosterCost, person: PersonCost & { status: "costed" }, weekEnd: string, range: ReportRange): Slice {
+  const inRange = (date: string) => date >= range.from && date <= range.to;
+  const slice = emptySlice();
+  let datedCents = 0;
+  for (const [key, shift] of cost.shifts) {
+    const [date, staffId] = key.split("|") as [string, string];
+    if (staffId !== person.staffId) continue;
+    datedCents += shift.totalCents;
+    if (!inRange(date)) continue;
+    slice.cents += shift.totalCents;
+    slice.hours += shift.ordinaryHours + shift.overtimeHours;
+  }
+  for (const [key, absence] of cost.absences) {
+    const [date, staffId] = key.split("|") as [string, string];
+    if (staffId !== person.staffId) continue;
+    datedCents += absence.leaveCents;
+    if (inRange(date)) slice.cents += absence.leaveCents;
+  }
+  for (const allowance of person.result.allowances) {
+    if (allowance.date === undefined) continue;
+    datedCents += allowance.cents;
+    if (inRange(allowance.date)) slice.cents += allowance.cents;
+  }
+  // Whatever is left belongs to the whole week: weekly allowances and guaranteed hours not rostered
+  if (inRange(weekEnd)) slice.cents += person.totalCents - datedCents;
+  slice.superCents = person.totalCents > 0 ? Math.round((person.superCents * slice.cents) / person.totalCents) : 0;
+  return slice;
+}
+
+// Paid hours of the worked shifts given, inside the range, for people Eebra can't cost
+function plainHours(shifts: readonly RosterCostShift[], staffId: string, range: ReportRange): number {
+  let minutes = 0;
+  for (const shift of shifts) {
+    if (shift.staffId !== staffId || shift.date < range.from || shift.date > range.to) continue;
+    if (!isWorkedShift(shift)) continue;
+    minutes += measureShift(shift.startTime, shift.endTime, shift.unpaidBreakMinutes).paidMinutes;
+  }
+  return minutes / 60;
+}
+
+function uncostedReason(person: PersonCost | undefined): string {
+  if (!person) return "Removed from the Staff list";
+  if (person.status === "missing") return `Missing ${person.missing.join(", ")}`;
+  if (person.status === "notCosted") return person.reason;
+  if (person.status === "failed") return person.message;
+  return "";
+}
+
+export interface PersonPeriodCost {
+  staffId: string;
+  // False: Eebra can't cost them, so only their hours count, with the reason in plain words
+  costed: boolean;
+  reason: string | null;
+  rostered: Slice;
+  // Null when no week in the range has clock times
+  clocked: Slice | null;
+}
+
+export interface PeriodCost {
+  range: ReportRange;
+  people: PersonPeriodCost[];
+  // Costed people only. Hours of people who can't be costed are on their own lines.
+  rostered: Slice;
+  clocked: Slice | null;
+  // How many of the weeks touching the range have clock times, out of how many weeks
+  weeksWithClockTimes: number;
+  weekCount: number;
+  // Some clocked days still use the roster (later days, today, or someone still clocked in)
+  clockedUsesRoster: boolean;
+  waitingRecords: number;
+  undecidedRecords: number;
+}
+
+function addSlice(into: Slice, more: Slice): void {
+  into.hours += more.hours;
+  into.cents += more.cents;
+  into.superCents += more.superCents;
+}
+
+// The weeks' costs cut to the range, per person and for the store, rostered and clocked side by side
+export function summarisePeriod(weeks: readonly ReportWeek[], range: ReportRange): PeriodCost {
+  const people = new Map<string, PersonPeriodCost>();
+  const entry = (staffId: string): PersonPeriodCost => {
+    let found = people.get(staffId);
+    if (!found) {
+      found = { staffId, costed: true, reason: null, rostered: emptySlice(), clocked: null };
+      people.set(staffId, found);
+    }
+    return found;
+  };
+  const touching = weeks.filter((week) => week.weekEnd >= range.from && week.weekStart <= range.to);
+  const summary: PeriodCost = {
+    range,
+    people: [],
+    rostered: emptySlice(),
+    clocked: null,
+    weeksWithClockTimes: 0,
+    weekCount: touching.length,
+    clockedUsesRoster: false,
+    waitingRecords: 0,
+    undecidedRecords: 0,
+  };
+
+  for (const week of touching) {
+    const sides: { side: "rostered" | "clocked"; cost: RosterCost; shifts: readonly RosterCostShift[] }[] = [
+      { side: "rostered", cost: week.rostered, shifts: week.rosterShifts },
+    ];
+    if (week.clocked) {
+      // Clocked shifts this week plus any roster shift still standing in for a day not clocked yet
+      sides.push({ side: "clocked", cost: week.clocked.cost, shifts: clockedSideShifts(week) });
+      summary.weeksWithClockTimes += 1;
+      summary.clockedUsesRoster ||= week.clocked.usesRosterForLaterDays;
+      summary.waitingRecords += week.waitingRecords;
+      summary.undecidedRecords += week.undecidedRecords;
+    }
+    for (const { side, cost, shifts } of sides) {
+      const byId = new Map(cost.people.map((person) => [person.staffId, person]));
+      const withShifts = new Set(shifts.map((shift) => shift.staffId));
+      for (const staffId of new Set([...byId.keys(), ...withShifts])) {
+        const person = byId.get(staffId);
+        let slice: Slice;
+        if (person?.status === "costed") {
+          slice = personSlice(cost, person, week.weekEnd, range);
+        } else {
+          slice = { hours: plainHours(shifts, staffId, range), cents: 0, superCents: 0 };
+          if (slice.hours > 0) {
+            const target = entry(staffId);
+            target.costed = false;
+            target.reason ??= uncostedReason(person);
+          }
+        }
+        if (slice.cents === 0 && slice.hours === 0) continue;
+        const target = entry(staffId);
+        if (side === "rostered") addSlice(target.rostered, slice);
+        else addSlice((target.clocked ??= emptySlice()), slice);
+      }
+    }
+  }
+  if (summary.weeksWithClockTimes > 0) summary.clocked = emptySlice();
+  for (const person of people.values()) {
+    addSlice(summary.rostered, person.rostered);
+    if (person.clocked && summary.clocked) addSlice(summary.clocked, person.clocked);
+    summary.people.push(person);
+  }
+  return summary;
+}
+
+// The shifts a clocked week was costed from: clock records turned into shifts, and roster shifts still used
+function clockedSideShifts(week: ReportWeek): RosterCostShift[] {
+  const clocked = week.clocked;
+  if (!clocked) return [];
+  const clockedDays = new Set(clocked.shifts.map((shift) => `${shift.staffId}|${shift.recordDate}`));
+  const today = week.today ?? "";
+  const fromRoster = clocked.usesRosterForLaterDays
+    ? week.rosterShifts.filter((shift) => shift.date >= today && !clockedDays.has(`${shift.staffId}|${shift.date}`))
+    : [];
+  return [...clocked.shifts, ...fromRoster];
+}
+
+// The worked hours export
+
+export type ExportRowKind = "hours" | "allowance" | "leave" | "guaranteedHours" | "notCosted";
+
+export interface ExportRow {
+  weekStart: string;
+  // The day worked. Weekly items (an allowance paid by the week, guaranteed hours not worked) carry the week's last day.
+  date: string;
+  staffId: string;
+  kind: ExportRowKind;
+  // The engine's own name for the pay type, for example "Saturday" or "Overtime first 3 hours"
+  payType: string;
+  // Percent of the person's base hourly rate, as the award prints it. Null for allowances and plain hours.
+  percent: number | null;
+  baseHourlyCents: number | null;
+  hours: number | null;
+  // Allowances only: the amount to pay
+  amountCents: number | null;
+  // Hours rows only: what Eebra estimates the row pays, so the totals can be checked against payroll
+  estimateCents: number | null;
+  note: string;
+}
+
+export type LeftOutReason = "noState" | "notFinished" | "noClockTimes";
+
+export interface PayrollExport {
+  range: ReportRange;
+  rows: ExportRow[];
+  weeksIncluded: string[];
+  weeksLeftOut: { weekStart: string; reason: LeftOutReason }[];
+  // Across the included weeks: records not in the export yet, and early or late times paid as clocked until decided
+  waitingRecords: number;
+  undecidedRecords: number;
+}
+
+const HOURS_EPSILON = 1e-9;
+
+interface PayTypeRow {
+  payType: string;
+  percent: number;
+  hours: number;
+  cents: number;
+}
+
+// One costed shift split by pay type exactly as the engine paid it, with the unpaid break taken off the lowest
+// percent first (where the engine takes it off), so the hours are the paid hours and the cents add up to the shift
+export function payTypeRows(shift: WeekShiftCost): PayTypeRow[] {
+  const groups = new Map<string, PayTypeRow>();
+  for (const segment of shift.segments) {
+    const key = `${segment.bandLabel}|${segment.percent}`;
+    const row = groups.get(key) ?? { payType: segment.bandLabel, percent: segment.percent, hours: 0, cents: 0 };
+    row.hours += segment.hours;
+    row.cents += segment.cents;
+    groups.set(key, row);
+  }
+  const rows = [...groups.values()];
+  let breakHours = shift.breakDeductionCents > 0 ? (shift.shift.unpaidBreakMinutes ?? 0) / 60 : 0;
+  let breakCents = shift.breakDeductionCents;
+  const lowestFirst = [...rows].sort((left, right) => left.percent - right.percent);
+  for (const row of lowestFirst) {
+    if (breakHours <= HOURS_EPSILON) break;
+    const taken = Math.min(row.hours, breakHours);
+    const takenCents = taken >= breakHours - HOURS_EPSILON ? breakCents : Math.round((breakCents * taken) / breakHours);
+    row.hours -= taken;
+    row.cents -= takenCents;
+    breakHours -= taken;
+    breakCents -= takenCents;
+  }
+  return rows.filter((row) => row.hours > HOURS_EPSILON || row.cents !== 0);
+}
+
+function leftOutReason(week: ReportWeek): LeftOutReason | null {
+  if (week.today === null) return "noState";
+  if (week.weekEnd >= week.today) return "notFinished";
+  if (!week.clocked) return "noClockTimes";
+  if (!week.finished) return "notFinished";
+  return null;
+}
+
+// Worked hours from clock times for every finished week touching the range, cut to the range's days
+export function payrollExport(weeks: readonly ReportWeek[], range: ReportRange): PayrollExport {
+  const result: PayrollExport = { range, rows: [], weeksIncluded: [], weeksLeftOut: [], waitingRecords: 0, undecidedRecords: 0 };
+  const inRange = (date: string) => date >= range.from && date <= range.to;
+  for (const week of weeks) {
+    if (week.weekEnd < range.from || week.weekStart > range.to) continue;
+    const reason = leftOutReason(week);
+    if (reason !== null || !week.clocked) {
+      result.weeksLeftOut.push({ weekStart: week.weekStart, reason: reason ?? "noClockTimes" });
+      continue;
+    }
+    result.weeksIncluded.push(week.weekStart);
+    result.waitingRecords += week.waitingRecords;
+    result.undecidedRecords += week.undecidedRecords;
+    const { cost, shifts: clockedShifts } = week.clocked;
+    const base = { weekStart: week.weekStart };
+    const costedIds = new Set<string>();
+
+    for (const person of cost.people) {
+      if (person.status !== "costed") continue;
+      costedIds.add(person.staffId);
+      const { staffId, result: weekCost } = person;
+      for (const shiftCost of weekCost.shifts) {
+        const date = shiftCost.shift.shiftDate;
+        if (!inRange(date)) continue;
+        const note = `${shiftCost.shift.startTime} to ${shiftCost.shift.endTime}`;
+        for (const row of payTypeRows(shiftCost)) {
+          result.rows.push({
+            ...base,
+            date,
+            staffId,
+            kind: "hours",
+            payType: row.payType,
+            percent: row.percent,
+            baseHourlyCents: shiftCost.base.permanentHourlyCents,
+            hours: row.hours,
+            amountCents: null,
+            estimateCents: row.cents,
+            note,
+          });
+        }
+      }
+      for (const allowance of weekCost.allowances) {
+        const date = allowance.date ?? week.weekEnd;
+        if (!inRange(date) || allowance.cents === 0) continue;
+        result.rows.push({
+          ...base,
+          date,
+          staffId,
+          kind: "allowance",
+          payType: allowance.label,
+          percent: null,
+          baseHourlyCents: null,
+          hours: null,
+          amountCents: allowance.cents,
+          estimateCents: null,
+          note: allowance.date === undefined ? "For the whole week" : "",
+        });
+      }
+      const shortfall = weekCost.guaranteedHoursShortfall;
+      if (shortfall && shortfall.hours > HOURS_EPSILON && inRange(week.weekEnd)) {
+        result.rows.push({
+          ...base,
+          date: week.weekEnd,
+          staffId,
+          kind: "guaranteedHours",
+          payType: "Guaranteed hours not worked",
+          percent: 100,
+          baseHourlyCents: null,
+          hours: shortfall.hours,
+          amountCents: null,
+          estimateCents: shortfall.cents,
+          note: "For the whole week: their guaranteed hours are paid even when not rostered",
+        });
+      }
+    }
+    for (const [key, absence] of cost.absences) {
+      const [date, staffId] = key.split("|") as [string, string];
+      if (!absence.paid || absence.leaveHours <= HOURS_EPSILON || !inRange(date)) continue;
+      result.rows.push({
+        ...base,
+        date,
+        staffId,
+        kind: "leave",
+        payType: absence.publicHoliday ? "Public holiday not worked (away sick or caring)" : "Paid personal leave",
+        percent: 100,
+        baseHourlyCents: null,
+        hours: absence.leaveHours,
+        amountCents: null,
+        estimateCents: absence.leaveCents,
+        note: "Not worked: from the sick call on the roster",
+      });
+    }
+    // People Eebra can't cost, and people removed from the Staff list, go as plain hours so nothing is dropped
+    const reasons = new Map(cost.people.map((person) => [person.staffId, uncostedReason(person)]));
+    for (const shift of clockedShifts) {
+      if (costedIds.has(shift.staffId) || !inRange(shift.date)) continue;
+      result.rows.push({
+        ...base,
+        date: shift.date,
+        staffId: shift.staffId,
+        kind: "notCosted",
+        payType: "Hours worked (not costed)",
+        percent: null,
+        baseHourlyCents: null,
+        hours: measureShift(shift.startTime, shift.endTime, shift.unpaidBreakMinutes).paidMinutes / 60,
+        amountCents: null,
+        estimateCents: null,
+        note: `${shift.startTime} to ${shift.endTime}. Not costed: ${reasons.get(shift.staffId) || "Removed from the Staff list"}`,
+      });
+    }
+  }
+  result.rows.sort((left, right) => left.date.localeCompare(right.date) || left.staffId.localeCompare(right.staffId));
+  return result;
+}
+
+// CSV
+
+// A cell a spreadsheet can't run as a formula: text starting with = + - @ (or a tab or return) gets a leading quote.
+// Numbers are written by us and never prefixed. Commas, quotes and line breaks are quoted.
+export function csvCell(value: string | number | null): string {
+  if (value === null) return "";
+  let text = typeof value === "number" ? String(value) : value;
+  if (typeof value === "string" && /^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+export function toCsv(rows: readonly (readonly (string | number | null)[])[]): string {
+  // A byte order mark so Excel reads names with accents correctly, and Windows line endings
+  return `\uFEFF${rows.map((row) => row.map(csvCell).join(",")).join("\r\n")}\r\n`;
+}
+
+function dollars(cents: number | null): string | null {
+  return cents === null ? null : (cents / 100).toFixed(2);
+}
+
+function hoursText(hours: number | null): string | null {
+  return hours === null ? null : String(Math.round(hours * 10000) / 10000);
+}
+
+export const PAYROLL_CSV_HEADER = [
+  "Store",
+  "Week starting",
+  "Date",
+  "Staff ID",
+  "Person",
+  "Pay type",
+  "Percent of base rate",
+  "Base rate per hour",
+  "Hours",
+  "Allowance amount",
+  "Eebra estimate",
+  "Note",
+] as const;
+
+export function payrollCsv(exported: PayrollExport, storeName: string, nameOf: (staffId: string) => string): string {
+  const rows: (string | number | null)[][] = [[...PAYROLL_CSV_HEADER]];
+  for (const row of exported.rows) {
+    rows.push([
+      storeName,
+      row.weekStart,
+      row.date,
+      row.staffId,
+      nameOf(row.staffId),
+      row.payType,
+      row.percent,
+      dollars(row.baseHourlyCents),
+      hoursText(row.hours),
+      dollars(row.amountCents),
+      dollars(row.estimateCents),
+      row.note,
+    ]);
+  }
+  return toCsv(rows);
+}
+
+export const COST_CSV_HEADER = [
+  "Store",
+  "From",
+  "To",
+  "Staff ID",
+  "Person",
+  "Rostered hours",
+  "Rostered estimate",
+  "Rostered super",
+  "Clocked hours",
+  "Clocked estimate",
+  "Clocked super",
+  "Note",
+] as const;
+
+// The wage cost report as a CSV: one line per person, then the store total
+export function costCsv(period: PeriodCost, storeName: string, nameOf: (staffId: string) => string): string {
+  const rows: (string | number | null)[][] = [[...COST_CSV_HEADER]];
+  const line = (staffId: string, person: string, rostered: Slice, clocked: Slice | null, costed: boolean, note: string) => [
+    storeName,
+    period.range.from,
+    period.range.to,
+    staffId,
+    person,
+    hoursText(rostered.hours),
+    costed ? dollars(rostered.cents) : null,
+    costed ? dollars(rostered.superCents) : null,
+    clocked ? hoursText(clocked.hours) : null,
+    clocked && costed ? dollars(clocked.cents) : null,
+    clocked && costed ? dollars(clocked.superCents) : null,
+    note,
+  ];
+  for (const person of period.people) {
+    rows.push(line(person.staffId, nameOf(person.staffId), person.rostered, person.clocked, person.costed, person.costed ? "" : `Not costed: ${person.reason ?? ""}`));
+  }
+  const clockedNote = period.clocked === null ? "No clock times in this period" : `Clocked: ${period.weeksWithClockTimes} of ${period.weekCount} weeks have clock times`;
+  rows.push(line("", "Total (costed people)", period.rostered, period.clocked, true, `Estimated wage cost, not payroll. ${clockedNote}`));
+  return toCsv(rows);
+}
+
