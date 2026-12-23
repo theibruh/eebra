@@ -5,6 +5,8 @@ import { AppFrame } from "../components/AppFrame";
 import { OwnerContact } from "../components/OwnerContact";
 import { StorePicker } from "../components/StorePicker";
 import { useOwnerStores } from "../hooks/use-owner-stores";
+import { useFirstTip } from "../hooks/use-first-tip";
+import { FirstTimeTip } from "../components/FirstTimeTip";
 import {
   createShiftTemplate,
   fetchShiftTemplates,
@@ -269,6 +271,9 @@ export function ShiftTemplatesPage() {
   }
 
   const formIsOpen = formTarget.kind !== "closed";
+  const tip = useFirstTip(canManage ? profile : null, [
+    { id: "shiftsFirstShift", when: templatePhase === "ready" && templateRows.length > 0 && !formIsOpen },
+  ]);
 
   // Live preview inside the form, using the same shift maths as the server
   const previewBreak = readBreakMinutes(draft.unpaidBreakMinutes);
@@ -427,6 +432,12 @@ export function ShiftTemplatesPage() {
                   <h2 className="cardTitle">No shifts yet</h2>
                   <p>Add the shifts this store uses, such as Open and Close. You then pick them on the roster for each person and day.</p>
                 </section>
+              )}
+
+              {tip.tipId === "shiftsFirstShift" && (
+                <FirstTimeTip onDismiss={tip.dismiss}>
+                  These shifts are the choices on the roster. Editing one later changes new roster shifts only, not ones already given out
+                </FirstTimeTip>
               )}
 
               {templateRows.length > 0 && (

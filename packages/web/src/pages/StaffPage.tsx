@@ -17,6 +17,9 @@ import { partTimeAgreedHoursMatter } from "@eebra/core/store-wage-settings";
 import { classificationLevels } from "@eebra/core/staff-wage-settings";
 import { EMPLOYMENT_TYPE_LABELS } from "../employment-labels";
 import { useOwnerStores } from "../hooks/use-owner-stores";
+import { useFirstTip } from "../hooks/use-first-tip";
+import { usePhoneLayout } from "../hooks/use-phone-layout";
+import { FirstTimeTip } from "../components/FirstTimeTip";
 import { EMPLOYMENT_TYPES, type EmploymentType } from "@eebra/core/types";
 import { formatDuration } from "@eebra/core/shift-math";
 import {
@@ -467,6 +470,14 @@ export function StaffPage() {
   const inviteRow = staffRows.find((row) => row.staffId === inviteStaffId);
   const openPersonRow = staffPhase === "ready" ? staffRows.find((row) => row.staffId === openPersonId) : undefined;
 
+  // One tip at a time: on phones, tapping a person comes first; then the Standing shifts tab
+  const phoneLayout = usePhoneLayout();
+  const onStaffList = staffPhase === "ready" && staffRows.length > 0 && viewTab === "details" && !formIsOpen && !openPersonRow;
+  const tip = useFirstTip(canManage ? profile : null, [
+    { id: "staffTap", when: onStaffList && phoneLayout },
+    { id: "staffStandingTab", when: onStaffList && templates.length > 0 },
+  ]);
+
   // The open person was deleted, or the address names someone not in this store: back to the list
   useEffect(() => {
     if (staffPhase === "ready" && openPersonId && !staffRows.some((row) => row.staffId === openPersonId)) {
@@ -561,6 +572,12 @@ export function StaffPage() {
                 Standing shifts
               </button>
             </div>
+          )}
+
+          {tip.tipId === "staffStandingTab" && (
+            <FirstTimeTip onDismiss={tip.dismiss}>
+              Set each person's usual week on the Standing shifts tab, then the roster can fill those shifts in one tap
+            </FirstTimeTip>
           )}
 
           {staffPhase === "ready" && viewTab === "standing" && staffRows.length > 0 && templates.length === 0 && (
@@ -790,7 +807,12 @@ export function StaffPage() {
                     }}
                   />
                 ) : (
-                  <StaffPhoneList rows={staffRows} onOpen={openPerson} />
+                  <StaffPhoneList
+                    rows={staffRows}
+                    onOpen={openPerson}
+                    showTapTip={tip.tipId === "staffTap"}
+                    onDismissTapTip={tip.dismiss}
+                  />
                 )
               )}
 

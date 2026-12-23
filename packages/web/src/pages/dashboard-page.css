@@ -110,3 +110,88 @@ a.attentionRow:hover {
   /* The arrow alone is enough on a phone; the whole row is the link */
   .attentionGoWords { display: none; }
 }
+
+/* Get started checklist for a new owner, above the Needs attention cards */
+.getStartedCard {
+  max-width: 760px;
+  margin-bottom: var(--gap-md);
+}
+
+.getStartedPill {
+  background: #e3f1ef;
+  color: var(--teal);
+}
+
+.getStartedBar {
+  height: 8px;
+  margin: 12px var(--pad-card) 4px;
+  border-radius: 4px;
+  background: var(--border-hairline);
+  overflow: hidden;
+}
+
+.getStartedBar span {
+  display: block;
+  height: 100%;
+  border-radius: 4px;
+  background: var(--teal);
+}
+
+.getStartedSteps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.getStartedSteps li:last-child .attentionRow {
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.getStartedTick {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid var(--teal);
+  background: #ffffff;
+  color: #ffffff;
+  font-size: 13px;
+  line-height: 1;
+}
+
+.getStartedTickDone {
+  background: var(--success);
+  border-color: var(--success);
+}
+
+.getStartedDone .attentionText {
+  color: var(--text-secondary);
+}
+
+.getStartedFoot {
+  padding: 2px var(--pad-card);
+}
+
+.getStartedHide {
+  min-height: var(--touch-min);
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--text-secondary);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.getStartedHide:focus-visible {
+  outline: 2px solid var(--teal);
+  outline-offset: 2px;
+}
+
+.getStartedAllSet {
+  margin: 0;
+  padding: 12px var(--pad-card);
+  color: var(--success);
+}

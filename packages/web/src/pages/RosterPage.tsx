@@ -31,6 +31,9 @@ import type { AbsenceCost } from "@eebra/core/roster-cost";
 import { AppFrame } from "../components/AppFrame";
 import { OwnerContact } from "../components/OwnerContact";
 import { RosterStatusBar } from "../components/RosterStatusBar";
+import { FirstTimeTip } from "../components/FirstTimeTip";
+import { useFirstTip } from "../hooks/use-first-tip";
+import { usePhoneLayout } from "../hooks/use-phone-layout";
 import { EMPLOYMENT_TYPE_LABELS } from "../employment-labels";
 import { StorePicker } from "../components/StorePicker";
 import { useOwnerStores } from "../hooks/use-owner-stores";
@@ -125,26 +128,6 @@ const ABSENCE_NEW = "absence:new";
 const ABSENCE_SHOWN = "absence:shown";
 const ABSENCE_DETAILS = "absence:details";
 const ABSENCE_UNDO = "absence:undo";
-
-// Remembered on this device once the manager taps "Got it" (Ticket 10C moves tips onto a shared system)
-const SICK_CALL_TIP_KEY = "eebra.tip.sickCall";
-
-function readTipSeen(key: string): boolean {
-  try {
-    return window.localStorage.getItem(key) === "seen";
-  } catch {
-    // Storage can be switched off (private browsing on some phones); the tip then shows each visit
-    return false;
-  }
-}
-
-function rememberTipSeen(key: string) {
-  try {
-    window.localStorage.setItem(key, "seen");
-  } catch {
-    // Nothing to do: the tip is hidden for this visit anyway
-  }
-}
 
 // What an absent shift costs, in a few words for the block and the box
 function absenceCostText(cost: AbsenceCost): string {
@@ -423,7 +406,6 @@ export function RosterPage() {
   const [absenceBox, setAbsenceBox] = useState<AbsenceBoxState | null>(null);
   const wideAbsenceRef = useRef<HTMLDivElement>(null);
   const narrowAbsenceRef = useRef<HTMLDivElement>(null);
-  const [sickTipSeen, setSickTipSeen] = useState(() => readTipSeen(SICK_CALL_TIP_KEY));
 
   // Bring the sick call box into view when it opens, on whichever layout is showing
   const absenceBoxCell = absenceBox ? `${absenceBox.key}|${absenceBox.cell}|${absenceBox.editing}` : "";
@@ -1511,6 +1493,27 @@ export function RosterPage() {
       }).length
     );
   }, 0);
+  // First time tips, one at a time, in the order a new manager meets them
+  const phoneLayout = usePhoneLayout();
+  const canEditWeek = ready && hasTeam && !weekLocked;
+  const tip = useFirstTip(canManage ? profile : null, [
+    { id: "rosterTapShift", when: canEditWeek },
+    { id: "rosterFill", when: canEditWeek && fillPlan.add.length > 0 },
+    { id: "rosterPublish", when: canEditWeek && week.lifecycle.status === "draft" && shifts.length > 0 },
+    { id: "rosterSickCall", when: canEditWeek && shifts.length > 0 },
+    // Phones show every tick box under the day list already
+    { id: "rosterCostChip", when: canEditWeek && !phoneLayout && weekTickCount > 0 },
+  ]);
+  const TIP_WORDS: Record<string, string> = {
+    rosterTapShift: phoneLayout
+      ? "Pick a shift beside each person to put them on, or pick another to change it"
+      : "Tap an empty box to add a shift, or tap a shift to change it, clear it or record a sick call",
+    rosterFill: "Fill from standing shifts puts everyone's usual shifts into the empty boxes in one tap. Nothing already on the roster is replaced",
+    rosterPublish: "Staff only see this roster once you press Publish. Changes after that wait for Publish changes",
+    rosterSickCall: `Someone can't come in? Tap their shift and pick "Called in sick"`,
+    rosterCostChip: "A chip with an arrow on a shift opens a box under the grid, for things only you know, like extra hours agreed in writing",
+  };
+
   // Shifts this week that fall on someone's rostered day off and still cost double time
   const dayOffShiftCount = shifts.filter((shift) => {
     if (shift.dayOffMoved) return false;
@@ -1878,23 +1881,7 @@ export function RosterPage() {
             </div>
           )}
 
-          {ready && hasTeam && !weekLocked && !sickTipSeen && shifts.length > 0 && (
-            <div className="rosterTip" role="note">
-              <p>
-                Someone can't come in? Tap their shift and pick "Called in sick"
-              </p>
-              <button
-                type="button"
-                className="rosterTipDismiss"
-                onClick={() => {
-                  rememberTipSeen(SICK_CALL_TIP_KEY);
-                  setSickTipSeen(true);
-                }}
-              >
-                Got it
-              </button>
-            </div>
-          )}
+          {tip.tipId && <FirstTimeTip onDismiss={tip.dismiss}>{TIP_WORDS[tip.tipId]}</FirstTimeTip>}
 
           {ready && hasTeam && ruleWarnings.length > 0 && (
             <details
