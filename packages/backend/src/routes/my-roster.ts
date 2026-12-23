@@ -28,7 +28,7 @@ const ISO_STAMP_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
 const NOT_ON_LIST = "You are not on that store's Staff list";
 
-interface Place {
+export interface Place {
   link: StaffLink;
   store: StoreRecord;
   person: StaffRecord;
@@ -36,7 +36,7 @@ interface Place {
 
 // The store and the Staff list entry behind one of the caller's links, or null when either is gone or the
 // entry no longer belongs to this login (access removed, or the person deleted from the store)
-async function readPlace(auth: AuthenticatedContext, link: StaffLink): Promise<Place | null> {
+export async function readPlace(auth: AuthenticatedContext, link: StaffLink): Promise<Place | null> {
   const [storeLookup, staffLookup] = await Promise.all([
     myRosterDocClient.send(new GetCommand({ TableName: myRosterTableName, Key: { PK: `ORG#${auth.orgId}`, SK: `STORE#${link.storeId}` } })),
     myRosterDocClient.send(new GetCommand({ TableName: myRosterTableName, Key: { PK: `STORE#${link.storeId}`, SK: `STAFF#${link.staffId}` } })),

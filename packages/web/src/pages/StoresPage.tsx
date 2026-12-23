@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { AppFrame } from "../components/AppFrame";
 import { FirstTimeTip } from "../components/FirstTimeTip";
 import { useFirstTip } from "../hooks/use-first-tip";
+import { KioskDevices } from "../components/KioskDevices";
 import { OwnerContact } from "../components/OwnerContact";
 import {
   OpeningHoursFields,
@@ -29,6 +30,14 @@ import {
   type PolicyDraft,
 } from "../components/StorePolicyFields";
 import { DEFAULT_STORE_POLICIES } from "@eebra/core/store-policies";
+import { DEFAULT_KIOSK_SETTINGS } from "@eebra/core/clock-times";
+import {
+  KioskSettingsFields,
+  findKioskSettingsProblem,
+  kioskDraftFromSaved,
+  kioskSettingsPayload,
+  type KioskSettingsDraft,
+} from "../components/KioskSettingsFields";
 import {
   createStore,
   fetchStores,
@@ -39,6 +48,7 @@ import {
   type WhoAmIPayload,
 } from "../api-client";
 import "../components/store-picker.css";
+import "../components/kiosk-devices.css";
 import "./stores-page.css";
 
 type LoadPhase = "loading" | "ready" | "failed";
@@ -97,11 +107,13 @@ export function StoresPage() {
   const [hoursProblem, setHoursProblem] = useState<HoursProblem | null>(null);
   const [wageDraft, setWageDraft] = useState<WageDraft>(() => wageDraftFromSaved(null));
   const [policyDraft, setPolicyDraft] = useState<PolicyDraft>(() => policyDraftFromSaved(DEFAULT_STORE_POLICIES));
+  const [kioskDraft, setKioskDraft] = useState<KioskSettingsDraft>(() => kioskDraftFromSaved(DEFAULT_KIOSK_SETTINGS));
   const [formProblem, setFormProblem] = useState("");
   const [saving, setSaving] = useState(false);
 
   const [pendingRemovalId, setPendingRemovalId] = useState<string | null>(null);
   const [removingId, setRemovingId] = useState<string | null>(null);
+  const [kioskStoreId, setKioskStoreId] = useState<string | null>(null);
   const [rowProblem, setRowProblem] = useState("");
 
   useEffect(() => {
@@ -150,6 +162,7 @@ export function StoresPage() {
     setHoursDraft(draftFromSaved(null, true));
     setWageDraft(wageDraftFromSaved(null));
     setPolicyDraft(policyDraftFromSaved(DEFAULT_STORE_POLICIES));
+    setKioskDraft(kioskDraftFromSaved(DEFAULT_KIOSK_SETTINGS));
     setHoursProblem(null);
     setFormProblem("");
     setFormTarget({ kind: "adding" });
@@ -166,6 +179,7 @@ export function StoresPage() {
     setHoursDraft(draftFromSaved(row.openingHours, row.openingHours !== null || startWithHours));
     setWageDraft(wageDraftFromSaved(row));
     setPolicyDraft(policyDraftFromSaved(row.policies));
+    setKioskDraft(kioskDraftFromSaved(row.kioskSettings ?? DEFAULT_KIOSK_SETTINGS));
     setHoursProblem(null);
     setFormProblem("");
     setFormTarget({ kind: "editing", storeId: row.storeId });
@@ -194,6 +208,11 @@ export function StoresPage() {
       setFormProblem(foundPolicyProblem);
       return;
     }
+    const foundKioskProblem = findKioskSettingsProblem(kioskDraft);
+    if (foundKioskProblem) {
+      setFormProblem(foundKioskProblem);
+      return;
+    }
     const foundHoursProblem = findHoursProblem(hoursDraft);
     if (foundHoursProblem) {
       setHoursProblem(foundHoursProblem);
@@ -205,8 +224,14 @@ export function StoresPage() {
         ? (storeRows.find((row) => row.storeId === formTarget.storeId)?.policies ?? DEFAULT_STORE_POLICIES)
         : DEFAULT_STORE_POLICIES;
     const policyChanges = policyPayload(policyDraft, savedPolicies);
+    const savedKioskSettings =
+      formTarget.kind === "editing"
+        ? (storeRows.find((row) => row.storeId === formTarget.storeId)?.kioskSettings ?? DEFAULT_KIOSK_SETTINGS)
+        : DEFAULT_KIOSK_SETTINGS;
+    const kioskChanges = kioskSettingsPayload(kioskDraft, savedKioskSettings);
     const details = {
       ...(policyChanges ? { policies: policyChanges } : {}),
+      ...(kioskChanges ? { kioskSettings: kioskChanges } : {}),
       name: cleanName,
       address: addressValue,
       weekStartDay: weekStartDraft,
@@ -262,8 +287,9 @@ export function StoresPage() {
   }
 
   const formIsOpen = formTarget.kind !== "closed";
-  const tip = useFirstTip(loadPhase === "ready" && isOwner ? profile : null, [
-    { id: "storesOpeningHours", when: !formIsOpen && storeRows.some((row) => row.openingHours === null) },
+  const tip = useFirstTip(loadPhase === "ready" && (isOwner || isManager) ? profile : null, [
+    { id: "storesOpeningHours", when: isOwner && !formIsOpen && storeRows.some((row) => row.openingHours === null) },
+    { id: "storesKiosk", when: !formIsOpen && storeRows.length > 0 },
   ]);
 
   return (
@@ -369,6 +395,7 @@ export function StoresPage() {
               </div>
               <StoreWageFields draft={wageDraft} disabled={saving} onChange={setWageDraft} />
               <StorePolicyFields draft={policyDraft} disabled={saving} onChange={setPolicyDraft} />
+              <KioskSettingsFields draft={kioskDraft} disabled={saving} onChange={setKioskDraft} />
               <OpeningHoursFields
                 draft={hoursDraft}
                 problemGroup={hoursProblem?.group ?? null}
@@ -467,6 +494,7 @@ export function StoresPage() {
                     {describePolicies(row.policies).map((line) => (
                       <div key={line}>{line}</div>
                     ))}
+                    <div>Kiosk window: {(row.kioskSettings ?? DEFAULT_KIOSK_SETTINGS).earlyLateWindowMinutes} min</div>
                   </td>
                   <td className={row.address ? undefined : "storeMutedCell"}>
                     {row.address ?? "No address"}
@@ -521,6 +549,34 @@ export function StoresPage() {
             </tbody>
           </table>
         </div>
+      )}
+
+      {loadPhase === "ready" && (isOwner || isManager) && storeRows.length > 0 && (
+        <section className="readCard kioskSection">
+          <h2 className="cardTitle">Kiosk devices</h2>
+          {tip.tipId === "storesKiosk" && (
+            <FirstTimeTip onDismiss={tip.dismiss}>
+              Put a tablet on the wall so staff can clock in with a PIN. Open Kiosks on the tablet itself and turn on kiosk mode
+            </FirstTimeTip>
+          )}
+          <p className="fieldHint">A kiosk is a tablet on the wall where staff clock in with a PIN.</p>
+          {storeRows.map((row) => (
+            <div key={row.storeId} className="kioskStoreRow">
+              <div className="kioskStoreHead">
+                <span className="kioskStoreName">{row.name}</span>
+                <button
+                  type="button"
+                  className="secondaryButton"
+                  aria-expanded={kioskStoreId === row.storeId}
+                  onClick={() => setKioskStoreId(kioskStoreId === row.storeId ? null : row.storeId)}
+                >
+                  {kioskStoreId === row.storeId ? "Hide kiosks" : "Kiosks"}
+                </button>
+              </div>
+              {kioskStoreId === row.storeId && <KioskDevices storeId={row.storeId} storeName={row.name} />}
+            </div>
+          ))}
+        </section>
       )}
     </AppFrame>
   );

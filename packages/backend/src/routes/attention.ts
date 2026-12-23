@@ -9,6 +9,7 @@ import { publishedChanges } from "@eebra/core/roster-lifecycle";
 import { addDays, weekStartFor } from "@eebra/core/roster-week";
 import { classificationForStore } from "@eebra/core/staff-wage-settings";
 import { normalizeStandingShifts } from "@eebra/core/standing-shifts";
+import { decisionGsiKey } from "@eebra/core/clock-inbox";
 import { readBrowserToday } from "../browser-today";
 
 const attentionDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
@@ -36,7 +37,7 @@ async function loadStore(store: StoreRecord, today: string, withSetup: boolean):
   const thisWeekStart = weekStartFor(today, weekStartDay);
   const storePartition = `STORE#${store.storeId}`;
 
-  const [staffItems, rosterItems, requestItems, availabilityItems, setupFound] = await Promise.all([
+  const [staffItems, rosterItems, requestItems, availabilityItems, setupFound, waitingClockNotes] = await Promise.all([
     queryAll<StaffRecord>({
       TableName: attentionTableName,
       KeyConditionExpression: "PK = :storePartition AND begins_with(SK, :staffPrefix)",
@@ -71,6 +72,14 @@ async function loadStore(store: StoreRecord, today: string, withSetup: boolean):
     }),
     // The Get started checklist only: is there any shift template, and was any roster ever published here
     withSetup ? readSetupFacts(storePartition) : Promise.resolve(null),
+    // Kiosk clock times waiting for a decision: the small index only those notes carry, keys only
+    queryAll<{ PK: string }>({
+      TableName: attentionTableName,
+      IndexName: "gsi1",
+      KeyConditionExpression: "GSI1PK = :waiting",
+      ExpressionAttributeValues: { ":waiting": decisionGsiKey(store.storeId) },
+      ProjectionExpression: "PK",
+    }),
   ]);
   const waitingAvailability = availabilityItems.filter((item) => item.status === "pending");
   // The same window as the requests inbox: nothing that ended over 30 days ago
@@ -155,6 +164,7 @@ async function loadStore(store: StoreRecord, today: string, withSetup: boolean):
       count: waitingAvailability.length,
       shortNoticeCount: waitingAvailability.filter((item) => item.shortNotice).length,
     },
+    pendingClockDecisions: waitingClockNotes.length,
   };
 }
 

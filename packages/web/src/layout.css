@@ -150,6 +150,36 @@
   display: flex;
   align-items: center;
 }
+/* The inbox bell sits in the header at every width, right before the account menu */
+.inboxBell {
+  position: relative;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--touch-min);
+  height: var(--touch-min);
+  color: var(--on-teal-muted);
+  border-radius: 50%;
+}
+.inboxBell:hover,
+.inboxBellActive { color: #ffffff; }
+.inboxBell:focus-visible { outline: 2px solid var(--cream-period); outline-offset: 2px; }
+.inboxBadge {
+  position: absolute;
+  top: 4px;
+  right: 2px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--cream-period);
+  color: var(--teal);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+}
 .accountArea { position: relative; }
 .avatarButton {
   display: flex;
@@ -413,6 +443,8 @@
   .menuButton { display: flex; }
   .appNavLinks,
   .appNavTail { display: none; }
+  /* On phones the bell is the last thing in the header row, on the right */
+  .inboxBell { margin-left: auto; }
   .bottomBar { display: flex; }
   .drawerScrim { display: block; }
   .drawerPanel { display: flex; }

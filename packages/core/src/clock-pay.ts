@@ -1,0 +1,385 @@
+import type { DecisionChoice } from "./clock-inbox.ts";
+import { isStaleOpen, type ClockBreak, type DecisionKind } from "./clock-times.ts";
+import { localMomentIn, type StoreTimeZone } from "./kiosk.ts";
+import { costRosterWeek, type RosterCost, type RosterCostInput, type RosterCostShift } from "./roster-cost.ts";
+import { isWithinWeek } from "./roster-week.ts";
+import { isWorkedShift } from "./shift-absence.ts";
+import { measureShift } from "./shift-math.ts";
+
+// Clocked times into pay: which part of each clock record is paid once a manager's decisions are applied, and
+// the wage engine inputs built from them, so a week can be costed from what people actually worked with the same
+// engine as the roster. Pure, so the API and the website share it. Nothing here changes a saved time.
+//
+// The rules (sources.md "Clock times", and the inbox decisions):
+// 1. Pay from the real clock in and to the real clock out unless a manager chose the rostered start or finish.
+//    A decision not made yet pays the real times, which never understates.
+// 2. A clock in with no rostered shift costs nothing until a manager approves it. Not approved stays on record at $0.
+// 3. A record closed with no clock out costs nothing until a manager sets the finish. A break still going then
+//    ends at that finish.
+// 4. Someone still clocked in costs nothing yet.
+// 5. Times are to the minute, always in the person's favour: the start rounds down, the finish rounds up and an
+//    unpaid break rounds down.
+// 6. A clocked break shorter than 30 minutes is counted as a paid rest break. Rest breaks are paid (10 minutes, and
+//    20 minutes under Restaurant and Hospitality) and every award's unpaid meal break is at least 30 minutes, so
+//    only those come off. A short meal break taken unpaid is paid here, which may overstate but never understates.
+// 7. Records of one rostered shift with gaps of an hour or less between them (clocked out for a meal and back in)
+//    are one shift for the engine, a gap of 30 minutes or more an unpaid break. A longer gap starts a separate
+//    shift, so the minimum shift length, split shift and separate block overtime rules see it.
+// 8. A clock in with no rostered shift is outside the roster, so for awards that pay work outside the roster as
+//    overtime the whole shift is overtime once approved (Fast Food 20.2, 20.3, Restaurant 23.1(a), 10.13(b)(iii),
+//    Hospitality 10.13(b)(iii); the award data says who).
+// 9. The engine is given the roster's start and finish as saved on the record at clock in, so awards that pay work
+//    before the rostered start or after the rostered finish as overtime do so (Fast Food, Restaurant and
+//    Hospitality; the award data says who). A later roster change never moves that.
+
+export const PAID_BREAK_UNDER_MINUTES = 30;
+// Records of one rostered shift further apart than this are separate shifts (the longest meal break any award allows)
+export const SAME_SHIFT_GAP_MINUTES = 60;
+// The engine reads a shift as at most a day long
+const LONGEST_SHIFT_MINUTES = 24 * 60;
+const MINUTE = 60000;
+
+export interface PayClockRecord {
+  // The day of the rostered shift, or the store date at clock in when unrostered
+  date: string;
+  staffId: string;
+  timeId: string;
+  inAt: string;
+  breaks: ClockBreak[];
+  outAt: string | null;
+  status: "open" | "closed" | "noClockOut";
+  rostered: { date: string; startTime: string; endTime: string; unpaidBreakMinutes: number; startAt: string; endAt: string } | null;
+  // What the record says a manager has to decide
+  needsDecision: DecisionKind[];
+}
+
+export interface PayDecision {
+  timeId: string;
+  kind: DecisionKind;
+  choice: DecisionChoice;
+  finishAt: string | null;
+}
+
+// paid: costed. stillIn: clocked in now. waitingApproval: no rostered shift and not approved yet.
+// notApproved: a manager chose not to approve it. waitingFinish: no clock out and no finish set yet.
+export type RecordPayStatus = "paid" | "stillIn" | "waitingApproval" | "notApproved" | "waitingFinish";
+
+export interface RecordPay {
+  status: RecordPayStatus;
+  // Rounded to the minute in the person's favour; null unless paid
+  paidStartAt: string | null;
+  paidEndAt: string | null;
+  unpaidBreakMinutes: number;
+  paidMinutes: number;
+  // Where the paid start and finish came from
+  startFrom: "clockIn" | "rostered";
+  endFrom: "clockOut" | "rostered" | "setFinish" | null;
+  // Early starts or late finishes no manager has decided yet, paid from the real times meanwhile
+  undecided: DecisionKind[];
+}
+
+function floorMinute(millis: number): number {
+  return Math.floor(millis / MINUTE) * MINUTE;
+}
+
+function ceilMinute(millis: number): number {
+  return Math.ceil(millis / MINUTE) * MINUTE;
+}
+
+// Unpaid break time inside [start, end], in milliseconds. Breaks under 20 minutes (as clocked) are paid rest breaks.
+function unpaidBreakMillis(breaks: readonly ClockBreak[], breakEndFallback: number, start: number, end: number): number {
+  let total = 0;
+  for (const piece of breaks) {
+    const from = Date.parse(piece.startAt);
+    const to = piece.endAt ? Date.parse(piece.endAt) : breakEndFallback;
+    if (!(to > from)) continue;
+    if (to - from < PAID_BREAK_UNDER_MINUTES * MINUTE) continue;
+    // Rounded in the person's favour: the break starts on the next minute and ends on the last one
+    const clippedFrom = Math.max(ceilMinute(from), start);
+    const clippedTo = Math.min(floorMinute(to), end);
+    if (clippedTo > clippedFrom) total += clippedTo - clippedFrom;
+  }
+  return total;
+}
+
+const NOT_PAID = { paidStartAt: null, paidEndAt: null, unpaidBreakMinutes: 0, paidMinutes: 0, undecided: [] as DecisionKind[] };
+
+// What one clock record pays once the decisions made on it are applied. decisions may hold other records' too.
+export function recordPay(record: PayClockRecord, decisions: readonly PayDecision[], nowMillis: number): RecordPay {
+  const mine = new Map<DecisionKind, PayDecision>();
+  for (const decision of decisions) {
+    if (decision.timeId === record.timeId) mine.set(decision.kind, decision);
+  }
+  const early = mine.get("earlyStart");
+  const late = mine.get("lateFinish");
+  const startFrom = early?.choice === "rostered" && record.rostered ? "rostered" : "clockIn";
+
+  if (record.status === "open" && !isStaleOpen(record, nowMillis)) {
+    return { ...NOT_PAID, status: "stillIn", startFrom, endFrom: null };
+  }
+  if (record.rostered === null) {
+    const approval = mine.get("unrostered");
+    if (approval?.choice === "reject") return { ...NOT_PAID, status: "notApproved", startFrom, endFrom: null };
+    if (approval?.choice !== "approve") return { ...NOT_PAID, status: "waitingApproval", startFrom, endFrom: null };
+  }
+
+  let endAt: number;
+  let endFrom: RecordPay["endFrom"];
+  if (record.outAt !== null) {
+    const toRoster = late?.choice === "rostered" && record.rostered !== null;
+    endAt = toRoster ? Date.parse(record.rostered!.endAt) : Date.parse(record.outAt);
+    endFrom = toRoster ? "rostered" : "clockOut";
+  } else {
+    const finish = mine.get("missingClockOut");
+    if (finish?.choice !== "setFinish" || !finish.finishAt) return { ...NOT_PAID, status: "waitingFinish", startFrom, endFrom: null };
+    endAt = Date.parse(finish.finishAt);
+    endFrom = "setFinish";
+  }
+  const realEnd = record.outAt !== null ? Date.parse(record.outAt) : endAt;
+  const rawStart = startFrom === "rostered" ? Date.parse(record.rostered!.startAt) : Date.parse(record.inAt);
+
+  const start = floorMinute(rawStart);
+  const end = Math.max(start, ceilMinute(endAt));
+  const unpaid = Math.floor(unpaidBreakMillis(record.breaks, realEnd, start, end) / MINUTE);
+  const spanMinutes = (end - start) / MINUTE;
+  const undecided: DecisionKind[] = [];
+  if (record.rostered && !early && earlyOrLateWaiting(record, "earlyStart")) undecided.push("earlyStart");
+  if (record.rostered && !late && earlyOrLateWaiting(record, "lateFinish")) undecided.push("lateFinish");
+  return {
+    status: "paid",
+    paidStartAt: new Date(start).toISOString(),
+    paidEndAt: new Date(end).toISOString(),
+    unpaidBreakMinutes: Math.min(unpaid, spanMinutes),
+    paidMinutes: Math.max(0, spanMinutes - unpaid),
+    startFrom,
+    endFrom,
+    undecided,
+  };
+}
+
+function earlyOrLateWaiting(record: PayClockRecord, kind: DecisionKind): boolean {
+  return record.needsDecision.includes(kind);
+}
+
+
+// Something about clocked times the engine could not be told exactly, in plain terms for the page
+export interface ClockedProblem {
+  staffId: string;
+  date: string;
+  kind:
+    // Started the day before the rostered day (just before midnight), so work outside the roster isn't costed as overtime
+    | "rosterDayDiffers"
+    // Longer than a day, which the engine can't cost
+    | "tooLong"
+    // Starts in a different week, so it is costed in that week
+    | "otherWeek"
+    // Worked across a daylight saving change, so the estimate may be out by up to an hour
+    | "clocksChanged";
+}
+
+export interface ClockedShift extends RosterCostShift {
+  // The clock records it was made from
+  timeIds: string[];
+  // The rostered day the records belong to (the shift itself is dated by when it started)
+  recordDate: string;
+}
+
+// Roster ticks the clocked shift keeps (extra hours agreed, no school, day off moved): from the roster shift that day
+export type RosterTicks = Pick<RosterCostShift, "staffId" | "date" | "extraHoursAgreed" | "noSchoolToday" | "dayOffMoved" | "absence">;
+
+// A one minute roster window away from the shift, so the engine reads every minute of an unrostered shift as outside
+// the roster. Starts on the shift's own day at midnight, or at 11:59pm for a shift starting at midnight.
+function noRosterWindow(startTime: string): { rosteredStartTime: string; rosteredEndTime: string } {
+  return startTime === "00:00" ? { rosteredStartTime: "23:59", rosteredEndTime: "00:00" } : { rosteredStartTime: "00:00", rosteredEndTime: "00:01" };
+}
+
+interface PaidPiece {
+  record: PayClockRecord;
+  start: number;
+  end: number;
+  unpaidBreakMinutes: number;
+}
+
+// The wage engine shifts made from paid clock records. Records of one rostered shift close together become one shift.
+export function clockedShifts(
+  zone: StoreTimeZone,
+  records: readonly PayClockRecord[],
+  decisions: readonly PayDecision[],
+  rosterTicks: readonly RosterTicks[],
+  nowMillis: number,
+): { shifts: ClockedShift[]; problems: ClockedProblem[] } {
+  const groups = new Map<string, PaidPiece[]>();
+  for (const record of records) {
+    const pay = recordPay(record, decisions, nowMillis);
+    if (pay.status !== "paid" || pay.paidMinutes <= 0) continue;
+    const key = record.rostered
+      ? `${record.staffId}|${record.rostered.date}|${record.rostered.startAt}`
+      : `${record.staffId}|unrostered|${record.timeId}`;
+    const group = groups.get(key) ?? [];
+    group.push({ record, start: Date.parse(pay.paidStartAt!), end: Date.parse(pay.paidEndAt!), unpaidBreakMinutes: pay.unpaidBreakMinutes });
+    groups.set(key, group);
+  }
+
+  // Pieces of one rostered shift close enough together to be one shift, with the gaps as breaks
+  const runs: PaidPiece[][] = [];
+  for (const group of groups.values()) {
+    group.sort((left, right) => left.start - right.start);
+    let run: PaidPiece[] = [];
+    let runEnd = 0;
+    for (const piece of group) {
+      if (run.length > 0 && piece.start - runEnd > SAME_SHIFT_GAP_MINUTES * MINUTE) {
+        runs.push(run);
+        run = [];
+      }
+      run.push(piece);
+      runEnd = run.length === 1 ? piece.end : Math.max(runEnd, piece.end);
+    }
+    if (run.length > 0) runs.push(run);
+  }
+
+  const shifts: ClockedShift[] = [];
+  const problems: ClockedProblem[] = [];
+  for (const run of runs) {
+    const first = run[0]!;
+    const start = first.start;
+    let end = start;
+    let unpaid = 0;
+    for (const piece of run) {
+      // The time between two records is a break: unpaid from 30 minutes, like a clocked break. Records never overlap
+      // (one open record a person), and the span only ever grows, so no time is counted twice.
+      const gap = (piece.start - end) / MINUTE;
+      if (gap >= PAID_BREAK_UNDER_MINUTES) unpaid += gap;
+      unpaid += piece.unpaidBreakMinutes;
+      end = Math.max(end, piece.end);
+    }
+    const { staffId } = first.record;
+    const rostered = first.record.rostered;
+    const startLocal = localMomentIn(zone, start);
+    const endLocal = localMomentIn(zone, end);
+    const spanMinutes = (end - start) / MINUTE;
+    if (spanMinutes > LONGEST_SHIFT_MINUTES) {
+      problems.push({ staffId, date: first.record.date, kind: "tooLong" });
+      continue;
+    }
+    if (spanMinutes - unpaid <= 0) continue;
+    if (startLocal.offsetMinutes !== endLocal.offsetMinutes) problems.push({ staffId, date: first.record.date, kind: "clocksChanged" });
+    const shift: ClockedShift = {
+      staffId,
+      date: startLocal.date,
+      startTime: startLocal.time,
+      endTime: endLocal.time,
+      unpaidBreakMinutes: unpaid,
+      timeIds: run.map((piece) => piece.record.timeId),
+      recordDate: first.record.date,
+    };
+    if (!rostered) {
+      Object.assign(shift, noRosterWindow(shift.startTime));
+    } else {
+      if (startLocal.date === rostered.date) {
+        shift.rosteredStartTime = rostered.startTime;
+        shift.rosteredEndTime = rostered.endTime;
+      } else {
+        problems.push({ staffId, date: first.record.date, kind: "rosterDayDiffers" });
+      }
+      const ticks = rosterTicks.find((entry) => entry.staffId === staffId && entry.date === rostered.date && !entry.absence);
+      if (ticks?.extraHoursAgreed) {
+        shift.extraHoursAgreed = true;
+        // What was agreed in writing is the rostered shift, never whatever was clocked
+        shift.agreedPaidMinutes = measureShift(rostered.startTime, rostered.endTime, rostered.unpaidBreakMinutes).paidMinutes;
+      }
+      if (ticks?.noSchoolToday) shift.noSchoolToday = true;
+      if (ticks?.dayOffMoved) shift.dayOffMoved = true;
+    }
+    shifts.push(shift);
+  }
+  shifts.sort((left, right) => left.date.localeCompare(right.date) || left.startTime.localeCompare(right.startTime));
+  return { shifts, problems };
+}
+
+export interface ClockedWeekInput extends RosterCostInput {
+  zone: StoreTimeZone;
+  // Clock records with a record date from the day before the week to the day after it: a record's shift can start
+  // the day before its rostered day (clocked in just before midnight) or the day after (clocked in late past midnight)
+  records: readonly PayClockRecord[];
+  decisions: readonly PayDecision[];
+  // The store's own date today. Later days use the roster. A rostered shift today or earlier is replaced by its clock
+  // records, except one nobody has clocked in for yet today, or one someone is still clocked in for: those stay as
+  // rostered until they clock out.
+  today: string;
+  nowMillis: number;
+}
+
+export interface ClockedWeekCost {
+  cost: RosterCost;
+  // The clocked shifts costed this week
+  shifts: ClockedShift[];
+  problems: ClockedProblem[];
+  // True when some shifts still use the roster (later days, or today's not finished yet)
+  usesRosterForLaterDays: boolean;
+}
+
+// The week costed from clocked times with the same engine as the roster. Shifts someone didn't work (sick calls)
+// are costed as on the roster. Other weeks around it (for rest breaks, the 6th day and roster cycles) stay as rostered.
+export function costClockedWeek(input: ClockedWeekInput): ClockedWeekCost {
+  const { weekStart, today } = input;
+  const clocked = clockedShifts(input.zone, input.records, input.decisions, input.shifts, input.nowMillis);
+  const inWeek = (date: string) => isWithinWeek(date, weekStart);
+  // Per rostered day and person: whether any record exists, and whether one is still open
+  const recordState = new Map<string, "closed" | "stillIn">();
+  for (const record of input.records) {
+    if (!record.rostered) continue;
+    const key = `${record.staffId}|${record.rostered.date}`;
+    const stillIn = recordPay(record, input.decisions, input.nowMillis).status === "stillIn";
+    if (stillIn || !recordState.has(key)) recordState.set(key, stillIn ? "stillIn" : "closed");
+  }
+  const usesRoster = (shift: RosterCostShift) => {
+    if (shift.date > today) return true;
+    const state = recordState.get(`${shift.staffId}|${shift.date}`);
+    if (state === "stillIn") return true;
+    return state === undefined && shift.date === today;
+  };
+
+  const shifts: RosterCostShift[] = [];
+  let usesRosterForLaterDays = false;
+  for (const shift of input.shifts) {
+    if (!inWeek(shift.date) || !isWorkedShift(shift)) {
+      shifts.push(shift);
+      continue;
+    }
+    if (usesRoster(shift)) {
+      shifts.push(shift);
+      usesRosterForLaterDays = true;
+    }
+  }
+  const weekClocked: ClockedShift[] = [];
+  const problems = [...clocked.problems];
+  for (const shift of clocked.shifts) {
+    // A shift is costed in the week it started. One whose records belong to this week but started in the week
+    // next to it is costed there (that week reads the records a day either side too).
+    if (!inWeek(shift.date)) {
+      if (inWeek(shift.recordDate)) problems.push({ staffId: shift.staffId, date: shift.recordDate, kind: "otherWeek" });
+      continue;
+    }
+    weekClocked.push(shift);
+    shifts.push(shift);
+  }
+  const cost = costRosterWeek({ ...input, shifts });
+  return { cost, shifts: weekClocked, problems: problems.filter((problem) => inWeek(problem.date)), usesRosterForLaterDays };
+}
+
+// Rostered shifts on days already past (or today, already started) that nobody clocked in for
+export function shiftsWithNoClockIn(
+  zone: StoreTimeZone,
+  rosterShifts: readonly RosterCostShift[],
+  records: readonly PayClockRecord[],
+  nowMillis: number,
+): { staffId: string; date: string }[] {
+  const today = localMomentIn(zone, nowMillis);
+  return rosterShifts.flatMap((shift) => {
+    if (!isWorkedShift(shift)) return [];
+    if (shift.date > today.date) return [];
+    if (shift.date === today.date && shift.startTime > today.time) return [];
+    const found = records.some((record) => record.staffId === shift.staffId && record.rostered?.date === shift.date);
+    return found ? [] : [{ staffId: shift.staffId, date: shift.date }];
+  });
+}

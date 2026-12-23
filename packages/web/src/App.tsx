@@ -12,11 +12,14 @@ import { StaffPage } from "./pages/StaffPage";
 import { ShiftTemplatesPage } from "./pages/ShiftTemplatesPage";
 import { RosterPage } from "./pages/RosterPage";
 import { ManagersPage } from "./pages/ManagersPage";
+import { InboxPage } from "./pages/InboxPage";
+import { TimesPage } from "./pages/TimesPage";
 import { MyShiftsPage } from "./pages/MyShiftsPage";
 import { MyRequestsPage } from "./pages/MyRequestsPage";
 import { AvailabilityPage } from "./pages/AvailabilityPage";
 import { MyAvailabilityPage } from "./pages/MyAvailabilityPage";
 import { RequestsPage } from "./pages/RequestsPage";
+import { KioskPage } from "./pages/KioskPage";
 import { ErrorScroller } from "./components/ErrorScroller";
 
 function MembersOnly({ children }: { children: ReactElement }) {
@@ -60,6 +63,7 @@ export function App() {
     <>
     <ErrorScroller />
     <Routes>
+      <Route path="/kiosk" element={<KioskPage />} />
       <Route path="/login" element={<VisitorsOnly><LoginPage /></VisitorsOnly>} />
       <Route path="/signup" element={<VisitorsOnly><SignupPage /></VisitorsOnly>} />
       <Route path="/forgot-password" element={<VisitorsOnly><ForgotPasswordPage /></VisitorsOnly>} />
@@ -71,6 +75,8 @@ export function App() {
       <Route path="/shifts" element={<MembersOnly><TeamOnly><ShiftTemplatesPage /></TeamOnly></MembersOnly>} />
       <Route path="/requests" element={<MembersOnly><TeamOnly><RequestsPage /></TeamOnly></MembersOnly>} />
       <Route path="/availability" element={<MembersOnly><TeamOnly><AvailabilityPage /></TeamOnly></MembersOnly>} />
+      <Route path="/inbox" element={<MembersOnly><TeamOnly><InboxPage /></TeamOnly></MembersOnly>} />
+      <Route path="/times" element={<MembersOnly><TeamOnly><TimesPage /></TeamOnly></MembersOnly>} />
       <Route path="/managers" element={<MembersOnly><TeamOnly><ManagersPage /></TeamOnly></MembersOnly>} />
       <Route path="/my" element={<MembersOnly><MyShiftsPage /></MembersOnly>} />
       <Route path="/my/requests" element={<MembersOnly><MyRequestsPage /></MembersOnly>} />

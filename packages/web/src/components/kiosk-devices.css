@@ -1,0 +1,76 @@
+.kioskDevices {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.kioskList {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.kioskCard {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px 14px;
+  background: #ffffff;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.kioskCardTop {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+.kioskCardTop p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.kioskLabel {
+  font-weight: 600;
+}
+.kioskPillOff {
+  background: #eceeee;
+  color: #555f61;
+}
+.kioskCardActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+@media (max-width: 1024px), (pointer: coarse) and (max-width: 1400px) {
+  .kioskCardActions button {
+    min-height: 44px;
+  }
+  .kioskDevices .textField {
+    font-size: 16px;
+  }
+}
+.kioskSection {
+  margin-top: 16px;
+}
+.kioskStoreRow {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+}
+.kioskStoreHead {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+.kioskStoreName {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 1024px), (pointer: coarse) and (max-width: 1400px) {
+  .kioskStoreHead button {
+    min-height: 44px;
+  }
+}

@@ -1,0 +1,141 @@
+import { Router } from "express";
+import { DynamoDBClient, TransactionCanceledException } from "@aws-sdk/client-dynamodb";
+import { DynamoDBDocumentClient, DeleteCommand, TransactWriteCommand } from "@aws-sdk/lib-dynamodb";
+import { EMPTY_LOCKOUT, pinProblem, type LockoutState } from "@eebra/core/kiosk";
+import { requireStoreAccess, readGatedStoreId } from "../middleware/store-gate";
+import { generatePin, hashPin } from "../kiosk-secrets";
+import { queryAllPages } from "../query-pages";
+import { ID_PATTERN, readBody, readParam } from "../route-helpers";
+
+const pinDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
+const pinTableName = process.env.EEBRA_TABLE_NAME!;
+
+// Stored as PK STORE#<storeId>, SK PIN#<staffId>, apart from the Staff list entry so no staff read
+// can ever return the hash, and so wrong PIN counts never clash with edits to the person's details.
+export interface KioskPinRecord {
+  PK: string;
+  SK: string;
+  orgId: string;
+  storeId: string;
+  staffId: string;
+  pinHash: string;
+  pinSalt: string;
+  pinScheme: string;
+  setAt: string;
+  setByUserId: string;
+  setByEmail: string;
+  // Wrong PINs for this person, over every kiosk of the store
+  pinLockout?: LockoutState;
+  // Moves on every lockout write, so two writes at once never land over each other
+  pinLockVersion?: number;
+}
+
+// Owners and managers of the store set, reset and clear kiosk PINs. Mounted at /stores/:storeId/pins.
+export const kioskPinsRouter = Router({ mergeParams: true });
+kioskPinsRouter.use(requireStoreAccess);
+
+function toPinView(record: KioskPinRecord) {
+  return { staffId: record.staffId, setAt: record.setAt, setByEmail: record.setByEmail };
+}
+
+export async function readStorePins(storeId: string): Promise<KioskPinRecord[]> {
+  return queryAllPages<KioskPinRecord>(pinDocClient, {
+    TableName: pinTableName,
+    KeyConditionExpression: "PK = :storePartition AND begins_with(SK, :pinPrefix)",
+    ExpressionAttributeValues: { ":storePartition": `STORE#${storeId}`, ":pinPrefix": "PIN#" },
+  });
+}
+
+// Who has a PIN, never the PIN or its hash
+kioskPinsRouter.get("/", async (_req, res) => {
+  const records = await readStorePins(readGatedStoreId(res));
+  res.json({ pins: records.map(toPinView) });
+});
+
+kioskPinsRouter.put("/:staffId", async (req, res) => {
+  const staffId = readParam(req, "staffId");
+  if (!staffId || !ID_PATTERN.test(staffId)) {
+    res.status(400).json({ error: "Invalid staff id" });
+    return;
+  }
+  const body = readBody(req, res, ["pin", "generate"]);
+  if (!body) return;
+  const generate = body.generate === true;
+  if ("generate" in body && typeof body.generate !== "boolean") {
+    res.status(400).json({ error: "generate must be true or false" });
+    return;
+  }
+  if (generate === ("pin" in body)) {
+    res.status(400).json({ error: "Send a PIN, or ask for one to be made" });
+    return;
+  }
+  let pin: string;
+  if (generate) {
+    pin = generatePin();
+  } else {
+    const problem = pinProblem(body.pin);
+    if (problem) {
+      res.status(400).json({ error: problem });
+      return;
+    }
+    pin = body.pin as string;
+  }
+
+  const storeId = readGatedStoreId(res);
+
+  const caller = req.auth!;
+  const record: KioskPinRecord = {
+    PK: `STORE#${storeId}`,
+    SK: `PIN#${staffId}`,
+    orgId: caller.orgId,
+    storeId,
+    staffId,
+    ...(await hashPin(pin)),
+    setAt: new Date().toISOString(),
+    setByUserId: caller.userId,
+    setByEmail: caller.email,
+    // A new PIN also lifts a lockout, which is how a manager lets a locked out person back in
+    pinLockout: EMPTY_LOCKOUT,
+    // A fresh version, so a wrong PIN counted at this same moment can't write its old count over the reset
+    pinLockVersion: Date.now(),
+  };
+  try {
+    // Saved only while the person is still on the Staff list, so a PIN is never left for someone deleted
+    await pinDocClient.send(
+      new TransactWriteCommand({
+        TransactItems: [
+          {
+            ConditionCheck: {
+              TableName: pinTableName,
+              Key: { PK: `STORE#${storeId}`, SK: `STAFF#${staffId}` },
+              ConditionExpression: "attribute_exists(PK)",
+            },
+          },
+          { Put: { TableName: pinTableName, Item: record } },
+        ],
+      }),
+    );
+  } catch (caught) {
+    if (caught instanceof TransactionCanceledException) {
+      res.status(404).json({ error: "Staff member not found" });
+      return;
+    }
+    throw caught;
+  }
+  // A PIN the manager typed is never sent back. A made one is shown this once, to tell the person.
+  res.set("Cache-Control", "no-store");
+  res.json(generate ? { ...toPinView(record), pin } : toPinView(record));
+});
+
+// Always 204, so clearing twice is fine
+kioskPinsRouter.delete("/:staffId", async (req, res) => {
+  const staffId = readParam(req, "staffId");
+  if (!staffId || !ID_PATTERN.test(staffId)) {
+    res.status(400).json({ error: "Invalid staff id" });
+    return;
+  }
+  await pinDocClient.send(
+    new DeleteCommand({ TableName: pinTableName, Key: { PK: `STORE#${readGatedStoreId(res)}`, SK: `PIN#${staffId}` } }),
+  );
+  res.status(204).end();
+});

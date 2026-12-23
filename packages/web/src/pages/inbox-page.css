@@ -1,0 +1,73 @@
+/* The clock time inbox: note cards reuse the request cards, with a new dot and a waiting strip */
+.inboxPage {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-md);
+  min-width: 0;
+}
+
+.inboxStoreFilter { min-width: 180px; max-width: 100%; }
+
+.inboxNoteWaiting { border-left: var(--strip-width) solid var(--warning); }
+
+.inboxNoteHead {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+
+.inboxNoteText {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.inboxNewDot {
+  flex: 0 0 auto;
+  width: 10px;
+  height: 10px;
+  margin-top: 6px;
+  border-radius: 50%;
+  background: var(--teal);
+}
+
+.inboxQuestion { margin: 0; font-weight: 600; }
+
+.inboxResolved {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 4px;
+  background: #eaf4ef;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.inboxFinishFields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap-sm);
+}
+
+.inboxFinishFields label { flex: 1 1 160px; min-width: 0; }
+/* iOS Safari date and time fields shrink when empty and can push past their box */
+.inboxFinishFields .textField { min-width: 0; -webkit-appearance: none; appearance: none; }
+
+.inboxLive {
+  padding: var(--pad-card);
+  background: #ffffff;
+  border: 1px solid var(--border-cool);
+  border-left: var(--strip-width) solid var(--warning);
+  border-radius: var(--radius-md);
+  max-width: 720px;
+}
+
+.inboxLive ul { margin: 8px 0; padding-left: 20px; }
+.inboxLive li { overflow-wrap: anywhere; }
+.inboxStore { color: var(--text-secondary); }
+
+@media (max-width: 1024px), (pointer: coarse) and (max-width: 1400px) {
+  .inboxStoreFilter { flex: 1 1 100%; }
+}

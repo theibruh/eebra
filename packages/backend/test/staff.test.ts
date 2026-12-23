@@ -250,7 +250,8 @@ describe("staff", () => {
 
     it("refuses when a sign in was added between the read and the delete", async () => {
       dynamo.onCommand((command) => {
-        if (command === "DeleteCommand") dynamo.put({ ...dynamo.get(`STORE#${storeId}`, `STAFF#${staffId}`)!, userId: "someone" });
+        // The delete (with the kiosk PIN) runs as one transaction
+        if (command === "TransactWriteCommand") dynamo.put({ ...dynamo.get(`STORE#${storeId}`, `STAFF#${staffId}`)!, userId: "someone" });
       });
       const reply = await call("DELETE", `${base}/${staffId}`, { token });
       assert.equal(reply.status, 409, reply.text);

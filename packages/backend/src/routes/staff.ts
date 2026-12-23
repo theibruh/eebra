@@ -1,5 +1,5 @@
 import { Router, type Request, type Response } from "express";
-import { DynamoDBClient, ConditionalCheckFailedException } from "@aws-sdk/client-dynamodb";
+import { DynamoDBClient, ConditionalCheckFailedException, TransactionCanceledException } from "@aws-sdk/client-dynamodb";
 import {
   DynamoDBDocumentClient,
   GetCommand,
@@ -26,6 +26,7 @@ import {
 import { normalizeStandingShifts } from "@eebra/core/standing-shifts";
 import { addDays } from "@eebra/core/roster-week";
 import { queryAllPages } from "../query-pages";
+import { closeWithoutClockOutItems, type ClockRecord } from "./kiosk";
 import { requireStoreAccess, readGatedStore, readGatedStoreId } from "../middleware/store-gate";
 import { AWARD_LABELS } from "@eebra/core/store-wage-settings";
 import {
@@ -640,21 +641,70 @@ staffRouter.delete("/:staffId", async (req, res) => {
     }
   }
 
+  // Someone deleted while clocked in: their open clock record is closed as missing a clock out in the same
+  // write (no finish time guessed), so a manager sets it and it never stays open with nothing to close it
+  const openPointer = await staffDocClient.send(
+    new GetCommand({ TableName: staffTableName, Key: { PK: `STORE#${storeIdFrom(res)}`, SK: `OPENTIME#${staffId}` }, ConsistentRead: true }),
+  );
+  let openClockItems: ReturnType<typeof closeWithoutClockOutItems> | null = null;
+  let stalePointerSK: string | null = null;
+  if (openPointer.Item && typeof openPointer.Item.timeSK === "string") {
+    const openLookup = await staffDocClient.send(
+      new GetCommand({ TableName: staffTableName, Key: { PK: `STORE#${storeIdFrom(res)}`, SK: openPointer.Item.timeSK }, ConsistentRead: true }),
+    );
+    const openRecord = openLookup.Item as ClockRecord | undefined;
+    if (openRecord && openRecord.status === "open") openClockItems = closeWithoutClockOutItems(openRecord, new Date().toISOString());
+    else stalePointerSK = openPointer.Item.timeSK;
+  }
+
   try {
+    // Their kiosk PIN goes in the same write. A PIN left behind would do nothing (the kiosk needs the
+    // Staff list entry), but it would block the store's delete.
     await staffDocClient.send(
-      new DeleteCommand({
-        TableName: staffTableName,
-        Key: { PK: `STORE#${storeIdFrom(res)}`, SK: `STAFF#${staffId}` },
-        // Refused if someone gave them a sign in after the read above, so no login is left pointing nowhere
-        ConditionExpression: "attribute_exists(PK) AND attribute_not_exists(userId)",
+      new TransactWriteCommand({
+        TransactItems: [
+          {
+            Delete: {
+              TableName: staffTableName,
+              Key: { PK: `STORE#${storeIdFrom(res)}`, SK: `STAFF#${staffId}` },
+              // Refused if someone gave them a sign in after the read above, so no login is left pointing nowhere
+              ConditionExpression: "attribute_exists(PK) AND attribute_not_exists(userId)",
+            },
+          },
+          { Delete: { TableName: staffTableName, Key: { PK: `STORE#${storeIdFrom(res)}`, SK: `PIN#${staffId}` } } },
+          // No open record was seen. A pointer left behind with no open record goes (only that same one), and with
+          // none the write is refused if they clock in at this moment, so a new record is never left with nothing
+          // pointing at it
+          ...(openClockItems ??
+            (stalePointerSK
+              ? [
+                  {
+                    Delete: {
+                      TableName: staffTableName,
+                      Key: { PK: `STORE#${storeIdFrom(res)}`, SK: `OPENTIME#${staffId}` },
+                      ConditionExpression: "timeSK = :seenTimeSK",
+                      ExpressionAttributeValues: { ":seenTimeSK": stalePointerSK },
+                    },
+                  },
+                ]
+              : [
+                  {
+                    ConditionCheck: {
+                      TableName: staffTableName,
+                      Key: { PK: `STORE#${storeIdFrom(res)}`, SK: `OPENTIME#${staffId}` },
+                      ConditionExpression: "attribute_not_exists(PK)",
+                    },
+                  },
+                ])),
+        ],
       }),
     );
     res.status(204).end();
   } catch (caught) {
-    if (caught instanceof ConditionalCheckFailedException) {
+    if (caught instanceof ConditionalCheckFailedException || caught instanceof TransactionCanceledException) {
       const stillThere = await readStaffRecord(storeIdFrom(res), staffId);
       if (stillThere) {
-        res.status(409).json({ error: "This person was just given a sign in. Reload and try again" });
+        res.status(409).json({ error: stillThere.userId ? "This person was just given a sign in. Reload and try again" : "This person clocked in or out at that moment. Reload and try again" });
         return;
       }
       res.status(404).json({ error: "Staff member not found" });

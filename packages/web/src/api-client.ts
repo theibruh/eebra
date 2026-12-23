@@ -1,4 +1,7 @@
 import type { StorePolicies } from "@eebra/core/store-policies";
+import type { KioskSettings } from "@eebra/core/clock-times";
+import type { RecordPayStatus } from "@eebra/core/clock-pay";
+import type { StoreTimeZone } from "@eebra/core/kiosk";
 import type { AvailabilityPattern, WeekAvailability } from "@eebra/core/staff-availability";
 import type { RequestKind, RequestOverride, RequestStatus, TimeOffItem } from "@eebra/core/staff-requests";
 import { fetchAuthSession } from "aws-amplify/auth";
@@ -53,13 +56,16 @@ export interface StoreDetails {
 }
 
 // The award, state and holiday region ride along on create and edit
-export type StoreChanges = Partial<StoreDetails> & StoreWageSettingsPatch & { policies?: Partial<StorePolicies> };
+export type StoreChanges = Partial<StoreDetails> &
+  StoreWageSettingsPatch & { policies?: Partial<StorePolicies>; kioskSettings?: Partial<KioskSettings> };
 
 // Older stores come back with a null award and state
 export interface StoreView extends StoreDetails, StoreWageSettings {
   storeId: string;
   // Notice days, with the defaults filled in
   policies: StorePolicies;
+  // Kiosk window and overstay minutes, with defaults. Older API answers may leave it out.
+  kioskSettings?: KioskSettings;
   createdAt: string;
   updatedAt: string;
 }
@@ -223,7 +229,9 @@ export async function fetchStores(): Promise<StoreView[]> {
   return listing.stores;
 }
 
-export function createStore(draft: StoreDetails & StoreWageSettingsPatch & { policies?: Partial<StorePolicies> }): Promise<StoreView> {
+export function createStore(
+  draft: StoreDetails & StoreWageSettingsPatch & { policies?: Partial<StorePolicies>; kioskSettings?: Partial<KioskSettings> },
+): Promise<StoreView> {
   return callApi<StoreView>("/stores", "POST", draft);
 }
 
@@ -751,4 +759,399 @@ export function decideStoreAvailability(change: AvailabilityView, action: "appro
     "POST",
     { action, ...(reason ? { reason } : {}) },
   );
+}
+
+// Kiosk devices: wall tablets that only show the clock in screen for one store
+export interface KioskView {
+  deviceId: string;
+  label: string;
+  createdAt: string;
+  createdByEmail: string;
+  lastSeenAt: string | null;
+  revokedAt: string | null;
+  revokedByEmail: string | null;
+}
+
+function kioskRoute(storeId: string): string {
+  return `/stores/${encodeURIComponent(storeId)}/kiosks`;
+}
+
+export async function fetchKiosks(storeId: string): Promise<KioskView[]> {
+  const listing = await callApi<{ kiosks: KioskView[] }>(kioskRoute(storeId));
+  return listing.kiosks;
+}
+
+// The key comes back once only. The caller must save it on the tablet straight away.
+export function createKiosk(storeId: string, label: string): Promise<{ kiosk: KioskView; key: string }> {
+  return callApi<{ kiosk: KioskView; key: string }>(kioskRoute(storeId), "POST", { label });
+}
+
+export async function revokeKiosk(storeId: string, deviceId: string): Promise<KioskView> {
+  const reply = await callApi<{ kiosk: KioskView }>(
+    `${kioskRoute(storeId)}/${encodeURIComponent(deviceId)}/revoke`,
+    "POST",
+    {},
+  );
+  return reply.kiosk;
+}
+
+// Kiosk PINs. The list says who has one, never what it is.
+export interface PinInfo {
+  staffId: string;
+  setAt: string;
+  setByEmail: string;
+}
+
+export interface PinSaved extends PinInfo {
+  // Only present when Eebra made the PIN, and only this once
+  pin?: string;
+}
+
+function pinRoute(storeId: string): string {
+  return `/stores/${encodeURIComponent(storeId)}/pins`;
+}
+
+export async function fetchPins(storeId: string): Promise<PinInfo[]> {
+  const listing = await callApi<{ pins: PinInfo[] }>(pinRoute(storeId));
+  return listing.pins;
+}
+
+export function savePin(storeId: string, staffId: string, choice: { pin: string } | { generate: true }): Promise<PinSaved> {
+  return callApi<PinSaved>(`${pinRoute(storeId)}/${encodeURIComponent(staffId)}`, "PUT", choice);
+}
+
+export async function clearPin(storeId: string, staffId: string): Promise<void> {
+  await callApi<void>(`${pinRoute(storeId)}/${encodeURIComponent(staffId)}`, "DELETE");
+}
+
+export interface KioskMe {
+  // Older API answers may leave these two out
+  orgId?: string;
+  serverTime?: string;
+  storeId: string;
+  storeName: string;
+  timeZone: string | null;
+  label: string;
+  staff: { staffId: string; displayName: string }[];
+}
+
+// The kiosk has no Cognito sign in, only its own key
+export async function fetchKioskMe(key: string): Promise<KioskMe> {
+  let reply: Response;
+  try {
+    reply = await fetchWithTimeout(`${apiRoot}/kiosk/me`, { headers: { "X-Eebra-Kiosk": key }, cache: "no-store" });
+  } catch (cause) {
+    console.error("[api] GET /kiosk/me got no reply", cause);
+    throw new ApiRejection(0, UNREACHABLE_MESSAGE);
+  }
+  if (!reply.ok) {
+    const failureBody = await reply.json().catch(() => null);
+    throw new ApiRejection(reply.status, failureBody?.error ?? "That didn't work. Try again.");
+  }
+  return (await reply.json()) as KioskMe;
+}
+
+// Clocking in and out on the kiosk. Every call sends the PIN again; the server's time is the only time.
+export type KioskClockAction = "clockIn" | "breakStart" | "breakEnd" | "clockOut";
+export type KioskClockState = "out" | "in" | "onBreak";
+
+export interface KioskClockSummary {
+  date: string;
+  inAt: string;
+  breaks: { startAt: string; endAt: string | null }[];
+  outAt: string | null;
+  workedMinutes: number;
+  rostered: { date: string; startTime: string; endTime: string; templateName: string } | null;
+  earlyStartMinutes: number | null;
+  lateFinishMinutes: number | null;
+  needsDecision: string[];
+}
+
+export interface KioskStatus {
+  staffId: string;
+  displayName: string;
+  state: KioskClockState;
+  allowedActions: KioskClockAction[];
+  open: KioskClockSummary | null;
+  shift: { date: string; startTime: string; endTime: string; templateName: string } | null;
+  missedClockOut: string | null;
+  serverTime: string;
+  timeZone: string;
+}
+
+export interface KioskClockDone {
+  action: KioskClockAction;
+  at: string;
+  localTime: string;
+  displayName: string;
+  state: KioskClockState;
+  allowedActions: KioskClockAction[];
+  record: KioskClockSummary;
+  missedClockOut: string | null;
+}
+
+// A kiosk refusal keeps the server's reason (wrongPin, alreadyIn and so on) so the screen can pick its words,
+// and where the person stands now when the server sent it (a clash or a move that doesn't fit)
+export class KioskRejection extends ApiRejection {
+  readonly reason: string | null;
+  readonly standing: Pick<KioskStatus, "state" | "allowedActions" | "open"> | null;
+  constructor(statusCode: number, message: string, reason: string | null, standing: Pick<KioskStatus, "state" | "allowedActions" | "open"> | null = null) {
+    super(statusCode, message);
+    this.reason = reason;
+    this.standing = standing;
+  }
+}
+
+// A wall tablet on weak Wi-Fi can wait a long time for nothing, so kiosk calls give up after 15 seconds
+const KIOSK_TIMEOUT_MS = 15_000;
+async function fetchWithTimeout(url: string, init: RequestInit): Promise<Response> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), KIOSK_TIMEOUT_MS);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+async function kioskPost<T>(key: string, path: string, body: unknown): Promise<T> {
+  let reply: Response;
+  try {
+    reply = await fetchWithTimeout(`${apiRoot}${path}`, {
+      method: "POST",
+      headers: { "X-Eebra-Kiosk": key, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      cache: "no-store",
+    });
+  } catch {
+    // Never log the body: it holds a PIN
+    throw new KioskRejection(0, "No connection", null);
+  }
+  const parsed = await reply.json().catch(() => null);
+  if (!reply.ok) {
+    const standing =
+      parsed && typeof parsed.state === "string" && Array.isArray(parsed.allowedActions)
+        ? { state: parsed.state, allowedActions: parsed.allowedActions, open: parsed.open ?? null }
+        : null;
+    throw new KioskRejection(reply.status, parsed?.error ?? "That didn't work. Try again.", typeof parsed?.reason === "string" ? parsed.reason : null, standing);
+  }
+  return parsed as T;
+}
+
+export function fetchKioskStatus(key: string, staffId: string, pin: string): Promise<KioskStatus> {
+  return kioskPost<KioskStatus>(key, "/kiosk/status", { staffId, pin });
+}
+
+export function sendKioskClock(key: string, staffId: string, pin: string, action: KioskClockAction): Promise<KioskClockDone> {
+  return kioskPost<KioskClockDone>(key, "/kiosk/clock", { staffId, pin, action });
+}
+
+// The clock time inbox (owners and managers)
+
+export type InboxNoteKind = "earlyStart" | "lateFinish" | "unrostered" | "missingClockOut" | "personHeld";
+export type ClockDecisionKind = Exclude<InboxNoteKind, "personHeld">;
+export type ClockDecisionChoice = "clockIn" | "clockOut" | "rostered" | "approve" | "reject" | "setFinish";
+
+export interface InboxNote {
+  storeId: string;
+  storeName: string;
+  noteId: string;
+  createdAt: string;
+  kind: InboxNoteKind;
+  staffId: string;
+  fullName: string;
+  timeZone: string;
+  // The clock record it is about, null for a kiosk lockout
+  time: { date: string; staffId: string; timeId: string } | null;
+  inAt: string | null;
+  outAt: string | null;
+  rosteredStartAt: string | null;
+  rosteredEndAt: string | null;
+  unread: boolean;
+  waiting: boolean;
+  words: {
+    title: string;
+    detail: string;
+    question: string | null;
+    hint: string | null;
+    choices: { choice: ClockDecisionChoice; label: string }[];
+  };
+  resolved: { at: string; byEmail: string | null; words: string } | null;
+}
+
+export interface InboxOverstay {
+  storeId: string;
+  storeName: string;
+  staffId: string;
+  fullName: string;
+  inAt: string;
+  rosteredEndAt: string;
+  minutesPast: number;
+  words: string;
+}
+
+export interface InboxPayload {
+  notes: InboxNote[];
+  live: InboxOverstay[];
+  unreadCount: number;
+  waitingCount: number;
+  serverTime: string;
+}
+
+// The bell and the inbox page share one answer for a few seconds, so moving between pages doesn't ask again
+const INBOX_REUSE_MS = 60000;
+let recentInbox: { promise: Promise<InboxPayload>; askedAt: number } | null = null;
+const INBOX_CHANGED = "eebra:inboxChanged";
+
+export function fetchInbox(fresh = false): Promise<InboxPayload> {
+  const now = Date.now();
+  if (!fresh && recentInbox && now - recentInbox.askedAt < INBOX_REUSE_MS) return recentInbox.promise;
+  const promise = callApi<InboxPayload>("/inbox");
+  const entry = { promise, askedAt: now };
+  recentInbox = entry;
+  promise.catch(() => {
+    if (recentInbox === entry) recentInbox = null;
+  });
+  return promise;
+}
+
+// Tells the bell the inbox changed (notes read, a decision made), so it asks again
+export function announceInboxChange(): void {
+  recentInbox = null;
+  window.dispatchEvent(new Event(INBOX_CHANGED));
+}
+
+export function onInboxChange(listener: () => void): () => void {
+  window.addEventListener(INBOX_CHANGED, listener);
+  return () => window.removeEventListener(INBOX_CHANGED, listener);
+}
+
+// The bell's last count, kept between pages, gone on sign out
+let rememberedInboxCount: number | null = null;
+
+export function rememberInboxCount(count: number): void {
+  rememberedInboxCount = count;
+}
+
+export function lastInboxCount(): number | null {
+  return rememberedInboxCount;
+}
+
+export function forgetInbox(): void {
+  recentInbox = null;
+  rememberedInboxCount = null;
+}
+
+export function markNotesRead(notes: Pick<InboxNote, "storeId" | "createdAt" | "noteId">[]): Promise<{ marked: number }> {
+  return callApi<{ marked: number }>("/inbox/read", "POST", {
+    notes: notes.map((note) => ({ storeId: note.storeId, createdAt: note.createdAt, noteId: note.noteId })),
+  });
+}
+
+export interface ClockDecisionView {
+  kind: ClockDecisionKind;
+  choice: ClockDecisionChoice;
+  reason: string | null;
+  finishAt: string | null;
+  decidedAt: string;
+  decidedByEmail: string;
+}
+
+export function decideClockTime(
+  note: InboxNote,
+  body: { kind: ClockDecisionKind; choice: ClockDecisionChoice; reason?: string; finishDate?: string; finishTime?: string },
+): Promise<{ decision: ClockDecisionView }> {
+  const time = note.time!;
+  return callApi<{ decision: ClockDecisionView }>(
+    `/stores/${encodeURIComponent(note.storeId)}/times/${time.date}/${time.staffId}/${time.timeId}/decision`,
+    "POST",
+    body,
+  );
+}
+
+// Clock times for a store's week (owners and managers): the records and the decisions made on them
+export interface ClockTimeRecordView {
+  date: string;
+  staffId: string;
+  timeId: string;
+  fullName: string;
+  inAt: string;
+  breaks: { startAt: string; endAt: string | null }[];
+  outAt: string | null;
+  status: "open" | "closed" | "noClockOut";
+  // Open 16 hours or more: a forgotten clock out
+  forgotten: boolean;
+  rostered: {
+    date: string;
+    startTime: string;
+    endTime: string;
+    unpaidBreakMinutes: number;
+    templateName: string;
+    startAt: string;
+    endAt: string;
+  } | null;
+  earlyStartMinutes: number | null;
+  lateFinishMinutes: number | null;
+  needsDecision: ClockDecisionKind[];
+  overstayMinutesNow: number | null;
+  // Null with no clock out
+  workedMinutes: number | null;
+}
+
+export interface ClockTimeDecisionView extends ClockDecisionView {
+  date: string;
+  staffId: string;
+  timeId: string;
+}
+
+export interface ClockTimesWeekView {
+  weekStart: string;
+  timeZone: StoreTimeZone | null;
+  serverTime: string;
+  records: ClockTimeRecordView[];
+  decisions: ClockTimeDecisionView[];
+}
+
+export function fetchClockTimes(storeId: string, weekStart: string): Promise<ClockTimesWeekView> {
+  return callApi<ClockTimesWeekView>(`/stores/${encodeURIComponent(storeId)}/times?weekStart=${encodeURIComponent(weekStart)}`);
+}
+
+// A staff member's own clocked hours against the published roster, hours only
+export interface MyClockedTime {
+  date: string;
+  timeId: string;
+  inAt: string;
+  breaks: { startAt: string; endAt: string | null }[];
+  outAt: string | null;
+  stillIn: boolean;
+  // Null with no clock out
+  workedMinutes: number | null;
+  pay: {
+    status: RecordPayStatus;
+    paidMinutes: number;
+    paidStartAt: string | null;
+    paidEndAt: string | null;
+    startFrom: "clockIn" | "rostered";
+    endFrom: "clockOut" | "rostered" | "setFinish" | null;
+    waitingOnManager: boolean;
+  };
+}
+
+export interface MyTimesWeek {
+  weekStart: string;
+  published: boolean;
+  shifts: { date: string; templateName: string; startTime: string; endTime: string; unpaidBreakMinutes: number; paidMinutes: number }[];
+  times: MyClockedTime[];
+}
+
+export interface MyTimesPlace {
+  storeId: string;
+  storeName: string;
+  staffId: string;
+  timeZone: StoreTimeZone | null;
+  weeks: MyTimesWeek[];
+}
+
+export function fetchMyTimes(today: string): Promise<{ today: string; places: MyTimesPlace[] }> {
+  return callApi<{ today: string; places: MyTimesPlace[] }>(`/my/times?today=${encodeURIComponent(today)}`);
 }

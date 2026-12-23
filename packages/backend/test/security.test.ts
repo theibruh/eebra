@@ -50,7 +50,8 @@ describe("tenant isolation and roles", () => {
     const before = snapshot();
     for (const route of allRoutes(world)) {
       const reply = await send(route, "tok:11111111-2222-3333-4444-555555555555");
-      assert.equal(reply.status, 403, route.label);
+      // Kiosk routes never look at a person's token, so any token is simply no kiosk key
+      assert.equal(reply.status, route.kind === "kiosk" ? 401 : 403, route.label);
     }
     assert.equal(snapshot(), before);
   });
@@ -63,6 +64,8 @@ describe("tenant isolation and roles", () => {
       const reply = await send(route, world.staffLoginA.token);
       if (route.kind === "me") {
         assert.equal(reply.status, 200, route.label);
+      } else if (route.kind === "kiosk") {
+        assert.equal(reply.status, 401, `${route.label} as staff gave ${reply.status}: ${reply.text}`);
       } else {
         assert.equal(reply.status, 403, `${route.label} as staff gave ${reply.status}: ${reply.text}`);
       }
@@ -77,7 +80,9 @@ describe("tenant isolation and roles", () => {
       // A stranger marking a tip seen changes only their own login, which the tips tests check
       if (route.kind === "me" || route.kind === "self") continue;
       const reply = await send(route, world.b.owner.token);
-      if (route.kind === "storeScoped") {
+      if (route.kind === "kiosk") {
+        assert.equal(reply.status, 401, `${route.label}: ${reply.text}`);
+      } else if (route.kind === "storeScoped") {
         assert.equal(reply.status, 404, `${route.label}: ${reply.text}`);
       } else if (route.label === "PATCH /stores/:id" || route.label === "DELETE /stores/:id") {
         assert.equal(reply.status, 404, `${route.label}: ${reply.text}`);

@@ -1,4 +1,5 @@
 import type { SavedStorePolicies } from "./store-policies.ts";
+import type { SavedKioskSettings } from "./clock-times.ts";
 import type { EebraAccessTier } from "./constants.ts";
 import type { AwardCode } from "./awards/award-types.ts";
 import type { Jurisdiction } from "./awards/public-holidays.ts";
@@ -93,6 +94,8 @@ export interface StoreRecord {
   hospitalityBusiness?: HospitalityBusiness | null;
   // Notice days for leave, days off and availability changes. Missing keys read as 14.
   policies?: SavedStorePolicies;
+  // Kiosk clock in window and overstay minutes. Missing keys read as 10.
+  kioskSettings?: SavedKioskSettings;
   createdAt: string;
   updatedAt: string;
 }

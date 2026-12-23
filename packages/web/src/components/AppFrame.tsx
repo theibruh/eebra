@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { Wordmark } from "./Wordmark";
 import { useSession } from "../session-keeper";
-import type { WhoAmIPayload } from "../api-client";
+import { fetchInbox, lastInboxCount, onInboxChange, rememberInboxCount, type InboxPayload, type WhoAmIPayload } from "../api-client";
 
 interface AppFrameProps {
   activeLabel: string;
@@ -15,7 +15,7 @@ interface AppFrameProps {
   children: ReactNode;
 }
 
-type GlyphName = "menu" | "dashboard" | "calendar" | "clock";
+type GlyphName = "menu" | "dashboard" | "calendar" | "clock" | "bell";
 
 interface NavEntry {
   label: string;
@@ -34,6 +34,7 @@ const TEAM_ENTRIES: NavEntry[] = [
   { label: "Staff", to: "/staff", placement: "more" },
   { label: "Requests", to: "/requests", placement: "more" },
   { label: "Availability", to: "/availability", placement: "more" },
+  { label: "Clock times", to: "/times", placement: "more" },
   { label: "Managers", to: "/managers", placement: "more" },
 ];
 
@@ -87,7 +88,80 @@ const GLYPH_SHAPES: Record<GlyphName, ReactNode> = {
       <polyline points="12 6 12 12 16 14" />
     </>
   ),
+  bell: (
+    <>
+      <path d="M6 9a6 6 0 0 1 12 0c0 6 2.5 7.5 2.5 7.5h-17S6 15 6 9z" />
+      <path d="M10 20a2 2 0 0 0 4 0" />
+    </>
+  ),
 };
+
+// How many inbox items need a look: decisions waiting, new notes that need none, and anyone still clocked in past their finish.
+// Asked when the page loads, when the tab comes back into view and when the inbox changes. Never on a timer.
+let inboxAskSeq = 0;
+
+// Waiting decisions, new notes that need no decision, and overstays
+function inboxCountOf(inbox: InboxPayload): number {
+  return inbox.waitingCount + inbox.notes.filter((note) => note.unread && !note.waiting).length + inbox.live.length;
+}
+
+function useInboxCount(enabled: boolean): number | null {
+  // Starts from the last count, so moving between pages doesn't blink the badge off
+  const [count, setCount] = useState<number | null>(lastInboxCount());
+  useEffect(() => {
+    if (!enabled) return;
+    let abandoned = false;
+    function ask(fresh: boolean) {
+      inboxAskSeq += 1;
+      const seq = inboxAskSeq;
+      fetchInbox(fresh)
+        .then((inbox) => {
+          // A slower older answer never replaces a newer one
+          if (abandoned || seq !== inboxAskSeq) return;
+          const next = inboxCountOf(inbox);
+          rememberInboxCount(next);
+          setCount(next);
+        })
+        .catch(() => {
+          // The bell just keeps its last number; the inbox page shows any problem
+        });
+    }
+    function handleVisible() {
+      if (document.visibilityState === "visible") ask(false);
+    }
+    ask(false);
+    const stopListening = onInboxChange(() => ask(true));
+    window.addEventListener("focus", handleVisible);
+    document.addEventListener("visibilitychange", handleVisible);
+    return () => {
+      abandoned = true;
+      stopListening();
+      window.removeEventListener("focus", handleVisible);
+      document.removeEventListener("visibilitychange", handleVisible);
+    };
+  }, [enabled]);
+  return enabled ? count : null;
+}
+
+function InboxBell({ count, active }: { count: number | null; active: boolean }) {
+  const shown = count !== null && count > 0 ? (count > 99 ? "99+" : String(count)) : null;
+  return (
+    <Link
+      to="/inbox"
+      className={`inboxBell${active ? " inboxBellActive" : ""}`}
+      aria-label={shown ? `Inbox, ${count} to look at` : "Inbox"}
+      title="Inbox"
+      aria-current={active ? "page" : undefined}
+    >
+      <NavGlyph name="bell" />
+      {shown && (
+        <span className="inboxBadge" aria-hidden="true">
+          {shown}
+        </span>
+      )}
+    </Link>
+  );
+}
 
 function NavGlyph({ name }: { name: GlyphName }) {
   return (
@@ -186,6 +260,8 @@ export function AppFrame({ activeLabel, title, subtitle, profile, bandAside, chi
     }
   }
 
+  const showBell = profile !== null && (profile.role === "owner" || profile.role === "manager");
+  const inboxCount = useInboxCount(showBell);
   const navEntries = navEntriesFor(profile, activeLabel);
   const quickEntries = navEntries.filter((entry) => entry.placement === "quick");
   const moreEntries = navEntries.filter((entry) => entry.placement === "more");
@@ -225,6 +301,7 @@ export function AppFrame({ activeLabel, title, subtitle, profile, bandAside, chi
             ),
           )}
         </nav>
+        {showBell && <InboxBell count={inboxCount} active={activeLabel === "Inbox"} />}
         <div className="appNavTail">
           <div className="accountArea" ref={accountAreaRef}>
             <button

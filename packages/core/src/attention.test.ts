@@ -346,6 +346,13 @@ test("pending availability changes are their own line and count toward the total
   assert.deepEqual(collectAttention({ ...store(), pendingAvailability: { count: 0, shortNoticeCount: 0 } }, TODAY).requests, []);
 });
 
+test("clock times waiting for a decision are their own line, skipped at zero or when not sent", () => {
+  const waiting = collectAttention({ ...store(), pendingClockDecisions: 3 }, TODAY);
+  assert.deepEqual(waiting.requests, [{ kind: "pendingClockDecisions", count: 3 }]);
+  assert.equal(waiting.total, collectAttention(store(), TODAY).total + 1);
+  assert.deepEqual(collectAttention({ ...store(), pendingClockDecisions: 0 }, TODAY).requests, []);
+});
+
 test("a shift on approved time off or outside availability is listed, with no award needed", () => {
   const base = store();
   const person = base.staff[0]!;

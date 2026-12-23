@@ -1,0 +1,45 @@
+.staffPinCell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 180px;
+}
+.staffPinActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.staffPinBox {
+  background: var(--cream-pale);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 340px;
+}
+.staffPinBox .fieldHint,
+.staffPinBox p {
+  margin: 0;
+}
+.staffPinMade strong {
+  font-size: 20px;
+  letter-spacing: 0.15em;
+}
+.staffPinRow {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+@media (max-width: 1024px), (pointer: coarse) and (max-width: 1400px) {
+  .staffPinCell button {
+    min-height: 44px;
+  }
+  .staffPinBox .textField {
+    font-size: 16px;
+  }
+}

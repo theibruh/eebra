@@ -2,7 +2,8 @@ import { useState } from "react";
 import { FirstTimeTip } from "./FirstTimeTip";
 import { StaffSignInCell } from "./StaffSignIn";
 import { EMPLOYMENT_TYPE_LABELS } from "../employment-labels";
-import type { StaffView } from "../api-client";
+import { StaffPinCell } from "./StaffPinBox";
+import type { PinInfo, StaffView } from "../api-client";
 
 // The Staff page on phones (option B, agreed 20 Dec 2026): a short list of people, and tapping one
 // opens their own page with Sign in and Details boxes. Desktop keeps the table.
@@ -60,6 +61,8 @@ export function StaffPhoneList({ rows, onOpen, showTapTip, onDismissTapTip }: St
 interface StaffPhonePersonProps {
   storeId: string;
   row: StaffView;
+  pinInfo: PinInfo | null;
+  onPinChange: (staffId: string, info: PinInfo | null) => void;
   age: number;
   levelText: string | null;
   // The part timer's agreed (or guaranteed) shifts line, null for anyone else
@@ -135,6 +138,16 @@ export function StaffPhonePerson(props: StaffPhonePersonProps) {
             </button>
           </div>
         )}
+        <div className="staffDetailRow">
+          <span className="staffDetailLabel">Kiosk PIN</span>
+          <StaffPinCell
+            storeId={storeId}
+            staffId={row.staffId}
+            fullName={row.fullName}
+            info={props.pinInfo}
+            onChange={props.onPinChange}
+          />
+        </div>
         <DetailRow label="Position" value={row.positionTitle ?? "Not set"} muted={!row.positionTitle} />
         <DetailRow label="Level" value={levelText ?? "Not set"} muted={!levelText} />
         <DetailRow label="Age" value={String(age)} />

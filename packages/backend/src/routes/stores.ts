@@ -21,6 +21,7 @@ import {
   type StoreWageSettingsPatch,
 } from "@eebra/core/store-wage-settings";
 import { mergeStorePolicies, readStorePoliciesPatch, storePoliciesOf, type SavedStorePolicies } from "@eebra/core/store-policies";
+import { kioskSettingsOf, mergeKioskSettings, readKioskSettingsPatch, type SavedKioskSettings } from "@eebra/core/clock-times";
 
 const storeDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 const storeTableName = process.env.EEBRA_TABLE_NAME!;
@@ -50,6 +51,8 @@ interface ParsedStoreFields {
   wage: StoreWageSettingsPatch;
   // Only the notice settings sent; merged into the saved ones
   policies?: SavedStorePolicies;
+  // Only the kiosk settings sent; merged into the saved ones
+  kioskSettings?: SavedKioskSettings;
 }
 
 type ParseOutcome =
@@ -65,6 +68,7 @@ function toStoreView(record: StoreRecord) {
     openingHours: record.openingHours ?? null,
     ...storeWageSettingsOf(record),
     policies: storePoliciesOf(record),
+    kioskSettings: kioskSettingsOf(record),
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,
   };
@@ -223,6 +227,14 @@ function readStoreFields(rawBody: unknown): ParseOutcome {
     fields.policies = policiesReading.patch;
   }
 
+  if ("kioskSettings" in body) {
+    const kioskReading = readKioskSettingsPatch(body.kioskSettings);
+    if (!kioskReading.ok) {
+      return kioskReading;
+    }
+    fields.kioskSettings = kioskReading.patch;
+  }
+
   return { ok: true, fields };
 }
 
@@ -327,6 +339,9 @@ storesRouter.post("/", ownersOnly, async (req, res) => {
   if (outcome.fields.policies) {
     freshRecord.policies = mergeStorePolicies({}, outcome.fields.policies);
   }
+  if (outcome.fields.kioskSettings) {
+    freshRecord.kioskSettings = mergeKioskSettings({}, outcome.fields.kioskSettings);
+  }
 
   await storeDocClient.send(
     new PutCommand({
@@ -351,9 +366,17 @@ storesRouter.patch("/:id", ownersOnly, async (req, res) => {
     res.status(400).json({ error: outcome.message });
     return;
   }
-  const { name, address, weekStartDay, openingHours, wage, policies } = outcome.fields;
+  const { name, address, weekStartDay, openingHours, wage, policies, kioskSettings } = outcome.fields;
   const wageSent = hasWageSettings(wage);
-  if (name === undefined && address === undefined && weekStartDay === undefined && openingHours === undefined && policies === undefined && !wageSent) {
+  if (
+    name === undefined &&
+    address === undefined &&
+    weekStartDay === undefined &&
+    openingHours === undefined &&
+    policies === undefined &&
+    kioskSettings === undefined &&
+    !wageSent
+  ) {
     res.status(400).json({ error: "Nothing to update" });
     return;
   }
@@ -447,6 +470,19 @@ storesRouter.patch("/:id", ownersOnly, async (req, res) => {
     lockedOnVersion = true;
   }
 
+  // The kiosk settings are merged the same way. Records already clocked keep the settings they started with.
+  if (kioskSettings !== undefined) {
+    const current = await loadSaved();
+    if (!current) {
+      res.status(404).json({ error: "Store not found" });
+      return;
+    }
+    setClauses.push("kioskSettings = :kioskSettings");
+    valueMap[":kioskSettings"] = mergeKioskSettings(current, kioskSettings);
+    valueMap[":readVersion"] = current.updatedAt;
+    lockedOnVersion = true;
+  }
+
   // "name" is a DynamoDB reserved word, so it needs an alias
   if (name !== undefined) {
     setClauses.push("#storeName = :storeName");
@@ -519,19 +555,59 @@ storesRouter.delete("/:id", ownersOnly, async (req, res) => {
     return;
   }
 
-  // Anything stored under STORE#<id> (staff, shifts, and later rosters) blocks the delete
-  const childProbe = await storeDocClient.send(
+  // A kiosk still switched on blocks the delete. Switched off kiosks are only a record, and go with the store.
+  const kiosks = await queryAllPages<{ PK: string; SK: string; revokedAt?: string | null }>(storeDocClient, {
+    TableName: storeTableName,
+    KeyConditionExpression: "PK = :storePartition AND begins_with(SK, :kioskPrefix)",
+    ExpressionAttributeValues: { ":storePartition": `STORE#${storeId}`, ":kioskPrefix": "KIOSK#" },
+    ProjectionExpression: "PK, SK, revokedAt",
+  });
+  if (kiosks.some((kiosk) => !kiosk.revokedAt)) {
+    res.status(409).json({ error: "This store still has a kiosk switched on. Switch it off first." });
+    return;
+  }
+
+  // Clock in records are time and wage records Eebra keeps, so a store that has any stays
+  const clockProbe = await storeDocClient.send(
     new QueryCommand({
       TableName: storeTableName,
-      KeyConditionExpression: "PK = :storePartition",
-      ExpressionAttributeValues: { ":storePartition": `STORE#${storeId}` },
+      KeyConditionExpression: "PK = :storePartition AND begins_with(SK, :timePrefix)",
+      ExpressionAttributeValues: { ":storePartition": `STORE#${storeId}`, ":timePrefix": "TIME#" },
       Limit: 1,
     }),
   );
-  if ((childProbe.Items?.length ?? 0) > 0) {
+  if ((clockProbe.Items?.length ?? 0) > 0) {
+    res.status(409).json({ error: "This store has clock in records, which Eebra keeps as time and wage records, so it can't be deleted." });
+    return;
+  }
+
+  // Anything else stored under STORE#<id> (staff, shifts, rosters) blocks the delete: probes around the
+  // kiosk records and the inbox notes, which go with the store
+  const probes = await Promise.all(
+    [
+      { condition: "PK = :storePartition AND SK < :edge", values: { ":edge": "KIOSK#" } },
+      { condition: "PK = :storePartition AND SK BETWEEN :low AND :high", values: { ":low": "KIOSK#~", ":high": "NOTE#" } },
+      { condition: "PK = :storePartition AND SK > :edge", values: { ":edge": "NOTE#~" } },
+    ].map(({ condition, values }) =>
+      storeDocClient.send(
+        new QueryCommand({
+          TableName: storeTableName,
+          KeyConditionExpression: condition,
+          ExpressionAttributeValues: { ":storePartition": `STORE#${storeId}`, ...values },
+          Limit: 1,
+        }),
+      ),
+    ),
+  );
+  if (probes.some((probe) => (probe.Items?.length ?? 0) > 0)) {
     res.status(409).json({ error: "This store still has staff, shifts or roster data. Remove that first." });
     return;
   }
+  for (const kiosk of kiosks) {
+    // A switched off kiosk is never switched on again, so no condition is needed
+    await storeDocClient.send(new DeleteCommand({ TableName: storeTableName, Key: { PK: kiosk.PK, SK: kiosk.SK } }));
+  }
+
 
   try {
     await storeDocClient.send(
@@ -542,6 +618,7 @@ storesRouter.delete("/:id", ownersOnly, async (req, res) => {
       }),
     );
     await dropStoreFromManagers(req.auth!.orgId, storeId);
+    await dropStoreNotes(storeId);
     res.status(204).end();
   } catch (caught) {
     if (caught instanceof ConditionalCheckFailedException) {
@@ -551,3 +628,21 @@ storesRouter.delete("/:id", ownersOnly, async (req, res) => {
     throw caught;
   }
 });
+
+// Inbox notes left with no clock records (a kiosk lockout) go once the store is gone. Nobody can read them then,
+// so a failure here only leaves unreachable notes behind.
+async function dropStoreNotes(storeId: string): Promise<void> {
+  try {
+    const notes = await queryAllPages<{ PK: string; SK: string }>(storeDocClient, {
+      TableName: storeTableName,
+      KeyConditionExpression: "PK = :storePartition AND begins_with(SK, :notePrefix)",
+      ExpressionAttributeValues: { ":storePartition": `STORE#${storeId}`, ":notePrefix": "NOTE#" },
+      ProjectionExpression: "PK, SK",
+    });
+    for (const note of notes) {
+      await storeDocClient.send(new DeleteCommand({ TableName: storeTableName, Key: { PK: note.PK, SK: note.SK } }));
+    }
+  } catch (caught) {
+    console.error("Could not remove a deleted store's inbox notes", caught instanceof Error ? caught.name : "unknown");
+  }
+}

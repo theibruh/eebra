@@ -14,10 +14,14 @@ export const TIP_IDS = [
   // Staff page
   "staffStandingTab",
   "staffTap",
+  "staffKioskPin",
   // Stores page
   "storesOpeningHours",
+  "storesKiosk",
   // Shifts page
   "shiftsFirstShift",
+  // Inbox (clock time decisions)
+  "inboxDecide",
   // My shifts (staff)
   "myAgreeChange",
   "myTimeOff",
