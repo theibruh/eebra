@@ -84,6 +84,10 @@ export interface RosterCostShift {
   dayOffMoved?: boolean;
   // They didn't work it. paidLeave: a full or part timer is paid leave for it (casuals never are).
   absence?: { reason: AbsenceReason; paidLeave: boolean } | null;
+  // Only when the times above are clocked times: the roster's start and finish for that shift, so awards that pay
+  // work before the rostered start or after the rostered finish as overtime can (see clock-pay.ts)
+  rosteredStartTime?: string;
+  rosteredEndTime?: string;
 }
 
 export interface RosterCostInput {
@@ -260,6 +264,9 @@ function toEngineShift(shift: RosterCostShift, person: RosterCostPerson): WeekSh
     endTime: shift.endTime,
     unpaidBreakMinutes: shift.unpaidBreakMinutes,
     ...(onDayOff ? { rosteredDayOff: true } : {}),
+    ...(shift.rosteredStartTime !== undefined && shift.rosteredEndTime !== undefined
+      ? { rosteredStartTime: shift.rosteredStartTime, rosteredEndTime: shift.rosteredEndTime }
+      : {}),
   };
 }
 
@@ -516,10 +523,12 @@ export function costRosterWeek(input: RosterCostInput): RosterCost {
     cost.superCents += superCents;
     for (const shiftCost of result.shifts) {
       const date = shiftCost.shift.shiftDate;
+      // A roster has one shift a person a day, but clocked times can have two on a day (see clock-pay.ts)
+      const sameDay = cost.shifts.get(shiftKey(date, person.staffId));
       cost.shifts.set(shiftKey(date, person.staffId), {
-        totalCents: shiftCost.totalCents,
-        ordinaryHours: shiftCost.ordinaryHours,
-        overtimeHours: shiftCost.overtimeHours,
+        totalCents: (sameDay?.totalCents ?? 0) + shiftCost.totalCents,
+        ordinaryHours: (sameDay?.ordinaryHours ?? 0) + shiftCost.ordinaryHours,
+        overtimeHours: (sameDay?.overtimeHours ?? 0) + shiftCost.overtimeHours,
       });
       cost.dayCents.set(date, (cost.dayCents.get(date) ?? 0) + shiftCost.totalCents);
     }
