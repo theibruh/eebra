@@ -1,0 +1,171 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  BREAK_CEILING,
+  DEFAULT_KIOSK_SETTINGS,
+  allowedActions,
+  candidateDates,
+  clockStateOf,
+  decisionsNeeded,
+  earlyStartMinutes,
+  isClockAction,
+  kioskSettingsOf,
+  lateFinishMinutes,
+  matchRosteredShift,
+  mergeKioskSettings,
+  planClockAction,
+  readKioskSettingsPatch,
+  shiftMoments,
+  workedMinutes,
+  type OpenClock,
+  type RosteredCandidate,
+} from "./clock-times.ts";
+
+const SYD = "Australia/Sydney" as const;
+
+function shift(date: string, startTime: string, endTime: string, extra: Partial<RosteredCandidate> = {}): RosteredCandidate {
+  return { date, startTime, endTime, unpaidBreakMinutes: 30, templateName: "Open", absent: false, ...extra };
+}
+
+test("kiosk settings read with defaults and refuse odd values", () => {
+  assert.deepEqual(kioskSettingsOf({}), DEFAULT_KIOSK_SETTINGS);
+  assert.deepEqual(kioskSettingsOf({ kioskSettings: { earlyLateWindowMinutes: 5 } }), { earlyLateWindowMinutes: 5, overstayMinutes: 10 });
+  // A broken saved value reads as the default
+  assert.deepEqual(kioskSettingsOf({ kioskSettings: { earlyLateWindowMinutes: 900 } }), DEFAULT_KIOSK_SETTINGS);
+  assert.deepEqual(readKioskSettingsPatch({ earlyLateWindowMinutes: 0 }), { ok: true, patch: { earlyLateWindowMinutes: 0 } });
+  for (const bad of [null, [], "x", {}, { earlyLateWindowMinutes: 61 }, { earlyLateWindowMinutes: 2.5 }, { overstayMinutes: 4 }, { overstayMinutes: "10" }, { other: 1 }]) {
+    assert.equal(readKioskSettingsPatch(bad).ok, false, JSON.stringify(bad));
+  }
+  assert.deepEqual(mergeKioskSettings({ kioskSettings: { overstayMinutes: 30 } }, { earlyLateWindowMinutes: 15 }), {
+    earlyLateWindowMinutes: 15,
+    overstayMinutes: 30,
+  });
+});
+
+test("a day of moves: in, break, back, out", () => {
+  assert.equal(isClockAction("clockIn"), true);
+  assert.equal(isClockAction("clockin"), false);
+  assert.equal(clockStateOf(null), "out");
+  assert.deepEqual(allowedActions(null), ["clockIn"]);
+
+  const opened = planClockAction(null, "clockIn", "2027-01-04T22:00:00.000Z", SYD);
+  assert.deepEqual(opened, { ok: true, kind: "open", inAt: "2027-01-04T22:00:00.000Z" });
+  let open: OpenClock = { inAt: "2027-01-04T22:00:00.000Z", breaks: [] };
+  assert.deepEqual(allowedActions(open), ["breakStart", "clockOut"]);
+
+  const breakStart = planClockAction(open, "breakStart", "2027-01-05T02:00:00.000Z", SYD);
+  assert.ok(breakStart.ok && breakStart.kind === "update");
+  open = { ...open, breaks: breakStart.breaks };
+  assert.equal(clockStateOf(open), "onBreak");
+  assert.deepEqual(allowedActions(open), ["breakEnd", "clockOut"]);
+  // The original record is not changed by planning
+  assert.equal(open.breaks[0]!.endAt, null);
+
+  const breakEnd = planClockAction(open, "breakEnd", "2027-01-05T02:30:00.000Z", SYD);
+  assert.ok(breakEnd.ok && breakEnd.kind === "update");
+  open = { ...open, breaks: breakEnd.breaks };
+  assert.equal(clockStateOf(open), "in");
+
+  const out = planClockAction(open, "clockOut", "2027-01-05T06:00:00.000Z", SYD);
+  assert.ok(out.ok && out.kind === "close");
+  assert.equal(workedMinutes({ inAt: open.inAt, breaks: out.breaks, outAt: out.outAt }, "2027-01-05T09:00:00.000Z"), 7 * 60 + 30);
+});
+
+test("double taps and wrong moves are refused with what already happened", () => {
+  const open: OpenClock = { inAt: "2027-01-04T21:51:00.000Z", breaks: [] };
+  const twice = planClockAction(open, "clockIn", "2027-01-04T21:51:02.000Z", SYD);
+  assert.deepEqual(twice, { ok: false, reason: "alreadyIn", message: "You're already clocked in, since 8:51am" });
+  assert.equal((planClockAction(null, "clockOut", "2027-01-04T22:00:00.000Z", SYD) as { reason: string }).reason, "notIn");
+  assert.equal((planClockAction(null, "breakStart", "2027-01-04T22:00:00.000Z", SYD) as { reason: string }).reason, "notIn");
+  assert.equal((planClockAction(open, "breakEnd", "2027-01-04T22:00:00.000Z", SYD) as { reason: string }).reason, "notOnBreak");
+  const onBreak: OpenClock = { ...open, breaks: [{ startAt: "2027-01-05T01:00:00.000Z", endAt: null }] };
+  const again = planClockAction(onBreak, "breakStart", "2027-01-05T01:00:01.000Z", SYD);
+  assert.deepEqual(again, { ok: false, reason: "alreadyOnBreak", message: "You're already on a break, since 12:00pm" });
+});
+
+test("clocking out on a break ends the break at the same moment", () => {
+  const onBreak: OpenClock = { inAt: "2027-01-04T22:00:00.000Z", breaks: [{ startAt: "2027-01-05T01:00:00.000Z", endAt: null }] };
+  const out = planClockAction(onBreak, "clockOut", "2027-01-05T01:20:00.000Z", SYD);
+  assert.ok(out.ok && out.kind === "close");
+  assert.deepEqual(out.breaks, [{ startAt: "2027-01-05T01:00:00.000Z", endAt: "2027-01-05T01:20:00.000Z" }]);
+  assert.equal(workedMinutes({ inAt: onBreak.inAt, breaks: out.breaks, outAt: out.outAt }, out.outAt), 180);
+});
+
+test("breaks stop at the ceiling, and clock out is still offered", () => {
+  const breaks = Array.from({ length: BREAK_CEILING }, (_, index) => ({
+    startAt: `2027-01-05T0${index}:00:00.000Z`,
+    endAt: `2027-01-05T0${index}:10:00.000Z`,
+  }));
+  const open: OpenClock = { inAt: "2027-01-04T22:00:00.000Z", breaks };
+  assert.deepEqual(allowedActions(open), ["clockOut"]);
+  assert.equal((planClockAction(open, "breakStart", "2027-01-05T06:00:00.000Z", SYD) as { reason: string }).reason, "tooManyBreaks");
+});
+
+test("an open record counts worked time up to now, less a break still going", () => {
+  const record = { inAt: "2027-01-04T22:00:00.000Z", breaks: [{ startAt: "2027-01-05T00:00:00.000Z", endAt: null }], outAt: null };
+  assert.equal(workedMinutes(record, "2027-01-05T00:45:00.000Z"), 120);
+  // Seconds are never rounded up into a minute
+  assert.equal(workedMinutes({ inAt: "2027-01-04T22:00:00.000Z", breaks: [], outAt: "2027-01-04T22:09:59.000Z" }, "x"), 9);
+});
+
+test("a shift past midnight finishes the next day, and 24:00 is midnight", () => {
+  const night = shiftMoments(SYD, { date: "2027-01-08", startTime: "22:00", endTime: "06:00" });
+  assert.equal(new Date(night.startAt).toISOString(), "2027-01-08T11:00:00.000Z");
+  assert.equal(new Date(night.endAt).toISOString(), "2027-01-08T19:00:00.000Z");
+  const toMidnight = shiftMoments(SYD, { date: "2027-01-08", startTime: "16:00", endTime: "24:00" });
+  assert.equal(new Date(toMidnight.endAt).toISOString(), "2027-01-08T13:00:00.000Z");
+});
+
+test("a night shift across the clocks going back is an hour longer in real time", () => {
+  // Sydney clocks go back at 3am on Sunday 4 April 2027, so 10pm Saturday to 6am Sunday is 9 real hours
+  const night = shiftMoments(SYD, { date: "2027-04-03", startTime: "22:00", endTime: "06:00" });
+  assert.equal((night.endAt - night.startAt) / 3600000, 9);
+  // And 7 real hours when the clocks go forward on Sunday 3 October 2027
+  const spring = shiftMoments(SYD, { date: "2027-10-02", startTime: "22:00", endTime: "06:00" });
+  assert.equal((spring.endAt - spring.startAt) / 3600000, 7);
+});
+
+test("a clock in belongs to the shift starting within 3 hours, never an absent one", () => {
+  const morning = shift("2027-01-05", "09:00", "17:00");
+  // 8:51am Sydney is 21:51 UTC the day before
+  const early = Date.parse("2027-01-04T21:51:00.000Z");
+  const matched = matchRosteredShift(SYD, early, [morning]);
+  assert.equal(matched?.startAt, "2027-01-04T22:00:00.000Z");
+  assert.equal(matched?.endAt, "2027-01-05T06:00:00.000Z");
+  // Four hours early is not this shift
+  assert.equal(matchRosteredShift(SYD, Date.parse("2027-01-04T18:00:00.000Z"), [morning]), null);
+  // After the finish is not this shift either
+  assert.equal(matchRosteredShift(SYD, Date.parse("2027-01-05T06:00:00.000Z"), [morning]), null);
+  // A sick call shift is not one they're rostered to work
+  assert.equal(matchRosteredShift(SYD, early, [{ ...morning, absent: true }]), null);
+});
+
+test("a clock in just before midnight matches the shift that starts after it", () => {
+  const yesterday = shift("2027-01-04", "14:00", "22:00");
+  const midnight = shift("2027-01-05", "00:00", "08:00");
+  // 11:50pm on 4 Jan in Sydney
+  const now = Date.parse("2027-01-04T12:50:00.000Z");
+  assert.equal(matchRosteredShift(SYD, now, [yesterday, midnight])?.date, "2027-01-05");
+  assert.deepEqual(candidateDates(SYD, now), ["2027-01-03", "2027-01-04", "2027-01-05"]);
+  // Late in a night shift that began yesterday, the shift still matches
+  const night = shift("2027-01-04", "22:00", "06:00");
+  assert.equal(matchRosteredShift(SYD, Date.parse("2027-01-04T18:00:00.000Z"), [night])?.date, "2027-01-04");
+});
+
+test("early and late are whole minutes and only past the window need a manager", () => {
+  assert.equal(earlyStartMinutes("2027-01-04T21:51:00.000Z", "2027-01-04T22:00:00.000Z"), 9);
+  assert.equal(earlyStartMinutes("2027-01-04T22:05:00.000Z", "2027-01-04T22:00:00.000Z"), 0);
+  assert.equal(lateFinishMinutes("2027-01-05T06:10:59.000Z", "2027-01-05T06:00:00.000Z"), 10);
+  const base = { rosteredStartAt: "2027-01-04T22:00:00.000Z", rosteredEndAt: "2027-01-05T06:00:00.000Z" };
+  assert.deepEqual(decisionsNeeded({ ...base, inAt: "2027-01-04T21:50:00.000Z", outAt: null }, 10), []);
+  assert.deepEqual(decisionsNeeded({ ...base, inAt: "2027-01-04T21:49:00.000Z", outAt: null }, 10), ["earlyStart"]);
+  assert.deepEqual(decisionsNeeded({ ...base, inAt: "2027-01-04T21:49:00.000Z", outAt: "2027-01-05T06:11:00.000Z" }, 10), [
+    "earlyStart",
+    "lateFinish",
+  ]);
+  // A window of 0 sends any early minute to a manager
+  assert.deepEqual(decisionsNeeded({ ...base, inAt: "2027-01-04T21:59:00.000Z", outAt: null }, 0), ["earlyStart"]);
+  assert.deepEqual(decisionsNeeded({ rosteredStartAt: null, rosteredEndAt: null, inAt: "2027-01-04T21:59:00.000Z", outAt: null }, 10), [
+    "unrostered",
+  ]);
+});

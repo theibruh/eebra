@@ -1,0 +1,260 @@
+import { localMomentIn, utcFromLocal, type StoreTimeZone } from "./kiosk.ts";
+import { addDays } from "./roster-week.ts";
+import { formatClockTime, isClockTime, minuteOfDay } from "./shift-math.ts";
+
+// Clocking in and out on a kiosk: the moves a person can make, the rostered shift a clock in belongs to,
+// and how early or late they were. Pure, so the API and the website share it.
+// Every time is a real server time in UTC. Nothing here rounds a time, ever.
+
+// ---------------------------------------------------------------- store kiosk settings
+
+export interface KioskSettings {
+  // Clocking in earlier or finishing later than the roster by more than this goes to a manager to decide
+  earlyLateWindowMinutes: number;
+  // Still clocked in this long after the rostered finish is flagged to a manager
+  overstayMinutes: number;
+}
+
+export const DEFAULT_KIOSK_SETTINGS: KioskSettings = { earlyLateWindowMinutes: 10, overstayMinutes: 10 };
+export const KIOSK_SETTING_KEYS = ["earlyLateWindowMinutes", "overstayMinutes"] as const;
+export type KioskSettingKey = (typeof KIOSK_SETTING_KEYS)[number];
+export const KIOSK_SETTING_LIMITS: Record<KioskSettingKey, { floor: number; ceiling: number; label: string }> = {
+  earlyLateWindowMinutes: { floor: 0, ceiling: 60, label: "Early or late window" },
+  overstayMinutes: { floor: 5, ceiling: 240, label: "Overstay after" },
+};
+
+export type SavedKioskSettings = Partial<Record<KioskSettingKey, number>>;
+
+function isSettingValue(key: KioskSettingKey, value: unknown): value is number {
+  const limits = KIOSK_SETTING_LIMITS[key];
+  return typeof value === "number" && Number.isInteger(value) && value >= limits.floor && value <= limits.ceiling;
+}
+
+// The settings a store runs on, with defaults for anything missing or broken
+export function kioskSettingsOf(record: { kioskSettings?: SavedKioskSettings | null }): KioskSettings {
+  const saved = record.kioskSettings ?? {};
+  const read = { ...DEFAULT_KIOSK_SETTINGS };
+  for (const key of KIOSK_SETTING_KEYS) {
+    const value = saved[key];
+    if (isSettingValue(key, value)) read[key] = value;
+  }
+  return read;
+}
+
+export type KioskSettingsReading = { ok: true; patch: SavedKioskSettings } | { ok: false; message: string };
+
+// Reads the "kioskSettings" part of a store request: only the keys being changed
+export function readKioskSettingsPatch(raw: unknown): KioskSettingsReading {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return { ok: false, message: "Kiosk settings must be an object" };
+  const body = raw as Record<string, unknown>;
+  const allowed = new Set<string>(KIOSK_SETTING_KEYS);
+  for (const key of Object.keys(body)) {
+    if (!allowed.has(key)) return { ok: false, message: `Kiosk settings has an unknown field: ${key}` };
+  }
+  const patch: SavedKioskSettings = {};
+  for (const key of KIOSK_SETTING_KEYS) {
+    if (!(key in body)) continue;
+    const value = body[key];
+    if (!isSettingValue(key, value)) {
+      const limits = KIOSK_SETTING_LIMITS[key];
+      return { ok: false, message: `${limits.label} must be a whole number of minutes from ${limits.floor} to ${limits.ceiling}` };
+    }
+    patch[key] = value;
+  }
+  if (Object.keys(patch).length === 0) return { ok: false, message: "Kiosk settings has nothing to change" };
+  return { ok: true, patch };
+}
+
+export function mergeKioskSettings(saved: { kioskSettings?: SavedKioskSettings | null }, patch: SavedKioskSettings): KioskSettings {
+  return { ...kioskSettingsOf(saved), ...patch };
+}
+
+// ---------------------------------------------------------------- a person's clock state
+
+export const CLOCK_ACTIONS = ["clockIn", "breakStart", "breakEnd", "clockOut"] as const;
+export type ClockAction = (typeof CLOCK_ACTIONS)[number];
+export type ClockState = "out" | "in" | "onBreak";
+// Breaks in one clock record. A fifth is refused, which stops a stuck kiosk filling the record.
+export const BREAK_CEILING = 4;
+
+export function isClockAction(raw: unknown): raw is ClockAction {
+  return typeof raw === "string" && (CLOCK_ACTIONS as readonly string[]).includes(raw);
+}
+
+export interface ClockBreak {
+  startAt: string;
+  // Null while the break is still going
+  endAt: string | null;
+}
+
+// The part of an open clock record the moves need
+export interface OpenClock {
+  inAt: string;
+  breaks: ClockBreak[];
+}
+
+export function clockStateOf(open: OpenClock | null): ClockState {
+  if (!open) return "out";
+  const last = open.breaks[open.breaks.length - 1];
+  return last && last.endAt === null ? "onBreak" : "in";
+}
+
+// What the kiosk offers the person next
+export function allowedActions(open: OpenClock | null): ClockAction[] {
+  const state = clockStateOf(open);
+  if (state === "out") return ["clockIn"];
+  if (state === "onBreak") return ["breakEnd", "clockOut"];
+  return open!.breaks.length >= BREAK_CEILING ? ["clockOut"] : ["breakStart", "clockOut"];
+}
+
+export type ClockRefusalReason = "alreadyIn" | "notIn" | "alreadyOnBreak" | "notOnBreak" | "tooManyBreaks";
+
+export type ClockPlan =
+  | { ok: true; kind: "open"; inAt: string }
+  | { ok: true; kind: "update"; breaks: ClockBreak[] }
+  // Clocking out while on a break ends the break at the same moment
+  | { ok: true; kind: "close"; breaks: ClockBreak[]; outAt: string }
+  | { ok: false; reason: ClockRefusalReason; message: string };
+
+function shortTime(zone: StoreTimeZone, iso: string): string {
+  return formatClockTime(localMomentIn(zone, Date.parse(iso)).time);
+}
+
+// The one move a clock action makes, or a plain reason it can't. A double tap lands here as a refusal
+// that says what already happened ("You're already clocked in, since 8:51am").
+export function planClockAction(open: OpenClock | null, action: ClockAction, nowIso: string, zone: StoreTimeZone): ClockPlan {
+  const state = clockStateOf(open);
+  if (action === "clockIn") {
+    if (open) return { ok: false, reason: "alreadyIn", message: `You're already clocked in, since ${shortTime(zone, open.inAt)}` };
+    return { ok: true, kind: "open", inAt: nowIso };
+  }
+  if (!open) {
+    return { ok: false, reason: "notIn", message: "You're not clocked in. Clock in first" };
+  }
+  const breaks = open.breaks.map((piece) => ({ ...piece }));
+  const last = breaks[breaks.length - 1];
+  if (action === "breakStart") {
+    if (state === "onBreak") return { ok: false, reason: "alreadyOnBreak", message: `You're already on a break, since ${shortTime(zone, last!.startAt)}` };
+    if (breaks.length >= BREAK_CEILING) {
+      return { ok: false, reason: "tooManyBreaks", message: `That's ${BREAK_CEILING} breaks this shift, the most the kiosk records. Ask a manager to note any more` };
+    }
+    breaks.push({ startAt: nowIso, endAt: null });
+    return { ok: true, kind: "update", breaks };
+  }
+  if (action === "breakEnd") {
+    if (state !== "onBreak") return { ok: false, reason: "notOnBreak", message: "You're not on a break" };
+    last!.endAt = nowIso;
+    return { ok: true, kind: "update", breaks };
+  }
+  if (state === "onBreak") last!.endAt = nowIso;
+  return { ok: true, kind: "close", breaks, outAt: nowIso };
+}
+
+// Whole minutes between clock in and clock out, less the breaks. An open record counts up to nowIso.
+export function workedMinutes(record: { inAt: string; breaks: ClockBreak[]; outAt: string | null }, nowIso: string): number {
+  const end = Date.parse(record.outAt ?? nowIso);
+  let total = end - Date.parse(record.inAt);
+  for (const piece of record.breaks) {
+    total -= Date.parse(piece.endAt ?? record.outAt ?? nowIso) - Date.parse(piece.startAt);
+  }
+  return Math.max(0, Math.floor(total / 60000));
+}
+
+// ---------------------------------------------------------------- the rostered shift a clock in belongs to
+
+export interface RosteredCandidate {
+  // The day the shift starts on, in the store's own time
+  date: string;
+  startTime: string;
+  endTime: string;
+  unpaidBreakMinutes: number;
+  templateName: string;
+  // A shift marked as a sick call (or other absence) is not one they're rostered to work
+  absent: boolean;
+}
+
+export interface RosteredMatch {
+  date: string;
+  startTime: string;
+  endTime: string;
+  unpaidBreakMinutes: number;
+  templateName: string;
+  startAt: string;
+  endAt: string;
+}
+
+// How long before a rostered start a clock in still belongs to that shift
+export const MATCH_BEFORE_START_MINUTES = 180;
+
+// The real start and finish of a roster shift. A finish earlier than the start (or equal, or 24:00) is the next day.
+// Times inside the hour skipped when clocks go forward read as after the jump.
+export function shiftMoments(zone: StoreTimeZone, shift: { date: string; startTime: string; endTime: string }): { startAt: number; endAt: number } {
+  const startAt = utcFromLocal(zone, shift.date, shift.startTime);
+  const endIsMidnight = shift.endTime === "24:00";
+  const crosses = endIsMidnight || (isClockTime(shift.endTime) && minuteOfDay(shift.endTime) <= minuteOfDay(shift.startTime));
+  const endAt = utcFromLocal(zone, crosses ? addDays(shift.date, 1) : shift.date, endIsMidnight ? "00:00" : shift.endTime);
+  return { startAt, endAt };
+}
+
+// The shift a clock in at nowMillis belongs to: one that starts within 3 hours and hasn't finished yet.
+// When two fit, the one starting nearest to now. Shifts marked absent never match, so a person on a sick call
+// who turns up anyway clocks in as unrostered and a manager decides.
+export function matchRosteredShift(zone: StoreTimeZone, nowMillis: number, candidates: readonly RosteredCandidate[]): RosteredMatch | null {
+  let best: { match: RosteredMatch; distance: number } | null = null;
+  for (const shift of candidates) {
+    if (shift.absent) continue;
+    if (!isClockTime(shift.startTime) || !(isClockTime(shift.endTime) || shift.endTime === "24:00")) continue;
+    const { startAt, endAt } = shiftMoments(zone, shift);
+    if (nowMillis < startAt - MATCH_BEFORE_START_MINUTES * 60000 || nowMillis >= endAt) continue;
+    const distance = Math.abs(startAt - nowMillis);
+    if (best && best.distance <= distance) continue;
+    best = {
+      distance,
+      match: {
+        date: shift.date,
+        startTime: shift.startTime,
+        endTime: shift.endTime,
+        unpaidBreakMinutes: shift.unpaidBreakMinutes,
+        templateName: shift.templateName,
+        startAt: new Date(startAt).toISOString(),
+        endAt: new Date(endAt).toISOString(),
+      },
+    };
+  }
+  return best?.match ?? null;
+}
+
+// The store dates a clock in at nowMillis could belong to: yesterday (a shift past midnight), today and tomorrow
+// (a shift starting just after midnight)
+export function candidateDates(zone: StoreTimeZone, nowMillis: number): string[] {
+  const today = localMomentIn(zone, nowMillis).date;
+  return [addDays(today, -1), today, addDays(today, 1)];
+}
+
+// ---------------------------------------------------------------- early and late
+
+export type DecisionKind = "earlyStart" | "lateFinish" | "unrostered";
+
+// Whole minutes the clock in was before the rostered start (0 when on time or late)
+export function earlyStartMinutes(inAt: string, rosteredStartAt: string): number {
+  return Math.max(0, Math.floor((Date.parse(rosteredStartAt) - Date.parse(inAt)) / 60000));
+}
+
+// Whole minutes the clock out was after the rostered finish (0 when on time or early)
+export function lateFinishMinutes(outAt: string, rosteredEndAt: string): number {
+  return Math.max(0, Math.floor((Date.parse(outAt) - Date.parse(rosteredEndAt)) / 60000));
+}
+
+// What a manager must decide about a record: pay from the real clock in or the rostered start when it was
+// more than the window early, the same for a late finish, and any clock in with no rostered shift.
+// Inside the window the real times are paid as they are: nothing is rounded in the employer's favour.
+export function decisionsNeeded(
+  record: { inAt: string; outAt: string | null; rosteredStartAt: string | null; rosteredEndAt: string | null },
+  windowMinutes: number,
+): DecisionKind[] {
+  if (record.rosteredStartAt === null || record.rosteredEndAt === null) return ["unrostered"];
+  const needed: DecisionKind[] = [];
+  if (earlyStartMinutes(record.inAt, record.rosteredStartAt) > windowMinutes) needed.push("earlyStart");
+  if (record.outAt !== null && lateFinishMinutes(record.outAt, record.rosteredEndAt) > windowMinutes) needed.push("lateFinish");
+  return needed;
+}
