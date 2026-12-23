@@ -1163,41 +1163,6 @@
 }
 
 /* First time tip: a teal hint line with "Got it", remembered on the device */
-.rosterTip {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--gap-sm);
-  padding: 6px 6px 6px 12px;
-  border-radius: 4px;
-  background: #e3f1ef;
-  border-left: var(--strip-width) solid var(--teal);
-  color: var(--teal-ink);
-}
-
-.rosterTip p {
-  margin: 0;
-  flex: 1 1 220px;
-}
-
-.rosterTipDismiss {
-  min-height: var(--touch-min);
-  padding: 0 14px;
-  border: 1px solid var(--teal);
-  border-radius: var(--radius-sm);
-  background: #ffffff;
-  color: var(--teal);
-  font: inherit;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.rosterTipDismiss:focus-visible {
-  outline: 2px solid var(--teal);
-  outline-offset: 2px;
-}
-
 /* Undo with someone covering: asks whether to remove the cover shift too */
 .rosterAbsenceConfirm {
   margin-top: 4px;

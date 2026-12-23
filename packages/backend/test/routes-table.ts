@@ -13,7 +13,7 @@ export interface Route {
   path: string;
   body?: unknown;
   // What kind of route it is, which decides who may use it
-  kind: "storeScoped" | "ownerOnly" | "team" | "me" | "my";
+  kind: "storeScoped" | "ownerOnly" | "team" | "me" | "my" | "self";
   // The store the path belongs to, for store scoped routes
   store?: "A1" | "A2";
 }
@@ -35,6 +35,8 @@ export function allRoutes(w: World): Route[] {
   });
   return [
     { label: "GET /me", method: "GET", path: "/me", kind: "me" },
+    // Open to every role, and changes only the caller's own login record (its own tests cover it)
+    { label: "POST /me/seen-tips", method: "POST", path: "/me/seen-tips", body: { tipId: "rosterFill" }, kind: "self" },
     { label: "GET /attention", method: "GET", path: `/attention?today=${today}`, kind: "team" },
     { label: "GET /stores", method: "GET", path: "/stores", kind: "team" },
     { label: "POST /stores", method: "POST", path: "/stores", body: { name: "New", awardCode: null }, kind: "ownerOnly" },

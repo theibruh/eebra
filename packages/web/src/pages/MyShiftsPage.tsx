@@ -5,6 +5,8 @@ import { addDays } from "@eebra/core/roster-week";
 import { MY_ROSTER_WEEKS_BACK } from "@eebra/core/my-roster";
 import { AppFrame } from "../components/AppFrame";
 import { OwnerContact } from "../components/OwnerContact";
+import { FirstTimeTip } from "../components/FirstTimeTip";
+import { useFirstTip } from "../hooks/use-first-tip";
 import {
   ApiRejection,
   agreeToChange,
@@ -22,26 +24,6 @@ import "./stores-page.css";
 import "./my-shifts-page.css";
 
 type LoadPhase = "loading" | "ready" | "failed";
-
-// Remembered on this device once "Got it" is tapped (Ticket 10C moves tips onto a shared system)
-const AGREE_TIP_KEY = "eebra.tip.agreeChange";
-
-function readTipSeen(): boolean {
-  try {
-    return window.localStorage.getItem(AGREE_TIP_KEY) === "seen";
-  } catch {
-    // Storage can be switched off (private browsing on some phones); the tip then shows each visit
-    return false;
-  }
-}
-
-function rememberTipSeen() {
-  try {
-    window.localStorage.setItem(AGREE_TIP_KEY, "seen");
-  } catch {
-    // Nothing to do: the tip is hidden for this visit anyway
-  }
-}
 
 function describeFailure(caught: unknown): string {
   return caught instanceof Error ? caught.message : "Something went wrong.";
@@ -200,7 +182,6 @@ export function MyShiftsPage() {
   const [roster, setRoster] = useState<MyRosterPayload | null>(null);
   const [failureText, setFailureText] = useState("");
   const [attemptCount, setAttemptCount] = useState(0);
-  const [tipSeen, setTipSeen] = useState(readTipSeen);
   // Stores whose earlier weeks are open
   const [earlierOpen, setEarlierOpen] = useState<Set<string>>(new Set());
   const [showEarlierChanges, setShowEarlierChanges] = useState(false);
@@ -266,6 +247,10 @@ export function MyShiftsPage() {
   const earlier = changes.filter((change) => !isWaiting(change));
   const storeNames = new Map(places.map((place) => [place.storeId, place.storeName]));
   const manyStores = places.length > 1;
+  const tip = useFirstTip(loadPhase === "ready" ? profile : null, [
+    { id: "myAgreeChange", when: waiting.length > 0 },
+    { id: "myTimeOff", when: places.length > 0 },
+  ]);
 
   // The header line stays quiet while loading, so the page only says "Loading" once, in the body
   let subtitle = "";
@@ -314,20 +299,13 @@ export function MyShiftsPage() {
 
       {loadPhase === "ready" && places.length > 0 && (
         <div className="myShiftsPage">
-          {waiting.length > 0 && !tipSeen && (
-            <div className="myTip" role="note">
-              <p>Your manager changed a shift? Tap I agree so they know you're fine with it</p>
-              <button
-                type="button"
-                className="myTipDismiss"
-                onClick={() => {
-                  rememberTipSeen();
-                  setTipSeen(true);
-                }}
-              >
-                Got it
-              </button>
-            </div>
+          {tip.tipId === "myAgreeChange" && (
+            <FirstTimeTip onDismiss={tip.dismiss}>Your manager changed a shift? Tap I agree so they know you're fine with it</FirstTimeTip>
+          )}
+          {tip.tipId === "myTimeOff" && (
+            <FirstTimeTip onDismiss={tip.dismiss}>
+              Can't work a day or need leave? Use the Time off and Availability boxes further down this page
+            </FirstTimeTip>
           )}
 
           {changes.length > 0 && (

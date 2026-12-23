@@ -59,7 +59,7 @@ describe("tenant isolation and roles", () => {
     const before = snapshot();
     for (const route of allRoutes(world)) {
       // Staff reach their own requests here, which the requests tests cover (it would change data)
-      if (route.kind === "my") continue;
+      if (route.kind === "my" || route.kind === "self") continue;
       const reply = await send(route, world.staffLoginA.token);
       if (route.kind === "me") {
         assert.equal(reply.status, 200, route.label);
@@ -74,7 +74,8 @@ describe("tenant isolation and roles", () => {
   it("gives a stranger from another business no way into this one", async () => {
     const before = snapshot();
     for (const route of allRoutes(world)) {
-      if (route.kind === "me") continue;
+      // A stranger marking a tip seen changes only their own login, which the tips tests check
+      if (route.kind === "me" || route.kind === "self") continue;
       const reply = await send(route, world.b.owner.token);
       if (route.kind === "storeScoped") {
         assert.equal(reply.status, 404, `${route.label}: ${reply.text}`);

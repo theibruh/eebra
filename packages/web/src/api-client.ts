@@ -20,6 +20,8 @@ export interface WhoAmIPayload {
   ownerEmail: string | null;
   // Where they work as staff, with their name there. Empty for owners and managers who don't work shifts.
   staffPlaces: StaffPlace[];
+  // First time tips this person dismissed, on any device. Older answers may leave it out.
+  seenTips?: string[];
 }
 
 export interface StaffPlace {
@@ -209,6 +211,11 @@ export function fetchWhoAmI(): Promise<WhoAmIPayload> {
 
 export function forgetWhoAmI(): void {
   recentWhoAmI = null;
+}
+
+// Remembers on the person's login that they dismissed a first time tip. Safe to send twice.
+export function markTipSeen(tipId: string): Promise<void> {
+  return callApi<void>("/me/seen-tips", "POST", { tipId });
 }
 
 export async function fetchStores(): Promise<StoreView[]> {

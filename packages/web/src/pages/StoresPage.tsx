@@ -1,5 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { AppFrame } from "../components/AppFrame";
+import { FirstTimeTip } from "../components/FirstTimeTip";
+import { useFirstTip } from "../hooks/use-first-tip";
 import { OwnerContact } from "../components/OwnerContact";
 import {
   OpeningHoursFields,
@@ -260,6 +262,9 @@ export function StoresPage() {
   }
 
   const formIsOpen = formTarget.kind !== "closed";
+  const tip = useFirstTip(loadPhase === "ready" && isOwner ? profile : null, [
+    { id: "storesOpeningHours", when: !formIsOpen && storeRows.some((row) => row.openingHours === null) },
+  ]);
 
   return (
     <AppFrame activeLabel="Stores" title="Stores" subtitle={subtitle} profile={profile}>
@@ -397,6 +402,12 @@ export function StoresPage() {
             </section>
           )}
         </>
+      )}
+
+      {tip.tipId === "storesOpeningHours" && (
+        <FirstTimeTip onDismiss={tip.dismiss}>
+          Set opening hours on each store, so the roster can warn you about times with nobody on
+        </FirstTimeTip>
       )}
 
       {loadPhase === "ready" && (isOwner || isManager) && storeRows.length > 0 && (

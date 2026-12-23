@@ -31,12 +31,12 @@ async function queryAll<Item>(input: QueryCommandInput): Promise<Item[]> {
 
 // Raw data for one store: staff, and every shift from three weeks before this week to the end of the week after
 // next. Cover needs the day before this week; the roster rule warnings need the same history the roster page reads.
-async function loadStore(store: StoreRecord, today: string): Promise<AttentionStoreInput> {
+async function loadStore(store: StoreRecord, today: string, withSetup: boolean): Promise<AttentionStoreInput> {
   const weekStartDay = store.weekStartDay ?? DEFAULT_WEEK_START_DAY;
   const thisWeekStart = weekStartFor(today, weekStartDay);
   const storePartition = `STORE#${store.storeId}`;
 
-  const [staffItems, rosterItems, requestItems, availabilityItems] = await Promise.all([
+  const [staffItems, rosterItems, requestItems, availabilityItems, setupFound] = await Promise.all([
     queryAll<StaffRecord>({
       TableName: attentionTableName,
       KeyConditionExpression: "PK = :storePartition AND begins_with(SK, :staffPrefix)",
@@ -69,6 +69,8 @@ async function loadStore(store: StoreRecord, today: string): Promise<AttentionSt
       KeyConditionExpression: "PK = :storePartition AND SK BETWEEN :fromKey AND :toKey",
       ExpressionAttributeValues: { ":storePartition": storePartition, ":fromKey": "AVAIL#", ":toKey": "AVAIL#~" },
     }),
+    // The Get started checklist only: is there any shift template, and was any roster ever published here
+    withSetup ? readSetupFacts(storePartition) : Promise.resolve(null),
   ]);
   const waitingAvailability = availabilityItems.filter((item) => item.status === "pending");
   // The same window as the requests inbox: nothing that ended over 30 days ago
@@ -110,7 +112,17 @@ async function loadStore(store: StoreRecord, today: string): Promise<AttentionSt
     });
   }
 
+  // A week published before publish history existed has no history record, so its header counts too
+  const setup = setupFound
+    ? {
+        hasShiftTemplates: setupFound.hasShiftTemplates,
+        hasPublished:
+          setupFound.hasPublishRecord || rosterItems.some((item) => !("staffId" in item) && item.status !== undefined && item.status !== "draft"),
+      }
+    : undefined;
+
   return {
+    ...(setup ? { setup } : {}),
     storeId: store.storeId,
     name: store.name,
     weekStartDay,
@@ -146,6 +158,24 @@ async function loadStore(store: StoreRecord, today: string): Promise<AttentionSt
   };
 }
 
+// One key read at most for each: Limit 1 with only the key returned
+async function readSetupFacts(storePartition: string): Promise<{ hasShiftTemplates: boolean; hasPublishRecord: boolean }> {
+  const firstWith = async (prefix: string) => {
+    const page = await attentionDocClient.send(
+      new QueryCommand({
+        TableName: attentionTableName,
+        KeyConditionExpression: "PK = :storePartition AND begins_with(SK, :prefix)",
+        ExpressionAttributeValues: { ":storePartition": storePartition, ":prefix": prefix },
+        ProjectionExpression: "SK",
+        Limit: 1,
+      }),
+    );
+    return (page.Items ?? []).length > 0;
+  };
+  const [hasShiftTemplates, hasPublishRecord] = await Promise.all([firstWith("TEMPLATE#"), firstWith("PUBLISH#")]);
+  return { hasShiftTemplates, hasPublishRecord };
+}
+
 export const attentionRouter = Router();
 
 // Returns raw data only. collectAttention in @eebra/core decides what needs attention, in the browser.
@@ -172,7 +202,9 @@ attentionRouter.get("/", async (req, res) => {
   const visibleStores =
     caller.role === "owner" ? orgStores : orgStores.filter((store) => caller.storeIds.includes(store.storeId));
 
-  const stores = await Promise.all(visibleStores.map((store) => loadStore(store, today)));
+  // Only owners get the Get started checklist, and only until they finish or hide it
+  const withSetup = caller.role === "owner" && !caller.seenTips.includes("gettingStarted");
+  const stores = await Promise.all(visibleStores.map((store) => loadStore(store, today, withSetup)));
   stores.sort((left, right) => left.name.localeCompare(right.name));
   res.json({ today, stores });
 });

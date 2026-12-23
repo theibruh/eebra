@@ -2,6 +2,7 @@ import { Router } from "express";
 import { ConditionalCheckFailedException, DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { BatchGetCommand, DynamoDBDocumentClient, GetCommand, QueryCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import type { AuthenticatedContext, StaffLink } from "@eebra/core/types";
+import { isTipId } from "@eebra/core/first-time-help";
 
 const meDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 const meTableName = process.env.EEBRA_TABLE_NAME!;
@@ -143,5 +144,47 @@ meRouter.get("/", async (req, res) => {
     ownerEmail,
     // Where they work as staff. Empty for owners and managers who don't also work shifts.
     staffPlaces,
+    // First time tips they dismissed, so a tip never shows again on any device
+    seenTips: authContext.seenTips,
   });
+});
+
+// Marks one first time tip as seen. Safe to send twice (two tabs, a retry): the id is only added when missing.
+// Every role can call it, since everyone has a login record. Only known tip ids are taken, so the list stays small.
+meRouter.post("/seen-tips", async (req, res) => {
+  const authContext = req.auth!;
+  const body: unknown = req.body;
+  if (typeof body !== "object" || body === null || Array.isArray(body)) {
+    res.status(400).json({ error: "Send the tip id" });
+    return;
+  }
+  const keys = Object.keys(body);
+  if (keys.some((key) => key !== "tipId")) {
+    res.status(400).json({ error: "Only tipId can be sent" });
+    return;
+  }
+  const tipId = (body as { tipId?: unknown }).tipId;
+  if (!isTipId(tipId)) {
+    res.status(400).json({ error: "Unknown tip" });
+    return;
+  }
+  if (authContext.seenTips.includes(tipId)) {
+    res.status(204).end();
+    return;
+  }
+  try {
+    await meDocClient.send(
+      new UpdateCommand({
+        TableName: meTableName,
+        Key: { PK: `ORG#${authContext.orgId}`, SK: `USER#${authContext.userId}` },
+        UpdateExpression: "SET seenTips = list_append(if_not_exists(seenTips, :none), :tip)",
+        // Another tab may have added it a moment ago; the login may also have been removed since the sign in check
+        ConditionExpression: "attribute_exists(PK) AND (attribute_not_exists(seenTips) OR NOT contains(seenTips, :tipId))",
+        ExpressionAttributeValues: { ":none": [], ":tip": [tipId], ":tipId": tipId },
+      }),
+    );
+  } catch (err) {
+    if (!(err instanceof ConditionalCheckFailedException)) throw err;
+  }
+  res.status(204).end();
 });

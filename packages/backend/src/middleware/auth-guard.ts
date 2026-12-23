@@ -3,6 +3,7 @@ import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient, QueryCommand } from "@aws-sdk/lib-dynamodb";
 import type { Request, Response, NextFunction } from "express";
 import type { UserRecord } from "@eebra/core/types";
+import { readSeenTips } from "@eebra/core/first-time-help";
 
 const jwtVerifier = CognitoJwtVerifier.create({
   userPoolId: process.env.USER_POOL_ID!,
@@ -62,6 +63,7 @@ export async function authGuard(req: Request, res: Response, next: NextFunction)
       // Older records have no links, which means none
       staffLinks: userRecord.staffLinks ?? [],
       firstSignedInAt: userRecord.firstSignedInAt ?? null,
+      seenTips: readSeenTips(userRecord.seenTips),
     };
 
     next();

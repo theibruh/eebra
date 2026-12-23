@@ -3,9 +3,11 @@ import { Link } from "react-router-dom";
 import { addDays } from "@eebra/core/roster-week";
 import { formatClockTime, formatDuration } from "@eebra/core/shift-math";
 import type { CoverGap } from "@eebra/core/cover-check";
-import { collectAttention, type AttentionItem, type StoreAttention } from "@eebra/core/attention";
+import { collectAttention, type AttentionItem, type AttentionStoreInput, type StoreAttention } from "@eebra/core/attention";
 import { AppFrame } from "../components/AppFrame";
 import { OwnerContact } from "../components/OwnerContact";
+import { GettingStartedCard } from "../components/GettingStarted";
+import { useFirstTip } from "../hooks/use-first-tip";
 import { fetchAttention, fetchWhoAmI, type WhoAmIPayload } from "../api-client";
 import "./dashboard-page.css";
 
@@ -307,6 +309,8 @@ export function DashboardPage() {
   const [loadPhase, setLoadPhase] = useState<LoadPhase>("loading");
   const [profile, setProfile] = useState<WhoAmIPayload | null>(null);
   const [stores, setStores] = useState<StoreAttention[]>([]);
+  // The raw answer, which the owner's Get started checklist reads
+  const [rawStores, setRawStores] = useState<AttentionStoreInput[]>([]);
   const [failureText, setFailureText] = useState("");
   const [attemptCount, setAttemptCount] = useState(0);
 
@@ -319,6 +323,7 @@ export function DashboardPage() {
         if (abandoned) return;
         setProfile(who);
         setStores(attention.stores.map((store) => collectAttention(store, today)));
+        setRawStores(attention.stores);
         setLoadPhase("ready");
       })
       .catch((caught: unknown) => {
@@ -332,6 +337,14 @@ export function DashboardPage() {
   }, [attemptCount]);
 
   const total = stores.reduce((sum, store) => sum + store.total, 0);
+
+  // Owners only, until they finish or hide it. The server leaves out the setup facts once it is seen,
+  // so a store without them means the checklist is done on another device.
+  const isOwner = profile?.role === "owner";
+  const checklist = useFirstTip(loadPhase === "ready" && isOwner ? profile : null, [
+    { id: "gettingStarted", when: rawStores.every((store) => store.setup !== undefined) },
+  ]);
+  const showChecklist = checklist.tipId === "gettingStarted";
 
   // The header line stays quiet while loading, so the page only says "Loading" once, in the body
   let subtitle = "";
@@ -355,7 +368,9 @@ export function DashboardPage() {
         </section>
       )}
 
-      {loadPhase === "ready" && stores.length === 0 && (
+      {showChecklist && <GettingStartedCard stores={rawStores} onHide={checklist.dismiss} />}
+
+      {loadPhase === "ready" && stores.length === 0 && !showChecklist && (
         <section className="readCard">
           {profile?.role === "owner" ? (
             <>

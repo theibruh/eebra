@@ -437,6 +437,25 @@ flowchart LR
   HistoryRoute -->|who agreed| Agree
 ```
 
+## First time help (Ticket 10C, 24 Dec 2026)
+
+Tips shown once, and an owner's Get started checklist on the Dashboard. What a person has seen lives on their own login, so it follows them from phone to computer. No new AWS resources; one small write per dismissed tip.
+
+- `USER#` item gains `seenTips`: a list of tip ids, only ids from `TIP_IDS` in `@eebra/core/first-time-help` (about a dozen), so it can never grow past that. Missing means nothing seen. `authGuard` reads it into `req.auth.seenTips` (unknown ids dropped) and `GET /me` returns it.
+- `POST /me/seen-tips` `{ tipId }`, every role (owner, manager, staff), changes only the caller's own record (keys from `req.auth`). Unknown id or any other key 400. Always 204: `SET seenTips = list_append(if_not_exists(seenTips, :none), :tip)` with `attribute_exists(PK) AND (attribute_not_exists(seenTips) OR NOT contains(seenTips, :tipId))`, so two tabs or a retry add it once; no write at all when the sign in already shows it.
+- `GET /attention` adds `setup { hasShiftTemplates, hasPublished }` per store, only for an owner who has not seen `gettingStarted` yet: two `Limit 1` key only Queries per store (`TEMPLATE#`, `PUBLISH#`), plus any non draft week header already in the window it reads. The checklist (`gettingStartedSteps`, pure, in the browser) ticks each step off from that and the store data. Finishing or hiding it marks `gettingStarted` seen, and the facts stop being read.
+- Web: `useFirstTip(profile, candidates)` shows at most one tip per page; "Got it" hides it at once, saves it on the account, and keeps a per person copy in the browser in case the save fails (offline). The old per browser keys (`eebra.tip.sickCall`, `eebra.tip.staffTap`, `eebra.tip.agreeChange`) are copied onto the account once and then removed.
+
+```mermaid
+flowchart LR
+  Browser[Any signed in page] -->|1 GET /me| Me[/me/]
+  Me -->|seenTips| User[(USER item)]
+  Browser -->|2 Got it: POST /me/seen-tips| Seen[/me/seen-tips/]
+  Seen -->|conditional list_append, own record only| User
+  Dashboard[Owner Dashboard] -->|3 GET /attention| Attention[/attention/]
+  Attention -->|setup facts until gettingStarted is seen| Store[(STORE partition: TEMPLATE, PUBLISH, ROSTER)]
+```
+
 ## Data model
 
 One DynamoDB table, keys `PK` and `SK`, plus index `gsi1` on `GSI1PK` and `GSI1SK`. IDs are ULIDs.
