@@ -556,7 +556,7 @@ export function StoresPage() {
           {storeRows.map((row) => (
             <div key={row.storeId} className="kioskStoreRow">
               <div className="kioskStoreHead">
-                <span className="kioskStoreName">{row.name}</span>
+                <span className="kioskDevicesStoreName">{row.name}</span>
                 <button
                   type="button"
                   className="secondaryButton"

@@ -194,6 +194,74 @@ describe("kiosk clock in and out", () => {
     assert.equal(sick.body.record.date, localMomentIn(ZONE, Date.now()).date);
   });
 
+  it("holds people to the published copy of a published week, the draft only for sick calls and added shifts", async () => {
+    const made = await makeKiosk();
+    await setPin(world.staffA1, "4821");
+    await setPin(world.staffA1Other, "5937");
+    // Published 5 minutes from now, then moved 2 hours later in the draft and never republished
+    const told = localMomentIn(ZONE, Date.now() + 5 * MINUTE);
+    const toldEnd = localMomentIn(ZONE, Date.now() + 8 * 60 * MINUTE);
+    seedShift(world.staffA1, 2 * 60, 10 * 60);
+    // Called in to cover after publishing: only in the draft
+    const cover = seedShift(world.staffA1Other, 5, 6 * 60);
+    const weekStart = weekStartFor(told.date, 1);
+    dynamo.put({
+      PK: `STORE#${world.storeA1}`,
+      SK: `ROSTER#${weekStart}`,
+      orgId: world.a.orgId,
+      storeId: world.storeA1,
+      weekStart,
+      status: "published",
+      published: {
+        at: new Date().toISOString(),
+        byUserId: "x",
+        byEmail: "x",
+        shifts: [{ date: told.date, staffId: world.staffA1, templateName: "Open", startTime: told.time, endTime: toldEnd.time, unpaidBreakMinutes: 30 }],
+      },
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    });
+
+    const status = await kioskCall("POST", "/kiosk/status", made.key, { staffId: world.staffA1, pin: "4821" });
+    assert.equal(status.status, 200, status.text);
+    assert.equal(status.body.shift.startTime, told.time, "the kiosk shows the published time");
+    const moved = await clock(made.key, "clockIn");
+    assert.equal(moved.status, 201, moved.text);
+    assert.equal(moved.body.record.rostered.startTime, told.time);
+    assert.deepEqual(moved.body.record.needsDecision, [], "on time for the shift they were told about");
+
+    const covering = await clock(made.key, "clockIn", world.staffA1Other, "5937");
+    assert.equal(covering.status, 201, covering.text);
+    assert.equal(covering.body.record.rostered.startTime, cover.startTime);
+  });
+
+  it("treats a sick call on a published shift as not rostered", async () => {
+    const made = await makeKiosk();
+    await setPin(world.staffA1, "4821");
+    const shift = seedShift(world.staffA1, 5, 6 * 60, { absence: { reason: "sick", note: null, paidLeave: false, recordedAt: "x", recordedByEmail: "x" } });
+    const weekStart = weekStartFor(shift.date, 1);
+    dynamo.put({
+      PK: `STORE#${world.storeA1}`,
+      SK: `ROSTER#${weekStart}`,
+      orgId: world.a.orgId,
+      storeId: world.storeA1,
+      weekStart,
+      status: "locked",
+      published: {
+        at: new Date().toISOString(),
+        byUserId: "x",
+        byEmail: "x",
+        shifts: [{ date: shift.date, staffId: world.staffA1, templateName: "Open", startTime: shift.startTime, endTime: shift.endTime, unpaidBreakMinutes: 30 }],
+      },
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    });
+    const sick = await clock(made.key, "clockIn");
+    assert.equal(sick.status, 201, sick.text);
+    assert.equal(sick.body.record.rostered, null);
+    assert.deepEqual(sick.body.record.needsDecision, ["unrostered"]);
+  });
+
   it("flags an early start and a late finish past the store's window, and keeps the real times", async () => {
     const made = await makeKiosk();
     await setPin(world.staffA1, "4821");

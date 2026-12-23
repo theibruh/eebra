@@ -145,6 +145,24 @@ describe("stores", () => {
       assert.equal(same.status, 200, same.text);
     });
 
+    it("keeps the state's time zone once anyone has clocked in, but allows a change in the same zone", async () => {
+      dynamo.put({ PK: `STORE#${storeId}`, SK: "TIME#2026-12-07#01ARZ3NDEKTSV4RRFFQ69G5FAV#01ARZ3NDEKTSV4RRFFQ69G5FAW", status: "closed" });
+      const moved = await call("PATCH", `/stores/${storeId}`, { token, body: { jurisdiction: "SA" } });
+      assert.equal(moved.status, 409, moved.text);
+      assert.match(moved.body.error, /time zone/);
+      const brokenHill = await call("PATCH", `/stores/${storeId}`, { token, body: { inBrokenHill: true } });
+      assert.equal(brokenHill.status, 409, "Broken Hill runs on its own time");
+      assert.equal(dynamo.get(`ORG#${org.orgId}`, `STORE#${storeId}`)!.jurisdiction, "NSW");
+      // Canberra shares Sydney's time, and the award can still change
+      const sameZone = await call("PATCH", `/stores/${storeId}`, { token, body: { jurisdiction: "ACT", awardCode: "MA000003" } });
+      assert.equal(sameZone.status, 200, sameZone.text);
+    });
+
+    it("lets the state change freely before anyone has clocked in", async () => {
+      const moved = await call("PATCH", `/stores/${storeId}`, { token, body: { jurisdiction: "SA" } });
+      assert.equal(moved.status, 200, moved.text);
+    });
+
     it("refuses a wage change when someone else edited the store in between (409, nothing lost)", async () => {
       let raced = false;
       dynamo.onCommand((command, input) => {
