@@ -137,7 +137,8 @@
   display: flex;
   align-items: center;
   height: 56px;
-  padding: 2px 14px 0;
+  /* Eleven links fit a laptop window from 1025px, scrollbar included: the side padding narrows from 14px to 5px below about 1230px */
+  padding: 2px clamp(5px, (100vw - 920px) / 22, 14px) 0;
   color: var(--on-teal-muted);
   font-weight: 400;
   border-bottom: 2px solid transparent;
