@@ -14,6 +14,7 @@ import { myRosterRouter } from "./routes/my-roster";
 import { kiosksRouter } from "./routes/kiosks";
 import { kioskPinsRouter } from "./routes/kiosk-pins";
 import { kioskRouter } from "./routes/kiosk";
+import { clockTimesRouter, inboxRouter } from "./routes/inbox";
 import { authGuard } from "./middleware/auth-guard";
 import "./augmentations";
 
@@ -26,6 +27,7 @@ eebraApp.use("/health", healthRouter);
 eebraApp.use("/me", authGuard, meRouter);
 eebraApp.use("/attention", authGuard, attentionRouter);
 eebraApp.use("/managers", authGuard, managersRouter);
+eebraApp.use("/inbox", authGuard, inboxRouter);
 // Staff (and anyone linked to a Staff list entry) reach only their own requests here
 eebraApp.use("/my/requests", authGuard, myRequestsRouter);
 eebraApp.use("/my/availability", authGuard, myAvailabilityRouter);
@@ -41,6 +43,7 @@ eebraApp.use("/stores/:storeId/requests", authGuard, storeRequestsRouter);
 eebraApp.use("/stores/:storeId/availability", authGuard, storeAvailabilityRouter);
 eebraApp.use("/stores/:storeId/kiosks", authGuard, kiosksRouter);
 eebraApp.use("/stores/:storeId/pins", authGuard, kioskPinsRouter);
+eebraApp.use("/stores/:storeId/times", authGuard, clockTimesRouter);
 eebraApp.use("/stores", authGuard, storesRouter);
 
 // Anything that matched no route

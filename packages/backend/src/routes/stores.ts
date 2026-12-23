@@ -581,18 +581,19 @@ storesRouter.delete("/:id", ownersOnly, async (req, res) => {
     return;
   }
 
-  // Anything else stored under STORE#<id> (staff, shifts, rosters) blocks the delete: one probe before
-  // the kiosk records and one after them
+  // Anything else stored under STORE#<id> (staff, shifts, rosters) blocks the delete: probes around the
+  // kiosk records and the inbox notes, which go with the store
   const probes = await Promise.all(
     [
-      { condition: "PK = :storePartition AND SK < :edge", edge: "KIOSK#" },
-      { condition: "PK = :storePartition AND SK > :edge", edge: "KIOSK#~" },
-    ].map(({ condition, edge }) =>
+      { condition: "PK = :storePartition AND SK < :edge", values: { ":edge": "KIOSK#" } },
+      { condition: "PK = :storePartition AND SK BETWEEN :low AND :high", values: { ":low": "KIOSK#~", ":high": "NOTE#" } },
+      { condition: "PK = :storePartition AND SK > :edge", values: { ":edge": "NOTE#~" } },
+    ].map(({ condition, values }) =>
       storeDocClient.send(
         new QueryCommand({
           TableName: storeTableName,
           KeyConditionExpression: condition,
-          ExpressionAttributeValues: { ":storePartition": `STORE#${storeId}`, ":edge": edge },
+          ExpressionAttributeValues: { ":storePartition": `STORE#${storeId}`, ...values },
           Limit: 1,
         }),
       ),
@@ -605,6 +606,16 @@ storesRouter.delete("/:id", ownersOnly, async (req, res) => {
   for (const kiosk of kiosks) {
     // A switched off kiosk is never switched on again, so no condition is needed
     await storeDocClient.send(new DeleteCommand({ TableName: storeTableName, Key: { PK: kiosk.PK, SK: kiosk.SK } }));
+  }
+  // Inbox notes left with no clock records (a kiosk lockout) go with the store
+  const notes = await queryAllPages<{ PK: string; SK: string }>(storeDocClient, {
+    TableName: storeTableName,
+    KeyConditionExpression: "PK = :storePartition AND begins_with(SK, :notePrefix)",
+    ExpressionAttributeValues: { ":storePartition": `STORE#${storeId}`, ":notePrefix": "NOTE#" },
+    ProjectionExpression: "PK, SK",
+  });
+  for (const note of notes) {
+    await storeDocClient.send(new DeleteCommand({ TableName: storeTableName, Key: { PK: note.PK, SK: note.SK } }));
   }
 
   try {

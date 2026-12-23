@@ -53,6 +53,7 @@ import { pinMatches } from "../kiosk-secrets";
 import { queryAllPages } from "../query-pages";
 import { ID_PATTERN, readBody } from "../route-helpers";
 import { readStorePins, type KioskPinRecord } from "./kiosk-pins";
+import { buildNote, noteKeysOf, notePuts, notesForRecord } from "../clock-notes";
 
 const kioskRouteDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 const kioskRouteTableName = process.env.EEBRA_TABLE_NAME!;
@@ -228,6 +229,8 @@ export async function checkKioskPin(kiosk: KioskContext, staffId: unknown, pin: 
     return { ok: true, staffId, displayName: kioskDisplayName(person.fullName), fullName: person.fullName };
   }
 
+  // A person held for the day goes to the manager's inbox, once, when the hold starts
+  if (personClaim.after.heldForManager && !personClaim.before.heldForManager) await noteHeldPerson(kiosk, staffId, person.fullName, now);
   const personWait = lockSecondsLeft(personClaim.after, now);
   if (personWait > 0) return lockedAnswer(personClaim.after, personWait, "person");
   const deviceWait = lockSecondsLeft(deviceClaim.after, now);
@@ -239,6 +242,18 @@ export async function checkKioskPin(kiosk: KioskContext, staffId: unknown, pin: 
     body: { error: `That PIN isn't right. ${left} ${left === 1 ? "try" : "tries"} left`, reason: "wrongPin", triesLeft: left },
   };
 }
+// Best effort: the lockout itself is already saved, so a failed note never turns a wrong PIN into an error
+async function noteHeldPerson(kiosk: KioskContext, staffId: string, fullName: string, now: number): Promise<void> {
+  const zone = storeTimeZone(kiosk.store);
+  if (!zone) return;
+  const note = buildNote({ orgId: kiosk.orgId, storeId: kiosk.storeId, kind: "personHeld", staffId, fullName, timeZone: zone, createdAt: new Date(now).toISOString() });
+  try {
+    await kioskRouteDocClient.send(new TransactWriteCommand({ TransactItems: notePuts([note]) }));
+  } catch (caught) {
+    console.error("Could not save a kiosk lockout note", caught instanceof Error ? caught.name : "unknown");
+  }
+}
+
 function sendPinCheck(res: Response, check: PinCheck): boolean {
   if (check.ok) return true;
   res.status(check.status).json(check.body);
@@ -284,6 +299,8 @@ export interface ClockRecord {
   lateFinishMinutes: number | null;
   // What a manager has to decide (the inbox reads this)
   needsDecision: DecisionKind[];
+  // The inbox note each decision kind settles (missing on records made before the inbox)
+  noteKeys?: Partial<Record<DecisionKind, string>>;
   // The store's settings at clock in, so a later change never moves an old record
   earlyLateWindowMinutes: number;
   overstayMinutes: number;
@@ -322,16 +339,24 @@ async function readOpenState(storeId: string, staffId: string, nowIso: string): 
 // The two writes that close an open record with no clock out and free the person to clock in again.
 // Used for a forgotten clock out and when a manager deletes someone who is clocked in.
 export function closeWithoutClockOutItems(record: ClockRecord, nowIso: string) {
-  const needs = record.needsDecision.includes("missingClockOut") ? record.needsDecision : [...record.needsDecision, "missingClockOut"];
+  const { needs, noteKeys, notes } = missingClockOutChange(record, nowIso);
   return [
     {
       Update: {
         TableName: kioskRouteTableName,
         Key: { PK: record.PK, SK: record.SK },
-        UpdateExpression: "SET #status = :closedStatus, needsDecision = :needs, version = :next, updatedAt = :now",
+        UpdateExpression: "SET #status = :closedStatus, needsDecision = :needs, noteKeys = :noteKeys, version = :next, updatedAt = :now",
         ConditionExpression: "version = :seen AND #status = :open",
         ExpressionAttributeNames: { "#status": "status" },
-        ExpressionAttributeValues: { ":closedStatus": "noClockOut", ":needs": needs, ":next": record.version + 1, ":now": nowIso, ":seen": record.version, ":open": "open" },
+        ExpressionAttributeValues: {
+          ":closedStatus": "noClockOut",
+          ":needs": needs,
+          ":noteKeys": noteKeys,
+          ":next": record.version + 1,
+          ":now": nowIso,
+          ":seen": record.version,
+          ":open": "open",
+        },
       },
     },
     {
@@ -342,16 +367,29 @@ export function closeWithoutClockOutItems(record: ClockRecord, nowIso: string) {
         ExpressionAttributeValues: { ":timeSK": record.SK },
       },
     },
+    // The manager's inbox note asking for the finish time
+    ...notePuts(notes),
   ];
 }
 
-async function closeWithoutClockOut(record: ClockRecord, nowIso: string): Promise<ClockRecord | null> {
+// The decision kinds, note keys and new note for closing a record with no clock out
+function missingClockOutChange(record: ClockRecord, nowIso: string) {
+  const already = record.needsDecision.includes("missingClockOut");
+  const needs: DecisionKind[] = already ? record.needsDecision : [...record.needsDecision, "missingClockOut"];
+  const notes = already ? [] : notesForRecord(record, ["missingClockOut"], nowIso);
+  return { needs, notes, noteKeys: { ...(record.noteKeys ?? {}), ...noteKeysOf(notes) } };
+}
+
+// Closes a record left open 16 hours as missing a clock out. Null when someone changed it a moment ago.
+// The inbox calls this too, so a forgotten clock out reaches a manager even if the person never taps again.
+export async function closeWithoutClockOut(record: ClockRecord, nowIso: string): Promise<ClockRecord | null> {
   try {
     await kioskRouteDocClient.send(new TransactWriteCommand({ TransactItems: closeWithoutClockOutItems(record, nowIso) }));
   } catch (caught) {
     if (caught instanceof TransactionCanceledException) return null;
     throw caught;
   }
+  // Worked out again only for the answer: the notes written above carry their own ids
   const needs: DecisionKind[] = record.needsDecision.includes("missingClockOut") ? record.needsDecision : [...record.needsDecision, "missingClockOut"];
   return { ...record, status: "noClockOut", needsDecision: needs, version: record.version + 1, updatedAt: nowIso };
 }
@@ -570,6 +608,9 @@ kioskRouter.post("/clock", async (req, res) => {
       { inAt: nowIso, outAt: null, rosteredStartAt: rostered?.startAt ?? null, rosteredEndAt: rostered?.endAt ?? null },
       settings.earlyLateWindowMinutes,
     );
+    // An early start or a clock in with no shift goes to the manager's inbox in the same write
+    const notes = notesForRecord(record, record.needsDecision, nowIso);
+    record.noteKeys = noteKeysOf(notes);
     const pointer: OpenTimePointer = { PK: partition, SK: `OPENTIME#${staffId}`, staffId, timeSK, inAt: nowIso };
     try {
       await kioskRouteDocClient.send(
@@ -587,6 +628,7 @@ kioskRouter.post("/clock", async (req, res) => {
             },
             { Put: { TableName: kioskRouteTableName, Item: pointer, ConditionExpression: "attribute_not_exists(PK)" } },
             { Put: { TableName: kioskRouteTableName, Item: record, ConditionExpression: "attribute_not_exists(PK)" } },
+            ...notePuts(notes),
           ],
         }),
       );
@@ -629,6 +671,7 @@ kioskRouter.post("/clock", async (req, res) => {
     version: current.version + 1,
     updatedAt: nowIso,
   };
+  let closeNotes: ReturnType<typeof notesForRecord> = [];
   if (plan.kind === "close") {
     next.outAt = plan.outAt;
     next.status = "closed";
@@ -637,12 +680,15 @@ kioskRouter.post("/clock", async (req, res) => {
       { inAt: current.inAt, outAt: plan.outAt, rosteredStartAt: current.rostered?.startAt ?? null, rosteredEndAt: current.rostered?.endAt ?? null },
       current.earlyLateWindowMinutes,
     );
+    // A late finish is new at clock out; anything noted at clock in already has its note
+    closeNotes = notesForRecord(next, next.needsDecision.filter((kind) => !current.needsDecision.includes(kind)), nowIso);
+    next.noteKeys = { ...(current.noteKeys ?? {}), ...noteKeysOf(closeNotes) };
   }
   const recordUpdate = {
     TableName: kioskRouteTableName,
     Key: { PK: partition, SK: current.SK },
     UpdateExpression:
-      "SET breaks = :breaks, punches = :punches, version = :next, updatedAt = :now, outAt = :outAt, #status = :status, lateFinishMinutes = :late, needsDecision = :needs",
+      "SET breaks = :breaks, punches = :punches, version = :next, updatedAt = :now, outAt = :outAt, #status = :status, lateFinishMinutes = :late, needsDecision = :needs, noteKeys = :noteKeys",
     ConditionExpression: "version = :seen AND #status = :open",
     ExpressionAttributeNames: { "#status": "status" },
     ExpressionAttributeValues: {
@@ -654,6 +700,7 @@ kioskRouter.post("/clock", async (req, res) => {
       ":status": next.status,
       ":late": next.lateFinishMinutes,
       ":needs": next.needsDecision,
+      ":noteKeys": next.noteKeys ?? {},
       ":seen": current.version,
       ":open": "open",
     },
@@ -672,6 +719,7 @@ kioskRouter.post("/clock", async (req, res) => {
                 ExpressionAttributeValues: { ":timeSK": current.SK },
               },
             },
+            ...notePuts(closeNotes),
           ],
         }),
       );
