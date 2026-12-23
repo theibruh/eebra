@@ -809,7 +809,7 @@ function LeavePanel({ me, onClose }: { me: KioskMe; onClose: () => void }) {
         }
       }
       clearKioskKey();
-      navigate(`/stores?store=${encodeURIComponent(me.storeId)}`, { replace: true });
+      navigate("/stores", { replace: true });
     } catch (caught) {
       setPassword("");
       setBusy(false);
