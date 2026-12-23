@@ -7,6 +7,7 @@ import { markTipSeen, type WhoAmIPayload } from "../api-client";
 // cached /me answer is a few seconds old, and a copy per person in this browser, which keeps a tip
 // hidden after a failed save (offline) on the next visit too.
 
+// Keyed "userId|tipId", so a second person signing in on the same tab still gets their own tips
 const dismissedThisSession = new Set<string>();
 const listeners = new Set<() => void>();
 let version = 0;
@@ -49,6 +50,17 @@ function legacySeen(): TipId[] {
   return found;
 }
 
+function removeLegacyKey(tipId: TipId): void {
+  for (const [key, mapped] of Object.entries(LEGACY_TIP_KEYS)) {
+    if (mapped !== tipId) continue;
+    try {
+      window.localStorage.removeItem(key);
+    } catch {
+      // Storage switched off: nothing was there to remove
+    }
+  }
+}
+
 function notify(): void {
   version += 1;
   for (const listener of listeners) listener();
@@ -61,12 +73,15 @@ function subscribe(listener: () => void): () => void {
 
 // Every tip this person has seen, from any of the places above
 export function seenTipsOf(profile: WhoAmIPayload): Set<string> {
-  return new Set([...(profile.seenTips ?? []), ...dismissedThisSession, ...readLocal(profile.userId), ...legacySeen()]);
+  const thisSession = [...dismissedThisSession]
+    .filter((entry) => entry.startsWith(`${profile.userId}|`))
+    .map((entry) => entry.slice(profile.userId.length + 1));
+  return new Set([...(profile.seenTips ?? []), ...thisSession, ...readLocal(profile.userId), ...legacySeen()]);
 }
 
 // Hides the tip at once, then saves it on the account. A failed save keeps it hidden on this device.
 export function dismissTip(profile: WhoAmIPayload, tipId: TipId): void {
-  dismissedThisSession.add(tipId);
+  dismissedThisSession.add(`${profile.userId}|${tipId}`);
   writeLocal(profile.userId, tipId);
   notify();
   markTipSeen(tipId).catch(() => {
@@ -81,12 +96,21 @@ function useLegacyMigration(profile: WhoAmIPayload | null): void {
     const onAccount = new Set(profile.seenTips ?? []);
     for (const tipId of legacySeen()) {
       const marker = `${profile.userId}|${tipId}`;
-      if (onAccount.has(tipId) || migrated.has(marker)) continue;
+      if (onAccount.has(tipId)) {
+        removeLegacyKey(tipId);
+        continue;
+      }
+      if (migrated.has(marker)) continue;
       migrated.add(marker);
-      markTipSeen(tipId).catch(() => {
-        // Tried again on a later visit
-        migrated.delete(marker);
-      });
+      // Kept for this person in this browser at once, then the old browser wide key goes once the account has it,
+      // so later logins on a shared tablet still get their own tips
+      writeLocal(profile.userId, tipId);
+      markTipSeen(tipId)
+        .then(() => removeLegacyKey(tipId))
+        .catch(() => {
+          // Tried again on a later visit
+          migrated.delete(marker);
+        });
     }
   }, [profile]);
 }

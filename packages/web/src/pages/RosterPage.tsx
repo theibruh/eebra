@@ -1504,10 +1504,10 @@ export function RosterPage() {
     // Phones show every tick box under the day list already
     { id: "rosterCostChip", when: canEditWeek && !phoneLayout && weekTickCount > 0 },
   ]);
-  const TIP_WORDS: Record<string, string> = {
+  const tipWords: Record<string, string> = {
     rosterTapShift: phoneLayout
       ? "Pick a shift beside each person to put them on, or pick another to change it"
-      : "Tap an empty box to add a shift, or tap a shift to change it, clear it or record a sick call",
+      : "Click an empty box to add a shift, or click a shift to change it, clear it or record a sick call",
     rosterFill: "Fill from standing shifts puts everyone's usual shifts into the empty boxes in one tap. Nothing already on the roster is replaced",
     rosterPublish: "Staff only see this roster once you press Publish. Changes after that wait for Publish changes",
     rosterSickCall: `Someone can't come in? Tap their shift and pick "Called in sick"`,
@@ -1881,7 +1881,7 @@ export function RosterPage() {
             </div>
           )}
 
-          {tip.tipId && <FirstTimeTip onDismiss={tip.dismiss}>{TIP_WORDS[tip.tipId]}</FirstTimeTip>}
+          {tip.tipId && <FirstTimeTip onDismiss={tip.dismiss}>{tipWords[tip.tipId]}</FirstTimeTip>}
 
           {ready && hasTeam && ruleWarnings.length > 0 && (
             <details

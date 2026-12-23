@@ -304,7 +304,7 @@ export function MyShiftsPage() {
           )}
           {tip.tipId === "myTimeOff" && (
             <FirstTimeTip onDismiss={tip.dismiss}>
-              Can't work a day or need leave? Ask in Time off, and set the hours you can work in Availability
+              Can't work a day or need leave? Use the Time off and Availability boxes further down this page
             </FirstTimeTip>
           )}
 
