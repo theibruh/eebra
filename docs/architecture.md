@@ -456,6 +456,32 @@ flowchart LR
   Attention -->|setup facts until gettingStarted is seen| Store[(STORE partition: TEMPLATE, PUBLISH, ROSTER)]
 ```
 
+## Kiosk clock in: devices and PINs (Ticket 8 part A, 24 Dec 2026)
+
+A wall tablet becomes a kiosk for one store. It never holds a person's sign in: it has its own long random key, and it can only reach the `/kiosk` routes of that store. Staff tap their name, then type their PIN. No new AWS resources; a few reads per kiosk tap.
+
+- Turning it on: an owner or manager of the store opens Stores, Kiosks, "Turn this tablet into a kiosk" on the tablet itself. `POST /stores/:storeId/kiosks` `{ label }` saves a `KIOSK#<deviceId>` item and returns the key once (`ek1.<storeId>.<deviceId>.<secret>`, 32 random bytes, `Cache-Control: no-store`). Only a SHA-256 of the secret is stored (a 256 bit random secret can't be guessed, so a slow hash would only slow every tap). The tablet keeps the key in `localStorage` (`eebra.kioskKey`), signs the manager out and opens `/kiosk`. At most 10 kiosks switched on per store, 50 ever.
+- Every `/kiosk` request sends `X-Eebra-Kiosk: <key>`. `kioskGuard` parses it, reads the `KIOSK#` item with a consistent read, compares the hash in constant time, refuses a switched off kiosk or a deleted store (401), and takes the org and store from the saved item, never from the request. Cognito tokens are ignored on `/kiosk`, and the kiosk header is ignored everywhere else. The key is never logged. The last used time is written at most every 5 minutes, best effort.
+- `GET /stores/:storeId/kiosks` lists them (never the key or hash); `POST .../kiosks/:deviceId/revoke` switches one off for good (the first time and name are kept). Store delete refuses while a kiosk is switched on, and removes switched off kiosk records with the store.
+- PINs: `PUT /stores/:storeId/pins/:staffId` `{ pin }` (4 to 6 digits; no repeated digits, runs, common picks or years) or `{ generate: true }` (a random 6 digit PIN, returned once), `DELETE` clears, `GET /stores/:storeId/pins` lists who has one (`staffId`, `setAt`, `setByEmail`). Saved as `PIN#<staffId>` apart from the Staff list entry, hashed with scrypt (N 2^14, r 8, p 1, 16 byte salt), never returned. PINs need not be unique: the kiosk asks for the name first, so each try is one scrypt check. Deleting the person deletes the PIN in the same transaction. A person in two stores has a PIN per store.
+- `GET /kiosk/me`: store name, time zone (worked out from the state by `storeTimeZone` in `@eebra/core/kiosk`), kiosk name, and the people with a PIN as first name and last initial. `POST /kiosk/check-pin` `{ staffId, pin }`: 200 `{ staffId, displayName }`, 403 `wrongPin` with `triesLeft`, 423 `personLocked`, `personHeld` or `kioskLocked`, 404 `noPin`, 409 `busy`. Each try is counted before the PIN is checked (conditional on a version number), so tries sent at once all count; a right PIN gives the try back. A person locks for 15 minutes after 5 wrong tries in an hour, and after 3 locks in a day until a manager sets a new PIN. A kiosk pauses for 15 minutes after 20 wrong tries in 15 minutes. `checkKioskPin` is shared with the clock routes (part B).
+
+```mermaid
+flowchart LR
+  subgraph Tablet[Wall tablet]
+    Manager[Manager signed in, Stores page] -->|1 POST /stores/:id/kiosks| Kiosks
+    KioskPage[kiosk page, key in localStorage] -->|3 X-Eebra-Kiosk key| Guard
+  end
+  Kiosks[/stores/:id/kiosks/] -->|2 KIOSK item, SHA-256 of secret| Table[(STORE partition)]
+  Guard[kioskGuard] -->|consistent read, constant time compare| Table
+  Guard --> KioskRoutes[/kiosk/me and /kiosk/check-pin/]
+  KioskRoutes -->|PIN item, scrypt, lockout| Table
+  StaffPage[Staff page] -->|4 PUT /stores/:id/pins/:staffId| Pins[/stores/:id/pins/]
+  Pins -->|PIN item| Table
+```
+
+Planned for parts B to D (see the overnight log in CLAUDE.md): `TIME#` clock records with real UTC times, `DECISION#` manager choices, `NOTE#` inbox items, and the store's kiosk settings.
+
 ## Data model
 
 One DynamoDB table, keys `PK` and `SK`, plus index `gsi1` on `GSI1PK` and `GSI1SK`. IDs are ULIDs.
@@ -471,6 +497,8 @@ One DynamoDB table, keys `PK` and `SK`, plus index `gsi1` on `GSI1PK` and `GSI1S
 | Roster shift | `STORE#<storeId>` | `ROSTER#<weekStart>#SHIFT#<date>#<staffId>` | `/stores/:storeId/rosters`, including the fill |
 | Publish history | `STORE#<storeId>` | `PUBLISH#<weekStart>#<at>` | the publish route, one per publish, never changed |
 | Change agreement | `STORE#<storeId>` | `AGREE#<weekStart>#<publishAt>#<date>#<staffId>` | `POST /my/roster/agreements`, one per change a person agreed to, with `userId`, `email`, `agreedAt` and a copy of the change, never changed |
+| Kiosk device | `STORE#<storeId>` | `KIOSK#<deviceId>` | `/stores/:storeId/kiosks`. `label`, `keyHash` (SHA-256, never returned), `createdByEmail`, `lastSeenAt`, `revokedAt` (never undone), `pinLockout` and `pinLockVersion` (wrong PINs on this kiosk) |
+| Kiosk PIN | `STORE#<storeId>` | `PIN#<staffId>` | `/stores/:storeId/pins`. `pinHash`, `pinSalt`, `pinScheme` (scrypt, never returned), `setAt`, `setByEmail`, `pinLockout`, `pinLockVersion`. Deleted with the person |
 
 A roster shift keeps a copy of the template's name, times and break taken at assign time, so editing a template never changes an existing roster. It can also hold two wage ticks, `extraHoursAgreed` and `noSchoolToday` (missing reads as false). A sick call is saved on the shift as `absence` `{ reason, note, paidLeave, recordedAt, recordedByEmail }`, and a replacement shift can carry `coversStaffId`, the person it covers for. Paid hours are calculated with `measureShift` on read. Loading a week is one Query over the key range from three weeks before to the week after, which returns the header, every shift of the week and the nearby shifts the wage estimate needs. There is one shift per staff member per day.
 
