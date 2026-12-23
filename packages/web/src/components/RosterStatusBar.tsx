@@ -116,17 +116,31 @@ function ChangeList({
   changes,
   staffNames,
   limit = CHANGES_SHOWN,
+  agreements = {},
 }: {
   changes: PublishedChange[];
   staffNames: Map<string, string>;
   limit?: number;
+  // "date|staffId" to when that person agreed to the change, from the publish history
+  agreements?: Record<string, string>;
 }) {
   const hidden = changes.length - limit;
   return (
     <ul className="rosterStatusChanges">
-      {changes.slice(0, limit).map((change) => (
-        <li key={`${change.date}|${change.staffId}`}>{describeChange(change, staffNames)}</li>
-      ))}
+      {changes.slice(0, limit).map((change) => {
+        const agreedAt = agreements[`${change.date}|${change.staffId}`];
+        return (
+          <li key={`${change.date}|${change.staffId}`}>
+            {describeChange(change, staffNames)}
+            {agreedAt && (
+              <span className="rosterHistoryAgreed">
+                {" "}
+                Agreed by {staffNames.get(change.staffId) ?? "them"} on {formatMoment(agreedAt)}
+              </span>
+            )}
+          </li>
+        );
+      })}
       {hidden > 0 && <li>and {hidden} more</li>}
     </ul>
   );
@@ -205,7 +219,7 @@ function PublishHistory({
                 </button>
                 {isOpen && (
                   <>
-                    <ChangeList changes={entry.changes} staffNames={names} limit={entry.changes.length} />
+                    <ChangeList changes={entry.changes} staffNames={names} limit={entry.changes.length} agreements={entry.agreements ?? {}} />
                     {notKept > 0 && (
                       <p className="rosterStatusQuiet">
                         {plural(notKept, "more change wasn't", "more changes weren't")} kept, only the first{" "}
