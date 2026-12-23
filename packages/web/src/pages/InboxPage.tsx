@@ -252,7 +252,7 @@ export function InboxPage() {
             {manyStores && (
               <label className="inboxStoreFilter">
                 <span className="visuallyHidden">Store</span>
-                <select className="textField" value={storeFilter} onChange={(event) => setStoreFilter(event.target.value)}>
+                <select className="textField pickerSelect" value={storeFilter} onChange={(event) => setStoreFilter(event.target.value)}>
                   <option value="">All stores</option>
                   {stores.map((store) => (
                     <option key={store.storeId} value={store.storeId}>
