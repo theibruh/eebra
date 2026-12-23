@@ -37,6 +37,7 @@ import {
   kioskSettingsOf,
   lateFinishMinutes,
   matchRosteredShift,
+  rosterCandidateFor,
   planClockAction,
   sinceWords,
   workedMinutes,
@@ -47,7 +48,7 @@ import {
   type RosteredMatch,
 } from "@eebra/core/clock-times";
 import { addDays, weekStartFor } from "@eebra/core/roster-week";
-import type { RosterShiftRecord, StaffRecord } from "@eebra/core/types";
+import type { RosterRecord, RosterShiftRecord, StaffRecord } from "@eebra/core/types";
 import { kioskGuard, readKiosk, type KioskContext } from "../middleware/kiosk-guard";
 import { pinMatches } from "../kiosk-secrets";
 import { queryAllPages } from "../query-pages";
@@ -442,30 +443,36 @@ async function readOpenRecord(storeId: string, staffId: string): Promise<ClockRe
   return null;
 }
 
-// The person's roster shifts on the store days a clock in now could belong to (yesterday, today, tomorrow)
+// The person's roster shifts on the store days a clock in now could belong to (yesterday, today, tomorrow).
+// A published week holds them to its published copy (what they were told); see rosterCandidateFor.
 async function readNearbyShifts(kiosk: KioskContext, staffId: string, zone: StoreTimeZone, now: number): Promise<RosteredCandidate[]> {
   const weekStartDay = kiosk.store.weekStartDay ?? 1;
-  const keys = candidateDates(zone, now).map((date) => ({
-    PK: `STORE#${kiosk.storeId}`,
-    SK: `ROSTER#${weekStartFor(date, weekStartDay)}#SHIFT#${date}#${staffId}`,
-  }));
-  const found: RosterShiftRecord[] = [];
-  let pending: Record<string, unknown>[] | undefined = keys;
+  const partition = `STORE#${kiosk.storeId}`;
+  const days = candidateDates(zone, now).map((date) => ({ date, weekStart: weekStartFor(date, weekStartDay) }));
+  const headerKeys = [...new Set(days.map((day) => day.weekStart))].map((weekStart) => ({ PK: partition, SK: `ROSTER#${weekStart}` }));
+  const shiftKeys = days.map((day) => ({ PK: partition, SK: `ROSTER#${day.weekStart}#SHIFT#${day.date}#${staffId}` }));
+  const found: Record<string, unknown>[] = [];
+  let pending: Record<string, unknown>[] | undefined = [...headerKeys, ...shiftKeys];
   for (let round = 0; pending && pending.length > 0; round += 1) {
     // Never quietly treat someone as unrostered because the table was too busy to answer
     if (round >= 5) throw new Error("Could not read the roster for a clock in");
     const batch = await kioskRouteDocClient.send(new BatchGetCommand({ RequestItems: { [kioskRouteTableName]: { Keys: pending } } }));
-    found.push(...((batch.Responses?.[kioskRouteTableName] ?? []) as RosterShiftRecord[]));
+    found.push(...((batch.Responses?.[kioskRouteTableName] ?? []) as Record<string, unknown>[]));
     pending = batch.UnprocessedKeys?.[kioskRouteTableName]?.Keys as Record<string, unknown>[] | undefined;
   }
-  return found.map((shift) => ({
-    date: shift.date,
-    startTime: shift.startTime,
-    endTime: shift.endTime,
-    unpaidBreakMinutes: shift.unpaidBreakMinutes,
-    templateName: shift.templateName,
-    absent: shift.absence !== undefined && shift.absence !== null,
-  }));
+  const bySK = new Map(found.map((item) => [item.SK as string, item]));
+  const candidates: RosteredCandidate[] = [];
+  for (const day of days) {
+    const draft = (bySK.get(`ROSTER#${day.weekStart}#SHIFT#${day.date}#${staffId}`) as RosterShiftRecord | undefined) ?? null;
+    const header = bySK.get(`ROSTER#${day.weekStart}`) as RosterRecord | undefined;
+    const isPublished = !!header?.published && (header.status === "published" || header.status === "locked");
+    const published = isPublished
+      ? header!.published!.shifts.find((shift) => shift.staffId === staffId && shift.date === day.date) ?? null
+      : null;
+    const candidate = rosterCandidateFor(draft, published);
+    if (candidate) candidates.push(candidate);
+  }
+  return candidates;
 }
 
 // What the kiosk shows about a record: never the device ids or anything about other people
