@@ -47,6 +47,8 @@ export interface UserRecord {
   // Set by /me the first time this login gets through, which is after the person chose their
   // own password. Missing means an invited person has not signed in yet.
   firstSignedInAt?: string;
+  // First time tips this person dismissed (ids from TIP_IDS in first-time-help). Missing means none.
+  seenTips?: string[];
   createdAt: string;
 }
 
@@ -60,6 +62,8 @@ export interface AuthenticatedContext {
   staffLinks: StaffLink[];
   // Null until /me records their first visit
   firstSignedInAt: string | null;
+  // Known tip ids only, read from the login record
+  seenTips: string[];
 }
 
 // Stored as PK ORG#<orgId>, SK STORE#<storeId>

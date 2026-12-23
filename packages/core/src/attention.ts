@@ -62,6 +62,14 @@ export interface AttentionStoreInput {
   availability?: AvailabilityPattern[];
   // Availability changes nobody has answered. Same shape, same missing rule.
   pendingAvailability?: AttentionPendingRequests;
+  // For the owner's Get started checklist. Only sent to an owner who has not finished or hidden it.
+  setup?: AttentionStoreSetup;
+}
+
+export interface AttentionStoreSetup {
+  hasShiftTemplates: boolean;
+  // A roster was ever published at this store
+  hasPublished: boolean;
 }
 
 export interface AttentionPendingRequests {
