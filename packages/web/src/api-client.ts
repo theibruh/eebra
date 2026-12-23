@@ -474,6 +474,8 @@ export interface PublishHistoryEntryView {
   changes: PublishedChange[];
   // Names at publish time, for people since removed from the store
   names: Record<string, string>;
+  // "date|staffId" to when that person agreed to their change in this publish
+  agreements: Record<string, string>;
 }
 
 export interface PublishHistoryPage {
@@ -487,6 +489,75 @@ export interface PublishHistoryPage {
 export function fetchPublishHistory(storeId: string, weekStart: string, before: string | null = null): Promise<PublishHistoryPage> {
   const query = before === null ? "" : `?before=${encodeURIComponent(before)}`;
   return callApi<PublishHistoryPage>(`${rosterRoute(storeId, weekStart)}/history${query}`);
+}
+
+// ---------------------------------------------------------------- my roster (a staff member's own shifts)
+
+export interface MyShiftView {
+  date: string;
+  templateName: string;
+  startTime: string;
+  endTime: string;
+  unpaidBreakMinutes: number;
+  paidMinutes: number;
+  crossesMidnight: boolean;
+  period: "AM" | "PM";
+}
+
+export interface MyRosterPlace {
+  storeId: string;
+  storeName: string;
+  staffId: string;
+  fullName: string;
+  weekStartDay: number;
+  // Oldest first: two weeks back, the week holding today, six ahead
+  weekStarts: string[];
+}
+
+// A published week, with only this person's shifts
+export interface MyRosterWeek {
+  storeId: string;
+  weekStart: string;
+  status: "published" | "locked";
+  publishedAt: string;
+  shifts: MyShiftView[];
+}
+
+export interface MyRosterChange {
+  storeId: string;
+  weekStart: string;
+  publishAt: string;
+  kind: "added" | "removed" | "changed";
+  date: string;
+  before: MyShiftView | null;
+  after: MyShiftView | null;
+  // Still what the published roster says for that day
+  current: boolean;
+  agreedAt: string | null;
+  // Null when they can still agree; dayPassed or replaced otherwise
+  cannotAgree: "dayPassed" | "replaced" | null;
+}
+
+export interface MyRosterPayload {
+  today: string;
+  places: MyRosterPlace[];
+  weeks: MyRosterWeek[];
+  // Newest publish first
+  changes: MyRosterChange[];
+}
+
+export function fetchMyRoster(today: string): Promise<MyRosterPayload> {
+  return callApi<MyRosterPayload>(`/my/roster?today=${encodeURIComponent(today)}`);
+}
+
+export function agreeToChange(change: MyRosterChange, today: string): Promise<{ agreedAt: string }> {
+  return callApi<{ agreedAt: string }>("/my/roster/agreements", "POST", {
+    storeId: change.storeId,
+    weekStart: change.weekStart,
+    publishAt: change.publishAt,
+    date: change.date,
+    today,
+  });
 }
 
 // Locks a published week with no unpublished changes once it has ended, so nothing in it can change.
