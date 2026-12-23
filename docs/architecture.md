@@ -542,7 +542,35 @@ flowchart LR
 - Store delete: lockout notes don't block it and are removed after the store goes; anything with clock records still can't be deleted.
 - Web: the bell (`InboxBell` in `AppFrame`) counts waiting decisions, new notes that need none and overstays, from one shared answer reused for a minute, asked again on focus, tab return and after any change, never on a timer. The Inbox page (`pages/InboxPage.tsx`) has Waiting and All, a store filter for owners with several stores, a "Still clocked in past their finish" box, and each note's choices inline: a tap opens "Yes, save" with the reason field (and day and time for a missing clock out). Only notes on screen are marked read. First time tip `inboxDecide`.
 
-Planned for part D (see the overnight log in CLAUDE.md): actual hours in wages from `TIME#` and `DECISION#`, and staff seeing their logged hours.
+- A manager who is also on that store's Staff list can't decide their own clock times (403). The owner can decide anyone's.
+
+## Kiosk clock in: clocked hours into wages, and staff see their hours (Ticket 8 part D, 24 Dec 2026)
+
+Nothing about money is stored. The browser reads the week's clock records and decisions and costs them with the same wage engine as the roster (`costClockedWeek` in `@eebra/core/clock-pay`), next to the roster's own estimate. No new AWS resources: the week view is two Queries on the store partition (`TIME#` and `DECISION#` from the day before the week to the day after it), `/my/times` two filtered Queries and three header reads per store the person works at.
+
+```mermaid
+flowchart LR
+  subgraph Browser[Owner or manager browser]
+    Times[1 Clock times page, from the Roster week bar or the drawer]
+    Cost[4 costRosterWeek and costClockedWeek in the browser]
+  end
+  subgraph Phone[Staff phone]
+    Mine[5 My shifts: Your clocked hours]
+  end
+  Times -->|2 GET staff, shift templates, roster week| Api[API Lambda]
+  Times -->|3 GET /stores/:storeId/times?weekStart=| Api
+  Api -->|TIME and DECISION, a day either side of the week| Table[(STORE partition)]
+  Times --> Cost
+  Mine -->|6 GET /my/times?today=| Api
+  Api -->|own links only: own TIME and DECISION, published copy of the week header| Table
+```
+
+- `GET /stores/:storeId/times?weekStart=` (owners, managers of the store; staff 403; the week must start on the store's week start day; any other query field 400): `timeZone`, `serverTime`, `records` (date, person, name, in, breaks, out, status, `forgotten` for one open 16 hours, the rostered shift saved at clock in, minutes early and late, `needsDecision`, `overstayMinutesNow`, `workedMinutes`, null without a clock out) and `decisions` (kind, choice, reason, finish, who and when). Never the kiosk ids on each punch. Read only: it doesn't close forgotten clock outs.
+- `GET /my/times?today=` (anyone with Staff list links, own links only, like `/my/roster`): per store, this week and the two before, the published copy of their own shifts (never the draft) and their own clock records with the hours paid after decisions (`pay.status` paid, stillIn, waitingApproval, notApproved or waitingFinish; paid minutes; whether the start or finish came from the roster or a set finish). No money, no reasons, no names of who decided.
+- How clocked times are paid (`recordPay`): the real clock in and out unless a manager chose the rostered start or finish; to the minute in the person's favour (start rounded down, finish up, breaks down); clocked breaks under 30 minutes are paid rest breaks; a clock in with no shift costs nothing until approved (not approved stays $0); a record with no clock out costs nothing until a finish is set (a break still going ends there); someone still clocked in costs nothing yet.
+- Into the engine (`clockedShifts`): records of one rostered shift no more than an hour apart are one shift (gaps of 30 minutes or more unpaid), further apart they are separate shifts. Each shift gets the roster's start and finish as saved at clock in, so work outside the roster is overtime where the award says; an approved clock in with no shift is all outside the roster. The roster's ticks (extra hours agreed in writing, no school, day off moved) carry over, and agreed hours in writing are the rostered shift's, never the clocked length. A shift is dated by when it started.
+- The week (`costClockedWeek`): today and earlier days use the clock records in place of the roster shift; later days, today's shifts nobody has clocked in for yet, and shifts someone is still clocked in for use the roster. Sick calls cost as on the roster. Weeks around it (rest breaks, the 6th day, roster cycles) stay as rostered. Flags shown on the page: started the day before the rostered day (outside roster overtime not costed), longer than a day, started in the week next door, worked across a daylight saving change.
+- Web: `pages/TimesPage.tsx` at `/times` (drawer entry "Clock times", link from the Roster week bar): the estimate card in the cream band ("Estimated wage cost from clocked times", plus super, roster estimate and the difference), a waiting decisions line linking to the inbox, then a card per day with each person's rostered shift, clocked times, flags (early, late finish, no shift, no clock in, no clock out, past their finish), decisions with who made them, and paid hours. `components/MyClockedHours.tsx` on My shifts: per week, rostered so far against paid, and each day's rostered shift, clocked times and paid hours.
 
 ## Data model
 

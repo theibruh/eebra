@@ -1619,5 +1619,12 @@ How Eebra applies it:
 1. Save the real server times of every clock in, break and clock out, never rounded and never edited.
 2. Pay from the real clock in and clock out by default.
 3. An early start or late finish past the store's window (default 10 minutes) goes to the manager's inbox: "Sam clocked in 9 minutes early. Pay from 8:51 or from 9:00?". The inbox says pay from 9:00 is only right if Sam wasn't asked to come in early and did no work (opening up, till counts, handover all count as work).
-4. The decision is a separate record (who, when, which choice), never edited; a later fix is a new linked decision. The raw times stay untouched.
+4. The decision is a separate record (who, when, which choice), never edited or replaced. As built (24 Dec 2026) there is one decision per kind per record and no way to correct one yet; a later "correct a decision" feature would add a new linked record, never change the first. The raw times stay untouched.
 5. Records are kept 7 years (see security backlog 25) and are exportable for the employee or an inspector (Ticket 10).
+
+Clocked hours into the wage estimate (Ticket 8 part D, 24 Dec 2026, `@eebra/core/clock-pay`):
+- Paid from the real clock times unless the manager chose the roster; to the minute in the person's favour.
+- Clocked breaks under 30 minutes are paid (rest breaks are paid: 10 minutes, 20 under Restaurant and Hospitality; every award's unpaid meal break is at least 30 minutes). A short meal break taken unpaid is therefore costed as paid, which may overstate.
+- An approved clock in with no rostered shift is all outside the roster, so overtime wherever the award pays work outside the roster as overtime (above); ordinary for casuals and Retail.
+- Records of one rostered shift more than an hour apart (the longest meal break any award allows) are separate shifts, so minimum engagement, split shift and separate block overtime rules see them.
+- Known gaps, not costed yet: the Restaurant and Hospitality missed or late meal break penalty (50% extra from the 6 hour mark, 24.3(b), 29.3(c)), even though clocked breaks now exist; being sent home early; a clock in just before midnight for a shift starting after it loses the outside roster overtime for those minutes (flagged on the page); the night the clocks go back the engine reads local times, so a shift ending in the repeated hour may be out by an hour (flagged on the page).
