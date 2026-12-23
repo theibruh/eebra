@@ -1082,9 +1082,12 @@ rostersRouter.get("/:weekStart/history", async (req, res) => {
   // Staff agreements to the changes on this page, so managers see who agreed to what
   const agreementsByPublish = new Map<string, Record<string, string>>();
   if (entries.some((entry) => (entry.changes ?? []).length > 0)) {
-    const agreementRecords = await queryEvery<ChangeAgreementRecord>({
+    const agreementRecords = await queryEvery<Pick<ChangeAgreementRecord, "staffId" | "publishAt" | "date" | "agreedAt">>({
       TableName: rosterTableName,
       KeyConditionExpression: "PK = :storePartition AND begins_with(SK, :prefix)",
+      // Only who and when; "date" is a DynamoDB reserved word
+      ProjectionExpression: "staffId, publishAt, #date, agreedAt",
+      ExpressionAttributeNames: { "#date": "date" },
       ExpressionAttributeValues: { ":storePartition": storePartition, ":prefix": `AGREE#${weekStart}#` },
     });
     for (const agreement of agreementRecords) {

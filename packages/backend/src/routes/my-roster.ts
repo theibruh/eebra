@@ -5,10 +5,10 @@ import type { AuthenticatedContext, PublishedShift, PublishHistoryRecord, Roster
 import { measureShift } from "@eebra/core/shift-math";
 import { isCalendarDate, isWithinWeek } from "@eebra/core/roster-week";
 import {
-  MY_CHANGES_CEILING,
   agreeRefusal,
   agreementSortKey,
   isChangeStillCurrent,
+  keepMyChanges,
   myChangesFrom,
   myRosterWeekStarts,
   type ChangeAgreementRecord,
@@ -71,13 +71,17 @@ function toAgreementView(record: ChangeAgreementRecord) {
   };
 }
 
-// The history records of a store's weeks from firstWeek to lastWeek. "~" sorts after every key character.
-function readHistory(storeId: string, firstWeek: string, lastWeek: string) {
-  return queryAllPages<PublishHistoryRecord>(myRosterDocClient, {
+// The history records of a store's weeks from firstWeek to lastWeek, only the fields this needs (a record
+// also keeps names and who published, which staff never see). "~" sorts after every key character.
+function readHistory(storeId: string, firstWeek: string, lastWeek: string): Promise<HistoryForWeek[]> {
+  return queryAllPages<Pick<PublishHistoryRecord, "at" | "weekStart" | "changes">>(myRosterDocClient, {
     TableName: myRosterTableName,
     KeyConditionExpression: "PK = :store AND SK BETWEEN :fromKey AND :toKey",
+    ProjectionExpression: "#at, weekStart, changes",
+    // "at" is a DynamoDB reserved word
+    ExpressionAttributeNames: { "#at": "at" },
     ExpressionAttributeValues: { ":store": `STORE#${storeId}`, ":fromKey": `PUBLISH#${firstWeek}#`, ":toKey": `PUBLISH#${lastWeek}#~` },
-  });
+  }).then((records) => records.map((record) => ({ at: record.at, weekStart: record.weekStart, changes: record.changes ?? [] })));
 }
 
 function readHeader(storeId: string, weekStart: string) {
@@ -107,73 +111,79 @@ myRosterRouter.get("/", async (req, res) => {
   const { today } = todayReading;
   const auth = req.auth!;
 
-  const places = [];
-  const weeks = [];
-  const changes = [];
-  for (const link of auth.staffLinks) {
-    const place = await readPlace(auth, link);
-    if (!place) continue;
-    const { store, person } = place;
-    const weekStartDay = store.weekStartDay ?? DEFAULT_WEEK_START_DAY;
-    const weekStarts = myRosterWeekStarts(today, weekStartDay);
-    const firstWeek = weekStarts[0]!;
-    const lastWeek = weekStarts[weekStarts.length - 1]!;
-    const [headers, history, agreements] = await Promise.all([
-      Promise.all(weekStarts.map((weekStart) => readHeader(store.storeId, weekStart))),
-      readHistory(store.storeId, firstWeek, lastWeek),
-      queryAllPages<ChangeAgreementRecord>(myRosterDocClient, {
-        TableName: myRosterTableName,
-        KeyConditionExpression: "PK = :store AND SK BETWEEN :fromKey AND :toKey",
-        ExpressionAttributeValues: { ":store": `STORE#${store.storeId}`, ":fromKey": `AGREE#${firstWeek}#`, ":toKey": `AGREE#${lastWeek}#~` },
-      }),
-    ]);
-
-    places.push({ storeId: store.storeId, storeName: store.name, staffId: person.staffId, fullName: person.fullName, weekStartDay, weekStarts });
-
-    const publishedNow = new Map<string, PublishedShift[]>();
-    for (const header of headers) {
-      // A week only reaches staff once published. Its draft is never read here.
-      if (!header?.published || (header.status !== "published" && header.status !== "locked")) continue;
-      publishedNow.set(header.weekStart, header.published.shifts);
-      weeks.push({
-        storeId: store.storeId,
-        weekStart: header.weekStart,
-        status: header.status,
-        publishedAt: header.published.at,
-        shifts: header.published.shifts.filter((shift) => shift.staffId === person.staffId).map(toMyShift),
-      });
-    }
-
-    const agreed = new Map<string, ChangeAgreementRecord>();
-    for (const record of agreements) {
-      if (record.staffId === person.staffId) agreed.set(`${record.publishAt}|${record.date}`, record);
-    }
-    const historyForWeeks: HistoryForWeek[] = history.map((record) => ({ at: record.at, weekStart: record.weekStart, changes: record.changes ?? [] }));
-    for (const item of myChangesFrom(person.staffId, historyForWeeks, publishedNow)) {
-      const agreement = agreed.get(`${item.publishAt}|${item.change.date}`);
-      const refusal = agreeRefusal(item.change, item.current, today);
-      changes.push({
-        storeId: store.storeId,
-        weekStart: item.weekStart,
-        publishAt: item.publishAt,
-        kind: item.change.kind,
-        date: item.change.date,
-        before: item.change.before ? toMyShift(item.change.before) : null,
-        after: item.change.after ? toMyShift(item.change.after) : null,
-        current: item.current,
-        agreedAt: agreement?.agreedAt ?? null,
-        // Null when the person can still agree, otherwise why not
-        cannotAgree: agreement ? null : refusal,
-      });
-    }
-  }
+  // Every store is read at the same time; each answer is kept in the order of the links
+  const perStore = await Promise.all(auth.staffLinks.map((link) => readMyStore(auth, link, today)));
+  const places = perStore.flatMap((one) => (one ? [one.place] : []));
+  const weeks = perStore.flatMap((one) => one?.weeks ?? []);
+  const changes = perStore.flatMap((one) => one?.changes ?? []);
 
   weeks.sort((left, right) => (left.weekStart === right.weekStart ? left.storeId.localeCompare(right.storeId) : left.weekStart.localeCompare(right.weekStart)));
-  changes.sort((left, right) =>
-    left.publishAt === right.publishAt ? left.date.localeCompare(right.date) : right.publishAt.localeCompare(left.publishAt),
-  );
-  res.json({ today, places, weeks, changes: changes.slice(0, MY_CHANGES_CEILING) });
+  res.json({ today, places, weeks, changes: keepMyChanges(changes) });
 });
+
+// One store's part of GET /my/roster, or null when the link no longer leads to this person
+async function readMyStore(auth: AuthenticatedContext, link: StaffLink, today: string) {
+  const place = await readPlace(auth, link);
+  if (!place) return null;
+  const { store, person } = place;
+  const weekStartDay = store.weekStartDay ?? DEFAULT_WEEK_START_DAY;
+  const weekStarts = myRosterWeekStarts(today, weekStartDay);
+  const firstWeek = weekStarts[0]!;
+  const lastWeek = weekStarts[weekStarts.length - 1]!;
+  const [headers, history, agreements] = await Promise.all([
+    Promise.all(weekStarts.map((weekStart) => readHeader(store.storeId, weekStart))),
+    readHistory(store.storeId, firstWeek, lastWeek),
+    queryAllPages<Pick<ChangeAgreementRecord, "staffId" | "publishAt" | "date" | "agreedAt">>(myRosterDocClient, {
+      TableName: myRosterTableName,
+      KeyConditionExpression: "PK = :store AND SK BETWEEN :fromKey AND :toKey",
+      // Only what the list needs, never the email or the copy of the change
+      ProjectionExpression: "staffId, publishAt, #date, agreedAt",
+      ExpressionAttributeNames: { "#date": "date" },
+      ExpressionAttributeValues: { ":store": `STORE#${store.storeId}`, ":fromKey": `AGREE#${firstWeek}#`, ":toKey": `AGREE#${lastWeek}#~` },
+    }),
+  ]);
+
+  const placeView = { storeId: store.storeId, storeName: store.name, staffId: person.staffId, fullName: person.fullName, weekStartDay, weekStarts };
+  const weeks = [];
+  const changes = [];
+
+  const publishedNow = new Map<string, PublishedShift[]>();
+  for (const header of headers) {
+    // A week only reaches staff once published. Its draft is never read here.
+    if (!header?.published || (header.status !== "published" && header.status !== "locked")) continue;
+    publishedNow.set(header.weekStart, header.published.shifts);
+    weeks.push({
+      storeId: store.storeId,
+      weekStart: header.weekStart,
+      status: header.status,
+      publishedAt: header.published.at,
+      shifts: header.published.shifts.filter((shift) => shift.staffId === person.staffId).map(toMyShift),
+    });
+  }
+
+  const agreed = new Map<string, { agreedAt: string }>();
+  for (const record of agreements) {
+    if (record.staffId === person.staffId) agreed.set(`${record.publishAt}|${record.date}`, record);
+  }
+  for (const item of myChangesFrom(person.staffId, history, publishedNow)) {
+    const agreement = agreed.get(`${item.publishAt}|${item.change.date}`);
+    const refusal = agreeRefusal(item.change, item.current, today);
+    changes.push({
+      storeId: store.storeId,
+      weekStart: item.weekStart,
+      publishAt: item.publishAt,
+      kind: item.change.kind,
+      date: item.change.date,
+      before: item.change.before ? toMyShift(item.change.before) : null,
+      after: item.change.after ? toMyShift(item.change.after) : null,
+      current: item.current,
+      agreedAt: agreement?.agreedAt ?? null,
+      // Null when the person can still agree, otherwise why not
+      cannotAgree: agreement ? null : refusal,
+    });
+  }
+  return { place: placeView, weeks, changes };
+}
 
 // POST /my/roster/agreements { storeId, weekStart, publishAt, date, today }. The person agrees to one change
 // made to their own shift in one publish. Saved once and never changed; agreeing again gives back the first
@@ -236,12 +246,7 @@ myRosterRouter.post("/agreements", async (req, res) => {
   }
 
   const [header, laterHistory] = await Promise.all([readHeader(storeId, weekStart), readHistory(storeId, weekStart, weekStart)]);
-  const current = isChangeStillCurrent(
-    change,
-    publishAt,
-    laterHistory.map((record) => ({ at: record.at, weekStart: record.weekStart, changes: record.changes ?? [] })),
-    header?.published?.shifts ?? null,
-  );
+  const current = isChangeStillCurrent(change, publishAt, laterHistory, header?.published?.shifts ?? null);
   const refusal = agreeRefusal(change, current, todayReading.today);
   if (refusal === "dayPassed") {
     res.status(409).json({ error: "That day has passed, so there is nothing to agree to" });

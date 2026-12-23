@@ -158,6 +158,9 @@ describe("my roster", () => {
       assert.equal(change.agreedAt, null);
       assert.equal(change.cannotAgree, null);
       assert.equal((await mine(otherStaff)).body.changes.length, 1);
+      // Nothing of the history record beyond the person's own change: no names, no publisher email
+      assert.equal(reply.text.includes(org.owner.email), false);
+      assert.equal(reply.text.includes("Bo Beta"), false);
     });
 
     it("marks an older change replaced once a later publish changes the same day again", async () => {
