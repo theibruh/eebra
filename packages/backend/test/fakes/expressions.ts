@@ -261,6 +261,8 @@ export function evaluateCondition(source: string, item: Item | undefined, holder
         reader.expect("comma");
         const needle = readOperand();
         reader.expect("close");
+        // contains also looks for one element in a list, like DynamoDB
+        if (word === "contains" && Array.isArray(subject)) return subject.includes(needle);
         if (typeof subject !== "string" || typeof needle !== "string") return false;
         return word === "begins_with" ? subject.startsWith(needle) : subject.includes(needle);
       }
@@ -337,6 +339,15 @@ export function applyUpdate(source: string, before: Item | undefined, holders: P
       const fallback = readTerm();
       reader.expect("close");
       return original[target] !== undefined ? original[target] : fallback;
+    }
+    if (token.kind === "id" && token.text === "list_append" && reader.peek()?.kind === "open") {
+      reader.next();
+      const first = readTerm();
+      reader.expect("comma");
+      const second = readTerm();
+      reader.expect("close");
+      if (!Array.isArray(first) || !Array.isArray(second)) invalid("An operand in the update expression has an incorrect data type");
+      return [...first, ...second];
     }
     return original[holders.attribute(token)];
   }
