@@ -113,9 +113,14 @@ export const PIN_SHAPE = /^[0-9]{4,6}$/;
 export const PIN_MIN_LENGTH = 4;
 export const PIN_MAX_LENGTH = 6;
 
-// Too easy to guess: every digit the same, or a straight run up or down (1234, 987654)
+// PINs people pick most often (keypad patterns, pairs, years), refused as well
+const COMMON_PINS = new Set(["1212", "2580", "0852", "1004", "6969", "1122", "2000", "2001", "1313", "4444", "7777", "5683", "0007", "1010", "2020", "121212", "112233", "123123", "696969", "159753"]);
+
+// Too easy to guess: every digit the same, a straight run up or down (1234, 987654), a common pick, or a year from 1940 to 2029
 export function isWeakPin(pin: string): boolean {
   if (!PIN_SHAPE.test(pin)) return true;
+  if (COMMON_PINS.has(pin)) return true;
+  if (/^(19[4-9]|20[0-2])[0-9]$/.test(pin)) return true;
   const digits = [...pin].map(Number);
   if (digits.every((digit) => digit === digits[0])) return true;
   const steps = digits.slice(1).map((digit, index) => digit - digits[index]!);
@@ -139,6 +144,11 @@ export interface LockoutState {
   windowStartedAt: string | null;
   // Locked until this ISO time, or null
   lockedUntil: string | null;
+  // Locks in the last day, so someone locked again and again waits for a manager
+  recentLocks: number;
+  firstLockAt: string | null;
+  // True once the lock lasts until a manager sets a new PIN
+  heldForManager: boolean;
 }
 
 export interface LockoutRule {
@@ -146,23 +156,33 @@ export interface LockoutRule {
   limit: number;
   windowMinutes: number;
   lockMinutes: number;
+  // After this many locks inside a day the lock lasts until a manager sets a new PIN. Missing means never.
+  holdAfterLocks?: number;
 }
 
 // A person gets 5 wrong tries, then waits 15 minutes or asks a manager to reset their PIN
-export const PERSON_LOCKOUT: LockoutRule = { limit: 5, windowMinutes: 60, lockMinutes: 15 };
+export const PERSON_LOCKOUT: LockoutRule = { limit: 5, windowMinutes: 60, lockMinutes: 15, holdAfterLocks: 3 };
+// How long a held lock lasts if nobody sets a new PIN
+const HELD_LOCK_DAYS = 365;
+const RECENT_LOCK_HOURS = 24;
 // A kiosk gets 20 wrong tries in 15 minutes over everyone, which stops someone guessing name after name
 export const DEVICE_LOCKOUT: LockoutRule = { limit: 20, windowMinutes: 15, lockMinutes: 15 };
 
-export const EMPTY_LOCKOUT: LockoutState = { failures: 0, windowStartedAt: null, lockedUntil: null };
+export const EMPTY_LOCKOUT: LockoutState = { failures: 0, windowStartedAt: null, lockedUntil: null, recentLocks: 0, firstLockAt: null, heldForManager: false };
 
 // Old or missing values read as no wrong tries
 export function readLockout(raw: unknown): LockoutState {
   if (typeof raw !== "object" || raw === null) return EMPTY_LOCKOUT;
-  const { failures, windowStartedAt, lockedUntil } = raw as Record<string, unknown>;
+  const { failures, windowStartedAt, lockedUntil, recentLocks, firstLockAt, heldForManager } = raw as Record<string, unknown>;
+  const readCount = (value: unknown) => (typeof value === "number" && Number.isInteger(value) && value > 0 ? value : 0);
+  const readTime = (value: unknown) => (typeof value === "string" && !Number.isNaN(Date.parse(value)) ? value : null);
   return {
-    failures: typeof failures === "number" && Number.isInteger(failures) && failures > 0 ? failures : 0,
-    windowStartedAt: typeof windowStartedAt === "string" && !Number.isNaN(Date.parse(windowStartedAt)) ? windowStartedAt : null,
-    lockedUntil: typeof lockedUntil === "string" && !Number.isNaN(Date.parse(lockedUntil)) ? lockedUntil : null,
+    failures: readCount(failures),
+    windowStartedAt: readTime(windowStartedAt),
+    lockedUntil: readTime(lockedUntil),
+    recentLocks: readCount(recentLocks),
+    firstLockAt: readTime(firstLockAt),
+    heldForManager: heldForManager === true,
   };
 }
 
@@ -180,9 +200,21 @@ export function afterWrongTry(state: LockoutState, rule: LockoutRule, nowMillis:
   const failures = inWindow ? state.failures + 1 : 1;
   const startedAt = inWindow ? state.windowStartedAt : new Date(nowMillis).toISOString();
   if (failures >= rule.limit) {
-    return { failures: 0, windowStartedAt: null, lockedUntil: new Date(nowMillis + rule.lockMinutes * 60000).toISOString() };
+    const firstLock = state.firstLockAt ? Date.parse(state.firstLockAt) : null;
+    const recent = firstLock !== null && nowMillis - firstLock < RECENT_LOCK_HOURS * 3600000;
+    const recentLocks = recent ? state.recentLocks + 1 : 1;
+    const held = rule.holdAfterLocks !== undefined && recentLocks >= rule.holdAfterLocks;
+    const lockMillis = held ? HELD_LOCK_DAYS * 86400000 : rule.lockMinutes * 60000;
+    return {
+      failures: 0,
+      windowStartedAt: null,
+      lockedUntil: new Date(nowMillis + lockMillis).toISOString(),
+      recentLocks,
+      firstLockAt: recent ? state.firstLockAt : new Date(nowMillis).toISOString(),
+      heldForManager: held,
+    };
   }
-  return { failures, windowStartedAt: startedAt, lockedUntil: null };
+  return { ...state, failures, windowStartedAt: startedAt, lockedUntil: null, heldForManager: false };
 }
 
 // Wrong tries left before the lock

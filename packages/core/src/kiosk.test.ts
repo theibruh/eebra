@@ -91,7 +91,7 @@ test("PINs are 4 to 6 digits and easy ones are refused", () => {
   assert.equal(pinProblem("12a4"), "A PIN is 4 to 6 digits");
   assert.equal(pinProblem(" 4821"), "A PIN is 4 to 6 digits");
   assert.equal(pinProblem(4821), "A PIN is 4 to 6 digits");
-  for (const easy of ["1111", "000000", "1234", "4321", "123456", "987654", "0123"]) {
+  for (const easy of ["1111", "000000", "1234", "4321", "123456", "987654", "0123", "2580", "1212", "1987", "2024", "696969"]) {
     assert.ok(isWeakPin(easy), easy);
     assert.match(pinProblem(easy) ?? "", /too easy/);
   }
@@ -126,6 +126,31 @@ test("five wrong PINs lock a person for 15 minutes, and old tries are forgotten"
   assert.equal(slow.lockedUntil, null);
 });
 
+test("a person locked three times in a day waits for a manager to set a new PIN", () => {
+  let now = Date.UTC(2027, 0, 4, 22, 0);
+  let state = EMPTY_LOCKOUT;
+  for (let lock = 1; lock <= 3; lock += 1) {
+    for (let attempt = 0; attempt < 5; attempt += 1) state = afterWrongTry(state, PERSON_LOCKOUT, now);
+    assert.equal(state.recentLocks, lock);
+    if (lock < 3) {
+      assert.equal(state.heldForManager, false);
+      assert.equal(lockSecondsLeft(state, now), 15 * 60);
+      now += 16 * 60000;
+    }
+  }
+  assert.equal(state.heldForManager, true);
+  assert.ok(lockSecondsLeft(state, now + 7 * 86400000) > 0, "still locked a week later");
+  // Locks a day apart don't add up
+  let spread = EMPTY_LOCKOUT;
+  let when = Date.UTC(2027, 0, 4, 22, 0);
+  for (let lock = 0; lock < 3; lock += 1) {
+    for (let attempt = 0; attempt < 5; attempt += 1) spread = afterWrongTry(spread, PERSON_LOCKOUT, when);
+    when += 25 * 3600000;
+  }
+  assert.equal(spread.heldForManager, false);
+  assert.equal(spread.recentLocks, 1);
+});
+
 test("a kiosk locks after 20 wrong PINs in 15 minutes over everyone", () => {
   const now = Date.UTC(2027, 0, 4, 22, 0);
   let state = EMPTY_LOCKOUT;
@@ -139,9 +164,9 @@ test("saved lockout values that are broken or missing read as no wrong tries", (
   assert.deepEqual(readLockout(undefined), EMPTY_LOCKOUT);
   assert.deepEqual(readLockout({ failures: -3, windowStartedAt: "soon", lockedUntil: 7 }), EMPTY_LOCKOUT);
   assert.deepEqual(readLockout({ failures: 2, windowStartedAt: "2027-01-01T00:00:00.000Z", lockedUntil: null }), {
+    ...EMPTY_LOCKOUT,
     failures: 2,
     windowStartedAt: "2027-01-01T00:00:00.000Z",
-    lockedUntil: null,
   });
 });
 
