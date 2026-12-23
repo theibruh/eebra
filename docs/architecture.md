@@ -415,6 +415,28 @@ flowchart LR
   Avail[(AVAIL items)] -->|outside availability warning| Roster
 ```
 
+## My roster and agreeing to changes (Ticket 7B push 3, 24 Dec 2026)
+
+A staff login (or an owner or manager who is on a Staff list) sees their own published shifts and the changes made to them, and can agree to each change. Everything comes from the links on their own login; the browser only sends today's date.
+
+- `GET /my/roster?today=YYYY-MM-DD`: for every store the login is linked to (the Staff list entry must still exist and still point at this login), the week holding today, two weeks back and six ahead, in that store's own week start day. Each week reads its `ROSTER#<weekStart>` header only (one GetItem a week), and only the `published` copy, never the draft shifts, so unpublished edits never reach staff. Draft weeks are left out. One Query reads the store's `PUBLISH#` history records for those weeks and one Query its `AGREE#` records. Returns `places`, `weeks` (the person's own published shifts with paid minutes) and `changes` (newest publish first, at most 100, each with before and after, `current`, `agreedAt` and `cannotAgree`: `dayPassed` or `replaced`).
+- `POST /my/roster/agreements` `{ storeId, weekStart, publishAt, date, today }`: the person agrees to the change to their own shift on `date` in the publish at `publishAt`. Refused (404) when the change isn't theirs or doesn't exist, (409) when the day has passed or a later publish replaced it. Written with `attribute_not_exists`, never changed or deleted; agreeing again returns the first agreement (200).
+- `GET /stores/:storeId/rosters/:weekStart/history` now adds `agreements` to each entry, a map of `"date|staffId"` to when that person agreed, shown as "Agreed by Sam on 24 Dec" in the Publish history.
+
+```mermaid
+flowchart LR
+  Staff[Staff phone] -->|1 GET /my/roster?today| MyRoster[/my/roster/]
+  MyRoster -->|2 staffLinks from the login| User[(USER item)]
+  MyRoster -->|3 published copy only| Header[(ROSTER week header)]
+  MyRoster -->|4 their changes| History[(PUBLISH history)]
+  MyRoster -->|5 already agreed| Agree[(AGREE items)]
+  Staff -->|6 I agree to this change| Agreements[/my/roster/agreements/]
+  Agreements -->|conditional put, never changed| Agree
+  Manager[Owner or manager] -->|7 Publish history| HistoryRoute[/rosters/:week/history/]
+  HistoryRoute --> History
+  HistoryRoute -->|who agreed| Agree
+```
+
 ## Data model
 
 One DynamoDB table, keys `PK` and `SK`, plus index `gsi1` on `GSI1PK` and `GSI1SK`. IDs are ULIDs.
@@ -429,6 +451,7 @@ One DynamoDB table, keys `PK` and `SK`, plus index `gsi1` on `GSI1PK` and `GSI1S
 | Roster week | `STORE#<storeId>` | `ROSTER#<weekStart>` | `/stores/:storeId/rosters`, created on the first assign or publish. Holds `status`, the `published` copy and `lockedAt` |
 | Roster shift | `STORE#<storeId>` | `ROSTER#<weekStart>#SHIFT#<date>#<staffId>` | `/stores/:storeId/rosters`, including the fill |
 | Publish history | `STORE#<storeId>` | `PUBLISH#<weekStart>#<at>` | the publish route, one per publish, never changed |
+| Change agreement | `STORE#<storeId>` | `AGREE#<weekStart>#<publishAt>#<date>#<staffId>` | `POST /my/roster/agreements`, one per change a person agreed to, with `userId`, `email`, `agreedAt` and a copy of the change, never changed |
 
 A roster shift keeps a copy of the template's name, times and break taken at assign time, so editing a template never changes an existing roster. It can also hold two wage ticks, `extraHoursAgreed` and `noSchoolToday` (missing reads as false). A sick call is saved on the shift as `absence` `{ reason, note, paidLeave, recordedAt, recordedByEmail }`, and a replacement shift can carry `coversStaffId`, the person it covers for. Paid hours are calculated with `measureShift` on read. Loading a week is one Query over the key range from three weeks before to the week after, which returns the header, every shift of the week and the nearby shifts the wage estimate needs. There is one shift per staff member per day.
 

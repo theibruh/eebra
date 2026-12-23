@@ -29,6 +29,7 @@ import {
   toPublishedShift,
 } from "@eebra/core/roster-lifecycle";
 import { readAbsenceDraft, type AbsenceDraft, type ShiftAbsence } from "@eebra/core/shift-absence";
+import type { ChangeAgreementRecord } from "@eebra/core/my-roster";
 import { requireStoreAccess, readGatedStore } from "../middleware/store-gate";
 import { readBrowserToday } from "../browser-today";
 
@@ -1012,8 +1013,8 @@ rostersRouter.post("/:weekStart/publish", async (req, res) => {
   res.json({ status: "published", updatedAt: stamp, published: copy, lockedAt: null, lockedByEmail: null });
 });
 
-// One publish as the browser sees it
-function toPublishHistoryView(record: PublishHistoryRecord) {
+// One publish as the browser sees it. agreements maps "date|staffId" to when that person agreed to the change.
+function toPublishHistoryView(record: PublishHistoryRecord, agreements: Record<string, string>) {
   return {
     at: record.at,
     byEmail: record.byEmail,
@@ -1022,6 +1023,7 @@ function toPublishHistoryView(record: PublishHistoryRecord) {
     changeCount: record.changeCount ?? 0,
     changes: record.changes ?? [],
     names: record.names ?? {},
+    agreements,
   };
 }
 
@@ -1077,8 +1079,22 @@ rostersRouter.get("/:weekStart/history", async (req, res) => {
 
   const entries = records.slice(0, PUBLISH_HISTORY_PAGE_SIZE);
   const hasOlder = records.length > PUBLISH_HISTORY_PAGE_SIZE;
+  // Staff agreements to the changes on this page, so managers see who agreed to what
+  const agreementsByPublish = new Map<string, Record<string, string>>();
+  if (entries.some((entry) => (entry.changes ?? []).length > 0)) {
+    const agreementRecords = await queryEvery<ChangeAgreementRecord>({
+      TableName: rosterTableName,
+      KeyConditionExpression: "PK = :storePartition AND begins_with(SK, :prefix)",
+      ExpressionAttributeValues: { ":storePartition": storePartition, ":prefix": `AGREE#${weekStart}#` },
+    });
+    for (const agreement of agreementRecords) {
+      const forPublish = agreementsByPublish.get(agreement.publishAt) ?? {};
+      forPublish[`${agreement.date}|${agreement.staffId}`] = agreement.agreedAt;
+      agreementsByPublish.set(agreement.publishAt, forPublish);
+    }
+  }
   res.json({
-    entries: entries.map(toPublishHistoryView),
+    entries: entries.map((entry) => toPublishHistoryView(entry, agreementsByPublish.get(entry.at) ?? {})),
     nextBefore: hasOlder ? entries[entries.length - 1]!.at : null,
   });
 });

@@ -74,6 +74,14 @@ export function allRoutes(w: World): Route[] {
     { label: "POST /my/requests cancel", method: "POST", path: `/my/requests/${w.storeA1}/${today}/${SPARE_REQUEST_ID}/cancel`, body: { today }, kind: "my" },
     { label: "GET /my/availability", method: "GET", path: "/my/availability", kind: "my" },
     { label: "POST /my/availability", method: "POST", path: "/my/availability", body: { storeId: w.storeA1, days: WEEK_DAYS, effectiveFrom: later, today }, kind: "my" },
+    { label: "GET /my/roster", method: "GET", path: `/my/roster?today=${today}`, kind: "my" },
+    {
+      label: "POST /my/roster/agreements",
+      method: "POST",
+      path: "/my/roster/agreements",
+      body: { storeId: w.storeA1, weekStart: ids.week, publishAt: "2026-12-20T04:04:00.000Z", date: ids.date, today },
+      kind: "my",
+    },
     { label: "POST /my/availability cancel", method: "POST", path: `/my/availability/${w.storeA1}/${later}/${SPARE_REQUEST_ID}/cancel`, body: { today }, kind: "my" },
   ];
 }
