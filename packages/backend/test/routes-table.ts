@@ -81,6 +81,7 @@ export function allRoutes(w: World): Route[] {
     store("POST kiosk", "POST", `${a1}/kiosks`, { label: "Front counter" }),
     store("POST kiosk revoke", "POST", `${a1}/kiosks/${SPARE_REQUEST_ID}/revoke`, {}),
     store("POST clock decision", "POST", `${a1}/times/${today}/${ids.staff}/${SPARE_REQUEST_ID}/decision`, { kind: "unrostered", choice: "approve" }),
+    store("GET clock times week", "GET", `${a1}/times?weekStart=${ids.week}`),
     store("GET pins", "GET", `${a1}/pins`),
     store("PUT pin", "PUT", `${a1}/pins/${ids.staff}`, { pin: "4821" }),
     store("DELETE pin", "DELETE", `${a1}/pins/${ids.staff}`),
@@ -98,6 +99,7 @@ export function allRoutes(w: World): Route[] {
     { label: "GET /my/availability", method: "GET", path: "/my/availability", kind: "my" },
     { label: "POST /my/availability", method: "POST", path: "/my/availability", body: { storeId: w.storeA1, days: WEEK_DAYS, effectiveFrom: later, today }, kind: "my" },
     { label: "GET /my/roster", method: "GET", path: `/my/roster?today=${today}`, kind: "my" },
+    { label: "GET /my/times", method: "GET", path: `/my/times?today=${today}`, kind: "my" },
     {
       label: "POST /my/roster/agreements",
       method: "POST",

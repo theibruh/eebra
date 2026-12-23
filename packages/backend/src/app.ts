@@ -15,6 +15,7 @@ import { kiosksRouter } from "./routes/kiosks";
 import { kioskPinsRouter } from "./routes/kiosk-pins";
 import { kioskRouter } from "./routes/kiosk";
 import { clockTimesRouter, inboxRouter } from "./routes/inbox";
+import { myTimesRouter, storeTimesRouter } from "./routes/times";
 import { authGuard } from "./middleware/auth-guard";
 import "./augmentations";
 
@@ -32,6 +33,7 @@ eebraApp.use("/inbox", authGuard, inboxRouter);
 eebraApp.use("/my/requests", authGuard, myRequestsRouter);
 eebraApp.use("/my/availability", authGuard, myAvailabilityRouter);
 eebraApp.use("/my/roster", authGuard, myRosterRouter);
+eebraApp.use("/my/times", authGuard, myTimesRouter);
 // A kiosk tablet signs in with its own key (kioskGuard inside the router), never a person's token
 eebraApp.use("/kiosk", kioskRouter);
 
@@ -43,7 +45,8 @@ eebraApp.use("/stores/:storeId/requests", authGuard, storeRequestsRouter);
 eebraApp.use("/stores/:storeId/availability", authGuard, storeAvailabilityRouter);
 eebraApp.use("/stores/:storeId/kiosks", authGuard, kiosksRouter);
 eebraApp.use("/stores/:storeId/pins", authGuard, kioskPinsRouter);
-eebraApp.use("/stores/:storeId/times", authGuard, clockTimesRouter);
+// The week view has the store gate on its own route and hands anything else on to the decision route
+eebraApp.use("/stores/:storeId/times", authGuard, storeTimesRouter, clockTimesRouter);
 eebraApp.use("/stores", authGuard, storesRouter);
 
 // Anything that matched no route
