@@ -63,7 +63,7 @@ test("a late finish, a clock in with no shift, a missing clock out and a kiosk l
   assert.equal(missing.title, "Sam didn't clock out");
   assert.deepEqual(missing.choices.map((choice) => choice.choice), ["setFinish"]);
   const held = noteWords(note({ kind: "personHeld", timeSK: null, inAt: null, rosteredStartAt: null, rosteredEndAt: null, minutes: null }));
-  assert.equal(held.title, "Sam is locked out of the kiosk");
+  assert.equal(held.title, "Sam was locked out of the kiosk");
   assert.equal(held.question, null);
   assert.deepEqual(held.choices, []);
   assert.match(held.detail, /Tue 22 Dec/);
@@ -109,6 +109,13 @@ test("a set finish must come after the clock in and breaks, within 24 hours, and
   assert.equal(planFinish(record, SYD, "2026-12-22", "09:00", now).ok, false);
   assert.equal(planFinish(record, SYD, "2026-12-22", "11:00", now).ok, false);
   assert.equal(planFinish(record, SYD, "2026-12-23", "10:00", now).ok, false);
+  // Inside a finished break would still take the whole break off, so it's refused
+  const ended = { inAt: record.inAt, breaks: [{ startAt: at("2026-12-22", "12:00"), endAt: at("2026-12-22", "12:30") }] };
+  assert.equal(planFinish(ended, SYD, "2026-12-22", "12:10", now).ok, false);
+  assert.equal(planFinish(ended, SYD, "2026-12-22", "12:30", now).ok, true);
+  // On the day clocks go forward (4 Oct 2026), a finish after the jump counts real hours
+  const dst = planFinish({ inAt: at("2026-10-04", "01:00"), breaks: [] }, SYD, "2026-10-04", "09:00", now);
+  assert.ok(dst.ok && Date.parse(dst.finishAt) - Date.parse(at("2026-10-04", "01:00")) === 7 * 3600000);
   // Past midnight is fine for a night shift
   assert.equal(planFinish(record, SYD, "2026-12-23", "02:00", now).ok, true);
   assert.equal(planFinish(record, SYD, "2026-12-22", "17:30", Date.parse(at("2026-12-22", "17:00"))).ok, false);

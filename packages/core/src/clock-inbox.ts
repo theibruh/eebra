@@ -120,8 +120,8 @@ export const LONGEST_SET_SHIFT_HOURS = 24;
 
 export type FinishPlan = { ok: true; finishAt: string } | { ok: false; message: string };
 
-// Checks a finish time a manager sets on a record closed with no clock out: after the clock in and every break
-// start, within 24 hours of the clock in, and not in the future.
+// Checks a finish time a manager sets on a record closed with no clock out: after the clock in and every break,
+// within 24 hours of the clock in, and not in the future.
 export function planFinish(
   record: { inAt: string; breaks: ClockBreak[] },
   zone: StoreTimeZone,
@@ -133,7 +133,13 @@ export function planFinish(
   const inAt = Date.parse(record.inAt);
   if (finish <= inAt) return { ok: false, message: `The finish must be after they clocked in at ${momentWords(zone, record.inAt)}` };
   for (const piece of record.breaks) {
-    if (finish < Date.parse(piece.startAt)) return { ok: false, message: `The finish must be after their break started at ${momentWords(zone, piece.startAt)}` };
+    // A finish inside a finished break would still take the whole break off, so it must come after the break.
+    // A break still going when they left ends at the finish.
+    const breakEdge = piece.endAt ?? piece.startAt;
+    if (finish < Date.parse(breakEdge)) {
+      const what = piece.endAt ? `their break ended at ${momentWords(zone, piece.endAt)}` : `their break started at ${momentWords(zone, piece.startAt)}`;
+      return { ok: false, message: `The finish must be after ${what}` };
+    }
   }
   if (finish - inAt > LONGEST_SET_SHIFT_HOURS * 3600000) return { ok: false, message: `The finish must be within ${LONGEST_SET_SHIFT_HOURS} hours of the clock in` };
   if (finish > nowMillis) return { ok: false, message: "The finish can't be in the future" };
@@ -234,7 +240,7 @@ export function noteWords(note: Pick<ClockNoteRecord, "kind" | "fullName" | "tim
       title: `${name} clocked in with no rostered shift`,
       detail: `Clocked in ${momentWords(zone, note.inAt)}`,
       question: "Approve these hours?",
-      hint: "Approve if they were asked to work. Not approved hours stay on record but aren't paid.",
+      hint: "Hours they worked must be paid. Don't approve only if they did no work, for example they clocked in by mistake.",
       choices: [
         { choice: "approve", label: "Approve" },
         { choice: "reject", label: "Don't approve" },
@@ -252,7 +258,7 @@ export function noteWords(note: Pick<ClockNoteRecord, "kind" | "fullName" | "tim
   }
   if (note.kind === "personHeld") {
     return {
-      title: `${name} is locked out of the kiosk`,
+      title: `${name} was locked out of the kiosk`,
       detail: `Too many wrong PINs on ${dayWords(localMomentIn(zone, Date.parse(note.createdAt)).date)}. Set a new PIN for them on the Staff page`,
       question: null,
       hint: null,
