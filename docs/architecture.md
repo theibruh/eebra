@@ -509,7 +509,40 @@ flowchart LR
 - A person may clock out mid shift and back in; the second record matches the same rostered shift. Part D must allow several records against one roster shift.
 - Kiosk page (`/kiosk`): store name and Eebra's clock (offset from `serverTime` on `/kiosk/me`), name tiles (search past 12 people), PIN pad (portrait stacked, landscape side by side, hardware keys work), the actions screen, a confirmation that goes back after 8 seconds, any other screen back to the names after 20 seconds without a tap, names read again every 5 minutes. Calls give up after 15 seconds; a lost connection says the tap might not have saved and to tap again (a repeat lands on `alreadyIn` and shows what is saved). No offline queue. Screen Wake Lock with a retry on the next tap and the tablet's own auto lock as the backup. The page adds `/kiosk.webmanifest` (full screen, start `/kiosk`) and the Apple home screen tags while it shows. Help explains Guided Access, screen pinning, kiosk browsers and lockable mounts. Leave kiosk mode signs in an owner of this business or a manager of this store, switches the kiosk off and forgets its key.
 
-Planned for parts C and D (see the overnight log in CLAUDE.md): `DECISION#` manager choices, `NOTE#` inbox items, overstay notes and actual hours in wages.
+## Kiosk clock in: the inbox, the bell and clock time decisions (Ticket 8 part C, 24 Dec 2026)
+
+Owners and managers get a bell in the header and an Inbox page. Notes are written in the same transaction as the kiosk tap they are about, so a saved punch always has its note and a note never points at a punch that wasn't saved. Overstays are worked out when the inbox is read and never stored. Decisions are their own records, one per kind per clock record, never edited or deleted; the clock record keeps its real times. No new AWS resources: one inbox load is about 4 queries per store plus a BatchGet of open records.
+
+```mermaid
+flowchart LR
+  subgraph Tablet[Wall tablet]
+    Tap[1 clock in or out]
+  end
+  subgraph Browser[Owner or manager browser]
+    Bell[4 bell count on load, focus and changes]
+    Inbox[5 Inbox page]
+    Dash[Dashboard: N clock times need a decision]
+  end
+  Tap -->|2 POST /kiosk/clock| Clock[/kiosk/clock/]
+  Clock -->|3 one transaction: TIME record plus NOTE when early, late, no shift, missing clock out| Table[(STORE partition)]
+  Bell -->|GET /inbox| InboxRoute[/inbox/]
+  Inbox -->|GET /inbox, POST /inbox/read| InboxRoute
+  InboxRoute -->|newest 50 notes, waiting notes on gsi1 DECIDE, open records for overstays| Table
+  Inbox -->|6 POST /stores/:storeId/times/:date/:staffId/:timeId/decision| Decide[decision route behind the store gate]
+  Decide -->|one transaction: DECISION put only if new, TIME still needs it, NOTE settled and taken off gsi1| Table
+  Dash -->|GET /attention pendingClockDecisions| Table
+```
+
+- Notes `STORE#<storeId>` / `NOTE#<createdAt>#<noteId>`: `kind` (`earlyStart`, `lateFinish`, `unrostered`, `missingClockOut`, `personHeld`), the person's id and name, the store time zone, the clock record key (`timeSK`, null for a lockout), its in, out and rostered times, minutes early or late, `readBy` (user ids, at most 120), `needsDecision`. A note waiting for a decision carries gsi1 `DECIDE#<storeId>` / `<createdAt>#<noteId>` until decided, so the waiting ones are one small query; deciding removes the index keys and sets `resolvedAt`, `resolvedByEmail`, `resolvedChoice`, `resolvedFinishAt`. The words are worked out on read (`noteWords` in `@eebra/core/clock-inbox`).
+- When notes are written: early start and clock in with no shift at clock in; late finish at clock out; missing clock out when a record open 16 hours is closed (next kiosk tap, the inbox read, or the person being deleted); a kiosk lockout when a person is held for a manager after three locks in a day (best effort, outside the lockout write). The clock record gains `noteKeys` (decision kind to note key) so a decision settles its note with a plain key.
+- `GET /inbox` (owners every store, managers their stores, staff 403, no query allowed) returns `notes` (newest 50 a store plus up to 200 waiting a store, newest first), `live` (open records past `rostered.endAt` plus the overstay minutes), `unreadCount`, `waitingCount` (the full count) and `serverTime`. It also closes forgotten clock outs it finds, so a manager hears about one even if the person never taps again.
+- `POST /inbox/read` `{ notes: [{ storeId, createdAt, noteId }] }` (1 to 100) adds the caller to `readBy`; notes from stores the caller can't see, other businesses or already read are skipped. Returns `{ marked }`.
+- `POST /stores/:storeId/times/:date/:staffId/:timeId/decision` `{ kind, choice, reason?, finishDate?, finishTime? }`: `earlyStart` `clockIn` or `rostered`, `lateFinish` `clockOut` or `rostered`, `unrostered` `approve` or `reject`, `missingClockOut` `setFinish` with the store's own date and time. A reason (up to 200 characters) is needed for `rostered`, `reject` and `setFinish`. A set finish must be after the clock in and every break, within 24 hours and not in the future. 404 for a record not in this store or business, 409 for a kind the record doesn't need (or a finish on a record that has its clock out) and for a second decision (the answer names who decided and what). Saved as `DECISION#<date>#<staffId>#<timeId>#<kind>` with `choice`, `reason`, `finishAt`, `decidedAt`, `decidedByUserId`, `decidedByEmail`.
+- `/attention` sends `pendingClockDecisions` per store (gsi1 keys only), shown on the Dashboard as "N clock times need a decision" linking to `/inbox?store=ID`.
+- Store delete: lockout notes don't block it and are removed after the store goes; anything with clock records still can't be deleted.
+- Web: the bell (`InboxBell` in `AppFrame`) counts waiting decisions, new notes that need none and overstays, from one shared answer reused for a minute, asked again on focus, tab return and after any change, never on a timer. The Inbox page (`pages/InboxPage.tsx`) has Waiting and All, a store filter for owners with several stores, a "Still clocked in past their finish" box, and each note's choices inline: a tap opens "Yes, save" with the reason field (and day and time for a missing clock out). Only notes on screen are marked read. First time tip `inboxDecide`.
+
+Planned for part D (see the overnight log in CLAUDE.md): actual hours in wages from `TIME#` and `DECISION#`, and staff seeing their logged hours.
 
 ## Data model
 
@@ -528,8 +561,10 @@ One DynamoDB table, keys `PK` and `SK`, plus index `gsi1` on `GSI1PK` and `GSI1S
 | Change agreement | `STORE#<storeId>` | `AGREE#<weekStart>#<publishAt>#<date>#<staffId>` | `POST /my/roster/agreements`, one per change a person agreed to, with `userId`, `email`, `agreedAt` and a copy of the change, never changed |
 | Kiosk device | `STORE#<storeId>` | `KIOSK#<deviceId>` | `/stores/:storeId/kiosks`. `label`, `keyHash` (SHA-256, never returned), `createdByEmail`, `lastSeenAt`, `revokedAt` (never undone), `pinLockout` and `pinLockVersion` (wrong PINs on this kiosk) |
 | Kiosk PIN | `STORE#<storeId>` | `PIN#<staffId>` | `/stores/:storeId/pins`. `pinHash`, `pinSalt`, `pinScheme` (scrypt, never returned), `setAt`, `setByEmail`, `pinLockout`, `pinLockVersion`. Deleted with the person |
-| Clock record | `STORE#<storeId>` | `TIME#<date>#<staffId>#<timeId>` | `POST /kiosk/clock`. `date` is the matched roster shift's day, else the store's date at clock in. `inAt`, `breaks` (`startAt`, `endAt`), `outAt`, `status` (`open`, `closed`, `noClockOut`), `punches` (action, time, kiosk), `rostered` (the shift at clock in, with real `startAt` and `endAt`) or null, `earlyStartMinutes`, `lateFinishMinutes`, `needsDecision`, the store's window and overstay minutes at clock in, `fullName` at clock in, `version`. Times never rounded or edited |
+| Clock record | `STORE#<storeId>` | `TIME#<date>#<staffId>#<timeId>` | `POST /kiosk/clock`. `date` is the matched roster shift's day, else the store's date at clock in. `inAt`, `breaks` (`startAt`, `endAt`), `outAt`, `status` (`open`, `closed`, `noClockOut`), `punches` (action, time, kiosk), `rostered` (the shift at clock in, with real `startAt` and `endAt`) or null, `earlyStartMinutes`, `lateFinishMinutes`, `needsDecision`, `noteKeys`, the store's window and overstay minutes at clock in, `fullName` at clock in, `version`. Times never rounded or edited |
 | Open clock pointer | `STORE#<storeId>` | `OPENTIME#<staffId>` | `POST /kiosk/clock`. `timeSK` of the person's one open record; put at clock in only if missing, deleted at clock out |
+| Inbox note | `STORE#<storeId>` | `NOTE#<createdAt>#<noteId>` (gsi1 `DECIDE#<storeId>` / `<createdAt>#<noteId>` while waiting) | the kiosk clock routes, the inbox read and staff delete. `kind`, person, clock record key, times, `readBy`, `resolvedAt` and choice once decided |
+| Clock decision | `STORE#<storeId>` | `DECISION#<date>#<staffId>#<timeId>#<kind>` | `POST /stores/:storeId/times/.../decision`. `choice`, `reason`, `finishAt`, who and when. One per kind per clock record, never changed |
 
 A roster shift keeps a copy of the template's name, times and break taken at assign time, so editing a template never changes an existing roster. It can also hold two wage ticks, `extraHoursAgreed` and `noSchoolToday` (missing reads as false). A sick call is saved on the shift as `absence` `{ reason, note, paidLeave, recordedAt, recordedByEmail }`, and a replacement shift can carry `coversStaffId`, the person it covers for. Paid hours are calculated with `measureShift` on read. Loading a week is one Query over the key range from three weeks before to the week after, which returns the header, every shift of the week and the nearby shifts the wage estimate needs. There is one shift per staff member per day.
 
