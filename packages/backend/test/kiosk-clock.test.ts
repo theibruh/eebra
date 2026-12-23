@@ -287,6 +287,13 @@ describe("kiosk clock in and out", () => {
     assert.equal((await clock(made.key, "clockOut", world.staffA1Other, "5937")).status, 404);
   });
 
+  it("gives the kiosk its org and the server's time for the wall clock", async () => {
+    const made = await makeKiosk();
+    const me = await kioskCall("GET", "/kiosk/me", made.key);
+    assert.equal(me.body.orgId, world.a.orgId);
+    assert.ok(Math.abs(Date.parse(me.body.serverTime) - Date.now()) < 5000);
+  });
+
   it("refuses a store with no state before any PIN is counted, and odd bodies plainly", async () => {
     const made = await makeKiosk();
     await setPin(world.staffA1, "4821");

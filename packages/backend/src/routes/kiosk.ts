@@ -80,9 +80,14 @@ kioskRouter.get("/me", async (_req, res) => {
     .filter((person) => withPin.has(person.staffId))
     .map((person) => ({ staffId: person.staffId, displayName: kioskDisplayName(person.fullName) }))
     .sort((left, right) => left.displayName.localeCompare(right.displayName));
+  res.set("Cache-Control", "no-store");
   res.json({
+    // The org, so leaving kiosk mode can check the person signing in belongs to this business
+    orgId: kiosk.orgId,
     storeId: kiosk.storeId,
     storeName: kiosk.store.name,
+    // Eebra's own clock, so the wall clock shows the time punches are saved with, not the tablet's
+    serverTime: new Date().toISOString(),
     timeZone: storeTimeZone(kiosk.store),
     label: kiosk.device.label,
     staff: people,
