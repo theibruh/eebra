@@ -409,7 +409,7 @@ export function RosterPage() {
   const [saveProblem, setSaveProblem] = useState("");
   const [filling, setFilling] = useState(false);
   // Remembers the week it was for, so the line disappears when the week changes
-  const [fillResult, setFillResult] = useState<{ key: string; text: string; skipped: SkippedShift[] } | null>(null);
+  const [fillResult, setFillResult] = useState<{ key: string; text: string } | null>(null);
   // The shift whose tick box is open under the desktop grid, remembered with its week so it closes on a week change
   // dayOff says whether it was opened from the "Rostered day off?" link or from a chip
   const [openTick, setOpenTick] = useState<{ key: string; cell: string; dayOff: boolean } | null>(null);
@@ -1381,7 +1381,7 @@ export function RosterPage() {
         return { ...current, shifts: [...kept, ...result.added] };
       });
       if (shownWeekKey.current === fillingFor) {
-        setFillResult({ key: fillingFor, text: describeFill(result.added.length, result.skipped), skipped: fillSkipsToName(result.skipped) });
+        setFillResult({ key: fillingFor, text: describeFill(result.added.length, result.skipped) });
       }
     } catch (caught) {
       if (shownWeekKey.current !== fillingFor) return;
@@ -1975,15 +1975,13 @@ export function RosterPage() {
               <button type="button" className="primaryButton" disabled>
                 Nothing to fill
               </button>
-              {/* After a fill, the result line below carries the same list */}
-              {!fillResultShown && <FillSkipList skips={fillSkipsToMention} names={staffNames} />}
+              <FillSkipList skips={fillSkipsToMention} names={staffNames} />
             </div>
           )}
 
           {fillResult && fillResultShown && (
             <div className="bannerNotice rosterFillDone">
               <p role="status">{fillResult.text}</p>
-              <FillSkipList skips={fillResult.skipped} names={staffNames} />
             </div>
           )}
 
