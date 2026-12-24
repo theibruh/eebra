@@ -6,7 +6,15 @@ const PAGE_WAIT_MS = 4000;
 // The same file must be found whichever headers it is asked for with (servers often answer "Vary: Origin")
 const ANY = { ignoreVary: true };
 
-self.addEventListener("install", () => self.skipWaiting());
+// The tablet is already on the kiosk page when this starts, so the page is fetched once more to keep it from day one
+self.addEventListener("install", (event) => {
+  event.waitUntil(
+    fetch(PAGE, { cache: "no-store" })
+      .then((reply) => (reply.ok ? keepPage(reply) : undefined))
+      .catch(() => undefined)
+      .then(() => self.skipWaiting()),
+  );
+});
 
 self.addEventListener("activate", (event) => {
   event.waitUntil(

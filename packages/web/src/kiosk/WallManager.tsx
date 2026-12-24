@@ -86,6 +86,11 @@ export function WallLeave({ me, onClose }: { me: KioskMe; onClose: () => void })
     if (busy) return;
     setBusy(true);
     setProblem("");
+    // Every way out of here but leaving for good signs the person out again, so nobody's session is left on the wall
+    const signBackOut = async () => {
+      await signOut().catch(() => undefined);
+      forgetWhoAmI();
+    };
     try {
       // A sign in left behind on the tablet would get in the way
       await signOut().catch(() => undefined);
@@ -112,6 +117,8 @@ export function WallLeave({ me, onClose }: { me: KioskMe; onClose: () => void })
         try {
           await revokeKiosk(me.storeId, deviceId);
         } catch {
+          await signBackOut();
+          setPassword("");
           setProblem("Couldn't switch the kiosk off. Check the Wi-Fi and try again");
           setBusy(false);
           return;
@@ -123,6 +130,7 @@ export function WallLeave({ me, onClose }: { me: KioskMe; onClose: () => void })
       await recheck();
       navigate("/kiosks", { replace: true });
     } catch (caught) {
+      await signBackOut();
       setPassword("");
       setBusy(false);
       const name = caught instanceof Error ? caught.name : "";

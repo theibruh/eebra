@@ -223,7 +223,7 @@
   min-width: 0;
   overflow-wrap: anywhere;
   display: -webkit-box;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
@@ -380,6 +380,7 @@ li:nth-child(3n) .wallFace { background: var(--cream-warm); color: var(--charcoa
 .wallFuse span { display: block; height: 100%; background: var(--teal); transform-origin: left; }
 .wallCentre { flex: 1 0 auto; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 18px; max-width: 620px; }
 
+.wall h1:focus { outline: none; }
 .wallSlotWords { min-width: 0; }
 .wallDateShort { display: none; }
 .wallNotice-amber { background: var(--wall-amber); color: var(--wall-amber-ink); }

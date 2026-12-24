@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { BREAK_CEILINGS, longRestBreakMinutes } from "@eebra/core/clock-times";
+import { BREAK_CEILINGS, longRestBreakMinutes, oddMealBreaks } from "@eebra/core/clock-times";
 import type { StoreTimeZone } from "@eebra/core/kiosk";
 import { formatClockTime, formatDuration } from "@eebra/core/shift-math";
 import { KioskRejection, sendKioskClock, type KioskClockAction, type KioskClockDone, type KioskClockSummary, type KioskStatus } from "../api-client";
@@ -216,6 +216,8 @@ export function WallDay({ kioskKey, zone, offset, pin, status: initialStatus, on
   const breakName = running?.kind ? `${running.kind} break` : "break";
   const looks = slotLooks(zone, status);
   const longRest = running?.kind === "rest" && longRestBreakMinutes([running], now).length > 0;
+  // A meal break someone forgot to end: it is all unpaid, so they hear about it before anything is saved
+  const longMeal = running && oddMealBreaks([running], now).some((odd) => odd.kind === "long") ? running : null;
   let standingWords = "You're clocked in";
   if (!status.open) standingWords = "You're not clocked in";
   else if (running) standingWords = running.kind ? `You're on a ${breakName}` : "You're on a break";
@@ -242,6 +244,11 @@ export function WallDay({ kioskKey, zone, offset, pin, status: initialStatus, on
       {status.missedClockOut && <p className="wallNotice wallNotice-amber">{status.missedClockOut}</p>}
       {!status.open && !status.shift && <p className="wallNotice">You're not on the roster right now. You can still start, and your manager will check it</p>}
       {longRest && <p className="wallNotice">This has been a long rest break. If it was your meal break, tell your manager</p>}
+      {longMeal && (
+        <p className="wallNotice wallNotice-amber">
+          Your meal break has run since {storeTime(zone, longMeal.startAt)}, {formatDuration(breakMinutes(longMeal, now))} unpaid. If you went back to work, tell your manager
+        </p>
+      )}
       {problem && (
         <p className="wallProblem" role="alert">
           {problem}

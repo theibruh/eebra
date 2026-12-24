@@ -1,7 +1,8 @@
 import { Component, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
+import { signOut } from "aws-amplify/auth";
 import type { StoreTimeZone } from "@eebra/core/kiosk";
-import { ApiRejection, fetchKioskMe, type KioskClockDone, type KioskMe, type KioskStatus } from "../api-client";
+import { ApiRejection, fetchKioskMe, forgetWhoAmI, type KioskClockDone, type KioskMe, type KioskStatus } from "../api-client";
 import { clearKioskKey, readKioskKey } from "../kiosk-key";
 import { useKioskHeadTags, useKioskShell, useSelfUpdate, useStayOnKiosk, useWakeLock } from "../kiosk/kiosk-hooks";
 import { WallDay, WallDone, doneTone } from "../kiosk/WallDay";
@@ -61,6 +62,13 @@ function Wall() {
   useSelfUpdate(ready && screen.kind === "names");
   const wakeLockHeld = useWakeLock(ready);
 
+  // A kiosk never has anyone signed in behind it, even if a sign out was cut off by a power cut
+  useEffect(() => {
+    if (!readKioskKey()) return;
+    forgetWhoAmI();
+    signOut().catch(() => undefined);
+  }, []);
+
   useEffect(() => {
     const key = readKioskKey();
     if (!key) {
@@ -106,6 +114,8 @@ function Wall() {
     const onDrop = () => setOffline(true);
     const onWake = () => {
       if (document.visibilityState === "visible") setAttempt((n) => n + 1);
+      // Timers can stop while a tablet sleeps, so nobody's screen or PIN is left waiting for it to wake
+      else setScreen((current) => (current.kind === "help" || current.kind === "leave" ? current : { kind: "names" }));
     };
     window.addEventListener("offline", onDrop);
     document.addEventListener("visibilitychange", onWake);
@@ -136,6 +146,8 @@ function Wall() {
     const wait = screen.kind === "done" ? DONE_MS : screen.kind === "leave" || screen.kind === "help" ? IDLE_MS * 6 : IDLE_MS;
     let timer = window.setTimeout(backToNames, wait);
     const restart = () => {
+      // The bar on the saved screen runs once, so its timer does too
+      if (screen.kind === "done") return;
       window.clearTimeout(timer);
       timer = window.setTimeout(backToNames, wait);
     };
@@ -146,6 +158,14 @@ function Wall() {
       for (const name of events) window.removeEventListener(name, restart);
     };
   }, [screen, backToNames]);
+
+  // Screen readers and keyboards start at the top of each new screen
+  const task = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const heading = task.current?.querySelector("h1");
+    heading?.setAttribute("tabindex", "-1");
+    heading?.focus({ preventScroll: true });
+  }, [screen.kind]);
 
   const forget = useCallback(() => {
     clearKioskKey();
@@ -269,7 +289,7 @@ function Wall() {
     <main className="wall">
       <WallPanel storeName={me.storeName} zone={zone} offset={clockOffset} onHelp={screen.kind === "names" ? showHelp : undefined} />
       {/* A new key per screen, so each one starts scrolled to the top */}
-      <section key={screen.kind} className="wallTask" data-tone={screen.kind === "done" ? doneTone(screen.done) : undefined}>
+      <section key={screen.kind} ref={task} className="wallTask" data-tone={screen.kind === "done" ? doneTone(screen.done) : undefined}>
         <div className="wallBody">{body()}</div>
       </section>
     </main>

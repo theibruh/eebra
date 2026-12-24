@@ -1,4 +1,4 @@
-import { breakWords, longRestBreakMinutes } from "@eebra/core/clock-times";
+import { breakWords, longRestBreakMinutes, oddMealBreaks } from "@eebra/core/clock-times";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { decidedWords, timeWords } from "@eebra/core/clock-inbox";
@@ -115,8 +115,12 @@ function flagsOf(record: ClockTimeRecordView, decisions: ClockTimeDecisionView[]
   if ((record.lateFinishMinutes ?? 0) > 0) {
     flags.push({ text: `${formatDuration(record.lateFinishMinutes!)} late finish`, tone: waiting("lateFinish") ? "amber" : "teal" });
   }
+  // A break nobody ended before a forgotten clock out has no length yet: the finish a manager sets decides it
+  const breaks = record.status === "open" && !record.forgotten ? record.breaks : record.breaks.filter((piece) => piece.endAt !== null);
   // Paid in full, but perhaps the wrong slot was tapped for a meal break
-  for (const minutes of longRestBreakMinutes(record.breaks, Date.now())) flags.push({ text: `${formatDuration(minutes)} rest break, paid`, tone: "amber" });
+  for (const minutes of longRestBreakMinutes(breaks, Date.now())) flags.push({ text: `${formatDuration(minutes)} rest break, paid`, tone: "amber" });
+  // Unpaid, but the length says the wrong slot was tapped or the break was never ended
+  for (const odd of oddMealBreaks(breaks, Date.now())) flags.push({ text: `${formatDuration(odd.minutes)} meal break, unpaid`, tone: "amber" });
   if (record.status === "noClockOut" || record.forgotten) flags.push({ text: "No clock out", tone: waiting("missingClockOut") || record.forgotten ? "red" : "teal" });
   if (record.overstayMinutesNow !== null) flags.push({ text: `${formatDuration(record.overstayMinutesNow)} past their finish`, tone: "red" });
   return flags;

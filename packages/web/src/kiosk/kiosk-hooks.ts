@@ -117,6 +117,8 @@ export function useStayOnKiosk(active: boolean) {
 }
 
 const UPDATE_CHECK_MS = 30 * 60_000;
+// How long before the same version may be tried again, when the first reload came up on the old page
+const UPDATE_RETRY_MS = 6 * 60 * 60_000;
 const UPDATE_TRIED_KEY = "eebra.kioskUpdateTried";
 
 function appScriptOf(html: string): string | null {
@@ -124,7 +126,7 @@ function appScriptOf(html: string): string | null {
 }
 
 // A wall tablet is never reloaded by hand, so while it rests on the names it looks for a newer Eebra twice an hour
-// and reloads into it. Each new version is tried once, so a half finished release can't make it reload in circles.
+// and reloads into it. Each new version is tried once every few hours, so a half finished release can't make it reload in circles.
 export function useSelfUpdate(resting: boolean) {
   const lastCheck = useRef(Date.now());
   const check = useCallback(async () => {
@@ -134,8 +136,10 @@ export function useSelfUpdate(resting: boolean) {
       const reply = await fetch("/kiosk", { cache: "no-store" });
       if (!running || !reply.ok) return false;
       const latest = appScriptOf(await reply.text());
-      if (!latest || latest === running || sessionStorage.getItem(UPDATE_TRIED_KEY) === latest) return false;
-      sessionStorage.setItem(UPDATE_TRIED_KEY, latest);
+      if (!latest || latest === running) return false;
+      const [triedScript, triedAt] = (sessionStorage.getItem(UPDATE_TRIED_KEY) ?? "").split("|");
+      if (triedScript === latest && Date.now() - Number(triedAt) < UPDATE_RETRY_MS) return false;
+      sessionStorage.setItem(UPDATE_TRIED_KEY, `${latest}|${Date.now()}`);
       return true;
     } catch {
       // No Wi-Fi or storage switched off: looked for again next time
