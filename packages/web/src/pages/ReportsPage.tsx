@@ -5,12 +5,14 @@ import { addDays, weekStartFor } from "@eebra/core/roster-week";
 import {
   costCsv,
   costReportWeeks,
+  costXlsx,
+  LEFT_OUT_WORDS,
   monthRange,
   payrollCsv,
   payrollExport,
+  payrollXlsx,
   summarisePeriod,
   weeksCovering,
-  type LeftOutReason,
   type ReportRange,
 } from "@eebra/core/wage-report";
 import { AppFrame } from "../components/AppFrame";
@@ -26,8 +28,8 @@ import "./roster-page.css";
 import "./reports-page.css";
 
 // Wage cost reports (Ticket 10, option A from the mockup): pick a store and a week or a month, see each person's
-// estimated wage cost as rostered and as clocked side by side, and download the wage cost CSV or the worked hours
-// CSV for a payroll provider. Everything is worked out in the browser from one report read; nothing about money
+// estimated wage cost as rostered and as clocked side by side, and download the wage cost or the worked
+// hours for a payroll provider, each as an Excel file to read or a CSV to load into other software. Everything is worked out in the browser from one report read; nothing about money
 // is stored.
 
 type Mode = "week" | "month";
@@ -64,22 +66,22 @@ function monthFrom(today: string, offset: number): string {
   return `${Math.floor(index / 12)}-${String((index % 12) + 1).padStart(2, "0")}`;
 }
 
-const LEFT_OUT_WORDS: Record<LeftOutReason, string> = {
-  noState: "the store has no state set",
-  notFinished: "isn't over yet, or someone is still clocked in",
-  noClockTimes: "has no clock times",
-};
-
 function fileSafe(text: string): string {
   return text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "store";
 }
 
-// Saves text as a file through the browser. Nothing leaves the device.
-function download(fileName: string, text: string): void {
-  const url = URL.createObjectURL(new Blob([text], { type: "text/csv;charset=utf-8" }));
+type FileKind = "xlsx" | "csv";
+const FILE_TYPES: Record<FileKind, string> = {
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  csv: "text/csv;charset=utf-8",
+};
+
+// Saves a file through the browser. Nothing leaves the device.
+function download(name: string, kind: FileKind, content: string | Uint8Array<ArrayBuffer>): void {
+  const url = URL.createObjectURL(new Blob([content], { type: FILE_TYPES[kind] }));
   const link = document.createElement("a");
   link.href = url;
-  link.download = fileName;
+  link.download = `${name}.${kind}`;
   document.body.appendChild(link);
   link.click();
   link.remove();
@@ -137,6 +139,8 @@ export function ReportsPage() {
       store: chosenStore,
       people: load.staff,
       shifts: report.shifts,
+      rosterTicks: [...report.shifts, ...report.notPublished],
+      rosterWeeks: report.rosterWeeks,
       templatePaidMinutes: new Map(load.templates.map((template) => [template.templateId, template.paidMinutes])),
       zone: report.timeZone,
       records: report.records,
@@ -160,14 +164,14 @@ export function ReportsPage() {
   const exported = computed?.exported ?? null;
   const storeToday = load.report?.timeZone ? localMomentIn(load.report.timeZone, Date.parse(load.report.serverTime)).date : today;
 
-  function downloadCosts() {
+  function downloadCosts(kind: FileKind) {
     if (!period || !chosenStore) return;
-    download(`eebra-wage-cost-${fileSafe(chosenStore.name)}-${range.from}-to-${range.to}.csv`, costCsv(period, chosenStore.name, nameOf));
+    download(`eebra-wage-cost-${fileSafe(chosenStore.name)}-${range.from}-to-${range.to}`, kind, (kind === "xlsx" ? costXlsx : costCsv)(period, chosenStore.name, nameOf));
   }
 
-  function downloadHours() {
+  function downloadHours(kind: FileKind) {
     if (!exported || !chosenStore) return;
-    download(`eebra-worked-hours-${fileSafe(chosenStore.name)}-${range.from}-to-${range.to}.csv`, payrollCsv(exported, chosenStore.name, nameOf));
+    download(`eebra-worked-hours-${fileSafe(chosenStore.name)}-${range.from}-to-${range.to}`, kind, (kind === "xlsx" ? payrollXlsx : payrollCsv)(exported, chosenStore.name, nameOf));
   }
 
   const people = period ? [...period.people].sort((left, right) => nameOf(left.staffId).localeCompare(nameOf(right.staffId))) : [];
@@ -286,7 +290,7 @@ export function ReportsPage() {
             <>
               {!storeCostable && <p className="bannerNotice">Set this store's award and state on the Stores page to see wage estimates. Hours still show.</p>}
               <p className="reportsQuiet">
-                Estimated wage cost, not payroll. Rostered is the roster as it stands now.{" "}
+                Estimated wage cost, not payroll. {period.rosterUsed}{" "}
                 {clockedShown
                   ? `Clocked: ${period.weeksWithClockTimes} of ${period.weekCount} ${period.weekCount === 1 ? "week has" : "weeks have"} clock times.`
                   : "No clock times in this period yet."}
@@ -387,14 +391,25 @@ export function ReportsPage() {
 
               <section className="readCard reportsExport">
                 <h2 className="cardTitle">Downloads</h2>
-                <div className="storeFormActions">
-                  <button type="button" className="secondaryButton" onClick={downloadCosts} disabled={people.length === 0}>
-                    Download wage cost CSV
-                  </button>
-                  <button type="button" className="primaryButton" onClick={downloadHours} disabled={hoursRows === 0}>
-                    Download worked hours for payroll
-                  </button>
-                </div>
+                <p className="reportsQuiet">Excel to read, check or print. CSV to load into payroll or other software.</p>
+                {(
+                  [
+                    { title: "Wage cost", save: downloadCosts, empty: people.length === 0 },
+                    { title: "Worked hours for payroll", save: downloadHours, empty: hoursRows === 0 },
+                  ] as const
+                ).map((file) => (
+                  <div key={file.title} className="reportsFile" role="group" aria-label={file.title}>
+                    <h3 className="reportsFileTitle">{file.title}</h3>
+                    <div className="storeFormActions">
+                      <button type="button" className="primaryButton" onClick={() => file.save("xlsx")} disabled={file.empty}>
+                        Excel
+                      </button>
+                      <button type="button" className="secondaryButton" onClick={() => file.save("csv")} disabled={file.empty}>
+                        CSV
+                      </button>
+                    </div>
+                  </div>
+                ))}
                 <p className="reportsQuiet">
                   Worked hours are for your payroll provider, not a payslip: clock times after your decisions, never roster hours, split by day and pay type
                   with allowances as amounts.
