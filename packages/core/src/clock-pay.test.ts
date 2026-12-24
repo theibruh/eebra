@@ -160,6 +160,23 @@ test("no rostered shift: nothing until approved, nothing when not approved", () 
   assert.equal(approved.paidMinutes, 240);
 });
 
+test("a break with a kind goes by its kind, whatever its length", () => {
+  const during = (kind: "meal" | "rest", from: string, to: string) => ({ startAt: at(TUESDAY, from), endAt: at(TUESDAY, to), kind });
+  // A 20 minute meal break is unpaid and a 45 minute rest break is paid in full
+  const pay = recordPay(record({ breaks: [during("meal", "10:00", "10:20"), during("rest", "11:00", "11:45")] }), [], AFTER_WEEK);
+  assert.equal(pay.unpaidBreakMinutes, 20);
+  assert.equal(pay.paidMinutes, 220);
+  // Clocked out while on a meal break: the break ends with the shift and none of it is paid
+  const left = recordPay(record({ breaks: [during("meal", "12:30", "13:00")] }), [], AFTER_WEEK);
+  assert.equal(left.paidMinutes, 210);
+  // A forgotten clock out during a rest break is paid up to the finish the manager sets, a meal break is not
+  const forgotten = (kind: "meal" | "rest") =>
+    record({ outAt: null, status: "noClockOut", breaks: [{ startAt: at(TUESDAY, "12:00"), endAt: null, kind }], needsDecision: ["missingClockOut"] });
+  const finish = [decision("missingClockOut", "setFinish", { finishAt: at(TUESDAY, "13:00") })];
+  assert.equal(recordPay(forgotten("rest"), finish, AFTER_WEEK).paidMinutes, 240);
+  assert.equal(recordPay(forgotten("meal"), finish, AFTER_WEEK).paidMinutes, 180);
+});
+
 test("no clock out: nothing until a finish is set, and a break still going ends at that finish", () => {
   const forgotten = record({ outAt: null, status: "noClockOut", breaks: [{ startAt: at(TUESDAY, "12:00"), endAt: null }], needsDecision: ["missingClockOut"] });
   assert.equal(recordPay(forgotten, [], AFTER_WEEK).status, "waitingFinish");

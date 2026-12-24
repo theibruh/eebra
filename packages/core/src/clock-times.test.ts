@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  BREAK_CEILING,
+  BREAK_CEILINGS,
   DEFAULT_KIOSK_SETTINGS,
   allowedActions,
   candidateDates,
@@ -10,7 +10,9 @@ import {
   earlyStartMinutes,
   isClockAction,
   isStaleOpen,
+  isUnpaidBreak,
   kioskSettingsOf,
+  longRestBreakMinutes,
   lateFinishMinutes,
   matchRosteredShift,
   mergeKioskSettings,
@@ -45,32 +47,44 @@ test("kiosk settings read with defaults and refuse odd values", () => {
   });
 });
 
-test("a day of moves: in, break, back, out", () => {
+test("a day of moves: in, meal break, back, rest break, back, out", () => {
   assert.equal(isClockAction("clockIn"), true);
   assert.equal(isClockAction("clockin"), false);
+  // The old untyped break is gone from the kiosk
+  assert.equal(isClockAction("breakStart"), false);
   assert.equal(clockStateOf(null), "out");
   assert.deepEqual(allowedActions(null), ["clockIn"]);
 
   const opened = planClockAction(null, "clockIn", "2027-01-04T22:00:00.000Z", SYD);
   assert.deepEqual(opened, { ok: true, kind: "open", inAt: "2027-01-04T22:00:00.000Z" });
   let open: OpenClock = { inAt: "2027-01-04T22:00:00.000Z", breaks: [] };
-  assert.deepEqual(allowedActions(open), ["breakStart", "clockOut"]);
+  assert.deepEqual(allowedActions(open), ["mealStart", "restStart", "clockOut"]);
 
-  const breakStart = planClockAction(open, "breakStart", "2027-01-05T02:00:00.000Z", SYD);
-  assert.ok(breakStart.ok && breakStart.kind === "update");
-  open = { ...open, breaks: breakStart.breaks };
+  const mealStart = planClockAction(open, "mealStart", "2027-01-05T02:00:00.000Z", SYD);
+  assert.ok(mealStart.ok && mealStart.kind === "update");
+  open = { ...open, breaks: mealStart.breaks };
   assert.equal(clockStateOf(open), "onBreak");
   assert.deepEqual(allowedActions(open), ["breakEnd", "clockOut"]);
   // The original record is not changed by planning
-  assert.equal(open.breaks[0]!.endAt, null);
+  assert.deepEqual(open.breaks, [{ startAt: "2027-01-05T02:00:00.000Z", endAt: null, kind: "meal" }]);
 
   const breakEnd = planClockAction(open, "breakEnd", "2027-01-05T02:30:00.000Z", SYD);
   assert.ok(breakEnd.ok && breakEnd.kind === "update");
   open = { ...open, breaks: breakEnd.breaks };
   assert.equal(clockStateOf(open), "in");
+  assert.equal(open.breaks[0]!.kind, "meal", "ending keeps the kind");
+
+  // Ending the break ends whichever one is going
+  const restStart = planClockAction(open, "restStart", "2027-01-05T04:00:00.000Z", SYD);
+  assert.ok(restStart.ok && restStart.kind === "update");
+  const restEnd = planClockAction({ ...open, breaks: restStart.breaks }, "breakEnd", "2027-01-05T04:10:00.000Z", SYD);
+  assert.ok(restEnd.ok && restEnd.kind === "update");
+  open = { ...open, breaks: restEnd.breaks };
+  assert.deepEqual(open.breaks.map((piece) => piece.kind), ["meal", "rest"]);
 
   const out = planClockAction(open, "clockOut", "2027-01-05T06:00:00.000Z", SYD);
   assert.ok(out.ok && out.kind === "close");
+  // Eight hours, less the unpaid 30 minute meal break. The rest break is paid time, so it stays in.
   assert.equal(workedMinutes({ inAt: open.inAt, breaks: out.breaks, outAt: out.outAt }, "2027-01-05T09:00:00.000Z"), 7 * 60 + 30);
 });
 
@@ -79,11 +93,16 @@ test("double taps and wrong moves are refused with what already happened", () =>
   const twice = planClockAction(open, "clockIn", "2027-01-04T21:51:02.000Z", SYD);
   assert.deepEqual(twice, { ok: false, reason: "alreadyIn", message: "You're already clocked in, since 8:51am" });
   assert.equal((planClockAction(null, "clockOut", "2027-01-04T22:00:00.000Z", SYD) as { reason: string }).reason, "notIn");
-  assert.equal((planClockAction(null, "breakStart", "2027-01-04T22:00:00.000Z", SYD) as { reason: string }).reason, "notIn");
+  assert.equal((planClockAction(null, "mealStart", "2027-01-04T22:00:00.000Z", SYD) as { reason: string }).reason, "notIn");
   assert.equal((planClockAction(open, "breakEnd", "2027-01-04T22:00:00.000Z", SYD) as { reason: string }).reason, "notOnBreak");
-  const onBreak: OpenClock = { ...open, breaks: [{ startAt: "2027-01-05T01:00:00.000Z", endAt: null }] };
-  const again = planClockAction(onBreak, "breakStart", "2027-01-05T01:00:01.000Z", SYD);
-  assert.deepEqual(again, { ok: false, reason: "alreadyOnBreak", message: "You're already on a break, since 12:00pm" });
+  const onBreak: OpenClock = { ...open, breaks: [{ startAt: "2027-01-05T01:00:00.000Z", endAt: null, kind: "meal" }] };
+  const again = planClockAction(onBreak, "mealStart", "2027-01-05T01:00:01.000Z", SYD);
+  assert.deepEqual(again, { ok: false, reason: "alreadyOnBreak", message: "You're already on a meal break, since 12:00pm" });
+  // The other kind of break waits until this one ends, and says which one is going
+  assert.deepEqual(planClockAction(onBreak, "restStart", "2027-01-05T01:00:01.000Z", SYD), again);
+  // A break left open from before kinds existed still reads right
+  const old: OpenClock = { ...open, breaks: [{ startAt: "2027-01-05T01:00:00.000Z", endAt: null }] };
+  assert.match((planClockAction(old, "restStart", "2027-01-05T01:00:01.000Z", SYD) as { message: string }).message, /already on a break, since/);
 });
 
 test("clocking out on a break ends the break at the same moment", () => {
@@ -94,14 +113,29 @@ test("clocking out on a break ends the break at the same moment", () => {
   assert.equal(workedMinutes({ inAt: onBreak.inAt, breaks: out.breaks, outAt: out.outAt }, out.outAt), 180);
 });
 
-test("breaks stop at the ceiling, and clock out is still offered", () => {
-  const breaks = Array.from({ length: BREAK_CEILING }, (_, index) => ({
-    startAt: `2027-01-05T0${index}:00:00.000Z`,
-    endAt: `2027-01-05T0${index}:10:00.000Z`,
-  }));
-  const open: OpenClock = { inAt: "2027-01-04T22:00:00.000Z", breaks };
-  assert.deepEqual(allowedActions(open), ["clockOut"]);
-  assert.equal((planClockAction(open, "breakStart", "2027-01-05T06:00:00.000Z", SYD) as { reason: string }).reason, "tooManyBreaks");
+test("each kind of break stops at its own ceiling, and clock out is still offered", () => {
+  const taken = (kind: "meal" | "rest") =>
+    Array.from({ length: BREAK_CEILINGS[kind] }, (_, index) => ({ startAt: `2027-01-05T0${index}:00:00.000Z`, endAt: `2027-01-05T0${index}:10:00.000Z`, kind }));
+  const meals: OpenClock = { inAt: "2027-01-04T22:00:00.000Z", breaks: taken("meal") };
+  assert.deepEqual(allowedActions(meals), ["restStart", "clockOut"]);
+  const refused = planClockAction(meals, "mealStart", "2027-01-05T06:00:00.000Z", SYD) as { reason: string; message: string };
+  assert.equal(refused.reason, "tooManyBreaks");
+  assert.match(refused.message, /That's 3 meal breaks this shift/);
+  assert.equal(planClockAction(meals, "restStart", "2027-01-05T06:00:00.000Z", SYD).ok, true);
+  const both: OpenClock = { ...meals, breaks: [...taken("meal"), ...taken("rest")] };
+  assert.deepEqual(allowedActions(both), ["clockOut"]);
+});
+
+test("meal breaks are unpaid and rest breaks paid whatever their length, old ones go by length, and a long rest break is noticed", () => {
+  const startAt = "2027-01-05T00:00:00.000Z";
+  const after = (minutes: number) => Date.parse(startAt) + minutes * 60000;
+  assert.equal(isUnpaidBreak({ startAt, endAt: null, kind: "meal" }, after(1)), true);
+  assert.equal(isUnpaidBreak({ startAt, endAt: null, kind: "rest" }, after(90)), false);
+  assert.equal(isUnpaidBreak({ startAt, endAt: null }, after(29)), false);
+  assert.equal(isUnpaidBreak({ startAt, endAt: null }, after(30)), true);
+  const piece = (kind: "meal" | "rest" | undefined, minutes: number) => ({ startAt, endAt: new Date(after(minutes)).toISOString(), ...(kind ? { kind } : {}) });
+  assert.deepEqual(longRestBreakMinutes([piece("rest", 10), piece("rest", 29), piece("rest", 42), piece("meal", 60), piece(undefined, 60)], 0), [42]);
+  assert.deepEqual(longRestBreakMinutes([{ startAt, endAt: null, kind: "rest" }], after(31)), [31]);
 });
 
 test("an open record counts worked time up to now, less a break still going", () => {

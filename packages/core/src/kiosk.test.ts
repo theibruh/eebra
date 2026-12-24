@@ -15,9 +15,33 @@ import {
   readKioskLabel,
   readLockout,
   storeTimeZone,
+  tabletTimeWarning,
   triesLeft,
   utcFromLocal,
+  zoneTimeWords,
 } from "./kiosk.ts";
+
+test("the kiosk clock is labelled with its city", () => {
+  assert.equal(zoneTimeWords("Australia/Brisbane"), "Brisbane time");
+  assert.equal(zoneTimeWords("Australia/Broken_Hill"), "Broken Hill time");
+});
+
+test("a tablet keeping a different time from the store is warned about before it becomes a kiosk", () => {
+  const summer = Date.parse("2026-12-24T10:50:00.000Z");
+  assert.equal(
+    tabletTimeWarning({ jurisdiction: "QLD" }, 660, summer),
+    "This store is set to Queensland, so the kiosk will show Brisbane time, 8:50pm. This tablet says 9:50pm. If the store is in another state, change it on the Stores page first.",
+  );
+  assert.equal(tabletTimeWarning({ jurisdiction: "NSW" }, 660, summer), null);
+  // Melbourne and Sydney keep the same time, so the wrong one of those two is not noticed here
+  assert.equal(tabletTimeWarning({ jurisdiction: "VIC" }, 660, summer), null);
+  // In winter Queensland and New South Wales agree
+  assert.equal(tabletTimeWarning({ jurisdiction: "QLD" }, 600, Date.parse("2026-07-01T00:00:00.000Z")), null);
+  assert.match(tabletTimeWarning({ jurisdiction: "NSW", inBrokenHill: true }, 660, summer)!, /set to Broken Hill, so the kiosk will show Broken Hill time, 9:20pm/);
+  assert.match(tabletTimeWarning({ jurisdiction: "WA" }, 0, summer)!, /Perth time, 6:50pm\. This tablet says 10:50am/);
+  // No state means no store time to compare with; the page says that on its own
+  assert.equal(tabletTimeWarning({ jurisdiction: null }, 660, summer), null);
+});
 
 test("every state has a time zone, and Broken Hill keeps South Australian time", () => {
   assert.equal(storeTimeZone({ jurisdiction: "NSW" }), "Australia/Sydney");

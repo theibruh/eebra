@@ -1,5 +1,5 @@
 import type { DecisionChoice } from "./clock-inbox.ts";
-import { isStaleOpen, type ClockBreak, type DecisionKind } from "./clock-times.ts";
+import { PAID_BREAK_UNDER_MINUTES, isStaleOpen, isUnpaidBreak, type ClockBreak, type DecisionKind } from "./clock-times.ts";
 import { localMomentIn, type StoreTimeZone } from "./kiosk.ts";
 import { costRosterWeek, type RosterCost, type RosterCostInput, type RosterCostShift } from "./roster-cost.ts";
 import { isWithinWeek } from "./roster-week.ts";
@@ -19,7 +19,9 @@ import { measureShift } from "./shift-math.ts";
 // 4. Someone still clocked in costs nothing yet.
 // 5. Times are to the minute, always in the person's favour: the start rounds down, the finish rounds up and an
 //    unpaid break rounds down.
-// 6. A clocked break shorter than 30 minutes is counted as a paid rest break. Rest breaks are paid (10 minutes, and
+// 6. A meal break comes off whatever its length and a rest break is paid whatever its length, since the person said
+//    which it was on the kiosk. A long rest break is only shown to a manager (longRestBreakMinutes), never cut.
+//    A break saved before breaks had a kind is counted as a paid rest break when shorter than 30 minutes. Rest breaks are paid (10 minutes, and
 //    20 minutes under Restaurant and Hospitality) and every award's unpaid meal break is at least 30 minutes, so
 //    only those come off. A short meal break taken unpaid is paid here, which may overstate but never understates.
 // 7. Records of one rostered shift with gaps of an hour or less between them (clocked out for a meal and back in)
@@ -32,7 +34,7 @@ import { measureShift } from "./shift-math.ts";
 //    before the rostered start or after the rostered finish as overtime do so (Fast Food, Restaurant and
 //    Hospitality; the award data says who). A later roster change never moves that.
 
-export const PAID_BREAK_UNDER_MINUTES = 30;
+export { PAID_BREAK_UNDER_MINUTES };
 // Records of one rostered shift further apart than this are separate shifts (the longest meal break any award allows)
 export const SAME_SHIFT_GAP_MINUTES = 60;
 // The engine reads a shift as at most a day long
@@ -86,14 +88,14 @@ function ceilMinute(millis: number): number {
   return Math.ceil(millis / MINUTE) * MINUTE;
 }
 
-// Unpaid break time inside [start, end], in milliseconds. Breaks under 20 minutes (as clocked) are paid rest breaks.
+// Unpaid break time inside [start, end], in milliseconds. Which breaks come off: isUnpaidBreak.
 function unpaidBreakMillis(breaks: readonly ClockBreak[], breakEndFallback: number, start: number, end: number): number {
   let total = 0;
   for (const piece of breaks) {
     const from = Date.parse(piece.startAt);
     const to = piece.endAt ? Date.parse(piece.endAt) : breakEndFallback;
     if (!(to > from)) continue;
-    if (to - from < PAID_BREAK_UNDER_MINUTES * MINUTE) continue;
+    if (!isUnpaidBreak(piece, to)) continue;
     // Rounded in the person's favour: the break starts on the next minute and ends on the last one
     const clippedFrom = Math.max(ceilMinute(from), start);
     const clippedTo = Math.min(floorMinute(to), end);
