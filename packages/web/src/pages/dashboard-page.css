@@ -110,3 +110,105 @@ a.attentionRow:hover {
   /* The arrow alone is enough on a phone; the whole row is the link */
   .attentionGoWords { display: none; }
 }
+
+/* Get started checklist for a new owner, above the Needs attention cards */
+.getStartedCard {
+  max-width: 760px;
+  margin-bottom: var(--gap-md);
+}
+
+.getStartedPill {
+  background: #e3f1ef;
+  color: var(--teal);
+}
+
+.getStartedBar {
+  height: 8px;
+  margin: 12px var(--pad-card) 4px;
+  border-radius: 4px;
+  background: var(--border-hairline);
+  overflow: hidden;
+}
+
+.getStartedBar span {
+  display: block;
+  height: 100%;
+  border-radius: 4px;
+  background: var(--teal);
+}
+
+.getStartedSteps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.getStartedSteps li:last-child .attentionRow {
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.getStartedTick {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid var(--teal);
+  background: #ffffff;
+  color: #ffffff;
+  font-size: 13px;
+  line-height: 1;
+}
+
+.getStartedTickDone {
+  background: var(--success);
+  border-color: var(--success);
+}
+
+.getStartedDone .attentionText {
+  color: var(--text-secondary);
+}
+
+.getStartedFoot {
+  padding: 2px var(--pad-card);
+}
+
+.getStartedHide {
+  min-height: var(--touch-min);
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--text-secondary);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.getStartedHide:focus-visible {
+  outline: 2px solid var(--teal);
+  outline-offset: 2px;
+}
+
+.getStartedAllSet {
+  margin: 0;
+  padding: 12px var(--pad-card);
+  color: var(--success);
+}
+
+/* The offer to set up a clock in tablet, until the store has one or they say Not now */
+.kioskOffer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 24px;
+  max-width: 760px;
+  padding: var(--pad-card);
+  border-radius: var(--radius-md);
+  background: var(--cream-warm);
+}
+.kioskOffer > div:first-child { flex: 1 1 300px; min-width: 0; overflow-wrap: anywhere; }
+.kioskOffer .cardTitle { margin-bottom: 4px; }
+.kioskOffer p { margin: 0; }
+.kioskOfferButtons { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

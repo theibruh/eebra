@@ -25,6 +25,17 @@ describe("tenant isolation and roles", () => {
   });
   afterEach(() => assert.deepEqual(takeErrors(), []));
 
+  it("tells browsers never to keep a copy of any reply, signed in or refused, and doesn't name the server software", async () => {
+    for (const route of allRoutes(world)) {
+      for (const token of [world.a.owner.token, null]) {
+        const { headers } = await send(route, token);
+        assert.equal(headers.get("cache-control"), "no-store", route.label);
+        assert.equal(headers.get("x-content-type-options"), "nosniff", route.label);
+        assert.equal(headers.get("x-powered-by"), null, route.label);
+      }
+    }
+  });
+
   it("refuses every route without a token", async () => {
     const before = snapshot();
     for (const route of allRoutes(world)) {
@@ -50,7 +61,8 @@ describe("tenant isolation and roles", () => {
     const before = snapshot();
     for (const route of allRoutes(world)) {
       const reply = await send(route, "tok:11111111-2222-3333-4444-555555555555");
-      assert.equal(reply.status, 403, route.label);
+      // Kiosk routes never look at a person's token, so any token is simply no kiosk key
+      assert.equal(reply.status, route.kind === "kiosk" ? 401 : 403, route.label);
     }
     assert.equal(snapshot(), before);
   });
@@ -59,10 +71,12 @@ describe("tenant isolation and roles", () => {
     const before = snapshot();
     for (const route of allRoutes(world)) {
       // Staff reach their own requests here, which the requests tests cover (it would change data)
-      if (route.kind === "my") continue;
+      if (route.kind === "my" || route.kind === "self") continue;
       const reply = await send(route, world.staffLoginA.token);
       if (route.kind === "me") {
         assert.equal(reply.status, 200, route.label);
+      } else if (route.kind === "kiosk") {
+        assert.equal(reply.status, 401, `${route.label} as staff gave ${reply.status}: ${reply.text}`);
       } else {
         assert.equal(reply.status, 403, `${route.label} as staff gave ${reply.status}: ${reply.text}`);
       }
@@ -74,11 +88,14 @@ describe("tenant isolation and roles", () => {
   it("gives a stranger from another business no way into this one", async () => {
     const before = snapshot();
     for (const route of allRoutes(world)) {
-      if (route.kind === "me") continue;
+      // A stranger marking a tip seen changes only their own login, which the tips tests check
+      if (route.kind === "me" || route.kind === "self") continue;
       const reply = await send(route, world.b.owner.token);
-      if (route.kind === "storeScoped") {
+      if (route.kind === "kiosk") {
+        assert.equal(reply.status, 401, `${route.label}: ${reply.text}`);
+      } else if (route.kind === "storeScoped") {
         assert.equal(reply.status, 404, `${route.label}: ${reply.text}`);
-      } else if (route.label === "PATCH /stores/:id" || route.label === "DELETE /stores/:id") {
+      } else if (route.label.includes(" /stores/:id")) {
         assert.equal(reply.status, 404, `${route.label}: ${reply.text}`);
       } else if (route.label === "PATCH /managers/:id") {
         // The store list is checked first, and A's stores are not B's
@@ -199,11 +216,21 @@ describe("tenant isolation and roles", () => {
     assert.equal(saved.role, undefined);
   });
 
-  it("does not leak that a store exists in another business when deleting", async () => {
-    const reply = await call("DELETE", `/stores/${world.storeA1}`, { token: world.b.owner.token });
-    assert.equal(reply.status, 404);
-    // It still has staff, which would give a 409 if the delete looked at A's data before checking ownership
+  it("does not leak that a store exists in another business when removing, restoring or deleting", async () => {
+    const missing = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+    for (const [action, body] of [["remove", {}], ["restore", {}], ["delete", { confirmName: "A one" }]] as const) {
+      const theirs = await call("POST", `/stores/${world.storeA1}/${action}`, { token: world.b.owner.token, body });
+      const nothing = await call("POST", `/stores/${missing}/${action}`, { token: world.b.owner.token, body });
+      assert.equal(theirs.status, 404);
+      assert.equal(theirs.text, nothing.text);
+    }
     assert.ok(dynamo.partition(`STORE#${world.storeA1}`).length > 0);
+  });
+
+  it("has no plain delete left that skips removing the store first", async () => {
+    const reply = await call("DELETE", `/stores/${world.storeA1}`, { token: world.a.owner.token });
+    assert.equal(reply.status, 404);
+    assert.ok(dynamo.get(`ORG#${world.a.orgId}`, `STORE#${world.storeA1}`));
   });
 
   it("lets only the owner unlock, and an owner of one business never unlock another's week", async () => {

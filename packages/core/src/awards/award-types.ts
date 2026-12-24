@@ -298,8 +298,24 @@ export interface BreakRules {
   maxHoursWithoutMealBreak: number;
   // Restaurant 16.5 and 16.6, Hospitality 16.5 and 16.6: extra percent of the
   // ordinary rate once the break is late. Not costed on the roster (a planned
-  // shift has its break), only once actual hours exist.
-  lateMealBreakPenalty: { extraPercent: number; afterHours: number; ref: ClauseRef } | null;
+  // shift has its break), only when a shift says which breaks were taken.
+  lateMealBreakPenalty: LateMealBreakPenalty | null;
+}
+
+export interface LateMealBreakPenalty {
+  // Percent of the plain hourly rate, without casual loading, added on top
+  extraPercent: number;
+  // Elapsed hours from the start of work until the extra begins
+  afterHours: number;
+  // Restaurant 16.4: the limit when the break was agreed to be later that day
+  afterHoursByAgreement: number | null;
+  // Restaurant 16.5: with a rostered (or agreed) break time, the extra begins then
+  fromRosteredTime: boolean;
+  // A break only counts as the meal break after this many hours of work (Table 2)
+  notBeforeHours: number;
+  // Hospitality: only for a shift of more than this many hours worked
+  onlyShiftsOverHours: number | null;
+  ref: ClauseRef;
 }
 
 export interface RestBetweenShifts {

@@ -190,3 +190,9 @@
     width: 100%;
   }
 }
+
+/* A staff member agreed to their change, shown in the publish history */
+.rosterHistoryAgreed {
+  color: var(--success);
+  font-weight: 600;
+}

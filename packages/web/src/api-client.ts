@@ -1,10 +1,18 @@
+import type { ActivityKind } from "@eebra/core/activity";
+import type { AddedBy, ClockTimes, TimeCorrection, TypedTimes } from "@eebra/core/clock-corrections";
 import type { StorePolicies } from "@eebra/core/store-policies";
+import type { KioskSettings } from "@eebra/core/clock-times";
+import type { RecordPayStatus } from "@eebra/core/clock-pay";
+import type { StoreTimeZone } from "@eebra/core/kiosk";
 import type { AvailabilityPattern, WeekAvailability } from "@eebra/core/staff-availability";
 import type { RequestKind, RequestOverride, RequestStatus, TimeOffItem } from "@eebra/core/staff-requests";
 import { fetchAuthSession } from "aws-amplify/auth";
 import type { EmploymentType, OpeningHours, PublishedCopy, RosterStatus, StandingShifts } from "@eebra/core/types";
+import type { RosteredShift, RosteredWeekInfo } from "@eebra/core/rostered-side";
 import type { SkippedShift } from "@eebra/core/standing-shifts";
 import type { AttentionStoreInput } from "@eebra/core/attention";
+import type { BreakKind, ClockAction } from "@eebra/core/clock-times";
+import type { BreakLengths } from "@eebra/core/kiosk-countdown";
 import type { PublishedChange } from "@eebra/core/roster-lifecycle";
 import type { AbsenceDraft, AbsenceReason, ShiftAbsence } from "@eebra/core/shift-absence";
 import type { StoreWageSettings, StoreWageSettingsPatch } from "@eebra/core/store-wage-settings";
@@ -20,6 +28,13 @@ export interface WhoAmIPayload {
   ownerEmail: string | null;
   // Where they work as staff, with their name there. Empty for owners and managers who don't work shifts.
   staffPlaces: StaffPlace[];
+  // Managers only, given by the owner: they may decide their own requests and clock times and unlock a week
+  adminAccess?: boolean;
+  // First time tips this person dismissed, on any device. Older answers may leave it out.
+  seenTips?: string[];
+  // Settings page: whether tips show, and the store the store pages open on (null for the first one)
+  showTips?: boolean;
+  homeStoreId?: string | null;
 }
 
 export interface StaffPlace {
@@ -51,13 +66,16 @@ export interface StoreDetails {
 }
 
 // The award, state and holiday region ride along on create and edit
-export type StoreChanges = Partial<StoreDetails> & StoreWageSettingsPatch & { policies?: Partial<StorePolicies> };
+export type StoreChanges = Partial<StoreDetails> &
+  StoreWageSettingsPatch & { policies?: Partial<StorePolicies>; kioskSettings?: Partial<KioskSettings> };
 
 // Older stores come back with a null award and state
 export interface StoreView extends StoreDetails, StoreWageSettings {
   storeId: string;
   // Notice days, with the defaults filled in
   policies: StorePolicies;
+  // Kiosk window and overstay minutes, with defaults. Older API answers may leave it out.
+  kioskSettings?: KioskSettings;
   createdAt: string;
   updatedAt: string;
 }
@@ -128,13 +146,16 @@ export class ApiRejection extends Error {
 
 const apiRoot = import.meta.env.VITE_API_URL.replace(/\/+$/, "");
 
+const READ_RETRY_MS = 800;
 const UNREACHABLE_MESSAGE = "Couldn't reach Eebra. Check your connection and try again.";
 
 // What the person sees. Refusals such as 400 or 409 carry a message written for them, so those pass through.
 function messageForUser(status: number, serverMessage: string | undefined): string {
   if (status === 401) return "Your sign in has expired. Sign out and sign in again.";
   // A 429 from Eebra itself (such as the daily invite email limit) explains itself
-  if (status === 429) return serverMessage ?? "Eebra is temporarily unavailable. Try again in a moment.";
+  if (status === 429) return serverMessage ?? "Eebra is temporarily unavailable. Try again in a minute.";
+  // A busy or switched off service answers 502, 503 or 504 before any of our code runs
+  if (status === 502 || status === 503 || status === 504) return "Eebra is temporarily unavailable. Try again in a minute.";
   if (status >= 500) return "Something went wrong on our end. Try again.";
   return serverMessage ?? "That didn't work. Try again.";
 }
@@ -161,11 +182,20 @@ async function callApi<ReplyShape>(
     if (jsonPayload !== undefined) {
       outgoingHeaders["Content-Type"] = "application/json";
     }
-    reply = await fetch(`${apiRoot}${route}`, {
-      method: verb,
-      headers: outgoingHeaders,
-      body: jsonPayload !== undefined ? JSON.stringify(jsonPayload) : undefined,
-    });
+    const send = () =>
+      fetch(`${apiRoot}${route}`, {
+        method: verb,
+        headers: outgoingHeaders,
+        body: jsonPayload !== undefined ? JSON.stringify(jsonPayload) : undefined,
+      });
+    // A dropped connection is tried once more, for reads only: a save might have landed before its reply was lost
+    reply =
+      verb === "GET"
+        ? await send().catch(async () => {
+            await new Promise((resume) => setTimeout(resume, READ_RETRY_MS));
+            return send();
+          })
+        : await send();
   } catch (cause) {
     console.error(`[api] ${callName} got no reply`, cause);
     if (cause instanceof ApiRejection) throw cause;
@@ -211,12 +241,32 @@ export function forgetWhoAmI(): void {
   recentWhoAmI = null;
 }
 
+// Remembers on the person's login that they dismissed a first time tip. Safe to send twice.
+export function markTipSeen(tipId: string): Promise<void> {
+  return callApi<void>("/me/seen-tips", "POST", { tipId });
+}
+
+export interface MySettings {
+  showTips: boolean;
+  homeStoreId: string | null;
+  seenTips: string[];
+}
+
+// Changes the signed in person's own settings. The next page asks who they are again, so it sees the change.
+export async function saveMySettings(change: { showTips?: boolean; homeStoreId?: string | null; restartTips?: true }): Promise<MySettings> {
+  const saved = await callApi<MySettings>("/me/settings", "PATCH", change);
+  forgetWhoAmI();
+  return saved;
+}
+
 export async function fetchStores(): Promise<StoreView[]> {
   const listing = await callApi<{ stores: StoreView[] }>("/stores");
   return listing.stores;
 }
 
-export function createStore(draft: StoreDetails & StoreWageSettingsPatch & { policies?: Partial<StorePolicies> }): Promise<StoreView> {
+export function createStore(
+  draft: StoreDetails & StoreWageSettingsPatch & { policies?: Partial<StorePolicies>; kioskSettings?: Partial<KioskSettings> },
+): Promise<StoreView> {
   return callApi<StoreView>("/stores", "POST", draft);
 }
 
@@ -224,8 +274,46 @@ export function updateStore(storeId: string, changes: StoreChanges): Promise<Sto
   return callApi<StoreView>(`/stores/${encodeURIComponent(storeId)}`, "PATCH", changes);
 }
 
+// A store the owner removed: hidden everywhere, nothing deleted yet
+export interface RemovedStoreView {
+  storeId: string;
+  name: string;
+  address: string | null;
+  createdAt: string;
+  removedAt: string;
+  removedByEmail: string | null;
+  hasClockRecords: boolean;
+  // Null when it doesn't have to wait
+  deletableFrom: string | null;
+  canDeleteNow: boolean;
+  // Set when a delete for good was started and hasn't finished
+  deletingSince: string | null;
+  deletingByEmail: string | null;
+}
+
+export interface StoreDeletionStep {
+  done: boolean;
+  removedCount: number;
+  waitSeconds: number;
+}
+
+export async function fetchRemovedStores(): Promise<RemovedStoreView[]> {
+  const listing = await callApi<{ stores: RemovedStoreView[] }>("/stores/removed");
+  return listing.stores;
+}
+
 export async function removeStore(storeId: string): Promise<void> {
-  await callApi<void>(`/stores/${encodeURIComponent(storeId)}`, "DELETE");
+  await callApi(`/stores/${encodeURIComponent(storeId)}/remove`, "POST", {});
+}
+
+export async function restoreStore(storeId: string): Promise<StoreView> {
+  const reply = await callApi<{ store: StoreView }>(`/stores/${encodeURIComponent(storeId)}/restore`, "POST", {});
+  return reply.store;
+}
+
+// Deletes one part of a removed store for good. Call again until done. The name is only needed to start.
+export function deleteRemovedStore(storeId: string, confirmName: string | null): Promise<StoreDeletionStep> {
+  return callApi(`/stores/${encodeURIComponent(storeId)}/delete`, "POST", confirmName === null ? {} : { confirmName });
 }
 
 // invited until they choose their own password, missing when the Cognito sign in is gone
@@ -237,6 +325,8 @@ export interface ManagerView {
   storeIds: string[];
   status: ManagerStatus;
   invitedAt: string;
+  adminAccess: boolean;
+  adminAccessSince: string | null;
 }
 
 export async function fetchManagers(): Promise<ManagerView[]> {
@@ -254,6 +344,60 @@ export async function updateManagerStores(userId: string, storeIds: string[]): P
     storeIds,
   });
   return reply.manager;
+}
+
+export async function setManagerAdminAccess(userId: string, adminAccess: boolean): Promise<ManagerView> {
+  const reply = await callApi<{ manager: ManagerView }>(`/managers/${encodeURIComponent(userId)}`, "PATCH", { adminAccess });
+  return reply.manager;
+}
+
+// One line of the activity history. `what` reads on from the name: "approved their own annual leave, 4 to 6 Jan".
+export interface ActivityEntry {
+  id: string;
+  at: string;
+  kind: ActivityKind;
+  action: string;
+  storeId: string | null;
+  storeName: string | null;
+  byUserId: string;
+  byEmail: string;
+  byRole: string;
+  what: string;
+  before: string | null;
+  after: string | null;
+  ownItem: boolean;
+  usedAdminAccess: boolean;
+}
+
+export interface ActivityPerson {
+  userId: string;
+  email: string;
+  role: string;
+  name: string | null;
+}
+
+export interface ActivityFilters {
+  store: string;
+  by: string;
+  kind: string;
+}
+
+export interface ActivityPagePayload {
+  entries: ActivityEntry[];
+  // Where the next page starts. Set with few or no entries when there was a lot to look through.
+  nextBefore: string | null;
+  // Only with the first page
+  people?: ActivityPerson[];
+}
+
+export function fetchActivity(filters: ActivityFilters, before: string | null): Promise<ActivityPagePayload> {
+  const query = new URLSearchParams();
+  if (filters.store) query.set("store", filters.store);
+  if (filters.by) query.set("by", filters.by);
+  if (filters.kind) query.set("kind", filters.kind);
+  if (before) query.set("before", before);
+  const text = query.toString();
+  return callApi<ActivityPagePayload>(`/activity${text ? `?${text}` : ""}`);
 }
 
 export async function removeManager(userId: string): Promise<void> {
@@ -424,6 +568,29 @@ export function assignRosterShift(
   );
 }
 
+// For changes worked out from an earlier view of the week: expectUpdatedAt null means the box must still be
+// empty, a stamp means the shift there must still be that one, otherwise the server answers 409
+export function assignRosterShiftIfUnchanged(
+  storeId: string,
+  weekStart: string,
+  date: string,
+  staffId: string,
+  templateId: string,
+  expectUpdatedAt: string | null,
+): Promise<RosterShiftView> {
+  return callApi<RosterShiftView>(rosterShiftRoute(storeId, weekStart, date, staffId), "PUT", { templateId, expectUpdatedAt });
+}
+
+export async function clearRosterShiftIfUnchanged(
+  storeId: string,
+  weekStart: string,
+  date: string,
+  staffId: string,
+  expectUpdatedAt: string,
+): Promise<void> {
+  await callApi<void>(`${rosterShiftRoute(storeId, weekStart, date, staffId)}?expectUpdatedAt=${encodeURIComponent(expectUpdatedAt)}`, "DELETE");
+}
+
 export interface ShiftTickChange {
   extraHoursAgreed?: boolean;
   noSchoolToday?: boolean;
@@ -474,6 +641,8 @@ export interface PublishHistoryEntryView {
   changes: PublishedChange[];
   // Names at publish time, for people since removed from the store
   names: Record<string, string>;
+  // "date|staffId" to when that person agreed to their change in this publish
+  agreements: Record<string, string>;
 }
 
 export interface PublishHistoryPage {
@@ -487,6 +656,75 @@ export interface PublishHistoryPage {
 export function fetchPublishHistory(storeId: string, weekStart: string, before: string | null = null): Promise<PublishHistoryPage> {
   const query = before === null ? "" : `?before=${encodeURIComponent(before)}`;
   return callApi<PublishHistoryPage>(`${rosterRoute(storeId, weekStart)}/history${query}`);
+}
+
+// My roster (a staff member's own shifts)
+
+export interface MyShiftView {
+  date: string;
+  templateName: string;
+  startTime: string;
+  endTime: string;
+  unpaidBreakMinutes: number;
+  paidMinutes: number;
+  crossesMidnight: boolean;
+  period: "AM" | "PM";
+}
+
+export interface MyRosterPlace {
+  storeId: string;
+  storeName: string;
+  staffId: string;
+  fullName: string;
+  weekStartDay: number;
+  // Oldest first: two weeks back, the week holding today, six ahead
+  weekStarts: string[];
+}
+
+// A published week, with only this person's shifts
+export interface MyRosterWeek {
+  storeId: string;
+  weekStart: string;
+  status: "published" | "locked";
+  publishedAt: string;
+  shifts: MyShiftView[];
+}
+
+export interface MyRosterChange {
+  storeId: string;
+  weekStart: string;
+  publishAt: string;
+  kind: "added" | "removed" | "changed";
+  date: string;
+  before: MyShiftView | null;
+  after: MyShiftView | null;
+  // Still what the published roster says for that day
+  current: boolean;
+  agreedAt: string | null;
+  // Null when they can still agree; dayPassed or replaced otherwise
+  cannotAgree: "dayPassed" | "replaced" | null;
+}
+
+export interface MyRosterPayload {
+  today: string;
+  places: MyRosterPlace[];
+  weeks: MyRosterWeek[];
+  // Newest publish first
+  changes: MyRosterChange[];
+}
+
+export function fetchMyRoster(today: string): Promise<MyRosterPayload> {
+  return callApi<MyRosterPayload>(`/my/roster?today=${encodeURIComponent(today)}`);
+}
+
+export function agreeToChange(change: MyRosterChange, today: string): Promise<{ agreedAt: string }> {
+  return callApi<{ agreedAt: string }>("/my/roster/agreements", "POST", {
+    storeId: change.storeId,
+    weekStart: change.weekStart,
+    publishAt: change.publishAt,
+    date: change.date,
+    today,
+  });
 }
 
 // Locks a published week with no unpublished changes once it has ended, so nothing in it can change.
@@ -673,4 +911,479 @@ export function decideStoreAvailability(change: AvailabilityView, action: "appro
     "POST",
     { action, ...(reason ? { reason } : {}) },
   );
+}
+
+// Kiosk devices: wall tablets that only show the clock in screen for one store
+export interface KioskView {
+  deviceId: string;
+  label: string;
+  createdAt: string;
+  createdByEmail: string;
+  lastSeenAt: string | null;
+  revokedAt: string | null;
+  revokedByEmail: string | null;
+}
+
+function kioskRoute(storeId: string): string {
+  return `/stores/${encodeURIComponent(storeId)}/kiosks`;
+}
+
+export async function fetchKiosks(storeId: string): Promise<KioskView[]> {
+  const listing = await callApi<{ kiosks: KioskView[] }>(kioskRoute(storeId));
+  return listing.kiosks;
+}
+
+// The key comes back once only. The caller must save it on the tablet straight away.
+export function createKiosk(storeId: string, label: string): Promise<{ kiosk: KioskView; key: string }> {
+  return callApi<{ kiosk: KioskView; key: string }>(kioskRoute(storeId), "POST", { label });
+}
+
+export async function revokeKiosk(storeId: string, deviceId: string): Promise<KioskView> {
+  const reply = await callApi<{ kiosk: KioskView }>(
+    `${kioskRoute(storeId)}/${encodeURIComponent(deviceId)}/revoke`,
+    "POST",
+    {},
+  );
+  return reply.kiosk;
+}
+
+// Kiosk PINs. The list says who has one, never what it is.
+export interface PinInfo {
+  staffId: string;
+  setAt: string;
+  setByEmail: string;
+}
+
+export interface PinSaved extends PinInfo {
+  // Only present when Eebra made the PIN, and only this once
+  pin?: string;
+}
+
+function pinRoute(storeId: string): string {
+  return `/stores/${encodeURIComponent(storeId)}/pins`;
+}
+
+export async function fetchPins(storeId: string): Promise<PinInfo[]> {
+  const listing = await callApi<{ pins: PinInfo[] }>(pinRoute(storeId));
+  return listing.pins;
+}
+
+export function savePin(storeId: string, staffId: string, choice: { pin: string } | { generate: true }): Promise<PinSaved> {
+  return callApi<PinSaved>(`${pinRoute(storeId)}/${encodeURIComponent(staffId)}`, "PUT", choice);
+}
+
+export async function clearPin(storeId: string, staffId: string): Promise<void> {
+  await callApi<void>(`${pinRoute(storeId)}/${encodeURIComponent(staffId)}`, "DELETE");
+}
+
+export interface KioskMe {
+  // Older API answers may leave these two out
+  orgId?: string;
+  serverTime?: string;
+  storeId: string;
+  storeName: string;
+  timeZone: string | null;
+  label: string;
+  staff: { staffId: string; displayName: string }[];
+}
+
+// The kiosk has no Cognito sign in, only its own key
+export async function fetchKioskMe(key: string): Promise<KioskMe> {
+  let reply: Response;
+  try {
+    reply = await fetchWithTimeout(`${apiRoot}/kiosk/me`, { headers: { "X-Eebra-Kiosk": key }, cache: "no-store" });
+  } catch (cause) {
+    console.error("[api] GET /kiosk/me got no reply", cause);
+    throw new ApiRejection(0, UNREACHABLE_MESSAGE);
+  }
+  if (!reply.ok) {
+    const failureBody = await reply.json().catch(() => null);
+    throw new ApiRejection(reply.status, failureBody?.error ?? "That didn't work. Try again.");
+  }
+  return (await reply.json()) as KioskMe;
+}
+
+// Clocking in and out on the kiosk. Every call sends the PIN again; the server's time is the only time.
+export type KioskClockAction = ClockAction;
+export type KioskClockState = "out" | "in" | "onBreak";
+
+export interface KioskClockSummary {
+  // How long a break of each kind is, for the time left the kiosk shows. Missing from an older API.
+  breakMinutes?: BreakLengths;
+  date: string;
+  inAt: string;
+  // kind is missing on breaks taken before the kiosk asked which one it was
+  breaks: { startAt: string; endAt: string | null; kind?: BreakKind }[];
+  outAt: string | null;
+  workedMinutes: number;
+  rostered: { date: string; startTime: string; endTime: string; templateName: string } | null;
+  earlyStartMinutes: number | null;
+  lateFinishMinutes: number | null;
+  needsDecision: string[];
+}
+
+export interface KioskStatus {
+  staffId: string;
+  displayName: string;
+  state: KioskClockState;
+  allowedActions: KioskClockAction[];
+  open: KioskClockSummary | null;
+  shift: { date: string; startTime: string; endTime: string; templateName: string; unpaidBreakMinutes: number; startAt: string; endAt: string } | null;
+  missedClockOut: string | null;
+  serverTime: string;
+  timeZone: string;
+}
+
+export interface KioskClockDone {
+  action: KioskClockAction;
+  at: string;
+  localTime: string;
+  displayName: string;
+  state: KioskClockState;
+  allowedActions: KioskClockAction[];
+  record: KioskClockSummary;
+  missedClockOut: string | null;
+}
+
+// A kiosk refusal keeps the server's reason (wrongPin, alreadyIn and so on) so the screen can pick its words,
+// and where the person stands now when the server sent it (a clash or a move that doesn't fit)
+export class KioskRejection extends ApiRejection {
+  readonly reason: string | null;
+  readonly standing: Pick<KioskStatus, "state" | "allowedActions" | "open"> | null;
+  constructor(statusCode: number, message: string, reason: string | null, standing: Pick<KioskStatus, "state" | "allowedActions" | "open"> | null = null) {
+    super(statusCode, message);
+    this.reason = reason;
+    this.standing = standing;
+  }
+}
+
+// A wall tablet on weak Wi-Fi can wait a long time for nothing, so kiosk calls give up after 15 seconds
+const KIOSK_TIMEOUT_MS = 15_000;
+async function fetchWithTimeout(url: string, init: RequestInit): Promise<Response> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), KIOSK_TIMEOUT_MS);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+async function kioskPost<T>(key: string, path: string, body: unknown): Promise<T> {
+  let reply: Response;
+  try {
+    reply = await fetchWithTimeout(`${apiRoot}${path}`, {
+      method: "POST",
+      headers: { "X-Eebra-Kiosk": key, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      cache: "no-store",
+    });
+  } catch {
+    // Never log the body: it holds a PIN
+    throw new KioskRejection(0, "No connection", null);
+  }
+  const parsed = await reply.json().catch(() => null);
+  if (!reply.ok) {
+    const standing =
+      parsed && typeof parsed.state === "string" && Array.isArray(parsed.allowedActions)
+        ? { state: parsed.state, allowedActions: parsed.allowedActions, open: parsed.open ?? null }
+        : null;
+    throw new KioskRejection(reply.status, parsed?.error ?? "That didn't work. Try again.", typeof parsed?.reason === "string" ? parsed.reason : null, standing);
+  }
+  return parsed as T;
+}
+
+export function fetchKioskStatus(key: string, staffId: string, pin: string): Promise<KioskStatus> {
+  return kioskPost<KioskStatus>(key, "/kiosk/status", { staffId, pin });
+}
+
+export function sendKioskClock(key: string, staffId: string, pin: string, action: KioskClockAction): Promise<KioskClockDone> {
+  return kioskPost<KioskClockDone>(key, "/kiosk/clock", { staffId, pin, action });
+}
+
+// The clock time inbox (owners and managers)
+
+export type InboxNoteKind = "earlyStart" | "lateFinish" | "unrostered" | "missingClockOut" | "noMealBreak" | "personHeld";
+export type ClockDecisionKind = Exclude<InboxNoteKind, "personHeld">;
+export type ClockDecisionChoice = "clockIn" | "clockOut" | "rostered" | "approve" | "reject" | "setFinish" | "notGiven" | "declined";
+// hadBreak is not a saved answer: it adds the break to the clock times as a correction
+export type ClockAnswerChoice = ClockDecisionChoice | "hadBreak";
+
+export interface InboxNote {
+  storeId: string;
+  storeName: string;
+  noteId: string;
+  createdAt: string;
+  kind: InboxNoteKind;
+  staffId: string;
+  fullName: string;
+  timeZone: StoreTimeZone;
+  // The clock record it is about, null for a kiosk lockout
+  time: { date: string; staffId: string; timeId: string } | null;
+  inAt: string | null;
+  outAt: string | null;
+  rosteredStartAt: string | null;
+  rosteredEndAt: string | null;
+  unread: boolean;
+  waiting: boolean;
+  // The viewer's own clock time, which only the owner decides
+  ownerDecides?: boolean;
+  words: {
+    title: string;
+    detail: string;
+    question: string | null;
+    hint: string | null;
+    choices: { choice: ClockAnswerChoice; label: string }[];
+  };
+  resolved: { at: string; byEmail: string | null; words: string } | null;
+}
+
+export interface InboxOverstay {
+  storeId: string;
+  storeName: string;
+  staffId: string;
+  fullName: string;
+  inAt: string;
+  rosteredEndAt: string;
+  minutesPast: number;
+  words: string;
+}
+
+export interface InboxPayload {
+  notes: InboxNote[];
+  live: InboxOverstay[];
+  unreadCount: number;
+  waitingCount: number;
+  serverTime: string;
+}
+
+// The bell and the inbox page share one answer for a few seconds, so moving between pages doesn't ask again
+const INBOX_REUSE_MS = 60000;
+let recentInbox: { promise: Promise<InboxPayload>; askedAt: number } | null = null;
+const INBOX_CHANGED = "eebra:inboxChanged";
+
+export function fetchInbox(fresh = false): Promise<InboxPayload> {
+  const now = Date.now();
+  if (!fresh && recentInbox && now - recentInbox.askedAt < INBOX_REUSE_MS) return recentInbox.promise;
+  const promise = callApi<InboxPayload>("/inbox");
+  const entry = { promise, askedAt: now };
+  recentInbox = entry;
+  promise.catch(() => {
+    if (recentInbox === entry) recentInbox = null;
+  });
+  return promise;
+}
+
+// Tells the bell the inbox changed (notes read, a decision made), so it asks again
+export function announceInboxChange(): void {
+  recentInbox = null;
+  window.dispatchEvent(new Event(INBOX_CHANGED));
+}
+
+export function onInboxChange(listener: () => void): () => void {
+  window.addEventListener(INBOX_CHANGED, listener);
+  return () => window.removeEventListener(INBOX_CHANGED, listener);
+}
+
+// The bell's last count, kept between pages, gone on sign out
+let rememberedInboxCount: number | null = null;
+
+export function rememberInboxCount(count: number): void {
+  rememberedInboxCount = count;
+}
+
+export function lastInboxCount(): number | null {
+  return rememberedInboxCount;
+}
+
+export function forgetInbox(): void {
+  recentInbox = null;
+  rememberedInboxCount = null;
+}
+
+export function markNotesRead(notes: Pick<InboxNote, "storeId" | "createdAt" | "noteId">[]): Promise<{ marked: number }> {
+  return callApi<{ marked: number }>("/inbox/read", "POST", {
+    notes: notes.map((note) => ({ storeId: note.storeId, createdAt: note.createdAt, noteId: note.noteId })),
+  });
+}
+
+export interface ClockDecisionView {
+  kind: ClockDecisionKind;
+  // 1 for the first answer, counting up each time it is changed
+  number: number;
+  choice: ClockDecisionChoice;
+  reason: string | null;
+  finishAt: string | null;
+  decidedAt: string;
+  decidedByEmail: string;
+}
+
+export interface ClockAnswerBody {
+  kind: ClockDecisionKind;
+  choice: ClockAnswerChoice;
+  reason?: string;
+  finishDate?: string;
+  finishTime?: string;
+  breakStart?: string;
+  breakEnd?: string;
+  // The number of the answer being changed
+  replaces?: number;
+}
+
+// Which clock record of which store
+export interface ClockRecordPlace {
+  storeId: string;
+  date: string;
+  staffId: string;
+  timeId: string;
+}
+
+function clockRecordPath(place: ClockRecordPlace): string {
+  return `/stores/${encodeURIComponent(place.storeId)}/times/${encodeURIComponent(place.date)}/${encodeURIComponent(place.staffId)}/${encodeURIComponent(place.timeId)}`;
+}
+
+export function answerClockQuestion(place: ClockRecordPlace, body: ClockAnswerBody): Promise<unknown> {
+  return callApi<unknown>(`${clockRecordPath(place)}/decision`, "POST", body);
+}
+
+// Corrects a record beside what the kiosk saved: new times, or that it wasn't worked at all
+export function correctClockTime(place: ClockRecordPlace, version: number, reason: string, change: TypedTimes | { notWorked: true }): Promise<unknown> {
+  return callApi<unknown>(`${clockRecordPath(place)}/corrections`, "POST", { version, reason, ...change });
+}
+
+// Adds the times of someone who forgot to clock in
+export function addClockTimes(storeId: string, staffId: string, reason: string, times: TypedTimes): Promise<unknown> {
+  return callApi<unknown>(`/stores/${encodeURIComponent(storeId)}/times`, "POST", { staffId, reason, ...times });
+}
+
+// Clock times for a store's week (owners and managers): the records and the decisions made on them
+export interface ClockTimeRecordView {
+  date: string;
+  staffId: string;
+  timeId: string;
+  fullName: string;
+  inAt: string;
+  // kind is missing on breaks taken before the kiosk asked which one it was
+  breaks: { startAt: string; endAt: string | null; kind?: BreakKind }[];
+  outAt: string | null;
+  status: "open" | "closed" | "noClockOut";
+  // Open 16 hours or more: a forgotten clock out
+  forgotten: boolean;
+  rostered: {
+    date: string;
+    startTime: string;
+    endTime: string;
+    unpaidBreakMinutes: number;
+    templateName: string;
+    startAt: string;
+    endAt: string;
+  } | null;
+  earlyStartMinutes: number | null;
+  lateFinishMinutes: number | null;
+  needsDecision: ClockDecisionKind[];
+  overstayMinutesNow: number | null;
+  // Null with no clock out
+  workedMinutes: number | null;
+  version: number;
+  // A manager marked it as not worked: kept, never paid
+  notWorked: boolean;
+  // Added by a manager, never clocked on a kiosk
+  added: boolean;
+  addedBy: AddedBy | null;
+  // What the kiosk saved (or was first added), never changed. The times above are the ones in force.
+  original: ClockTimes;
+  corrections: Omit<TimeCorrection, "timeId">[];
+}
+
+export interface ClockTimeDecisionView extends ClockDecisionView {
+  date: string;
+  staffId: string;
+  timeId: string;
+}
+
+export interface ClockTimesWeekView {
+  weekStart: string;
+  timeZone: StoreTimeZone | null;
+  serverTime: string;
+  // The published copy once the week is published, the draft until then
+  rosterWeek: RosteredWeekInfo;
+  // 3 weeks before to the week after, for the wage estimate
+  shifts: RosteredShift[];
+  // Added since their week was published, not published yet
+  notPublished: RosteredShift[];
+  // The week's roster is locked. Clock times can still be corrected
+  rosterLocked: boolean;
+  records: ClockTimeRecordView[];
+  decisions: ClockTimeDecisionView[];
+  // Answers since changed, or about times since corrected
+  pastDecisions: ClockTimeDecisionView[];
+}
+
+export function fetchClockTimes(storeId: string, weekStart: string): Promise<ClockTimesWeekView> {
+  return callApi<ClockTimesWeekView>(`/stores/${encodeURIComponent(storeId)}/times?weekStart=${encodeURIComponent(weekStart)}`);
+}
+
+// Raw data for the wage cost report: up to 6 whole roster weeks, costed in the browser
+export interface CostReportView {
+  from: string;
+  weekStarts: string[];
+  timeZone: StoreTimeZone | null;
+  serverTime: string;
+  // One per week asked for: whether its shifts are the published copy or the draft
+  rosterWeeks: RosteredWeekInfo[];
+  shifts: RosteredShift[];
+  notPublished: RosteredShift[];
+  records: (Omit<ClockTimeRecordView, "forgotten" | "earlyStartMinutes" | "lateFinishMinutes" | "overstayMinutesNow" | "workedMinutes" | "rostered" | "version" | "addedBy" | "original" | "corrections"> & {
+    rostered: Omit<NonNullable<ClockTimeRecordView["rostered"]>, "templateName"> | null;
+  })[];
+  decisions: { timeId: string; kind: ClockDecisionKind; choice: ClockDecisionChoice; finishAt: string | null }[];
+}
+
+export function fetchCostReport(storeId: string, from: string, weeks: number): Promise<CostReportView> {
+  return callApi<CostReportView>(`/stores/${encodeURIComponent(storeId)}/reports/costs?from=${encodeURIComponent(from)}&weeks=${weeks}`);
+}
+
+// A staff member's own clocked hours against the published roster, hours only
+export interface MyClockedTime {
+  date: string;
+  timeId: string;
+  inAt: string;
+  // kind is missing on breaks taken before the kiosk asked which one it was
+  breaks: { startAt: string; endAt: string | null; kind?: BreakKind }[];
+  outAt: string | null;
+  stillIn: boolean;
+  // A manager added it: the person never clocked in
+  added: boolean;
+  // Each time a manager corrected it and the times before, oldest first. Not who or why.
+  changes: { at: string; before: ClockTimes; beforeNotWorked: boolean; after: ClockTimes | null }[];
+  // Null with no clock out
+  workedMinutes: number | null;
+  pay: {
+    status: RecordPayStatus;
+    paidMinutes: number;
+    paidStartAt: string | null;
+    paidEndAt: string | null;
+    startFrom: "clockIn" | "rostered";
+    endFrom: "clockOut" | "rostered" | "setFinish" | null;
+    waitingOnManager: boolean;
+  };
+}
+
+export interface MyTimesWeek {
+  weekStart: string;
+  published: boolean;
+  shifts: { date: string; templateName: string; startTime: string; endTime: string; unpaidBreakMinutes: number; paidMinutes: number }[];
+  times: MyClockedTime[];
+}
+
+export interface MyTimesPlace {
+  storeId: string;
+  storeName: string;
+  staffId: string;
+  timeZone: StoreTimeZone | null;
+  weeks: MyTimesWeek[];
+}
+
+export function fetchMyTimes(today: string): Promise<{ today: string; places: MyTimesPlace[] }> {
+  return callApi<{ today: string; places: MyTimesPlace[] }>(`/my/times?today=${encodeURIComponent(today)}`);
 }

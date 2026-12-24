@@ -16,7 +16,7 @@ export function StorePicker({ fieldId, stores, value, onChange }: StorePickerPro
       </label>
       <select
         id={fieldId}
-        className="textField storePickerSelect"
+        className="textField pickerSelect"
         value={value}
         onChange={(event) => onChange(event.target.value)}
       >

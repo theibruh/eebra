@@ -1,9 +1,11 @@
 import { useState, type FormEvent } from "react";
+import { SUPPORT_EMAIL } from "@eebra/core/constants";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { confirmSignIn, signIn } from "aws-amplify/auth";
 import { AuthShell } from "../components/AuthShell";
 import { PasswordField } from "../components/PasswordField";
 import { useSession } from "../session-keeper";
+import { pageAfterSignIn } from "../sign-in-return";
 
 // Invited managers and staff sign in with the emailed temporary password, then choose their own
 type LoginStage = "credentials" | "newPassword";
@@ -39,7 +41,7 @@ export function LoginPage() {
 
   async function finishSignIn() {
     await recheck();
-    navigate("/", { replace: true });
+    navigate(pageAfterSignIn(queryBag), { replace: true });
   }
 
   function backToCredentials(note: string | null) {
@@ -201,6 +203,9 @@ export function LoginPage() {
       </p>
       <p className="footerNote">
         New to eebra? <Link to="/signup">Create an account</Link>
+      </p>
+      <p className="footerNote">
+        Can't sign in? Email <a href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a>
       </p>
     </AuthShell>
   );

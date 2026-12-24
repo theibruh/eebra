@@ -384,7 +384,7 @@ describe("staff requests", () => {
       const made = await submit();
       let raced = false;
       dynamo.onCommand((command) => {
-        if (command === "UpdateCommand" && !raced) {
+        if (command === "TransactWriteCommand" && !raced) {
           raced = true;
           const saved = dynamo.get(`STORE#${storeId}`, `REQUEST#${made.body.startDate}#${made.body.requestId}`)!;
           dynamo.put({ ...saved, status: "rejected" });
@@ -423,12 +423,6 @@ describe("staff requests", () => {
       const intoOurs = await call("POST", `/stores/${storeId}/requests/${made.body.startDate}/${made.body.requestId}/decision`, { token: stranger.owner.token, body: { action: "reject" } });
       assert.equal(intoOurs.status, 404);
       assert.equal(dynamo.get(`STORE#${storeId}`, `REQUEST#${made.body.startDate}#${made.body.requestId}`)!.status, "pending");
-    });
-
-    it("keeps a request and its record when the store is deleted: the delete is refused", async () => {
-      await submit();
-      const reply = await call("DELETE", `/stores/${storeId}`, { token: org.owner.token });
-      assert.equal(reply.status, 409);
     });
   });
 });

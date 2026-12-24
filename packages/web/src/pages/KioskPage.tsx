@@ -1,0 +1,336 @@
+import { Component, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Link } from "react-router-dom";
+import { signOut } from "aws-amplify/auth";
+import type { StoreTimeZone } from "@eebra/core/kiosk";
+import { ApiRejection, fetchKioskMe, forgetWhoAmI, type KioskClockDone, type KioskMe, type KioskStatus } from "../api-client";
+import { clearKioskKey, readKioskKey } from "../kiosk-key";
+import { useKioskHeadTags, useKioskShell, useSelfUpdate, useStayOnKiosk, useWakeLock } from "../kiosk/kiosk-hooks";
+import { WallDay, WallDone, doneTone } from "../kiosk/WallDay";
+import { WallHelp, WallLeave } from "../kiosk/WallManager";
+import { WallNames } from "../kiosk/WallNames";
+import { WallPanel } from "../kiosk/WallPanel";
+import { WallPin } from "../kiosk/WallPin";
+import "./kiosk-page.css";
+
+type LoadState =
+  | { phase: "loading" }
+  | { phase: "none" }
+  | { phase: "ready"; me: KioskMe; key: string }
+  | { phase: "refused" }
+  | { phase: "offline" };
+
+// What the ready kiosk is showing. The PIN only lives in memory until the screen goes back to the names.
+type Screen =
+  | { kind: "names" }
+  | { kind: "pin"; staffId: string; displayName: string; problem?: string }
+  | { kind: "day"; pin: string; status: KioskStatus }
+  | { kind: "done"; done: KioskClockDone }
+  | { kind: "info"; displayName: string; message: string }
+  | { kind: "help" }
+  | { kind: "leave" };
+
+// Back to the names after this long without a tap, so nobody walks off leaving their screen open
+const IDLE_MS = 20_000;
+// The saved screen goes back on its own after this long (the bar beside Done runs for the same time)
+const DONE_MS = 8_000;
+// The name list is read again at most this often, which also notices a kiosk switched off
+const REFRESH_MS = 5 * 60_000;
+// With no connection it tries again this often, and at once when the tablet says the Wi-Fi is back
+const RETRY_MS = 15_000;
+
+// The wall tablet screen. Public route: it has no sign in, only the kiosk's own key.
+export function KioskPage() {
+  return (
+    <WallCatch>
+      <Wall />
+    </WallCatch>
+  );
+}
+
+function Wall() {
+  const [load, setLoad] = useState<LoadState>({ phase: "loading" });
+  const [attempt, setAttempt] = useState(0);
+  const [offline, setOffline] = useState(false);
+  const [screen, setScreen] = useState<Screen>({ kind: "names" });
+  const loadedAt = useRef(0);
+  // Eebra's clock minus the tablet's, so the wall clock matches the time punches are saved with
+  const [clockOffset, setClockOffset] = useState(0);
+  const ready = load.phase === "ready";
+  useKioskHeadTags();
+  useKioskShell();
+  useStayOnKiosk(ready);
+  useSelfUpdate(ready && screen.kind === "names");
+  const wakeLockHeld = useWakeLock(ready);
+
+  // A kiosk never has anyone signed in behind it, even if a sign out was cut off by a power cut
+  useEffect(() => {
+    if (!readKioskKey()) return;
+    forgetWhoAmI();
+    signOut().catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    const key = readKioskKey();
+    if (!key) {
+      setLoad({ phase: "none" });
+      return;
+    }
+    let abandoned = false;
+    fetchKioskMe(key)
+      .then((me) => {
+        if (abandoned) return;
+        loadedAt.current = Date.now();
+        if (me.serverTime) setClockOffset(Date.parse(me.serverTime) - Date.now());
+        setOffline(false);
+        setLoad({ phase: "ready", me, key });
+      })
+      .catch((caught: unknown) => {
+        if (abandoned) return;
+        const refused = caught instanceof ApiRejection && (caught.statusCode === 401 || caught.statusCode === 403);
+        // A kiosk already showing names keeps showing them through a short Wi-Fi drop
+        setOffline(!refused);
+        setLoad((current) => (refused ? { phase: "refused" } : current.phase === "ready" ? current : { phase: "offline" }));
+      });
+    return () => {
+      abandoned = true;
+    };
+  }, [attempt]);
+
+  // Keeps trying by itself after a drop, so nobody has to touch the tablet when the Wi-Fi comes back
+  useEffect(() => {
+    if (!offline) return;
+    const again = () => setAttempt((n) => n + 1);
+    const timer = window.setInterval(again, RETRY_MS);
+    window.addEventListener("online", again);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("online", again);
+    };
+  }, [offline]);
+
+  // The tablet notices its own Wi-Fi dropping, and the names are read again when it wakes from sleep
+  useEffect(() => {
+    if (!ready) return;
+    const onDrop = () => setOffline(true);
+    const onWake = () => {
+      if (document.visibilityState === "visible") setAttempt((n) => n + 1);
+      // Timers can stop while a tablet sleeps, so nobody's screen or PIN is left waiting for it to wake
+      else setScreen((current) => (current.kind === "help" || current.kind === "leave" ? current : { kind: "names" }));
+    };
+    window.addEventListener("offline", onDrop);
+    document.addEventListener("visibilitychange", onWake);
+    return () => {
+      window.removeEventListener("offline", onDrop);
+      document.removeEventListener("visibilitychange", onWake);
+    };
+  }, [ready]);
+
+  const backToNames = useCallback(() => {
+    setScreen({ kind: "names" });
+    // Read the names again now and then, so new PINs appear and a switched off kiosk stops
+    if (Date.now() - loadedAt.current > REFRESH_MS) setAttempt((n) => n + 1);
+  }, []);
+
+  // A kiosk resting on the names still reads them again every few minutes, so new PINs show and a kiosk
+  // switched off stops
+  useEffect(() => {
+    if (!ready || screen.kind !== "names") return;
+    const timer = window.setInterval(() => setAttempt((n) => n + 1), REFRESH_MS);
+    return () => window.clearInterval(timer);
+  }, [ready, screen.kind]);
+
+  // Idle: any screen but the names goes back after a short while with no taps. The leave screen is a
+  // manager typing a password, so it gets longer.
+  useEffect(() => {
+    if (screen.kind === "names") return;
+    const wait = screen.kind === "done" ? DONE_MS : screen.kind === "leave" || screen.kind === "help" ? IDLE_MS * 6 : IDLE_MS;
+    let timer = window.setTimeout(backToNames, wait);
+    const restart = () => {
+      // The bar on the saved screen runs once, so its timer does too
+      if (screen.kind === "done") return;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(backToNames, wait);
+    };
+    const events = ["pointerdown", "keydown"] as const;
+    for (const name of events) window.addEventListener(name, restart);
+    return () => {
+      window.clearTimeout(timer);
+      for (const name of events) window.removeEventListener(name, restart);
+    };
+  }, [screen, backToNames]);
+
+  // Screen readers and keyboards start at the top of each new screen
+  const task = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const heading = task.current?.querySelector("h1");
+    heading?.setAttribute("tabindex", "-1");
+    heading?.focus({ preventScroll: true });
+  }, [screen.kind]);
+
+  const forget = useCallback(() => {
+    clearKioskKey();
+    window.location.replace("/login?next=/kiosks");
+  }, []);
+
+  const onRefused = useCallback(() => {
+    setLoad({ phase: "refused" });
+    setScreen({ kind: "names" });
+  }, []);
+
+  if (load.phase !== "ready") {
+    return (
+      <main className="wall">
+        <WallPanel />
+        <section className="wallTask">
+          <div className="wallBody">
+            <div className="wallCentre">
+              {load.phase === "loading" && <p className="wallSub">Loading the kiosk</p>}
+              {load.phase === "none" && (
+                <>
+                  <h1 className="wallTitle">This tablet isn't a kiosk yet</h1>
+                  <p className="wallSub">An owner or manager signs in here, then turns it into one on the Kiosk page</p>
+                  <Link className="wallButton" to="/login?next=/kiosks">
+                    Sign in to set it up
+                  </Link>
+                </>
+              )}
+              {load.phase === "refused" && (
+                <>
+                  <h1 className="wallTitle">This kiosk was switched off</h1>
+                  <p className="wallSub">It can't clock anyone in. A manager can set it up again on the Kiosk page</p>
+                  <button type="button" className="wallButton" onClick={forget}>
+                    Set it up again
+                  </button>
+                </>
+              )}
+              {load.phase === "offline" && (
+                <>
+                  <h1 className="wallTitle">No connection</h1>
+                  <p className="wallSub">Check the Wi-Fi. This tablet keeps trying and opens by itself when it's back</p>
+                  <button type="button" className="wallButton" onClick={() => setAttempt((n) => n + 1)}>
+                    Try now
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </section>
+      </main>
+    );
+  }
+
+  const { me, key } = load;
+  const zone = (me.timeZone as StoreTimeZone | null) ?? null;
+  const showHelp = () => setScreen({ kind: "help" });
+  const noConnection = () => setOffline(true);
+
+  function body(): ReactNode {
+    if (screen.kind === "help") return <WallHelp me={me} zone={zone} offset={clockOffset} wakeLockHeld={wakeLockHeld} onClose={backToNames} onLeave={() => setScreen({ kind: "leave" })} />;
+    if (screen.kind === "leave") return <WallLeave me={me} onClose={backToNames} />;
+    if (!zone) {
+      return (
+        <div className="wallCentre">
+          <h1 className="wallTitle">This store needs its state first</h1>
+          <p className="wallSub">Without it the kiosk can't tell the local time, so nobody can clock in. The owner sets it on the Stores page</p>
+          <button type="button" className="wallButton" onClick={() => setAttempt((n) => n + 1)}>
+            Check again
+          </button>
+        </div>
+      );
+    }
+    switch (screen.kind) {
+      case "names":
+        return <WallNames staff={me.staff} offline={offline} onPick={({ staffId, displayName }) => setScreen({ kind: "pin", staffId, displayName })} />;
+      case "pin":
+        return (
+          <WallPin
+            kioskKey={key}
+            staffId={screen.staffId}
+            displayName={screen.displayName}
+            firstProblem={screen.problem ?? ""}
+            onCancel={backToNames}
+            onRefused={onRefused}
+            onNoConnection={noConnection}
+            onStatus={(pin, status) => setScreen({ kind: "day", pin, status })}
+          />
+        );
+      case "day":
+        return (
+          <WallDay
+            kioskKey={key}
+            zone={zone}
+            offset={clockOffset}
+            pin={screen.pin}
+            status={screen.status}
+            onCancel={backToNames}
+            onRefused={onRefused}
+            onNoConnection={noConnection}
+            onDone={(done) => setScreen({ kind: "done", done })}
+            onInfo={(message) => setScreen({ kind: "info", displayName: screen.status.displayName, message })}
+            onPinAgain={(problem) => setScreen({ kind: "pin", staffId: screen.status.staffId, displayName: screen.status.displayName, problem })}
+          />
+        );
+      case "done":
+        return <WallDone zone={zone} done={screen.done} onClose={backToNames} />;
+      case "info":
+        return (
+          <div className="wallCentre" role="status">
+            <h1 className="wallTitle">{screen.displayName}</h1>
+            <p className="wallInfo">{screen.message}</p>
+            <button type="button" className="wallButton" onClick={backToNames}>
+              Done
+            </button>
+          </div>
+        );
+    }
+  }
+
+  return (
+    <main className="wall">
+      <WallPanel storeName={me.storeName} zone={zone} offset={clockOffset} onHelp={screen.kind === "names" ? showHelp : undefined} />
+      {/* A new key per screen, so each one starts scrolled to the top */}
+      <section key={screen.kind} ref={task} className="wallTask" data-tone={screen.kind === "done" ? doneTone(screen.done) : undefined}>
+        <div className="wallBody">{body()}</div>
+      </section>
+    </main>
+  );
+}
+
+const RESTART_MS = 10_000;
+
+// A crash on a wall tablet would leave a blank screen until someone found a keyboard, so it says so and starts again
+class WallCatch extends Component<{ children: ReactNode }, { broken: boolean }> {
+  override state = { broken: false };
+  private timer = 0;
+
+  static getDerivedStateFromError() {
+    return { broken: true };
+  }
+
+  override componentDidCatch(caught: unknown) {
+    // Name only: nothing about the person at the tablet goes in the log
+    console.error(`[kiosk] stopped: ${caught instanceof Error ? caught.name : "unknown"}`);
+    this.timer = window.setTimeout(() => window.location.reload(), RESTART_MS);
+  }
+
+  override componentWillUnmount() {
+    window.clearTimeout(this.timer);
+  }
+
+  override render() {
+    if (!this.state.broken) return this.props.children;
+    return (
+      <main className="wall">
+        <section className="wallTask">
+          <div className="wallCentre">
+            <h1 className="wallTitle">Something went wrong</h1>
+            <p className="wallSub">The kiosk starts again by itself in a few seconds</p>
+            <button type="button" className="wallButton" onClick={() => window.location.reload()}>
+              Start again now
+            </button>
+          </div>
+        </section>
+      </main>
+    );
+  }
+}

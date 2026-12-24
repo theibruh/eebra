@@ -3,13 +3,16 @@ import { isActiveStatus, type StaffRequestRecord } from "@eebra/core/staff-reque
 import { Router } from "express";
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient, QueryCommand, type QueryCommandInput } from "@aws-sdk/lib-dynamodb";
-import type { RosterRecord, RosterShiftRecord, StaffRecord, StoreRecord } from "@eebra/core/types";
+import type { AuthenticatedContext, RosterRecord, RosterShiftRecord, StaffRecord, StoreRecord } from "@eebra/core/types";
 import type { AttentionShift, AttentionStaff, AttentionStoreInput, AttentionWeekStatus } from "@eebra/core/attention";
 import { publishedChanges } from "@eebra/core/roster-lifecycle";
 import { addDays, weekStartFor } from "@eebra/core/roster-week";
 import { classificationForStore } from "@eebra/core/staff-wage-settings";
 import { normalizeStandingShifts } from "@eebra/core/standing-shifts";
+import { decisionGsiKey } from "@eebra/core/clock-inbox";
+import { ownItemRuling } from "../activity-log";
 import { readBrowserToday } from "../browser-today";
+import { listLiveStores } from "../live-stores";
 
 const attentionDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 const attentionTableName = process.env.EEBRA_TABLE_NAME!;
@@ -31,12 +34,12 @@ async function queryAll<Item>(input: QueryCommandInput): Promise<Item[]> {
 
 // Raw data for one store: staff, and every shift from three weeks before this week to the end of the week after
 // next. Cover needs the day before this week; the roster rule warnings need the same history the roster page reads.
-async function loadStore(store: StoreRecord, today: string): Promise<AttentionStoreInput> {
+async function loadStore(store: StoreRecord, today: string, withSetup: boolean, caller: AuthenticatedContext): Promise<AttentionStoreInput> {
   const weekStartDay = store.weekStartDay ?? DEFAULT_WEEK_START_DAY;
   const thisWeekStart = weekStartFor(today, weekStartDay);
   const storePartition = `STORE#${store.storeId}`;
 
-  const [staffItems, rosterItems, requestItems, availabilityItems] = await Promise.all([
+  const [staffItems, rosterItems, requestItems, availabilityItems, setupFound, waitingClockNotes, kiosks] = await Promise.all([
     queryAll<StaffRecord>({
       TableName: attentionTableName,
       KeyConditionExpression: "PK = :storePartition AND begins_with(SK, :staffPrefix)",
@@ -69,10 +72,30 @@ async function loadStore(store: StoreRecord, today: string): Promise<AttentionSt
       KeyConditionExpression: "PK = :storePartition AND SK BETWEEN :fromKey AND :toKey",
       ExpressionAttributeValues: { ":storePartition": storePartition, ":fromKey": "AVAIL#", ":toKey": "AVAIL#~" },
     }),
+    // The Get started checklist only: is there any shift template, and was any roster ever published here
+    withSetup ? readSetupFacts(storePartition) : Promise.resolve(null),
+    // Kiosk clock times waiting for a decision: the small index only those notes carry, who they are about only
+    queryAll<{ staffId: string }>({
+      TableName: attentionTableName,
+      IndexName: "gsi1",
+      KeyConditionExpression: "GSI1PK = :waiting",
+      ExpressionAttributeValues: { ":waiting": decisionGsiKey(store.storeId) },
+      ProjectionExpression: "staffId",
+    }),
+    // Clock in tablets, at most 50 small records, for the offer to set one up
+    queryAll<{ revokedAt?: string | null }>({
+      TableName: attentionTableName,
+      KeyConditionExpression: "PK = :storePartition AND begins_with(SK, :kioskPrefix)",
+      ExpressionAttributeValues: { ":storePartition": storePartition, ":kioskPrefix": "KIOSK#" },
+      ProjectionExpression: "revokedAt",
+    }),
   ]);
-  const waitingAvailability = availabilityItems.filter((item) => item.status === "pending");
+  // What a manager can't decide because it is their own is waiting for the owner, not for them
+  const callerDecides = (item: { staffId: string; createdByUserId?: string; createdByManager?: boolean }) =>
+    ownItemRuling(caller, { storeId: store.storeId, staffId: item.staffId, askedByUserId: item.createdByManager === false ? item.createdByUserId : null }).allowed;
+  const waitingAvailability = availabilityItems.filter((item) => item.status === "pending" && callerDecides(item));
   // The same window as the requests inbox: nothing that ended over 30 days ago
-  const waitingRequests = requestItems.filter((item) => item.status === "pending" && item.endDate >= addDays(today, -30));
+  const waitingRequests = requestItems.filter((item) => item.status === "pending" && item.endDate >= addDays(today, -30) && callerDecides(item));
 
   const staff: AttentionStaff[] = staffItems.map((member) => ({
     staffId: member.staffId,
@@ -110,7 +133,17 @@ async function loadStore(store: StoreRecord, today: string): Promise<AttentionSt
     });
   }
 
+  // A week published before publish history existed has no history record, so its header counts too
+  const setup = setupFound
+    ? {
+        hasShiftTemplates: setupFound.hasShiftTemplates,
+        hasPublished:
+          setupFound.hasPublishRecord || rosterItems.some((item) => !("staffId" in item) && item.status !== undefined && item.status !== "draft"),
+      }
+    : undefined;
+
   return {
+    ...(setup ? { setup } : {}),
     storeId: store.storeId,
     name: store.name,
     weekStartDay,
@@ -143,7 +176,27 @@ async function loadStore(store: StoreRecord, today: string): Promise<AttentionSt
       count: waitingAvailability.length,
       shortNoticeCount: waitingAvailability.filter((item) => item.shortNotice).length,
     },
+    pendingClockDecisions: waitingClockNotes.filter(callerDecides).length,
+    hasKiosk: kiosks.some((kiosk) => !kiosk.revokedAt),
   };
+}
+
+// One key read at most for each: Limit 1 with only the key returned
+async function readSetupFacts(storePartition: string): Promise<{ hasShiftTemplates: boolean; hasPublishRecord: boolean }> {
+  const firstWith = async (prefix: string) => {
+    const page = await attentionDocClient.send(
+      new QueryCommand({
+        TableName: attentionTableName,
+        KeyConditionExpression: "PK = :storePartition AND begins_with(SK, :prefix)",
+        ExpressionAttributeValues: { ":storePartition": storePartition, ":prefix": prefix },
+        ProjectionExpression: "SK",
+        Limit: 1,
+      }),
+    );
+    return (page.Items ?? []).length > 0;
+  };
+  const [hasShiftTemplates, hasPublishRecord] = await Promise.all([firstWith("TEMPLATE#"), firstWith("PUBLISH#")]);
+  return { hasShiftTemplates, hasPublishRecord };
 }
 
 export const attentionRouter = Router();
@@ -164,15 +217,13 @@ attentionRouter.get("/", async (req, res) => {
   const { today } = todayReading;
 
   // The org always comes from the token. Managers only see the stores they were given.
-  const orgStores = await queryAll<StoreRecord>({
-    TableName: attentionTableName,
-    KeyConditionExpression: "PK = :orgPartition AND begins_with(SK, :storePrefix)",
-    ExpressionAttributeValues: { ":orgPartition": `ORG#${caller.orgId}`, ":storePrefix": "STORE#" },
-  });
+  const orgStores = await listLiveStores(caller.orgId);
   const visibleStores =
     caller.role === "owner" ? orgStores : orgStores.filter((store) => caller.storeIds.includes(store.storeId));
 
-  const stores = await Promise.all(visibleStores.map((store) => loadStore(store, today)));
+  // Only owners get the Get started checklist, and only until they finish or hide it
+  const withSetup = caller.role === "owner" && !caller.seenTips.includes("gettingStarted");
+  const stores = await Promise.all(visibleStores.map((store) => loadStore(store, today, withSetup, caller)));
   stores.sort((left, right) => left.name.localeCompare(right.name));
   res.json({ today, stores });
 });

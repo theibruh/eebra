@@ -1,0 +1,15 @@
+{
+  "name": "Eebra kiosk",
+  "short_name": "Eebra kiosk",
+  "description": "Clock in and out at your store",
+  "start_url": "/kiosk",
+  "scope": "/",
+  "display": "fullscreen",
+  "orientation": "any",
+  "background_color": "#faf5e9",
+  "theme_color": "#0d6b6b",
+  "icons": [
+    { "src": "/kiosk-icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/kiosk-icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}

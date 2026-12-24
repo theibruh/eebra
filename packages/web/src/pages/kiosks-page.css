@@ -1,0 +1,49 @@
+/* The three steps read as one list with a line per step */
+.kioskSteps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-width: 760px;
+  background: var(--cream-pale);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+.kioskStep {
+  display: flex;
+  gap: 16px;
+  padding: 20px var(--pad-card);
+}
+.kioskStep + .kioskStep { border-top: 1px solid var(--border); }
+.kioskStepMark {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: var(--teal);
+  color: #ffffff;
+  font-family: var(--font-brand);
+  font-weight: 500;
+  font-size: 18px;
+}
+.kioskStepMark-done { background: #e6f2ea; color: var(--success); }
+.kioskStepBody {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+}
+.kioskStepBody > * { max-width: 100%; }
+.kioskStepBody .cardTitle { margin: 5px 0 0; }
+.kioskStepBody .kioskTurnOn { width: 100%; }
+.kioskQuiet { color: var(--text-secondary); }
+.kioskHow { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; }
+.kioskDevicesArea { max-width: 760px; }
+
+@media (max-width: 1024px), (pointer: coarse) and (max-width: 1400px) {
+  .kioskStep { gap: 12px; padding: 16px 12px; }
+  .kioskStepMark { width: 32px; height: 32px; font-size: 16px; }
+}

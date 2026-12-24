@@ -1,4 +1,5 @@
 import type { SavedStorePolicies } from "./store-policies.ts";
+import type { SavedKioskSettings } from "./clock-times.ts";
 import type { EebraAccessTier } from "./constants.ts";
 import type { AwardCode } from "./awards/award-types.ts";
 import type { Jurisdiction } from "./awards/public-holidays.ts";
@@ -44,9 +45,22 @@ export interface UserRecord {
   // The Staff list entries this login belongs to. Any role can have them (a manager who also
   // works shifts). Missing on older records, which means none.
   staffLinks?: StaffLink[];
+  // Set just before this staff login is deleted, so nobody links or promotes it in the same moment
+  loginDeletingAt?: string;
   // Set by /me the first time this login gets through, which is after the person chose their
   // own password. Missing means an invited person has not signed in yet.
   firstSignedInAt?: string;
+  // Managers only, given and taken away by the owner: they may decide their own time off, availability and clock
+  // times and unlock a week, at their own stores. Missing means no.
+  adminAccess?: boolean;
+  adminAccessSince?: string | null;
+  // Managers only: when their stores or admin access last changed
+  updatedAt?: string;
+  // First time tips this person dismissed (ids from TIP_IDS in first-time-help). Missing means none.
+  seenTips?: string[];
+  // Settings page choices, changed only by this person. Missing means tips on and no store picked.
+  showTips?: boolean;
+  homeStoreId?: string | null;
   createdAt: string;
 }
 
@@ -58,8 +72,14 @@ export interface AuthenticatedContext {
   role: EebraAccessTier;
   storeIds: string[];
   staffLinks: StaffLink[];
+  // A manager the owner gave admin access. Always false for owners, who can already do everything, and for staff.
+  adminAccess: boolean;
   // Null until /me records their first visit
   firstSignedInAt: string | null;
+  // Known tip ids only, read from the login record
+  seenTips: string[];
+  showTips: boolean;
+  homeStoreId: string | null;
 }
 
 // Stored as PK ORG#<orgId>, SK STORE#<storeId>
@@ -89,6 +109,16 @@ export interface StoreRecord {
   hospitalityBusiness?: HospitalityBusiness | null;
   // Notice days for leave, days off and availability changes. Missing keys read as 14.
   policies?: SavedStorePolicies;
+  // Kiosk clock in window and overstay minutes. Missing keys read as 10.
+  kioskSettings?: SavedKioskSettings;
+  // Set while the store is removed: hidden everywhere, nothing deleted, taken off again by a restore
+  removedAt?: string;
+  removedByUserId?: string;
+  removedByEmail?: string;
+  // Set once deleting it for good has started. From then it can't be restored, only finished.
+  deletingSince?: string;
+  deletingByUserId?: string;
+  deletingByEmail?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -242,7 +272,7 @@ export interface RosterRecord {
 }
 
 // Stored as PK STORE#<storeId>, SK PUBLISH#<weekStart>#<at>, one per publish, never changed afterwards.
-// Kept outside the ROSTER# keys on purpose, so no roster read ever picks it up. It still blocks a store delete.
+// Kept outside the ROSTER# keys on purpose, so no roster read ever picks it up. Deleted only with the whole store.
 export interface PublishHistoryRecord extends PublishHistoryEntry {
   PK: string;
   SK: string;

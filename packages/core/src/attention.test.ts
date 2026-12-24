@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { collectAttention, type AttentionShift, type AttentionStaff, type AttentionStoreInput } from "./attention.ts";
+import { collectAttention, storesWithoutKiosk, type AttentionShift, type AttentionStaff, type AttentionStoreInput } from "./attention.ts";
 import type { DayOpeningHours, OpeningHours } from "./types.ts";
 import { addDays, isoWeekday } from "./roster-week.ts";
 
@@ -346,6 +346,13 @@ test("pending availability changes are their own line and count toward the total
   assert.deepEqual(collectAttention({ ...store(), pendingAvailability: { count: 0, shortNoticeCount: 0 } }, TODAY).requests, []);
 });
 
+test("clock times waiting for a decision are their own line, skipped at zero or when not sent", () => {
+  const waiting = collectAttention({ ...store(), pendingClockDecisions: 3 }, TODAY);
+  assert.deepEqual(waiting.requests, [{ kind: "pendingClockDecisions", count: 3 }]);
+  assert.equal(waiting.total, collectAttention(store(), TODAY).total + 1);
+  assert.deepEqual(collectAttention({ ...store(), pendingClockDecisions: 0 }, TODAY).requests, []);
+});
+
 test("a shift on approved time off or outside availability is listed, with no award needed", () => {
   const base = store();
   const person = base.staff[0]!;
@@ -367,4 +374,12 @@ test("a shift on approved time off or outside availability is listed, with no aw
     TODAY,
   );
   assert.equal([...outside.thisWeek, ...outside.nextWeek].some((item) => item.kind === "rosterRule" && item.rule === "outsideAvailability"), true);
+});
+
+test("a store with staff and no clock in tablet is offered one, without counting as a problem", () => {
+  const none = { ...store(), hasKiosk: false };
+  const named = { storeId: none.storeId, name: none.name };
+  assert.deepEqual(storesWithoutKiosk([none]), [named]);
+  assert.deepEqual(storesWithoutKiosk([{ ...none, hasKiosk: true }, store(), { ...none, staff: [] }]), [], "switched on, not known, and nobody to clock in yet");
+  assert.equal(collectAttention(none, TODAY).total, collectAttention(store(), TODAY).total);
 });

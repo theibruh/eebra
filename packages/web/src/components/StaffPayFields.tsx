@@ -345,7 +345,7 @@ export function StaffPayFields(props: StaffPayFieldsProps) {
           </label>
           <select
             id="staffLevelPick"
-            className="textField storePickerSelect"
+            className="textField pickerSelect"
             value={draft.levelId}
             disabled={disabled || awardCode === null}
             onChange={(event) => set({ levelId: event.target.value })}
@@ -395,7 +395,7 @@ export function StaffPayFields(props: StaffPayFieldsProps) {
             </label>
             <select
               id="staffDayLength"
-              className="textField storePickerSelect"
+              className="textField pickerSelect"
               value={draft.dayLength}
               disabled={disabled}
               onChange={(event) => set({ dayLength: event.target.value })}
@@ -441,7 +441,7 @@ export function StaffPayFields(props: StaffPayFieldsProps) {
             </label>
             <select
               id="staffDayOffEvery"
-              className="textField storePickerSelect"
+              className="textField pickerSelect"
               value={draft.dayOffEvery}
               disabled={disabled}
               onChange={(event) => set({ dayOffEvery: event.target.value })}
@@ -544,7 +544,7 @@ export function StaffPayFields(props: StaffPayFieldsProps) {
                 </label>
                 <select
                   id="staffPayArrangement"
-                  className="textField storePickerSelect"
+                  className="textField pickerSelect"
                   value={draft.payArrangement}
                   disabled={disabled}
                   onChange={(event) => set({ payArrangement: event.target.value as PayArrangement | "" })}
@@ -615,7 +615,7 @@ export function StaffPayFields(props: StaffPayFieldsProps) {
                       </label>
                       <select
                         id="staffApprenticeScheme"
-                        className="textField storePickerSelect"
+                        className="textField pickerSelect"
                         value={draft.apprenticeSchemeId}
                         disabled={disabled}
                         onChange={(event) => set({ apprenticeSchemeId: event.target.value })}
@@ -665,7 +665,7 @@ export function StaffPayFields(props: StaffPayFieldsProps) {
                   </label>
                   <select
                     id="staffCycleWeeks"
-                    className="textField storePickerSelect"
+                    className="textField pickerSelect"
                     value={draft.cycleWeeks}
                     disabled={disabled}
                     onChange={(event) => set({ cycleWeeks: event.target.value })}

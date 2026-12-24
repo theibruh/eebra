@@ -1,14 +1,15 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { fetchAuthSession, signOut } from "aws-amplify/auth";
-import { forgetWhoAmI } from "./api-client";
+import { forgetInbox, forgetWhoAmI } from "./api-client";
 
 type SessionPhase = "checking" | "signedOut" | "signedIn";
 
 interface SessionShape {
   phase: SessionPhase;
   recheck: () => Promise<void>;
-  leave: () => Promise<void>;
+  // everywhere also ends the sign in on every other device
+  leave: (everywhere?: boolean) => Promise<void>;
 }
 
 const SessionContext = createContext<SessionShape | null>(null);
@@ -20,17 +21,23 @@ export function SessionKeeper({ children }: { children: ReactNode }) {
     try {
       const liveSession = await fetchAuthSession();
       const signedIn = Boolean(liveSession.tokens?.accessToken);
-      if (!signedIn) forgetWhoAmI();
+      if (!signedIn) {
+        forgetWhoAmI();
+        forgetInbox();
+      }
       setPhase(signedIn ? "signedIn" : "signedOut");
     } catch {
       forgetWhoAmI();
+      forgetInbox();
       setPhase("signedOut");
     }
   }, []);
 
-  const leave = useCallback(async () => {
-    await signOut();
+  const leave = useCallback(async (everywhere = false) => {
+    await signOut({ global: everywhere });
     forgetWhoAmI();
+    // The next person on this browser never sees the last one's inbox count
+    forgetInbox();
     setPhase("signedOut");
   }, []);
 

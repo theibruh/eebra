@@ -1,32 +1,14 @@
 import { useState } from "react";
+import { FirstTimeTip } from "./FirstTimeTip";
 import { StaffSignInCell } from "./StaffSignIn";
 import { EMPLOYMENT_TYPE_LABELS } from "../employment-labels";
-import type { StaffView } from "../api-client";
+import { StaffPinCell } from "./StaffPinBox";
+import type { PinInfo, StaffView } from "../api-client";
 
 // The Staff page on phones (option B, agreed 20 Dec 2026): a short list of people, and tapping one
 // opens their own page with Sign in and Details boxes. Desktop keeps the table.
 
 const PILL_LABELS = { none: "No sign in", invited: "Invited", active: "Active" } as const;
-
-// Remembered on this device once "Got it" is tapped (Ticket 10C moves tips onto a shared system)
-const TAP_TIP_KEY = "eebra.tip.staffTap";
-
-function readTipSeen(): boolean {
-  try {
-    return window.localStorage.getItem(TAP_TIP_KEY) === "seen";
-  } catch {
-    // Storage can be switched off (private browsing on some phones); the tip then shows each visit
-    return false;
-  }
-}
-
-function rememberTipSeen() {
-  try {
-    window.localStorage.setItem(TAP_TIP_KEY, "seen");
-  } catch {
-    // Nothing to do: the tip is hidden for this visit anyway
-  }
-}
 
 // "Casual · Crew member", or just the type
 function summaryLine(row: StaffView): string {
@@ -37,27 +19,16 @@ function summaryLine(row: StaffView): string {
 interface StaffPhoneListProps {
   rows: StaffView[];
   onOpen: (row: StaffView) => void;
+  // The page decides, so only one tip shows at a time
+  showTapTip: boolean;
+  tapTipAgain: boolean;
+  onDismissTapTip: () => void;
 }
 
-export function StaffPhoneList({ rows, onOpen }: StaffPhoneListProps) {
-  const [tipSeen, setTipSeen] = useState(readTipSeen);
+export function StaffPhoneList({ rows, onOpen, showTapTip, tapTipAgain, onDismissTapTip }: StaffPhoneListProps) {
   return (
     <div className="staffPhoneOnly staffPhoneList">
-      {!tipSeen && (
-        <div className="staffTip" role="note">
-          <p>Tap a person to edit them, invite them to Eebra or delete them</p>
-          <button
-            type="button"
-            className="staffTipDismiss"
-            onClick={() => {
-              rememberTipSeen();
-              setTipSeen(true);
-            }}
-          >
-            Got it
-          </button>
-        </div>
-      )}
+      {showTapTip && <FirstTimeTip again={tapTipAgain} onDismiss={onDismissTapTip}>Tap a person to edit them, invite them to Eebra or delete them</FirstTimeTip>}
       <ul className="staffPhoneRows">
         {rows.map((row) => (
           <li key={row.staffId}>
@@ -91,6 +62,8 @@ export function StaffPhoneList({ rows, onOpen }: StaffPhoneListProps) {
 interface StaffPhonePersonProps {
   storeId: string;
   row: StaffView;
+  pinInfo: PinInfo | null;
+  onPinChange: (staffId: string, info: PinInfo | null) => void;
   age: number;
   levelText: string | null;
   // The part timer's agreed (or guaranteed) shifts line, null for anyone else
@@ -166,6 +139,16 @@ export function StaffPhonePerson(props: StaffPhonePersonProps) {
             </button>
           </div>
         )}
+        <div className="staffDetailRow">
+          <span className="staffDetailLabel">Kiosk PIN</span>
+          <StaffPinCell
+            storeId={storeId}
+            staffId={row.staffId}
+            fullName={row.fullName}
+            info={props.pinInfo}
+            onChange={props.onPinChange}
+          />
+        </div>
         <DetailRow label="Position" value={row.positionTitle ?? "Not set"} muted={!row.positionTitle} />
         <DetailRow label="Level" value={levelText ?? "Not set"} muted={!levelText} />
         <DetailRow label="Age" value={String(age)} />

@@ -8,6 +8,7 @@ import {
   fetchWhoAmI,
   inviteManager,
   removeManager,
+  setManagerAdminAccess,
   updateManagerStores,
   type ManagerStatus,
   type ManagerView,
@@ -15,6 +16,7 @@ import {
   type WhoAmIPayload,
 } from "../api-client";
 import "./stores-page.css";
+import "../components/request-parts.css";
 import "./managers-page.css";
 
 type LoadPhase = "loading" | "ready" | "failed";
@@ -101,6 +103,8 @@ export function ManagersPage() {
   const [savingEdit, setSavingEdit] = useState(false);
 
   const [pendingRemovalId, setPendingRemovalId] = useState<string | null>(null);
+  const [pendingAccessId, setPendingAccessId] = useState<string | null>(null);
+  const [savingAccess, setSavingAccess] = useState(false);
   const [removingId, setRemovingId] = useState<string | null>(null);
   const [cardProblem, setCardProblem] = useState<{ userId: string; message: string } | null>(null);
 
@@ -135,6 +139,7 @@ export function ManagersPage() {
   function clearCardState() {
     setEditingId(null);
     setPendingRemovalId(null);
+    setPendingAccessId(null);
     setCardProblem(null);
   }
 
@@ -185,8 +190,7 @@ export function ManagersPage() {
   function startEdit(row: ManagerView) {
     setInviteOpen(false);
     setNotice("");
-    setPendingRemovalId(null);
-    setCardProblem(null);
+    clearCardState();
     // Drops any store that no longer exists, so a save can't send a stale id
     setEditStores(row.storeIds.filter((id) => stores.some((store) => store.storeId === id)));
     setEditingId(row.userId);
@@ -214,9 +218,31 @@ export function ManagersPage() {
   function askRemoval(userId: string) {
     setInviteOpen(false);
     setNotice("");
-    setEditingId(null);
-    setCardProblem(null);
+    clearCardState();
     setPendingRemovalId(userId);
+  }
+
+  function askAccess(userId: string) {
+    setInviteOpen(false);
+    setNotice("");
+    clearCardState();
+    setPendingAccessId(userId);
+  }
+
+  async function confirmAccess(row: ManagerView) {
+    const giving = !row.adminAccess;
+    setSavingAccess(true);
+    setCardProblem(null);
+    try {
+      const changed = await setManagerAdminAccess(row.userId, giving);
+      setManagers((current) => sortByEmail(current.map((entry) => (entry.userId === row.userId ? changed : entry))));
+      setPendingAccessId(null);
+      setNotice(giving ? `${changed.email} now has admin access. Everything they do is on the Activity page.` : `${changed.email} no longer has admin access.`);
+    } catch (caught) {
+      setCardProblem({ userId: row.userId, message: describeFailure(caught) });
+    } finally {
+      setSavingAccess(false);
+    }
   }
 
   async function confirmRemoval(row: ManagerView) {
@@ -349,7 +375,7 @@ export function ManagersPage() {
             <section className="managerEmpty">
               <h2 className="cardTitle">No managers yet</h2>
               <p>
-                Managers can build rosters, shifts and staff for the stores you give them. They can't add or delete
+                Managers can build rosters, shifts and staff for the stores you give them. They can't add or remove
                 stores.
               </p>
               <button type="button" className="primaryButton" onClick={openInvite}>
@@ -395,6 +421,41 @@ export function ManagersPage() {
                       </ul>
                     ) : (
                       <p className="noStoresLine">No stores, so they can't see anything yet</p>
+                    )}
+
+                    <div className="managerAccess">
+                      <div className="managerAccessText">
+                        <p className="managerAccessTitle">
+                          Admin access <span className={`managerAccessState${row.adminAccess ? " managerAccessOn" : ""}`}>{row.adminAccess ? "On" : "Off"}</span>
+                        </p>
+                        <p className="fieldHint">
+                          {row.adminAccess
+                            ? `Since ${row.adminAccessSince ? formatInviteDate(row.adminAccessSince) : "earlier"}. They can approve their own time off, availability and clock times, and unlock a locked week, at their stores.`
+                            : "You decide their own time off, availability and clock times. Turn it on if you want them to decide these themselves."}
+                        </p>
+                      </div>
+                      {pendingAccessId !== row.userId && !isEditing && !isConfirming && (
+                        <button type="button" className="secondaryButton" onClick={() => askAccess(row.userId)}>
+                          {row.adminAccess ? "Take away admin access" : "Give admin access"}
+                        </button>
+                      )}
+                    </div>
+                    {pendingAccessId === row.userId && (
+                      <div className="managerAccessAsk">
+                        <p>
+                          {row.adminAccess
+                            ? "Take away admin access? It stops straight away. You go back to deciding their own time off, availability and clock times, and unlocking weeks."
+                            : "Give admin access? They will be able to approve their own time off, availability and clock times, which can change what they are paid, and unlock a locked week, only at the stores they manage. They still can't add or remove stores, or change managers. Everything they do shows on the Activity page."}
+                        </p>
+                        <div className="requestActions">
+                          <button type="button" className="primaryButton" disabled={savingAccess} onClick={() => void confirmAccess(row)}>
+                            {savingAccess ? "Saving" : row.adminAccess ? "Yes, take it away" : "Yes, give it"}
+                          </button>
+                          <button type="button" className="secondaryButton" disabled={savingAccess} onClick={() => setPendingAccessId(null)}>
+                            Keep as it is
+                          </button>
+                        </div>
+                      </div>
                     )}
 
                     {row.status === "missing" && (
@@ -459,6 +520,9 @@ export function ManagersPage() {
                               Change stores
                             </button>
                           )}
+                          <Link className="secondaryButton" to={`/activity?by=${encodeURIComponent(row.userId)}`}>
+                            See activity
+                          </Link>
                           <button type="button" className="dangerButton" onClick={() => askRemoval(row.userId)}>
                             Remove
                           </button>

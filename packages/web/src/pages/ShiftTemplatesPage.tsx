@@ -5,6 +5,8 @@ import { AppFrame } from "../components/AppFrame";
 import { OwnerContact } from "../components/OwnerContact";
 import { StorePicker } from "../components/StorePicker";
 import { useOwnerStores } from "../hooks/use-owner-stores";
+import { usePageTip } from "../hooks/use-first-tip";
+import { FirstTimeTip } from "../components/FirstTimeTip";
 import {
   createShiftTemplate,
   fetchShiftTemplates,
@@ -13,6 +15,7 @@ import {
   type ShiftTemplateDetails,
   type ShiftTemplateView,
 } from "../api-client";
+import { FormField } from "../components/FormField";
 import "./stores-page.css";
 import "./shift-templates-page.css";
 
@@ -68,43 +71,6 @@ function draftFromTemplate(row: ShiftTemplateView): TemplateFormDraft {
     endTime: row.endTime,
     unpaidBreakMinutes: String(row.unpaidBreakMinutes),
   };
-}
-
-interface LabeledInputProps {
-  fieldId: string;
-  label: string;
-  value: string;
-  onChange: (next: string) => void;
-  inputType?: "text" | "time" | "number";
-  maxLength?: number;
-  hint?: string;
-  autoFocus?: boolean;
-  min?: number;
-  max?: number;
-  step?: number;
-}
-
-function LabeledInput(props: LabeledInputProps) {
-  return (
-    <div>
-      <label className="fieldLabel" htmlFor={props.fieldId}>
-        {props.label}
-      </label>
-      <input
-        id={props.fieldId}
-        className="textField"
-        type={props.inputType ?? "text"}
-        value={props.value}
-        maxLength={props.maxLength}
-        autoFocus={props.autoFocus}
-        min={props.min}
-        max={props.max}
-        step={props.step}
-        onChange={(event) => props.onChange(event.target.value)}
-      />
-      {props.hint && <p className="fieldHint">{props.hint}</p>}
-    </div>
-  );
 }
 
 export function ShiftTemplatesPage() {
@@ -269,6 +235,9 @@ export function ShiftTemplatesPage() {
   }
 
   const formIsOpen = formTarget.kind !== "closed";
+  const tip = usePageTip(canManage ? profile : null, [
+    { id: "shiftsFirstShift", when: templatePhase === "ready" && templateRows.length > 0 && !formIsOpen },
+  ]);
 
   // Live preview inside the form, using the same shift maths as the server
   const previewBreak = readBreakMinutes(draft.unpaidBreakMinutes);
@@ -363,7 +332,7 @@ export function ShiftTemplatesPage() {
                     </p>
                   )}
                   <div className="shiftFormGrid">
-                    <LabeledInput
+                    <FormField
                       fieldId="shiftName"
                       label="Shift name"
                       value={draft.name}
@@ -372,14 +341,14 @@ export function ShiftTemplatesPage() {
                       hint="For example Open, Mid or Close."
                       onChange={(next) => setDraftField("name", next)}
                     />
-                    <LabeledInput
+                    <FormField
                       fieldId="shiftStart"
                       label="Start time"
                       inputType="time"
                       value={draft.startTime}
                       onChange={(next) => setDraftField("startTime", next)}
                     />
-                    <LabeledInput
+                    <FormField
                       fieldId="shiftEnd"
                       label="End time"
                       inputType="time"
@@ -387,7 +356,7 @@ export function ShiftTemplatesPage() {
                       hint="An end time earlier than the start means the shift runs past midnight."
                       onChange={(next) => setDraftField("endTime", next)}
                     />
-                    <LabeledInput
+                    <FormField
                       fieldId="shiftBreak"
                       label="Unpaid break in minutes"
                       inputType="number"
@@ -427,6 +396,12 @@ export function ShiftTemplatesPage() {
                   <h2 className="cardTitle">No shifts yet</h2>
                   <p>Add the shifts this store uses, such as Open and Close. You then pick them on the roster for each person and day.</p>
                 </section>
+              )}
+
+              {tip.tipId === "shiftsFirstShift" && (
+                <FirstTimeTip again={tip.again} onDismiss={tip.dismiss}>
+                  These shifts are the choices on the roster. Editing one later changes new roster shifts only, not ones already given out
+                </FirstTimeTip>
               )}
 
               {templateRows.length > 0 && (

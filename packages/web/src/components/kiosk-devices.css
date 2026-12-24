@@ -1,0 +1,77 @@
+.kioskDevices {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.kioskList {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.kioskCard {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px 14px;
+  background: #ffffff;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.kioskCardTop {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+.kioskCardTop p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.kioskLabel {
+  font-weight: 600;
+}
+.kioskPillOff {
+  background: #eceeee;
+  color: #555f61;
+}
+.kioskCardActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+@media (max-width: 1024px), (pointer: coarse) and (max-width: 1400px) {
+  .kioskCardActions button {
+    min-height: 44px;
+  }
+  .kioskDevices .textField {
+    font-size: 16px;
+  }
+}
+.kioskPlain {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-primary);
+}
+.kioskWarning {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 4px;
+  border-left: var(--strip-width) solid #e08a1e;
+  background: #fde7c8;
+  color: #7a3e00;
+  overflow-wrap: anywhere;
+}
+.kioskWarning a {
+  color: inherit;
+  text-decoration: underline;
+}
+.kioskTurnOn {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.kioskTurnOn .textField {
+  max-width: 360px;
+}

@@ -1,0 +1,33 @@
+/* Help page: search, jump links, questions that open in place, and support */
+.helpPage { display: flex; flex-direction: column; gap: var(--gap-md); max-width: 760px; }
+.helpSearch .textField { width: 100%; min-height: 52px; font-size: 16px; }
+.helpCount { margin: 4px 0 0; min-height: 1.4em; font-size: 13px; color: var(--text-secondary); }
+.helpJump { display: flex; flex-wrap: wrap; gap: var(--gap-sm); }
+.helpJumpLink {
+  min-height: var(--touch-min);
+  padding: 0 16px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--cream-pale);
+  color: var(--text-primary);
+  font: inherit;
+  cursor: pointer;
+}
+.helpJumpLink:hover { border-color: var(--teal); color: var(--teal); }
+.helpGroups { display: flex; flex-direction: column; gap: var(--gap-md); }
+.helpGroup { padding: var(--pad-card); border: 1px solid var(--border); border-radius: var(--radius-md); background: #ffffff; scroll-margin-top: 72px; }
+.helpGroup > p { margin: 0 0 12px; }
+.helpTopic { border-top: 1px solid var(--border-hairline); }
+.helpTopic summary { display: flex; align-items: center; justify-content: space-between; gap: var(--gap-md); min-height: 48px; padding: 8px 0; font-weight: 500; cursor: pointer; list-style: none; }
+.helpTopic summary::-webkit-details-marker { display: none; }
+.helpTopic summary::after { content: ""; flex: 0 0 auto; width: 8px; height: 8px; margin-right: 4px; border: solid var(--teal); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.helpTopic[open] summary::after { transform: rotate(225deg); }
+.helpTopic summary:hover { color: var(--teal); }
+.helpTopic ul { display: grid; gap: 8px; margin: 0; padding: 0 0 4px 20px; }
+.helpTopic p { margin: 0; }
+.helpTopic li, .helpTopic p { max-width: 62ch; line-height: 1.5; color: var(--text-secondary); }
+.helpGo { display: inline-flex; align-items: center; min-height: var(--touch-min); margin-bottom: 8px; color: var(--teal); font-weight: 500; text-decoration: underline; text-underline-offset: 3px; }
+.helpSupport { padding: var(--pad-card); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--cream-pale); }
+.helpSupport p { margin: 0 0 12px; overflow-wrap: anywhere; }
+.helpSupport .helpCount { margin: 8px 0 0; }
+@media (prefers-reduced-motion: no-preference) { .helpTopic summary::after { transition: transform 120ms; } }

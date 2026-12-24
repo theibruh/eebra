@@ -4,6 +4,7 @@ import { AppFrame } from "../components/AppFrame";
 import { OwnerContact } from "../components/OwnerContact";
 import { StorePicker } from "../components/StorePicker";
 import { StandingShiftsGrid } from "../components/StandingShiftsGrid";
+import { StaffPinCell } from "../components/StaffPinBox";
 import { StaffInviteCard, StaffSignInCell, inviteNotice } from "../components/StaffSignIn";
 import { StaffPhoneList, StaffPhonePerson } from "../components/StaffPhoneList";
 import {
@@ -17,6 +18,9 @@ import { partTimeAgreedHoursMatter } from "@eebra/core/store-wage-settings";
 import { classificationLevels } from "@eebra/core/staff-wage-settings";
 import { EMPLOYMENT_TYPE_LABELS } from "../employment-labels";
 import { useOwnerStores } from "../hooks/use-owner-stores";
+import { usePageTip } from "../hooks/use-first-tip";
+import { usePhoneLayout } from "../hooks/use-phone-layout";
+import { FirstTimeTip } from "../components/FirstTimeTip";
 import { EMPLOYMENT_TYPES, type EmploymentType } from "@eebra/core/types";
 import { formatDuration } from "@eebra/core/shift-math";
 import {
@@ -24,12 +28,15 @@ import {
   createStaffMember,
   fetchShiftTemplates,
   fetchStaff,
+  fetchPins,
+  type PinInfo,
   removeStaffMember,
   updateStaffMember,
   type ShiftTemplateView,
   type StaffDetails,
   type StaffView,
 } from "../api-client";
+import { FormField } from "../components/FormField";
 import "../components/store-picker.css";
 import "./stores-page.css";
 import "./staff-page.css";
@@ -142,43 +149,6 @@ function draftFromStaff(row: StaffView): StaffFormDraft {
   };
 }
 
-interface FormFieldProps {
-  fieldId: string;
-  label: string;
-  value: string;
-  onChange: (next: string) => void;
-  inputType?: "text" | "date" | "number" | "email" | "tel";
-  maxLength?: number;
-  hint?: string;
-  autoFocus?: boolean;
-  min?: string | number;
-  max?: string | number;
-  step?: string | number;
-}
-
-function FormField(props: FormFieldProps) {
-  return (
-    <div>
-      <label className="fieldLabel" htmlFor={props.fieldId}>
-        {props.label}
-      </label>
-      <input
-        id={props.fieldId}
-        className="textField"
-        type={props.inputType ?? "text"}
-        value={props.value}
-        maxLength={props.maxLength}
-        autoFocus={props.autoFocus}
-        min={props.min}
-        max={props.max}
-        step={props.step}
-        onChange={(event) => props.onChange(event.target.value)}
-      />
-      {props.hint && <p className="fieldHint">{props.hint}</p>}
-    </div>
-  );
-}
-
 export function StaffPage() {
   const { phase, failure, profile, isOwner, canManage, stores, selectedStoreId, pickStore, retry } =
     useOwnerStores();
@@ -245,6 +215,17 @@ export function StaffPage() {
     if (rowProblem) rowProblemRef.current?.scrollIntoView({ block: "nearest" });
   }, [rowProblem]);
 
+  const [pins, setPins] = useState<Record<string, PinInfo>>({});
+
+  function changePin(staffId: string, info: PinInfo | null) {
+    setPins((current) => {
+      const next = { ...current };
+      if (info) next[staffId] = info;
+      else delete next[staffId];
+      return next;
+    });
+  }
+
   useEffect(() => {
     if (!selectedStoreId) {
       setStaffPhase("idle");
@@ -257,9 +238,15 @@ export function StaffPage() {
     setTemplates([]);
 
     // Templates are for the Standing shifts tab, loaded together so switching tabs is instant
-    Promise.all([fetchStaff(selectedStoreId), fetchShiftTemplates(selectedStoreId)])
-      .then(([fetched, fetchedTemplates]) => {
+    // A failed PIN list only hides PIN states, so it never blocks the staff list
+    Promise.all([
+      fetchStaff(selectedStoreId),
+      fetchShiftTemplates(selectedStoreId),
+      fetchPins(selectedStoreId).catch(() => [] as PinInfo[]),
+    ])
+      .then(([fetched, fetchedTemplates, fetchedPins]) => {
         if (abandoned) return;
+        setPins(Object.fromEntries(fetchedPins.map((pin) => [pin.staffId, pin])));
         setStaffRows(sortByFullName(fetched));
         setTemplates([...fetchedTemplates].sort((left, right) => left.startTime.localeCompare(right.startTime)));
         setStaffPhase("ready");
@@ -467,6 +454,15 @@ export function StaffPage() {
   const inviteRow = staffRows.find((row) => row.staffId === inviteStaffId);
   const openPersonRow = staffPhase === "ready" ? staffRows.find((row) => row.staffId === openPersonId) : undefined;
 
+  // One tip at a time: on phones, tapping a person comes first; then the Standing shifts tab
+  const phoneLayout = usePhoneLayout();
+  const onStaffList = staffPhase === "ready" && staffRows.length > 0 && viewTab === "details" && !formIsOpen && !openPersonRow;
+  const tip = usePageTip(canManage ? profile : null, [
+    { id: "staffTap", when: onStaffList && phoneLayout },
+    { id: "staffStandingTab", when: onStaffList && templates.length > 0 },
+    { id: "staffKioskPin", when: onStaffList },
+  ]);
+
   // The open person was deleted, or the address names someone not in this store: back to the list
   useEffect(() => {
     if (staffPhase === "ready" && openPersonId && !staffRows.some((row) => row.staffId === openPersonId)) {
@@ -563,6 +559,18 @@ export function StaffPage() {
             </div>
           )}
 
+          {tip.tipId === "staffKioskPin" && (
+            <FirstTimeTip again={tip.again} onDismiss={tip.dismiss}>
+              Give each person a kiosk PIN so they can clock in on the wall tablet
+            </FirstTimeTip>
+          )}
+
+          {tip.tipId === "staffStandingTab" && (
+            <FirstTimeTip again={tip.again} onDismiss={tip.dismiss}>
+              Set each person's usual week on the Standing shifts tab, then the roster can fill those shifts in one tap
+            </FirstTimeTip>
+          )}
+
           {staffPhase === "ready" && viewTab === "standing" && staffRows.length > 0 && templates.length === 0 && (
             <section className="readCard">
               <h2 className="cardTitle">Add shifts first</h2>
@@ -632,7 +640,7 @@ export function StaffPage() {
                       </label>
                       <select
                         id="staffEmploymentType"
-                        className="textField storePickerSelect"
+                        className="textField pickerSelect"
                         value={draft.employmentType}
                         onChange={(event) => {
                           const picked = event.target.value;
@@ -766,6 +774,8 @@ export function StaffPage() {
                     key={openPersonRow.staffId}
                     storeId={selectedStoreId}
                     row={openPersonRow}
+                    pinInfo={pins[openPersonRow.staffId] ?? null}
+                    onPinChange={changePin}
                     age={ageFromBirthDate(openPersonRow.dateOfBirth)}
                     levelText={levelLabel(openPersonRow)}
                     agreedText={agreedText(openPersonRow)}
@@ -790,7 +800,13 @@ export function StaffPage() {
                     }}
                   />
                 ) : (
-                  <StaffPhoneList rows={staffRows} onOpen={openPerson} />
+                  <StaffPhoneList
+                    rows={staffRows}
+                    onOpen={openPerson}
+                    showTapTip={tip.tipId === "staffTap"}
+                    tapTipAgain={tip.again}
+                    onDismissTapTip={tip.dismiss}
+                  />
                 )
               )}
 
@@ -807,6 +823,7 @@ export function StaffPage() {
                         <th scope="col">Max hours</th>
                         <th scope="col">Contact</th>
                         <th scope="col">Sign in</th>
+                        <th scope="col">Kiosk PIN</th>
                         <th scope="col">
                           <span className="visuallyHidden">Actions</span>
                         </th>
@@ -878,6 +895,15 @@ export function StaffPage() {
                                 setAccessNotice("");
                                 setRowProblem(message);
                               }}
+                            />
+                          </td>
+                          <td>
+                            <StaffPinCell
+                              storeId={selectedStoreId}
+                              staffId={row.staffId}
+                              fullName={row.fullName}
+                              info={pins[row.staffId] ?? null}
+                              onChange={changePin}
                             />
                           </td>
                           <td>

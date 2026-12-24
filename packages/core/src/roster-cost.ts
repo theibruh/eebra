@@ -33,6 +33,7 @@ import { holidaysOn, type Jurisdiction } from "./awards/public-holidays.ts";
 import {
   costWeek,
   SUPER_PERCENT,
+  type MealBreaksInput,
   type WeekCostInput,
   type WeekCostResult,
   type WeekFlag,
@@ -84,6 +85,16 @@ export interface RosterCostShift {
   dayOffMoved?: boolean;
   // They didn't work it. paidLeave: a full or part timer is paid leave for it (casuals never are).
   absence?: { reason: AbsenceReason; paidLeave: boolean } | null;
+  // Only when the times above are clocked times: the roster's start and finish for that shift, so awards that pay
+  // work before the rostered start or after the rostered finish as overtime can (see clock-pay.ts)
+  rosteredStartTime?: string;
+  rosteredEndTime?: string;
+  // With extraHoursAgreed on a clocked shift: the paid minutes agreed in writing (the rostered shift's), so clocked
+  // time past them is still overtime. A roster shift leaves it out and its own paid minutes are the agreement.
+  agreedPaidMinutes?: number;
+  // Only when the times above are clocked times: the breaks really taken, so Restaurant and Hospitality stores can
+  // cost the extra for a late or missed meal break. Missing on every roster shift.
+  mealBreaks?: MealBreaksInput | null;
 }
 
 export interface RosterCostInput {
@@ -260,6 +271,10 @@ function toEngineShift(shift: RosterCostShift, person: RosterCostPerson): WeekSh
     endTime: shift.endTime,
     unpaidBreakMinutes: shift.unpaidBreakMinutes,
     ...(onDayOff ? { rosteredDayOff: true } : {}),
+    ...(shift.rosteredStartTime !== undefined && shift.rosteredEndTime !== undefined
+      ? { rosteredStartTime: shift.rosteredStartTime, rosteredEndTime: shift.rosteredEndTime }
+      : {}),
+    ...(shift.mealBreaks ? { mealBreaks: shift.mealBreaks } : {}),
   };
 }
 
@@ -304,18 +319,34 @@ function engineInputFor(context: PersonWeekContext, weekStart: CalendarDate, ord
     for (let offset = 0; offset < 7; offset++) weeklyAgreedMinutes += agreedDayMinutes(context, addDays(weekStart, offset));
   }
 
+  // A day's agreed minutes: the standing shift, or more when a shift that day has extra hours agreed in writing.
+  // A roster has one shift a person a day; clocked times can have two, and they share the day's agreed minutes in
+  // time order so the same agreed hours are never counted twice.
+  const dayPool = new Map<CalendarDate, number>();
+  if (agreedHoursCap) {
+    for (const shift of weekShifts) {
+      const dayAgreed = agreedDayMinutes(context, shift.date);
+      let pool = dayPool.get(shift.date) ?? dayAgreed;
+      if (shift.extraHoursAgreed) {
+        const agreedInWriting = shift.agreedPaidMinutes ?? measureShift(shift.startTime, shift.endTime, shift.unpaidBreakMinutes).paidMinutes;
+        pool = Math.max(pool, agreedInWriting);
+      }
+      dayPool.set(shift.date, pool);
+    }
+    for (const [date, pool] of dayPool) weeklyAgreedMinutes += Math.max(0, pool - agreedDayMinutes(context, date));
+  }
+  const inTimeOrder = [...weekShifts].sort((left, right) => left.date.localeCompare(right.date) || left.startTime.localeCompare(right.startTime));
+  const agreedLeft = new Map(dayPool);
+  const agreedFor = new Map<RosterCostShift, number>();
+  for (const shift of inTimeOrder) {
+    const left = agreedLeft.get(shift.date) ?? 0;
+    agreedFor.set(shift, left);
+    agreedLeft.set(shift.date, Math.max(0, left - measureShift(shift.startTime, shift.endTime, shift.unpaidBreakMinutes).paidMinutes));
+  }
+
   const shifts: WeekShiftInput[] = weekShifts.map((shift) => {
     const engineShift = toEngineShift(shift, person);
-    if (agreedHoursCap) {
-      const dayAgreed = agreedDayMinutes(context, shift.date);
-      if (shift.extraHoursAgreed) {
-        const paid = measureShift(shift.startTime, shift.endTime, shift.unpaidBreakMinutes).paidMinutes;
-        weeklyAgreedMinutes += Math.max(0, paid - dayAgreed);
-        engineShift.agreedShiftHours = hours(Math.max(paid, dayAgreed));
-      } else {
-        engineShift.agreedShiftHours = hours(dayAgreed);
-      }
-    }
+    if (agreedHoursCap) engineShift.agreedShiftHours = hours(agreedFor.get(shift) ?? 0);
     if (schoolStudent) {
       const schoolDay = shift.noSchoolToday ? false : isSchoolDay(shift.date, store.jurisdiction, context.regions);
       if (schoolDay !== null) engineShift.onSchoolDay = schoolDay;
@@ -516,10 +547,12 @@ export function costRosterWeek(input: RosterCostInput): RosterCost {
     cost.superCents += superCents;
     for (const shiftCost of result.shifts) {
       const date = shiftCost.shift.shiftDate;
+      // A roster has one shift a person a day, but clocked times can have two on a day (see clock-pay.ts)
+      const sameDay = cost.shifts.get(shiftKey(date, person.staffId));
       cost.shifts.set(shiftKey(date, person.staffId), {
-        totalCents: shiftCost.totalCents,
-        ordinaryHours: shiftCost.ordinaryHours,
-        overtimeHours: shiftCost.overtimeHours,
+        totalCents: (sameDay?.totalCents ?? 0) + shiftCost.totalCents,
+        ordinaryHours: (sameDay?.ordinaryHours ?? 0) + shiftCost.ordinaryHours,
+        overtimeHours: (sameDay?.overtimeHours ?? 0) + shiftCost.overtimeHours,
       });
       cost.dayCents.set(date, (cost.dayCents.get(date) ?? 0) + shiftCost.totalCents);
     }

@@ -52,10 +52,10 @@ export function useOwnerStores(): OwnerStoresState {
     };
   }, [attemptCount]);
 
-  // Falls back to the first store until the person picks one, so there is no empty first render
-  const selectedStoreId = stores.some((option) => option.storeId === chosenStoreId)
-    ? chosenStoreId
-    : (stores[0]?.storeId ?? "");
+  // Until the person picks a store on the page: the one they chose in Settings, else the first, so there is no empty
+  // first render. A chosen store they no longer run is skipped.
+  const runs = (storeId: string | null | undefined) => stores.some((option) => option.storeId === storeId);
+  const selectedStoreId = runs(chosenStoreId) ? chosenStoreId : runs(profile?.homeStoreId) ? profile!.homeStoreId! : (stores[0]?.storeId ?? "");
 
   const retry = useCallback(() => setAttemptCount((count) => count + 1), []);
 

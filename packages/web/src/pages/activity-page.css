@@ -1,0 +1,59 @@
+/* Activity page: the filters, then a list grouped by day */
+.activityPage {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-md);
+  max-width: 900px;
+}
+.activityFilters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+  gap: var(--gap-sm) var(--gap-md);
+}
+.activityFilters label { min-width: 0; }
+.activityFilters select { width: 100%; min-width: 0; }
+
+.activityDay ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  background: #ffffff;
+  border: 1px solid var(--border-cool);
+  border-radius: var(--radius-md);
+}
+.activityDayTitle { margin: 0 0 8px; font-size: 16px; }
+.activityRow {
+  display: flex;
+  gap: 12px;
+  padding: 12px var(--pad-card);
+  border-top: 1px solid var(--border-hairline);
+}
+.activityRow:first-child { border-top: none; }
+.activityRowOwn { box-shadow: inset var(--strip-width) 0 0 var(--warning); }
+.activityTime {
+  flex: 0 0 64px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.activityText { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.activityText p { margin: 0; }
+.activityText strong { font-weight: 600; }
+.activityDetail { color: var(--text-secondary); }
+.activityText .activityMeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 10px;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.activityOlder { align-self: flex-start; min-height: 44px; }
+
+@media (max-width: 1024px), (pointer: coarse) and (max-width: 1400px) {
+  .activityRow { flex-direction: column; gap: 2px; }
+  .activityTime { flex: 0 0 auto; }
+  .activityOlder { align-self: stretch; }
+}

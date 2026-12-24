@@ -1,0 +1,26 @@
+/* Your clocked hours on My shifts: label left, value right, thin dividers */
+.myHoursWeek { margin-top: var(--gap-md); }
+.myHoursTitle { margin: 0 0 4px; font-size: 16px; }
+.myHoursRange { font-weight: 400; color: var(--text-secondary); font-size: 14px; }
+.myHoursTotals { margin: 0 0 6px; font-weight: 500; }
+.myHoursQuiet { margin: 4px 0; color: var(--text-secondary); }
+.myHoursStore { margin: var(--gap-md) 0 0; font-size: 16px; }
+.myHoursList { list-style: none; margin: 0; padding: 0; }
+.myHoursDay { padding: 8px 0; border-top: 1px solid var(--border-hairline); }
+.myHoursDate { margin: 0 0 2px; font-weight: 600; }
+.myHoursRow {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--gap-md);
+  padding: 2px 0;
+  overflow-wrap: anywhere;
+}
+.myHoursRow > span:last-child { text-align: right; }
+.myHoursLabel { color: var(--text-secondary); flex-shrink: 0; }
+.myHoursPaid { font-weight: 600; }
+
+@media (max-width: 1024px), (pointer: coarse) and (max-width: 1400px) {
+  .myHoursRow { flex-wrap: wrap; }
+  .myHoursRow > span:last-child { text-align: left; }
+}
+.myHoursChange { margin: 2px 0; font-size: 14px; color: var(--text-secondary); overflow-wrap: anywhere; }

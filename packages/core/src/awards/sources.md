@@ -1602,3 +1602,61 @@ Researched 20 Dec 2026 by two independent agents (`C:\Users\dr402\eebra-research
 - Eebra does not track leave balances, so the manager says whether the day is paid: on by default for sick and caring, off for other (tick for compassionate leave), never for a no show. Casuals are never paid.
 - Known gap: family and domestic violence leave is paid at the full rate including penalties. Eebra does not offer it as a reason (it must be confidential); recorded as "Other, paid" it costs the base rate, which understates penalties.
 - Whoever covers is paid normally on top, so a permanent's sick day costs that day twice.
+
+## Clock times, rounding and early starts (kiosk clock in, Ticket 8)
+
+Researched 24 Dec 2026 by two independent agents (`C:\Users\dr402\eebra-research\kiosk\A.md` and `B.md`, sources saved under `kiosk\srcA\` and `kiosk\srcB\`: the four award texts, Fair Work Act 2009, Fair Work Regulations 2009 compilation of 11 Dec 2026, Fair Work Ombudsman pages, Federal Court judgments). Both agree on every point below.
+
+- No award clause on clocking or rounding. None of MA000004, MA000003, MA000119 or MA000009 says anything about recording or rounding start and finish times; their only rounding clauses are about money.
+- No rounding down. The Ombudsman: hours "shouldn't be rounded down to pay the employee less than what they worked" (fairwork.gov.au/timepaid). Neither agent found a primary source accepting rounding that evens out over a pay period (UNCONFIRMED). So Eebra never rounds automatically; rounding in the employee's favour could only ever be an opt in store setting.
+- Time the employer requires or accepts is work. The Ombudsman's examples include opening and closing the store, counting tills, meetings and training: told to arrive at 7:45 to open at 8:00 means paid from 7:45. Wilkinson v Wilson Security (No 3) [2024] (Federal Court): a direction to arrive 15 minutes early made those minutes working time, and letting the person leave early did not cancel the debt. SDA v ALDI [2022] FedCFamC2G 799: tasks done before the rostered start under an implied direction were paid work (judgment text not opened, law firm summaries only, UNCONFIRMED wording).
+- Arriving early and doing no work: no primary source says it must be paid; the tests are "required", "asked" or "directed" (both agents' reading, not a quoted rule). So a manager may choose to pay from the rostered start only when the person was not asked to come early and did no work.
+- Work outside the roster is often overtime, not ordinary time: Fast Food 20.2(b),(c) (full time) and 20.3(b),(c) (part time), Restaurant 23.1(a) (full time) and 10.13(b)(iii) (part time), Hospitality 10.13(b)(iii) (part time). Retail ties overtime to roster conditions and agreed hours, with no "before rostered start" wording. Casuals in all four get overtime only past the daily or weekly limits. Fast Food 10.6: without a record of an agreed change, a part timer's hours past their pattern are overtime. The wage engine must cost actual minutes this way (Ticket 8 push 4).
+- Restaurant 20.2(c) and Hospitality 24.3(c), I.5.6: for staff on annualised wages the employer must record real start and finish times and unpaid breaks, confirmed by the employee each pay period or roster cycle (electronic confirmation allowed).
+- Records (Act and Regulations, primary): keep 7 years (s 535(1)); no records the employer knows are false or misleading (s 535(4)); legible, in English, readily accessible to an inspector (reg 3.31); casuals and irregular part timers: hours worked each day (reg 3.33(2)); overtime: hours or start and finish times (reg 3.34); a record may be changed only to fix an error, with a note of what was wrong (reg 3.44(2) to (5)); employees and former employees may inspect and copy (reg 3.42); missing records shift the burden of proof to the employer (s 557C). Penalties up to 60 penalty units (600 for a serious contravention), five times for a company (s 539, s 546).
+
+How Eebra applies it:
+1. Save the real server times of every clock in, break and clock out, never rounded and never edited.
+2. Pay from the real clock in and clock out by default.
+3. An early start or late finish past the store's window (default 10 minutes) goes to the manager's inbox: "Sam clocked in 9 minutes early. Pay from 8:51 or from 9:00?". The inbox says pay from 9:00 is only right if Sam wasn't asked to come in early and did no work (opening up, till counts, handover all count as work).
+4. The decision is a separate record (who, when, which choice), never edited. Changing one adds a new numbered answer with a reason beside it, and the latest counts. Wrong or missing times are fixed the same way (reg 3.44): a correction with who, when, why and the times before is added, and what the kiosk saved stays untouched (`@eebra/core/clock-corrections`).
+5. Records are kept 7 years (see security backlog 25) and are exportable for the employee or an inspector (Ticket 10).
+
+Clocked hours into the wage estimate (Ticket 8 part D, 24 Dec 2026, `@eebra/core/clock-pay`):
+- Paid from the real clock times unless the manager chose the roster; to the minute in the person's favour.
+- Breaks started on the kiosk since 24 Dec 2026 say which kind they are. A meal break is unpaid and a rest break is paid, whatever their length. A rest break of 30 minutes or more is still paid in full and shown to the manager on the Clock times page, since the clock never cuts pay by itself.
+- Older clocked breaks with no kind: under 30 minutes are paid (rest breaks are paid: 10 minutes, 20 under Restaurant and Hospitality; every award's unpaid meal break is at least 30 minutes). A short meal break taken unpaid is therefore costed as paid, which may overstate.
+- An approved clock in with no rostered shift is all outside the roster, so overtime wherever the award pays work outside the roster as overtime (above); ordinary for casuals and Retail.
+- Records of one rostered shift more than an hour apart (the longest meal break any award allows) are separate shifts, so minimum engagement, split shift and separate block overtime rules see them.
+- Known gaps, not costed yet: being sent home early; a clock in just before midnight for a shift starting after it loses the outside roster overtime for those minutes (flagged on the page); the night the clocks go back the engine reads local times, so a shift ending in the repeated hour may be out by an hour (flagged on the page).
+
+## Late or missed meal breaks (24 Dec 2026)
+
+Researched by two independent agents (`C:\Users\dr402\eebra-research\meal-breaks\A.md` and `B.md`), who agree, from the award text saved under `push3b\src\` (Restaurant and Hospitality, amendments to 1 July 2026) and `push4\src\` (Retail and Fast Food, to 1 December 2026). Built as `mealBreaks` on a shift in `week-cost.ts`. A roster never passes it, so roster estimates are unchanged.
+
+| Award | Extra | From | Until |
+|---|---|---|---|
+| Restaurant 16.5 | 50% of the ordinary hourly rate | the rostered break time, or the time agreed under 16.4 | the break is allowed or the shift ends |
+| Restaurant 16.6 | same | no rostered time: 6 hours after starting work, 6.5 with a 16.4 agreement | same |
+| Hospitality 16.5, 16.6 | same | 6 hours after starting work, on a shift of more than 6 hours, whatever time was rostered | same |
+| Retail 16, Fast Food 14 | none | | |
+
+Readings:
+- **Rate.** The plain hourly rate the person is paid: junior, apprentice, higher duties for the time that pays it, and the Hospitality all purpose fork-lift allowance. No casual loading: Hospitality defines "ordinary hourly rate" and pays the loading "in addition to" it (11.1); Restaurant never defines the term, and is read the same way (medium; the other reading, 62.5% for casuals, was not taken).
+- **Added, never multiplied.** On top of penalties and public holidays (Restaurant 24.3(b), Hospitality 29.3(c) and the Mary example, $30.00 on a Sunday plus $10.00). Restaurant 24.3(b) names 16.6 only, but 16.5 also says "extra", so both are added. On overtime no clause says so in words; it runs "until the shift ends" with no exception, so it is added.
+- **Elapsed time.** "6 hours after starting work" is real time since the start. Paid rest breaks, short breaks and a daylight saving change are counted as they really passed. Neither award stops the count for a paid rest break. By the minute: no rounding rule is given, unlike the late night amounts ("per hour or part of an hour").
+- **Under 30 minutes** is not the meal break (Table 2: "at least 30 minutes", "no less than 30 minutes"), so the extra keeps running through it.
+- **Too early.** A break before the table's window opens (Restaurant "after the first hour of work", Hospitality "after the first 2 hours of work") does not count: Hospitality 16.6 asks for a break "in accordance with clause 16.2". 16.5 is looser, so $0 is arguable. Both checkers chose to pay (never underpays).
+- **Rostered outside the window (Restaurant).** Rostered past 6 hours with no 16.4 agreement: due at 6 hours (past 6.5 with one: at 6.5). Read strictly neither 16.5 nor 16.6 pays, so this is the reading that never underpays. A rostered time in the first hour counts as no rostered time.
+- **Short shifts.** Restaurant 16.5 has no minimum length, so someone sent home after 4 hours whose rostered break had passed is paid from that time (Table 2 only gives a break from 5 hours; both checkers paid). Hospitality needs more than 6 hours worked, unpaid breaks not counted.
+- **Two blocks in a day.** A gap up to 60 minutes is a break inside one shift: from 30 minutes it is the meal break, shorter it is not and the extra runs through it. A longer gap starts a new shift with its own 6 hours. The awards don't say; this matches how the engine already tells a break from a split.
+- **"Does not allow."** The extra is for a break the employer did not allow. A clock can't show that, so it is paid unless a manager records that the break was offered and freely declined (`offeredAndDeclined`). In the app that is the "No meal break" question in the inbox: they had one (the break is added to the times), it wasn't given, or they chose not to take it (reason needed). The extra is counted until someone answers.
+- **Topped up minimum hours** are not worked and never earn it.
+- **Super.** The award text cannot answer it. Counted on minutes that are not overtime, like a penalty rate, not on overtime minutes. Not checked with the ATO.
+
+**Audit gate.** 40 scenarios (`oracle-meal-break-scenarios.ts`): MR1 to MR21 (Restaurant, with one Fast Food and one Retail check) and MH1 to MH19 (Hospitality), each hand costed by two agents that never saw the code (`meal-breaks\audit\`). They agreed on 39, and the engine is within 3 cents on wages, allowances, the extra and super, with minutes exact. MH18 (an unpaid 15 minute gap between blocks) split 165 against 180 minutes; the higher is used. Without the new input the engine gave identical results to the version before it on 20,150 weeks (every earlier audit scenario and 20,000 random ones across the four awards). The clause by clause code review was done by the builder, not by a separate agent.
+
+Known gaps:
+- Worked through break minutes are ordinary time unless a daily or weekly cap or the rostered start or finish is passed. Restaurant 10.13(b)(iii), 23.1(a) and Hospitality 10.13(b)(iii), 28.2(a) can be read to make them overtime for full and part timers, since they are past the rostered hours. Not costed, so this can understate.
+- The annualised wage clauses (Restaurant 20.1(a), Hospitality 24.2(a)) and the Hospitality loaded rate do not absorb clause 16, so those staff may be owed the extra too. Eebra does not cost them at all.
+- A shift running on from last week's final record is counted from its own start.

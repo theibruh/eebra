@@ -38,7 +38,8 @@ interface RosterStatusBarProps {
   noticeRuleFor: (staffId: string) => ChangeNoticeRule | null;
   // "full time", "part time" or "casual", or null when not set, so the notice box can say why someone is listed
   typeLabelFor: (staffId: string) => string | null;
-  isOwner: boolean;
+  // Owners, and managers with admin access
+  canUnlock: boolean;
   onLifecycle: (next: RosterWeekStatusView) => void;
   // The week was loaded again before publishing, so the grid shows exactly what goes out
   onReloaded: (week: RosterWeekView) => void;
@@ -116,17 +117,31 @@ function ChangeList({
   changes,
   staffNames,
   limit = CHANGES_SHOWN,
+  agreements = {},
 }: {
   changes: PublishedChange[];
   staffNames: Map<string, string>;
   limit?: number;
+  // "date|staffId" to when that person agreed to the change, from the publish history
+  agreements?: Record<string, string>;
 }) {
   const hidden = changes.length - limit;
   return (
     <ul className="rosterStatusChanges">
-      {changes.slice(0, limit).map((change) => (
-        <li key={`${change.date}|${change.staffId}`}>{describeChange(change, staffNames)}</li>
-      ))}
+      {changes.slice(0, limit).map((change) => {
+        const agreedAt = agreements[`${change.date}|${change.staffId}`];
+        return (
+          <li key={`${change.date}|${change.staffId}`}>
+            {describeChange(change, staffNames)}
+            {agreedAt && (
+              <span className="rosterHistoryAgreed">
+                {" "}
+                Agreed by {staffNames.get(change.staffId) ?? "them"} on {formatMoment(agreedAt)}
+              </span>
+            )}
+          </li>
+        );
+      })}
       {hidden > 0 && <li>and {hidden} more</li>}
     </ul>
   );
@@ -205,7 +220,7 @@ function PublishHistory({
                 </button>
                 {isOpen && (
                   <>
-                    <ChangeList changes={entry.changes} staffNames={names} limit={entry.changes.length} />
+                    <ChangeList changes={entry.changes} staffNames={names} limit={entry.changes.length} agreements={entry.agreements ?? {}} />
                     {notKept > 0 && (
                       <p className="rosterStatusQuiet">
                         {plural(notKept, "more change wasn't", "more changes weren't")} kept, only the first{" "}
@@ -256,7 +271,7 @@ export function RosterStatusBar({
   staffNames,
   noticeRuleFor,
   typeLabelFor,
-  isOwner,
+  canUnlock,
   onLifecycle,
   onReloaded,
 }: RosterStatusBarProps) {
@@ -412,8 +427,8 @@ export function RosterStatusBar({
     tone = "rosterStatusLocked";
     line = `Locked${lifecycle.lockedAt ? ` ${formatMoment(lifecycle.lockedAt)}` : ""}${
       lifecycle.lockedByEmail ? ` by ${lifecycle.lockedByEmail}` : ""
-    }. Nothing in this week can change${isOwner ? " until you unlock it" : ". Ask the owner to unlock it"}.`;
-    action = isOwner ? { label: "Unlock week", run: () => void runLockChange("unlock") } : null;
+    }. Nothing in this week can change${canUnlock ? " until you unlock it" : ". Ask the owner to unlock it"}.`;
+    action = canUnlock ? { label: "Unlock week", run: () => void runLockChange("unlock") } : null;
   }
 
   return (
@@ -440,7 +455,7 @@ export function RosterStatusBar({
 
       {confirmLock && (
         <div className="rosterStatusConfirm">
-          <p>Lock this week? Nothing in it can change until the owner unlocks it.</p>
+          <p>Lock this week? Nothing in it can change until {canUnlock ? "you unlock it" : "the owner unlocks it"}.</p>
           <div className="rosterStatusButtons">
             <button type="button" className="primaryButton" disabled={busy} onClick={() => void runLockChange("lock")}>
               {busy ? "Locking" : "Yes, lock"}

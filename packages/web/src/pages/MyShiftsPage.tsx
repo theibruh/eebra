@@ -1,32 +1,208 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { formatClockTime, formatDuration } from "@eebra/core/shift-math";
+import { addDays } from "@eebra/core/roster-week";
+import { MY_ROSTER_WEEKS_BACK } from "@eebra/core/my-roster";
 import { AppFrame } from "../components/AppFrame";
 import { OwnerContact } from "../components/OwnerContact";
-import { fetchWhoAmI, type WhoAmIPayload } from "../api-client";
+import { FirstTimeTip } from "../components/FirstTimeTip";
+import { MyClockedHours } from "../components/MyClockedHours";
+import { usePageTip } from "../hooks/use-first-tip";
+import {
+  ApiRejection,
+  agreeToChange,
+  fetchMyRoster,
+  fetchWhoAmI,
+  type MyRosterChange,
+  type MyRosterPayload,
+  type MyRosterPlace,
+  type MyRosterWeek,
+  type MyShiftView,
+  type WhoAmIPayload,
+} from "../api-client";
+import { dayLabel, formatDay, localToday, stampLabel } from "../dates";
 import "./stores-page.css";
+import "./my-shifts-page.css";
 
 type LoadPhase = "loading" | "ready" | "failed";
 
-// A staff member's own page. Today it says where they work; their published shifts come next
-// (Ticket 7B push 3), then leave requests and availability.
+function describeFailure(caught: unknown): string {
+  return caught instanceof Error ? caught.message : "Something went wrong.";
+}
+
+function changeKey(change: MyRosterChange): string {
+  return `${change.storeId}|${change.publishAt}|${change.date}`;
+}
+
+// "7:00am to 3:00pm", or "10:00pm to 6:00am next day"
+function shiftTimes(shift: MyShiftView): string {
+  return `${formatClockTime(shift.startTime)} to ${formatClockTime(shift.endTime)}${shift.crossesMidnight ? " next day" : ""}`;
+}
+
+function shiftDetail(shift: MyShiftView): string {
+  const breakPart = shift.unpaidBreakMinutes > 0 ? ` · ${shift.unpaidBreakMinutes}m break` : "";
+  return `${shiftTimes(shift)}${breakPart} · ${formatDuration(shift.paidMinutes)}`;
+}
+
+// "21 to 27 Dec", or "28 Dec to 3 Jan" across a month
+function weekRange(weekStart: string): string {
+  const last = addDays(weekStart, 6);
+  const sameMonth = weekStart.slice(0, 7) === last.slice(0, 7);
+  const first = formatDay(weekStart, sameMonth ? { day: "numeric" } : { day: "numeric", month: "short" });
+  return `${first} to ${formatDay(last, { day: "numeric", month: "short" })}`;
+}
+
+function weekHeading(weekStart: string, currentWeek: string): string {
+  if (weekStart === currentWeek) return "This week";
+  if (weekStart === addDays(currentWeek, 7)) return "Next week";
+  if (weekStart === addDays(currentWeek, -7)) return "Last week";
+  return `Week of ${formatDay(weekStart, { day: "numeric", month: "short" })}`;
+}
+
+// What changed, in a line: "Now 12:00pm to 8:00pm" with the old times under it
+function changeWords(change: MyRosterChange): { now: string; was: string | null } {
+  if (change.kind === "added") return { now: `New shift ${shiftTimes(change.after!)}`, was: null };
+  if (change.kind === "removed") return { now: "Shift removed", was: `Was ${shiftTimes(change.before!)}` };
+  const before = change.before!;
+  const after = change.after!;
+  if (shiftTimes(before) === shiftTimes(after)) {
+    if (before.unpaidBreakMinutes !== after.unpaidBreakMinutes) {
+      return { now: `Break now ${after.unpaidBreakMinutes} minutes`, was: `Was ${before.unpaidBreakMinutes} minutes` };
+    }
+    return { now: `Now ${after.templateName}`, was: `Was ${before.templateName}` };
+  }
+  return { now: `Now ${shiftTimes(after)}`, was: `Was ${shiftTimes(before)}` };
+}
+
+function isWaiting(change: MyRosterChange): boolean {
+  return change.agreedAt === null && change.cannotAgree === null;
+}
+
+function ShiftCard({ shift, today }: { shift: MyShiftView; today: string }) {
+  const tone = shift.period === "AM" ? "myShiftAm" : "myShiftPm";
+  return (
+    <li className={`myShiftCard ${tone}${shift.date < today ? " myShiftPast" : ""}`}>
+      <p className="myShiftDay">
+        {dayLabel(shift.date)} · {shift.templateName}
+        {shift.date === today && <span className="myShiftToday">Today</span>}
+      </p>
+      <p className="myShiftTimes">{shiftDetail(shift)}</p>
+    </li>
+  );
+}
+
+function WeekBlock({
+  place,
+  weekStart,
+  week,
+  currentWeek,
+  today,
+}: {
+  place: MyRosterPlace;
+  weekStart: string;
+  week: MyRosterWeek | undefined;
+  currentWeek: string;
+  today: string;
+}) {
+  const minutes = week ? week.shifts.reduce((total, shift) => total + shift.paidMinutes, 0) : 0;
+  let summary = "Not published yet";
+  if (week) summary = week.shifts.length === 0 ? `${weekRange(weekStart)} · no shifts` : `${weekRange(weekStart)} · ${formatDuration(minutes)}`;
+  const isCurrent = weekStart === currentWeek;
+  return (
+    <section className="myWeek" aria-label={`${weekHeading(weekStart, currentWeek)} at ${place.storeName}`}>
+      <div className={`myWeekHead${isCurrent ? " myWeekHeadCurrent" : ""}`}>
+        <h3>{weekHeading(weekStart, currentWeek)}</h3>
+        <span>{summary}</span>
+      </div>
+      {week && week.shifts.length > 0 && (
+        <ul className="myShiftList">
+          {week.shifts.map((shift) => (
+            <ShiftCard key={shift.date} shift={shift} today={today} />
+          ))}
+        </ul>
+      )}
+      {week && week.shifts.length === 0 && <p className="myWeekQuiet">You're not rostered on this week.</p>}
+      {!week && (
+        <p className="myWeekQuiet">
+          {weekStart < currentWeek ? "This week wasn't published." : "Your manager hasn't published this week yet."}
+        </p>
+      )}
+    </section>
+  );
+}
+
+function ChangeItem({
+  change,
+  storeName,
+  saving,
+  busy,
+  onAgree,
+}: {
+  change: MyRosterChange;
+  // Only given when the person works at more than one store
+  storeName: string | null;
+  // This change is being saved
+  saving: boolean;
+  // Any change is being saved, so no second tap goes out meanwhile
+  busy: boolean;
+  onAgree: () => void;
+}) {
+  const words = changeWords(change);
+  return (
+    <li className="myChange">
+      <p className="myChangeDay">
+        {dayLabel(change.date)}
+        {storeName ? ` · ${storeName}` : ""}
+      </p>
+      <p className="myChangeNow">{words.now}</p>
+      <p className="myChangeWas">
+        {words.was ? `${words.was} · ` : ""}changed {stampLabel(change.publishAt)}
+      </p>
+      {change.agreedAt !== null && <p className="myChangeAgreed">You agreed on {stampLabel(change.agreedAt)}</p>}
+      {change.agreedAt === null && change.cannotAgree === "replaced" && (
+        <p className="myChangeQuiet">Changed again later, see the newer change</p>
+      )}
+      {change.agreedAt === null && change.cannotAgree === "dayPassed" && <p className="myChangeQuiet">This day has passed</p>}
+      {isWaiting(change) && (
+        <>
+          <button type="button" className="primaryButton myAgreeButton" disabled={busy} onClick={onAgree}>
+            {saving ? "Saving" : "I agree to this change"}
+          </button>
+          <p className="myChangeQuiet">Can't do it? Talk to your manager instead.</p>
+        </>
+      )}
+    </li>
+  );
+}
+
+// A staff member's own page: their published shifts at every store they work at, the changes made to them
+// after publishing with an "I agree" tap each, then links to time off and availability.
 export function MyShiftsPage() {
   const [loadPhase, setLoadPhase] = useState<LoadPhase>("loading");
   const [profile, setProfile] = useState<WhoAmIPayload | null>(null);
+  const [roster, setRoster] = useState<MyRosterPayload | null>(null);
   const [failureText, setFailureText] = useState("");
   const [attemptCount, setAttemptCount] = useState(0);
+  // Stores whose earlier weeks are open
+  const [earlierOpen, setEarlierOpen] = useState<Set<string>>(new Set());
+  const [showEarlierChanges, setShowEarlierChanges] = useState(false);
+  // The change being saved, so a second tap can't send it twice
+  const [agreeing, setAgreeing] = useState<string | null>(null);
+  const [agreeProblem, setAgreeProblem] = useState("");
 
   useEffect(() => {
     let abandoned = false;
     setLoadPhase("loading");
-    fetchWhoAmI()
-      .then((who) => {
+    Promise.all([fetchWhoAmI(), fetchMyRoster(localToday())])
+      .then(([who, mine]) => {
         if (abandoned) return;
         setProfile(who);
+        setRoster(mine);
         setLoadPhase("ready");
       })
       .catch((caught: unknown) => {
         if (abandoned) return;
-        setFailureText(caught instanceof Error ? caught.message : "Something went wrong.");
+        setFailureText(describeFailure(caught));
         setLoadPhase("failed");
       });
     return () => {
@@ -34,12 +210,54 @@ export function MyShiftsPage() {
     };
   }, [attemptCount]);
 
-  const places = profile?.staffPlaces ?? [];
+  async function agree(change: MyRosterChange) {
+    if (agreeing !== null) return;
+    const key = changeKey(change);
+    setAgreeing(key);
+    setAgreeProblem("");
+    try {
+      const saved = await agreeToChange(change, localToday());
+      setRoster((current) =>
+        current === null
+          ? null
+          : {
+              ...current,
+              changes: current.changes.map((item) => (changeKey(item) === key ? { ...item, agreedAt: saved.agreedAt } : item)),
+            },
+      );
+    } catch (caught) {
+      setAgreeProblem(describeFailure(caught));
+      // The change was replaced, the day passed or access changed: load the page again to show how things are now
+      if (caught instanceof ApiRejection && (caught.statusCode === 409 || caught.statusCode === 404)) {
+        try {
+          const fresh = await fetchMyRoster(localToday());
+          setRoster(fresh);
+        } catch {
+          // The problem line already says what went wrong
+        }
+      }
+    } finally {
+      setAgreeing(null);
+    }
+  }
+
+  const places = roster?.places ?? [];
+  const today = roster?.today ?? localToday();
+  const changes = roster?.changes ?? [];
+  const waiting = changes.filter(isWaiting);
+  const earlier = changes.filter((change) => !isWaiting(change));
+  const storeNames = new Map(places.map((place) => [place.storeId, place.storeName]));
+  const manyStores = places.length > 1;
+  const tip = usePageTip(loadPhase === "ready" ? profile : null, [
+    { id: "myAgreeChange", when: waiting.length > 0 },
+    { id: "myTimeOff", when: places.length > 0 },
+  ]);
 
   // The header line stays quiet while loading, so the page only says "Loading" once, in the body
   let subtitle = "";
   if (loadPhase === "ready" && places.length > 0) {
-    subtitle = places.length === 1 ? `At ${places[0]?.storeName ?? ""}` : `At ${places.length} stores`;
+    if (waiting.length > 0) subtitle = waiting.length === 1 ? "1 change to agree to" : `${waiting.length} changes to agree to`;
+    else subtitle = places.length === 1 ? `At ${places[0]!.storeName}` : `At ${places.length} stores`;
   }
 
   return (
@@ -80,33 +298,123 @@ export function MyShiftsPage() {
         </section>
       )}
 
-      {loadPhase === "ready" &&
-        places.map((place) => (
-          <section key={`${place.storeId}|${place.staffId}`} className="readCard">
-            <h2 className="cardTitle">{place.storeName}</h2>
-            <p>You're on the Staff list as {place.fullName}.</p>
-            <p>Your published shifts will show here soon.</p>
+      {loadPhase === "ready" && places.length > 0 && (
+        <div className="myShiftsPage">
+          {tip.tipId === "myAgreeChange" && (
+            <FirstTimeTip again={tip.again} onDismiss={tip.dismiss}>Your manager changed a shift? Tap I agree so they know you're fine with it</FirstTimeTip>
+          )}
+          {tip.tipId === "myTimeOff" && (
+            <FirstTimeTip again={tip.again} onDismiss={tip.dismiss}>
+              Can't work a day or need leave? Use the Time off and Availability boxes further down this page
+            </FirstTimeTip>
+          )}
+
+          {changes.length > 0 && (
+            <section className="readCard myChanges">
+              <h2 className="cardTitle">Changes to your shifts</h2>
+              {waiting.length === 0 && <p className="myChangeQuiet">Nothing waiting for you to agree to.</p>}
+              {waiting.length > 0 && (
+                <ul className="myChangeList">
+                  {waiting.map((change) => (
+                    <ChangeItem
+                      key={changeKey(change)}
+                      change={change}
+                      storeName={manyStores ? (storeNames.get(change.storeId) ?? null) : null}
+                      saving={agreeing === changeKey(change)}
+                      busy={agreeing !== null}
+                      onAgree={() => void agree(change)}
+                    />
+                  ))}
+                </ul>
+              )}
+              {agreeProblem && (
+                <p className="bannerProblem" role="alert">
+                  {agreeProblem}
+                </p>
+              )}
+              {earlier.length > 0 && (
+                <>
+                  <button
+                    type="button"
+                    className="linkButton myToggle"
+                    aria-expanded={showEarlierChanges}
+                    onClick={() => setShowEarlierChanges((shown) => !shown)}
+                  >
+                    {showEarlierChanges ? "Hide earlier changes" : `Show earlier changes (${earlier.length})`}
+                  </button>
+                  {showEarlierChanges && (
+                    <ul className="myChangeList">
+                      {earlier.map((change) => (
+                        <ChangeItem
+                          key={changeKey(change)}
+                          change={change}
+                          storeName={manyStores ? (storeNames.get(change.storeId) ?? null) : null}
+                          saving={false}
+                          busy={false}
+                          onAgree={() => undefined}
+                        />
+                      ))}
+                    </ul>
+                  )}
+                </>
+              )}
+            </section>
+          )}
+
+          {places.map((place) => {
+            const currentWeek = place.weekStarts[MY_ROSTER_WEEKS_BACK] ?? place.weekStarts[0]!;
+            const ahead = place.weekStarts.filter((weekStart) => weekStart >= currentWeek);
+            const behind = place.weekStarts.filter((weekStart) => weekStart < currentWeek).reverse();
+            const earlierShown = earlierOpen.has(place.storeId);
+            const weekOf = (weekStart: string) =>
+              roster?.weeks.find((week) => week.storeId === place.storeId && week.weekStart === weekStart);
+            return (
+              <section key={`${place.storeId}|${place.staffId}`} className="myPlace" aria-label={`Shifts at ${place.storeName}`}>
+                {manyStores && <h2 className="myPlaceName">{place.storeName}</h2>}
+                {ahead.map((weekStart) => (
+                  <WeekBlock key={weekStart} place={place} weekStart={weekStart} week={weekOf(weekStart)} currentWeek={currentWeek} today={today} />
+                ))}
+                <button
+                  type="button"
+                  className="secondaryButton myToggleButton"
+                  aria-expanded={earlierShown}
+                  onClick={() =>
+                    setEarlierOpen((current) => {
+                      const next = new Set(current);
+                      if (next.has(place.storeId)) next.delete(place.storeId);
+                      else next.add(place.storeId);
+                      return next;
+                    })
+                  }
+                >
+                  {earlierShown ? "Hide earlier weeks" : "Show earlier weeks"}
+                </button>
+                {earlierShown &&
+                  behind.map((weekStart) => (
+                    <WeekBlock key={weekStart} place={place} weekStart={weekStart} week={weekOf(weekStart)} currentWeek={currentWeek} today={today} />
+                  ))}
+              </section>
+            );
+          })}
+
+          <MyClockedHours />
+
+          <section className="readCard">
+            <h2 className="cardTitle">Time off</h2>
+            <p>Ask for leave or tell your manager the days you can't work.</p>
+            <Link className="primaryButton" to="/my/requests">
+              Ask for time off
+            </Link>
           </section>
-        ))}
 
-      {loadPhase === "ready" && places.length > 0 && (
-        <section className="readCard">
-          <h2 className="cardTitle">Time off</h2>
-          <p>Ask for leave or tell your manager the days you can't work.</p>
-          <Link className="primaryButton" to="/my/requests">
-            Ask for time off
-          </Link>
-        </section>
-      )}
-
-      {loadPhase === "ready" && places.length > 0 && (
-        <section className="readCard">
-          <h2 className="cardTitle">Availability</h2>
-          <p>Tell your manager which days and hours you can work.</p>
-          <Link className="primaryButton" to="/my/availability">
-            Set your availability
-          </Link>
-        </section>
+          <section className="readCard">
+            <h2 className="cardTitle">Availability</h2>
+            <p>Tell your manager which days and hours you can work.</p>
+            <Link className="primaryButton" to="/my/availability">
+              Set your availability
+            </Link>
+          </section>
+        </div>
       )}
     </AppFrame>
   );

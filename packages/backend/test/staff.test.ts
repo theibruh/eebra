@@ -168,7 +168,7 @@ describe("staff", () => {
     it("refuses a locked edit when the person changed in between, and loses nothing", async () => {
       let raced = false;
       dynamo.onCommand((command) => {
-        if (command === "UpdateCommand" && !raced) {
+        if (command === "TransactWriteCommand" && !raced) {
           raced = true;
           const saved = dynamo.get(`STORE#${storeId}`, `STAFF#${staffId}`)!;
           dynamo.put({ ...saved, fullName: "Someone else's edit", updatedAt: "2099-01-01T00:00:00.000Z" });
@@ -250,7 +250,8 @@ describe("staff", () => {
 
     it("refuses when a sign in was added between the read and the delete", async () => {
       dynamo.onCommand((command) => {
-        if (command === "DeleteCommand") dynamo.put({ ...dynamo.get(`STORE#${storeId}`, `STAFF#${staffId}`)!, userId: "someone" });
+        // The delete (with the kiosk PIN) runs as one transaction
+        if (command === "TransactWriteCommand") dynamo.put({ ...dynamo.get(`STORE#${storeId}`, `STAFF#${staffId}`)!, userId: "someone" });
       });
       const reply = await call("DELETE", `${base}/${staffId}`, { token });
       assert.equal(reply.status, 409, reply.text);
@@ -385,8 +386,9 @@ describe("staff", () => {
       assert.equal(dynamo.partition(`ORG#${org.orgId}`, "USER#").filter((item) => item.role === "staff").length, 0);
     });
 
-    it("undoes the pool user when the write clashes with another, and a retry then works", async () => {
-      dynamo.failNext("TransactWriteCommand", transactionClash(3));
+    it("undoes the pool user when the write keeps clashing with another, and a retry then works", async () => {
+      // One clash is tried again by itself, so it takes three to give up
+      for (let round = 0; round < 3; round += 1) dynamo.failNext("TransactWriteCommand", transactionClash(3));
       const reply = await call("POST", access(), { token, body: { email: "pat@example.com" } });
       assert.ok(reply.status === 409 || reply.status === 500, reply.text);
       takeErrors();

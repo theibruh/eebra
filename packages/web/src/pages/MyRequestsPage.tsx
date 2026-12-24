@@ -173,7 +173,7 @@ export function MyRequestsPage() {
                 <label className="fieldLabel" htmlFor="request-store">
                   Store
                 </label>
-                <select id="request-store" className="textField storePickerSelect" value={storeId} disabled={sending} onChange={(event) => setStoreId(event.target.value)}>
+                <select id="request-store" className="textField pickerSelect" value={storeId} disabled={sending} onChange={(event) => setStoreId(event.target.value)}>
                   {places.map((choice) => (
                     <option key={choice.storeId} value={choice.storeId}>
                       {choice.storeName}
@@ -188,7 +188,7 @@ export function MyRequestsPage() {
               </label>
               <select
                 id="request-kind"
-                className="textField storePickerSelect"
+                className="textField pickerSelect"
                 value={kind}
                 disabled={sending}
                 onChange={(event) => setKind(event.target.value as RequestKind)}

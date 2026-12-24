@@ -1,10 +1,13 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { formatClockTime, formatDuration } from "@eebra/core/shift-math";
 import { WEEKDAY_NAMES } from "@eebra/core/roster-week";
 import type { OpeningHours, WeekdayKey } from "@eebra/core/types";
 import type { AwardCode } from "@eebra/core/awards/award-types";
 import { partTimeAgreedHoursMatter } from "@eebra/core/store-wage-settings";
-import { updateStandingShifts, type ShiftTemplateView, type StaffView } from "../api-client";
+import { standingAvailabilityNotes, type StandingAvailabilityNote } from "@eebra/core/standing-shifts";
+import type { AvailabilityPattern } from "@eebra/core/staff-availability";
+import { fetchStoreAvailability, updateStandingShifts, type ShiftTemplateView, type StaffView } from "../api-client";
+import { dayLabel, localToday } from "../dates";
 import { EMPLOYMENT_TYPE_LABELS } from "../employment-labels";
 import "../pages/roster-page.css";
 import "./standing-shifts-grid.css";
@@ -44,6 +47,14 @@ function dayName(dayKey: WeekdayKey): string {
   return WEEKDAY_NAMES[Number(dayKey) - 1] ?? "";
 }
 
+// Worded for a weekly habit: "Usual Saturday shift is outside the hours they said they can work"
+function availabilityNoteWords(note: StandingAvailabilityNote, startOfSentence = true): string {
+  const lead = note.fromDate ? `${startOfSentence ? "From" : "from"} ${dayLabel(note.fromDate)}, their usual` : startOfSentence ? "Usual" : "usual";
+  return `${lead} ${dayName(note.dayKey)} shift is outside the hours they said they can work`;
+}
+
+const MUST_FIX_WORDS = "Part timers under this award only work inside their availability, so change it or agree new hours with them";
+
 // Each person's usual week, a select per day, laid out like the roster grid. Phones show one day at a time.
 // Every pick saves straight away. Saves for the same person run one after another, so none trips the server's change check.
 export function StandingShiftsGrid({
@@ -65,6 +76,29 @@ export function StandingShiftsGrid({
   const saveQueues = useRef(new Map<string, Promise<void>>());
 
   const templateById = new Map(templates.map((template) => [template.templateId, template]));
+
+  // Approved availability (in force today and changes still to come), for the notes under each usual shift.
+  // If it can't load, the grid still works and says the check was skipped.
+  const [availability, setAvailability] = useState<AvailabilityPattern[] | null>(null);
+  const [availabilityFailed, setAvailabilityFailed] = useState(false);
+  useEffect(() => {
+    let abandoned = false;
+    fetchStoreAvailability(storeId, localToday())
+      .then((changes) => {
+        if (abandoned) return;
+        setAvailability(
+          changes
+            .filter((change) => change.status === "approved")
+            .map((change) => ({ staffId: change.staffId, effectiveFrom: change.effectiveFrom, days: change.days })),
+        );
+      })
+      .catch(() => {
+        if (!abandoned) setAvailabilityFailed(true);
+      });
+    return () => {
+      abandoned = true;
+    };
+  }, [storeId]);
 
   function isClosed(dayKey: WeekdayKey): boolean {
     return !!openingHours && openingHours[dayKey] === null;
@@ -195,8 +229,46 @@ export function StandingShiftsGrid({
         ) : (
           <span aria-hidden="true">+ Add</span>
         )}
-        {renderSelect(member, dayKey, "storePickerSelect rosterBlockSelect")}
+        {renderSelect(member, dayKey, "pickerSelect rosterBlockSelect")}
       </div>
+    );
+  }
+
+  // Worked out from the picks on screen, so a note appears or clears as soon as a cell changes
+  const notes = availability
+    ? standingAvailabilityNotes({
+        today: localToday(),
+        staff: staff.map((member) => ({
+          staffId: member.staffId,
+          employmentType: member.employmentType,
+          standingShifts: Object.fromEntries(dayKeys.map((dayKey) => [dayKey, valueFor(member, dayKey)])) as StaffView["standingShifts"],
+        })),
+        templates: templateById,
+        availability,
+        awardCode,
+      })
+        // A usual shift on a closed day is never filled, so it needs no note. 
+        .filter((note) => !isClosed(note.dayKey))
+        // Person by person as the notes come, then in the grid's day order
+        .sort(
+          (left, right) =>
+            staff.findIndex((member) => member.staffId === left.staffId) - staff.findIndex((member) => member.staffId === right.staffId) ||
+            dayKeys.indexOf(left.dayKey) - dayKeys.indexOf(right.dayKey),
+        )
+    : [];
+  const noteByCell = new Map(notes.map((note) => [cellKey(note.staffId, note.dayKey), note]));
+  const nameById = new Map(staff.map((member) => [member.staffId, member.fullName]));
+  const anyMustFix = notes.some((note) => note.severity === "mustFix");
+
+  // A short line under the cell; the box above the grid gives the full words
+  function renderCellNote(member: StaffView, dayKey: WeekdayKey) {
+    const note = noteByCell.get(cellKey(member.staffId, dayKey));
+    if (!note) return null;
+    const className = `rosterRuleMark standingAvailabilityMark${note.severity === "mustFix" ? " rosterRuleMarkMust" : ""}`;
+    return (
+      <span className={className} title={availabilityNoteWords(note)}>
+        {note.fromDate ? `Outside availability from ${dayLabel(note.fromDate)}` : "Outside availability"}
+      </span>
     );
   }
 
@@ -217,6 +289,28 @@ export function StandingShiftsGrid({
         <p className="bannerProblem" role="alert">
           {problem}
         </p>
+      )}
+
+      {availabilityFailed && (
+        <p className="standingIntro">Couldn't load approved availability, so usual shifts aren't checked against it right now.</p>
+      )}
+
+      {notes.length > 0 && (
+        <div className={`rosterNotes rosterRules standingAvailabilityBox${anyMustFix ? " rosterRulesMust" : ""}`} role="status">
+          <p className="rosterNotesTitle">
+            {notes.length === 1 ? "1 usual shift is" : `${notes.length} usual shifts are`} outside approved availability
+          </p>
+          <ul className="rosterNotesList rosterRulesList">
+            {notes.map((note) => (
+              <li key={cellKey(note.staffId, note.dayKey)} className={note.severity === "mustFix" ? "rosterRuleMust" : "rosterRuleCheck"}>
+                <span className="visuallyHidden">{note.severity === "mustFix" ? "Must fix: " : "Check: "}</span>
+                <span className="rosterNotesWho">{nameById.get(note.staffId) ?? "Someone"}</span>: {availabilityNoteWords(note, false)}.
+                {note.severity === "mustFix" && ` ${MUST_FIX_WORDS}.`}
+              </li>
+            ))}
+          </ul>
+          <p className="standingAvailabilityHint">Fill from standing shifts skips a usual shift on the days it falls outside their hours.</p>
+        </div>
       )}
 
       <div className="rosterWide rosterGridScroller">
@@ -247,7 +341,10 @@ export function StandingShiftsGrid({
                       {closed && valueFor(member, dayKey) === null ? (
                         <span className="rosterClosedText">Closed</span>
                       ) : (
-                        renderBlock(member, dayKey)
+                        <>
+                          {renderBlock(member, dayKey)}
+                          {renderCellNote(member, dayKey)}
+                        </>
                       )}
                     </td>
                   );
@@ -288,10 +385,11 @@ export function StandingShiftsGrid({
                   {personNote(member)}
                 </div>
                 <div className="rosterPick">
-                  {renderSelect(member, chosenDay, `textField storePickerSelect rosterSelect${tint}`)}
+                  {renderSelect(member, chosenDay, `textField pickerSelect rosterSelect${tint}`)}
                   <span className="rosterTimes">
                     {template ? `${formatClockTime(template.startTime)} to ${formatClockTime(template.endTime)}` : ""}
                   </span>
+                  {renderCellNote(member, chosenDay)}
                 </div>
               </li>
             );

@@ -1,8 +1,8 @@
 import { Router, type Request, type Response } from "express";
-import { DynamoDBClient, ConditionalCheckFailedException } from "@aws-sdk/client-dynamodb";
+import { DynamoDBClient, ConditionalCheckFailedException, TransactionCanceledException } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { ulid } from "ulid";
-import type { StaffRecord, StoreRecord } from "@eebra/core/types";
+import type { StaffRecord } from "@eebra/core/types";
 import { addDays, isCalendarDate } from "@eebra/core/roster-week";
 import { storePoliciesOf } from "@eebra/core/store-policies";
 import {
@@ -20,8 +20,11 @@ import {
   type RequestDraft,
   type StaffRequestRecord,
 } from "@eebra/core/staff-requests";
+import { activityOf } from "@eebra/core/activity";
+import { ADMIN_GONE_REFUSAL, OWN_ITEM_REFUSAL, activityPut, adminAccessCheck, adminAccessGone, ownItemRuling, saveTogether, type TransactItem } from "../activity-log";
 import { requireStoreAccess, readGatedStore, readGatedStoreId } from "../middleware/store-gate";
 import { readBrowserToday } from "../browser-today";
+import { readLiveStore } from "../live-stores";
 import { queryAllPages } from "../query-pages";
 import { ID_PATTERN, readBody, readParam } from "../route-helpers";
 
@@ -76,9 +79,17 @@ function readRequestKeyParams(req: Request, res: Response): { startDate: string;
 
 async function loadRequest(storeId: string, startDate: string, requestId: string): Promise<StaffRequestRecord | undefined> {
   const found = await requestDocClient.send(
-    new GetCommand({ TableName: requestTableName, Key: { PK: `STORE#${storeId}`, SK: `REQUEST#${startDate}#${requestId}` } }),
+    new GetCommand({ TableName: requestTableName, Key: { PK: `STORE#${storeId}`, SK: `REQUEST#${startDate}#${requestId}` }, ConsistentRead: true }),
   );
   return found.Item as StaffRequestRecord | undefined;
+}
+
+// Who the request is about, for the activity history. Someone deleted since reads as a removed person.
+async function personOf(storeId: string, staffId: string): Promise<{ staffId: string; name: string }> {
+  const found = await requestDocClient.send(
+    new GetCommand({ TableName: requestTableName, Key: { PK: `STORE#${storeId}`, SK: `STAFF#${staffId}` }, ProjectionExpression: "fullName" }),
+  );
+  return { staffId, name: typeof found.Item?.fullName === "string" ? found.Item.fullName : "a removed person" };
 }
 
 // One person's requests that could touch the given days, newest first not guaranteed
@@ -137,11 +148,10 @@ myRequestsRouter.get("/", async (req, res) => {
   const places = [];
   const requests = [];
   for (const link of staffLinks) {
-    const [storeLookup, staffLookup] = await Promise.all([
-      requestDocClient.send(new GetCommand({ TableName: requestTableName, Key: { PK: `ORG#${orgId}`, SK: `STORE#${link.storeId}` } })),
+    const [store, staffLookup] = await Promise.all([
+      readLiveStore(orgId, link.storeId),
       requestDocClient.send(new GetCommand({ TableName: requestTableName, Key: { PK: `STORE#${link.storeId}`, SK: `STAFF#${link.staffId}` } })),
     ]);
-    const store = storeLookup.Item as StoreRecord | undefined;
     const person = staffLookup.Item as StaffRecord | undefined;
     if (!store || !person) continue;
     places.push({
@@ -188,11 +198,10 @@ myRequestsRouter.post("/", async (req, res) => {
     res.status(400).json({ error: draftReading.message });
     return;
   }
-  const [storeLookup, staffLookup] = await Promise.all([
-    requestDocClient.send(new GetCommand({ TableName: requestTableName, Key: { PK: `ORG#${orgId}`, SK: `STORE#${storeId}` } })),
+  const [store, staffLookup] = await Promise.all([
+    readLiveStore(orgId, storeId),
     requestDocClient.send(new GetCommand({ TableName: requestTableName, Key: { PK: `STORE#${storeId}`, SK: `STAFF#${link.staffId}` } })),
   ]);
-  const store = storeLookup.Item as StoreRecord | undefined;
   if (!store || !staffLookup.Item) {
     res.status(404).json({ error: "You are not on that store's Staff list" });
     return;
@@ -246,7 +255,8 @@ myRequestsRouter.post("/:storeId/:startDate/:requestId/cancel", async (req, res)
   const record = await loadRequest(storeId, keyParts.startDate, keyParts.requestId);
   // Someone else's request looks the same as one that doesn't exist
   const mine = record !== undefined && staffLinks.some((link) => link.storeId === storeId && link.staffId === record.staffId);
-  if (!record || !mine || record.orgId !== req.auth!.orgId) {
+  // Nothing changes at a removed store, not even by the person who asked
+  if (!record || !mine || record.orgId !== req.auth!.orgId || !(await readLiveStore(req.auth!.orgId, storeId))) {
     res.status(404).json({ error: "Request not found" });
     return;
   }
@@ -364,6 +374,12 @@ storeRequestsRouter.post("/", async (req, res) => {
     res.status(404).json({ error: "Person not found" });
     return;
   }
+  // Entering a request approves it, so a manager can't enter their own without admin access
+  const ruling = ownItemRuling(req.auth!, { storeId, staffId });
+  if (!ruling.allowed) {
+    res.status(403).json(OWN_ITEM_REFUSAL);
+    return;
+  }
   const problem = await findProblemWithOthers(storeId, staffId, draftReading.draft);
   if (problem) {
     res.status(409).json({ error: problem });
@@ -394,9 +410,24 @@ storeRequestsRouter.post("/", async (req, res) => {
   record.decidedByEmail = email;
   if (plan.decisionNote !== null) record.decisionNote = plan.decisionNote;
   if (plan.override) record.override = plan.override;
-  if (!(await saveNewRequest(record))) {
-    res.status(409).json({ error: "Try again" });
-    return;
+  const person = { staffId, name: (staffLookup.Item as StaffRecord).fullName };
+  const items: TransactItem[] = [
+    { Put: { TableName: requestTableName, Item: record, ConditionExpression: "attribute_not_exists(PK)" } },
+    activityPut(req.auth!, store, activityOf.requestEntered(person, record, at), at, ruling),
+    ...(ruling.usesAdminAccess ? [adminAccessCheck(req.auth!)] : []),
+  ];
+  try {
+    await saveTogether(items);
+  } catch (caught) {
+    if (adminAccessGone(caught, items)) {
+      res.status(403).json(ADMIN_GONE_REFUSAL);
+      return;
+    }
+    if (caught instanceof TransactionCanceledException) {
+      res.status(409).json({ error: "Try again" });
+      return;
+    }
+    throw caught;
   }
   res.status(201).json(toRequestView(record));
 });
@@ -421,6 +452,12 @@ storeRequestsRouter.post("/:startDate/:requestId/decision", async (req, res) => 
   const record = await loadRequest(storeId, keyParts.startDate, keyParts.requestId);
   if (!record || record.orgId !== orgId) {
     res.status(404).json({ error: "Request not found" });
+    return;
+  }
+  // A request they sent themselves is theirs even if their Staff entry was unlinked since
+  const ruling = ownItemRuling(req.auth!, { storeId, staffId: record.staffId, askedByUserId: record.createdByManager ? null : record.createdByUserId });
+  if (!ruling.allowed) {
+    res.status(403).json(OWN_ITEM_REFUSAL);
     return;
   }
   const at = new Date().toISOString();
@@ -448,21 +485,30 @@ storeRequestsRouter.post("/:startDate/:requestId/decision", async (req, res) => 
     setParts.push("#ov = :override");
     values[":override"] = plan.override;
   }
-  try {
-    const changed = await requestDocClient.send(
-      new UpdateCommand({
+  const items: TransactItem[] = [
+    {
+      Update: {
         TableName: requestTableName,
         Key: { PK: record.PK, SK: record.SK },
         UpdateExpression: `SET ${setParts.join(", ")}`,
         ConditionExpression: "attribute_exists(PK) AND #st = :readStatus",
         ExpressionAttributeNames: plan.override ? { "#st": "status", "#ov": "override" } : { "#st": "status" },
         ExpressionAttributeValues: values,
-        ReturnValues: "ALL_NEW",
-      }),
-    );
-    res.json(toRequestView(changed.Attributes as StaffRequestRecord));
+      },
+    },
+    activityPut(req.auth!, readGatedStore(res), activityOf.requestDecided(await personOf(storeId, record.staffId), action, record, at), at, ruling),
+    ...(ruling.usesAdminAccess ? [adminAccessCheck(req.auth!)] : []),
+  ];
+  try {
+    await saveTogether(items);
+    const saved = await loadRequest(storeId, keyParts.startDate, keyParts.requestId);
+    res.json(toRequestView(saved ?? record));
   } catch (caught) {
-    if (caught instanceof ConditionalCheckFailedException) {
+    if (adminAccessGone(caught, items)) {
+      res.status(403).json(ADMIN_GONE_REFUSAL);
+      return;
+    }
+    if (caught instanceof TransactionCanceledException) {
       res.status(409).json({ error: "Someone just changed this request. Reload to see it." });
       return;
     }

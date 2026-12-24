@@ -63,7 +63,7 @@ export function AvailabilityEditor({ draft, onChange, disabled }: { draft: WeekD
           <div key={key} className="availRow">
             <span className="availDayName">{name}</span>
             <select
-              className="textField storePickerSelect availMode"
+              className="textField pickerSelect availMode"
               aria-label={`${name} availability`}
               value={day.mode}
               disabled={disabled}

@@ -1,10 +1,10 @@
-import { DynamoDBClient, TransactionCanceledException } from "@aws-sdk/client-dynamodb";
+import { describeError } from "./safe-log";
+import { ConditionalCheckFailedException, DynamoDBClient, TransactionCanceledException } from "@aws-sdk/client-dynamodb";
 import {
   BatchGetCommand,
   DynamoDBDocumentClient,
   GetCommand,
   QueryCommand,
-  TransactWriteCommand,
   UpdateCommand,
 } from "@aws-sdk/lib-dynamodb";
 import {
@@ -14,6 +14,7 @@ import {
   CognitoIdentityProviderClient,
   UserNotFoundException,
 } from "@aws-sdk/client-cognito-identity-provider";
+import { saveTogether, type TransactItem } from "./activity-log";
 import type { StaffLink, StaffRecord, UserRecord } from "@eebra/core/types";
 import {
   planAccessRemoval,
@@ -144,8 +145,14 @@ export async function resendCognitoInvite(email: string): Promise<void> {
   );
 }
 
-export async function deleteCognitoLogin(email: string): Promise<void> {
+// With expectedSub, only that very login is deleted. A half finished removal can be picked up days later, and by
+// then the same email may have been invited again as a new login, which must be left alone.
+export async function deleteCognitoLogin(email: string, expectedSub?: string): Promise<void> {
   try {
+    if (expectedSub !== undefined) {
+      const found = await cognito.send(new AdminGetUserCommand({ UserPoolId: userPoolId, Username: email }));
+      if (found.UserAttributes?.find((attribute) => attribute.Name === "sub")?.Value !== expectedSub) return;
+    }
     await cognito.send(new AdminDeleteUserCommand({ UserPoolId: userPoolId, Username: email }));
   } catch (err) {
     if (!(err instanceof UserNotFoundException)) throw err;
@@ -203,16 +210,31 @@ export function staffLinkUpdate(
   };
 }
 
+// Longer than any request can run, so an older mark was left by a removal that died half way
+const LOGIN_DELETION_HOLD_MS = 60_000;
+
+// For writes that give an existing login something new (a store, the manager role): refused while it is being deleted
+export const LOGIN_NOT_DELETING = "(attribute_not_exists(loginDeletingAt) OR loginDeletingAt < :holdOver)";
+export function loginHoldOver(): string {
+  return new Date(Date.now() - LOGIN_DELETION_HOLD_MS).toISOString();
+}
+
 export type RemovalOutcome = "removed" | "changedMeanwhile";
 
 // Takes one Staff list entry's access away. When it was a staff login's last link, the login goes
 // too: Cognito first, then the table, so a retry after any failure still finishes the job.
-export async function removeStaffAccess(orgId: string, link: StaffLink, userId: string): Promise<RemovalOutcome> {
+// Owner and manager logins are only ever unlinked, never deleted here (planAccessRemoval).
+// historyItem: the activity record, saved in the same write as the change. Left out when a whole store is being
+// deleted for good, which has its own record.
+// entryGone: the Staff list entry itself no longer exists, so only the login's side is changed.
+export async function removeStaffAccess(orgId: string, link: StaffLink, userId: string, { historyItem, entryGone = false }: { historyItem?: TransactItem; entryGone?: boolean } = {}): Promise<RemovalOutcome> {
+  const history = historyItem ? [historyItem] : [];
   const login = await readLogin(orgId, userId);
   if (!login) {
+    if (entryGone) return "removed";
     // The login is already gone, so only the entry's pointer is left to clear
     try {
-      await loginDocClient.send(new TransactWriteCommand({ TransactItems: [{ Update: staffLinkUpdate(link, userId, null) }] }));
+      await saveTogether([{ Update: staffLinkUpdate(link, userId, null) }, ...history]);
     } catch (caught) {
       if (!isTransactionRefusal(caught)) throw caught;
     }
@@ -222,61 +244,77 @@ export async function removeStaffAccess(orgId: string, link: StaffLink, userId: 
   const summary = toLoginSummary(login);
   const plan = planAccessRemoval(summary, link);
   const loginKey = { PK: `ORG#${orgId}`, SK: `USER#${userId}` };
+  const entryUpdate = entryGone ? [] : [{ Update: staffLinkUpdate(link, userId, null) }];
 
   try {
     if (plan.kind === "deleteLogin") {
-      await deleteCognitoLogin(login.email);
-      await loginDocClient.send(
-        new TransactWriteCommand({
-          TransactItems: [
-            {
-              Delete: {
-                TableName: loginTableName,
-                Key: loginKey,
-                ConditionExpression: "#role = :staff",
-                ExpressionAttributeNames: { "#role": "role" },
-                ExpressionAttributeValues: { ":staff": "staff" },
-              },
+      // Marked first, and only if it is still a staff login with the links just read. The Cognito delete can't be
+      // undone, so a login that gained a store or became a manager a moment ago must never get that far.
+      try {
+        await loginDocClient.send(
+          new UpdateCommand({
+            TableName: loginTableName,
+            Key: loginKey,
+            UpdateExpression: "SET loginDeletingAt = :now",
+            ConditionExpression: `#role = :staff AND ${login.staffLinks ? "staffLinks = :seen" : "attribute_not_exists(staffLinks)"}`,
+            ExpressionAttributeNames: { "#role": "role" },
+            ExpressionAttributeValues: {
+              ":now": new Date().toISOString(),
+              ":staff": "staff",
+              ...(login.staffLinks ? { ":seen": login.staffLinks } : {}),
             },
-            { Update: staffLinkUpdate(link, userId, null) },
-            {
-              Update: {
-                TableName: loginTableName,
-                Key: { PK: `ORG#${orgId}`, SK: "META" },
-                UpdateExpression: "ADD staffAccountCount :minusOne",
-                ConditionExpression: "attribute_exists(PK)",
-                ExpressionAttributeValues: { ":minusOne": -1 },
-              },
-            },
-          ],
-        }),
-      );
+          }),
+        );
+      } catch (caught) {
+        if (caught instanceof ConditionalCheckFailedException) return "changedMeanwhile";
+        throw caught;
+      }
+      await deleteCognitoLogin(login.email, login.cognitoSub);
+      await saveTogether([
+        {
+          Delete: {
+            TableName: loginTableName,
+            Key: loginKey,
+            ConditionExpression: "#role = :staff",
+            ExpressionAttributeNames: { "#role": "role" },
+            ExpressionAttributeValues: { ":staff": "staff" },
+          },
+        },
+        ...entryUpdate,
+        {
+          Update: {
+            TableName: loginTableName,
+            Key: { PK: `ORG#${orgId}`, SK: "META" },
+            UpdateExpression: "ADD staffAccountCount :minusOne",
+            ConditionExpression: "attribute_exists(PK)",
+            ExpressionAttributeValues: { ":minusOne": -1 },
+          },
+        },
+        ...history,
+      ]);
       return "removed";
     }
 
-    await loginDocClient.send(
-      new TransactWriteCommand({
-        TransactItems: [
-          {
-            Update: {
-              TableName: loginTableName,
-              Key: loginKey,
-              UpdateExpression: "SET staffLinks = :remaining",
-              // Locked on the number of links read, so a link added meanwhile is never lost
-              ConditionExpression:
-                summary.staffLinks.length === 0
-                  ? "attribute_not_exists(staffLinks) OR size(staffLinks) = :zero"
-                  : "size(staffLinks) = :readCount",
-              ExpressionAttributeValues: {
-                ":remaining": plan.remainingLinks,
-                ...(summary.staffLinks.length === 0 ? { ":zero": 0 } : { ":readCount": summary.staffLinks.length }),
-              },
-            },
+    await saveTogether([
+      {
+        Update: {
+          TableName: loginTableName,
+          Key: loginKey,
+          UpdateExpression: "SET staffLinks = :remaining",
+          // Locked on the number of links read, so a link added meanwhile is never lost
+          ConditionExpression:
+            summary.staffLinks.length === 0
+              ? "attribute_not_exists(staffLinks) OR size(staffLinks) = :zero"
+              : "size(staffLinks) = :readCount",
+          ExpressionAttributeValues: {
+            ":remaining": plan.remainingLinks,
+            ...(summary.staffLinks.length === 0 ? { ":zero": 0 } : { ":readCount": summary.staffLinks.length }),
           },
-          { Update: staffLinkUpdate(link, userId, null) },
-        ],
-      }),
-    );
+        },
+      },
+      ...entryUpdate,
+      ...history,
+    ]);
     return "removed";
   } catch (caught) {
     if (isTransactionRefusal(caught)) return "changedMeanwhile";
@@ -299,7 +337,7 @@ export async function clearLinksOfDeletedLogin(login: UserRecord): Promise<void>
         }),
       )
       .catch((err: unknown) => {
-        console.error("Could not clear a staff link after removing a login:", err);
+        console.error("Could not clear a staff link after removing a login:", describeError(err));
       });
   }
 }

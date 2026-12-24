@@ -566,3 +566,23 @@ test("sick on a public holiday is paid as holiday pay even with no leave left, a
   );
   assert.equal(noShow.absences.get(shiftKey(holidayWeek, "P1"))!.leaveCents, 0);
 });
+
+test("breaks taken on a clocked shift reach the engine, and the extra is in the shift, day and week", () => {
+  const noBreak = shift(TUESDAY, "09:00", "17:00", { unpaidBreakMinutes: 0 });
+  const withPerson = (shifts: RosterCostShift[], overrides: Partial<RosterCostPerson> = {}) =>
+    costRosterWeek(input({ store: hospitalityStore, people: [hospitalityPerson({ employmentType: "casual", ...overrides })], shifts }));
+  const planned = withPerson([noBreak]);
+  const clocked = withPerson([{ ...noBreak, mealBreaks: { taken: [] } }]);
+  const penalty = costed(clocked).result.shifts[0]!.mealBreakPenalty;
+  assert.equal(costed(planned).result.shifts[0]!.mealBreakPenalty, null);
+  assert.equal(penalty?.minutes, 120);
+  const key = `${TUESDAY}|P1`;
+  assert.equal(clocked.shifts.get(key)!.totalCents - planned.shifts.get(key)!.totalCents, penalty!.cents);
+  assert.equal(clocked.dayCents.get(TUESDAY)! - planned.dayCents.get(TUESDAY)!, penalty!.cents);
+  assert.equal(clocked.weekCents - planned.weekCents, penalty!.cents);
+
+  // Someone on a manager's salary stays not costed
+  const salaried = withPerson([{ ...noBreak, mealBreaks: { taken: [] } }], { employmentType: "fullTime", payArrangement: "managerSalary" });
+  assert.equal(salaried.people[0]!.status, "notCosted");
+  assert.equal(salaried.weekCents, 0);
+});

@@ -62,6 +62,19 @@ export interface AttentionStoreInput {
   availability?: AvailabilityPattern[];
   // Availability changes nobody has answered. Same shape, same missing rule.
   pendingAvailability?: AttentionPendingRequests;
+  // Kiosk clock times waiting for a manager's decision (early starts, late finishes, clock ins with no shift,
+  // missing clock outs). Missing means not known (older answers) and the line is skipped.
+  pendingClockDecisions?: number;
+  // True when a clock in tablet is switched on here. Missing means not known (older answers).
+  hasKiosk?: boolean;
+  // For the owner's Get started checklist. Only sent to an owner who has not finished or hidden it.
+  setup?: AttentionStoreSetup;
+}
+
+export interface AttentionStoreSetup {
+  hasShiftTemplates: boolean;
+  // A roster was ever published at this store
+  hasPublished: boolean;
 }
 
 export interface AttentionPendingRequests {
@@ -117,6 +130,8 @@ export type AttentionItem =
   | { kind: "pendingRequests"; count: number; shortNoticeCount: number }
   // Weekly availability changes waiting for an owner or manager to answer
   | { kind: "pendingAvailability"; count: number; shortNoticeCount: number }
+  // Kiosk clock times waiting for an owner or manager to decide how they're paid
+  | { kind: "pendingClockDecisions"; count: number }
   // The week's roster is still a draft, so staff can't see it
   | { kind: "notPublished"; weekStart: string }
   // The week is published but has changes staff can't see yet
@@ -266,6 +281,12 @@ function ageOn(dateOfBirth: string, onDate: string): number {
   return onDate.slice(5) < dateOfBirth.slice(5) ? years - 1 : years;
 }
 
+// Stores ready for a clock in tablet but without one: they have staff, and no kiosk is switched on.
+// The Dashboard offers to set one up. It is an offer, not a problem, so it never adds to a store's count.
+export function storesWithoutKiosk(stores: readonly AttentionStoreInput[]): { storeId: string; name: string }[] {
+  return stores.filter((store) => store.hasKiosk === false && store.staff.length > 0).map(({ storeId, name }) => ({ storeId, name }));
+}
+
 export function collectAttention(store: AttentionStoreInput, today: string): StoreAttention {
   const thisWeekStart = weekStartFor(today, store.weekStartDay);
   const nextWeekStart = addDays(thisWeekStart, 7);
@@ -316,6 +337,10 @@ export function collectAttention(store: AttentionStoreInput, today: string): Sto
 
   if (store.pendingAvailability && store.pendingAvailability.count > 0) {
     requests.push({ kind: "pendingAvailability", count: store.pendingAvailability.count, shortNoticeCount: store.pendingAvailability.shortNoticeCount });
+  }
+
+  if (store.pendingClockDecisions !== undefined && store.pendingClockDecisions > 0) {
+    requests.push({ kind: "pendingClockDecisions", count: store.pendingClockDecisions });
   }
 
   const thisWeek = weekItems(store, thisWeekStart, today, knownShifts, workedShifts);

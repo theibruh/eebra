@@ -13,7 +13,7 @@ export interface Route {
   path: string;
   body?: unknown;
   // What kind of route it is, which decides who may use it
-  kind: "storeScoped" | "ownerOnly" | "team" | "me" | "my";
+  kind: "storeScoped" | "ownerOnly" | "team" | "me" | "my" | "self" | "kiosk";
   // The store the path belongs to, for store scoped routes
   store?: "A1" | "A2";
 }
@@ -35,11 +35,29 @@ export function allRoutes(w: World): Route[] {
   });
   return [
     { label: "GET /me", method: "GET", path: "/me", kind: "me" },
+    // Open to every role, and changes only the caller's own login record (its own tests cover it)
+    { label: "POST /me/seen-tips", method: "POST", path: "/me/seen-tips", body: { tipId: "rosterFill" }, kind: "self" },
+    { label: "PATCH /me/settings", method: "PATCH", path: "/me/settings", body: { showTips: true }, kind: "self" },
     { label: "GET /attention", method: "GET", path: `/attention?today=${today}`, kind: "team" },
+    // Owners and managers only; each store's notes are filtered to the caller's stores (inbox.test.ts covers it)
+    { label: "GET /inbox", method: "GET", path: "/inbox", kind: "team" },
+    {
+      label: "POST /inbox/read",
+      method: "POST",
+      path: "/inbox/read",
+      body: { notes: [{ storeId: w.storeA1, createdAt: "2026-12-24T00:00:00.000Z", noteId: SPARE_REQUEST_ID }] },
+      kind: "team",
+    },
     { label: "GET /stores", method: "GET", path: "/stores", kind: "team" },
     { label: "POST /stores", method: "POST", path: "/stores", body: { name: "New", awardCode: null }, kind: "ownerOnly" },
     { label: "PATCH /stores/:id", method: "PATCH", path: a1, body: { name: "Hacked" }, kind: "ownerOnly" },
-    { label: "DELETE /stores/:id", method: "DELETE", path: a1, kind: "ownerOnly" },
+    // Records outside the caller's stores are filtered out, not refused (activity.test.ts covers it)
+    { label: "GET /activity", method: "GET", path: "/activity", kind: "team" },
+    // Removing, restoring and deleting for good (removed-stores.test.ts covers what they do)
+    { label: "GET /stores/removed", method: "GET", path: "/stores/removed", kind: "ownerOnly" },
+    { label: "POST /stores/:id/remove", method: "POST", path: `${a1}/remove`, body: {}, kind: "ownerOnly" },
+    { label: "POST /stores/:id/restore", method: "POST", path: `${a1}/restore`, body: {}, kind: "ownerOnly" },
+    { label: "POST /stores/:id/delete", method: "POST", path: `${a1}/delete`, body: { confirmName: "A one" }, kind: "ownerOnly" },
     { label: "GET /managers", method: "GET", path: "/managers", kind: "ownerOnly" },
     { label: "POST /managers", method: "POST", path: "/managers", body: { email: "new@example.com", storeIds: [w.storeA1] }, kind: "ownerOnly" },
     { label: "PATCH /managers/:id", method: "PATCH", path: `/managers/${w.managerA1.userId}`, body: { storeIds: [w.storeA1, w.storeA2] }, kind: "ownerOnly" },
@@ -66,6 +84,22 @@ export function allRoutes(w: World): Route[] {
     store("GET requests", "GET", `${a1}/requests?today=${today}`),
     store("POST request", "POST", `${a1}/requests`, { staffId: ids.staff, kind: "unavailable", startDate: later, endDate: later, today }),
     store("POST request decision", "POST", `${a1}/requests/${today}/${SPARE_REQUEST_ID}/decision`, { action: "reject" }),
+    store("GET kiosks", "GET", `${a1}/kiosks`),
+    store("POST kiosk", "POST", `${a1}/kiosks`, { label: "Front counter" }),
+    store("POST kiosk revoke", "POST", `${a1}/kiosks/${SPARE_REQUEST_ID}/revoke`, {}),
+    store("POST clock decision", "POST", `${a1}/times/${today}/${ids.staff}/${SPARE_REQUEST_ID}/decision`, { kind: "unrostered", choice: "approve" }),
+    store("POST clock correction", "POST", `${a1}/times/${today}/${ids.staff}/${SPARE_REQUEST_ID}/corrections`, { version: 1, reason: "Forgot", notWorked: true }),
+    store("POST missing clock times", "POST", `${a1}/times`, { staffId: ids.staff, reason: "Forgot", startDate: ids.week, startTime: "00:00", finishDate: ids.week, finishTime: "00:01", breaks: [] }),
+    store("GET clock times week", "GET", `${a1}/times?weekStart=${ids.week}`),
+    store("GET wage cost report", "GET", `${a1}/reports/costs?from=${ids.week}&weeks=6`),
+    store("GET pins", "GET", `${a1}/pins`),
+    store("PUT pin", "PUT", `${a1}/pins/${ids.staff}`, { pin: "4821" }),
+    store("DELETE pin", "DELETE", `${a1}/pins/${ids.staff}`),
+    // A kiosk tablet uses its own key, never a person's sign in, so every token sweep must be refused (kiosk.test.ts covers the key)
+    { label: "GET /kiosk/me", method: "GET", path: "/kiosk/me", kind: "kiosk" },
+    { label: "POST /kiosk/check-pin", method: "POST", path: "/kiosk/check-pin", body: { staffId: ids.staff, pin: "4821" }, kind: "kiosk" },
+    { label: "POST /kiosk/status", method: "POST", path: "/kiosk/status", body: { staffId: ids.staff, pin: "4821" }, kind: "kiosk" },
+    { label: "POST /kiosk/clock", method: "POST", path: "/kiosk/clock", body: { staffId: ids.staff, pin: "4821", action: "clockIn" }, kind: "kiosk" },
     store("GET availability", "GET", `${a1}/availability?today=${today}`),
     store("POST availability", "POST", `${a1}/availability`, { staffId: ids.staff, days: WEEK_DAYS, effectiveFrom: later, today }),
     store("POST availability decision", "POST", `${a1}/availability/${ids.staff}/${later}/${SPARE_REQUEST_ID}/decision`, { action: "reject" }),
@@ -74,6 +108,15 @@ export function allRoutes(w: World): Route[] {
     { label: "POST /my/requests cancel", method: "POST", path: `/my/requests/${w.storeA1}/${today}/${SPARE_REQUEST_ID}/cancel`, body: { today }, kind: "my" },
     { label: "GET /my/availability", method: "GET", path: "/my/availability", kind: "my" },
     { label: "POST /my/availability", method: "POST", path: "/my/availability", body: { storeId: w.storeA1, days: WEEK_DAYS, effectiveFrom: later, today }, kind: "my" },
+    { label: "GET /my/roster", method: "GET", path: `/my/roster?today=${today}`, kind: "my" },
+    { label: "GET /my/times", method: "GET", path: `/my/times?today=${today}`, kind: "my" },
+    {
+      label: "POST /my/roster/agreements",
+      method: "POST",
+      path: "/my/roster/agreements",
+      body: { storeId: w.storeA1, weekStart: ids.week, publishAt: "2026-12-20T04:04:00.000Z", date: ids.date, today },
+      kind: "my",
+    },
     { label: "POST /my/availability cancel", method: "POST", path: `/my/availability/${w.storeA1}/${later}/${SPARE_REQUEST_ID}/cancel`, body: { today }, kind: "my" },
   ];
 }
