@@ -349,7 +349,7 @@ export function ManagersPage() {
             <section className="managerEmpty">
               <h2 className="cardTitle">No managers yet</h2>
               <p>
-                Managers can build rosters, shifts and staff for the stores you give them. They can't add or delete
+                Managers can build rosters, shifts and staff for the stores you give them. They can't add or remove
                 stores.
               </p>
               <button type="button" className="primaryButton" onClick={openInvite}>

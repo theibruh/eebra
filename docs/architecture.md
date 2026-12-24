@@ -95,8 +95,8 @@ flowchart TB
   gate --> templates["/stores/:storeId/shift-templates"]
   gate --> rosters["/stores/:storeId/rosters<br/>load a week with nearby weeks, assign and clear a cell,<br/>save wage ticks and sick calls on a shift, fill empty cells from standing shifts,<br/>publish (with a history record per publish), lock and unlock a week<br/>(locked weeks refuse every edit), list a week's publish history"]
   staffGate --> staff["/stores/:storeId/staff"]
-  guard --> stores["/stores<br/>list: owners every store, managers their storeIds<br/>create, edit, delete: owners only<br/>delete blocked while the STORE# partition has items"]
-  owners -. "on create, edit, delete" .-> stores
+  guard --> stores["/stores<br/>list: owners every store, managers their storeIds<br/>create, edit, remove, restore, delete for good: owners only"]
+  owners -. "on create, edit, remove, restore, delete" .-> stores
 
   core["@eebra/core<br/>types, shift-math, roster-week, cover-check,<br/>standing-shifts, roster-cost, awards, constants"]
   templates -. "measureShift" .-> core
@@ -344,7 +344,7 @@ The header only keeps the latest published copy, so each publish also writes a h
 4. `GET /stores/:storeId/rosters/:weekStart/history` returns `{ entries, nextBefore }`, newest first, 10 at a time. `?before=<at>` gives the older ones. Owners and managers can read it.
 5. The Roster status box has a History link that lists the publishes ("20 Dec, 3:04 pm by owner@example.com: 2 changes") and opens each one to its changes.
 
-The key starts with `PUBLISH#`, not `ROSTER#`, on purpose: the week load, the Dashboard's `/attention`, the week start day lock and the staff page all read `ROSTER#` key ranges, and none of them should see history. Store delete still counts it, so a store with history can't be deleted.
+The key starts with `PUBLISH#`, not `ROSTER#`, on purpose: the week load, the Dashboard's `/attention`, the week start day lock and the staff page all read `ROSTER#` key ranges, and none of them should see history. Deleting a store for good removes it with everything else in the partition.
 
 No new AWS resources. Each publish writes one extra item of usually under 2 KB (at most about 190 KB), a fraction of a cent. Reading history is one Query of up to 11 items.
 
@@ -462,7 +462,7 @@ A wall tablet becomes a kiosk for one store. It never holds a person's sign in: 
 
 - Turning it on: an owner or manager of the store opens Stores, Kiosks, "Turn this tablet into a kiosk" on the tablet itself. `POST /stores/:storeId/kiosks` `{ label }` saves a `KIOSK#<deviceId>` item and returns the key once (`ek1.<storeId>.<deviceId>.<secret>`, 32 random bytes, `Cache-Control: no-store`). Only a SHA-256 of the secret is stored (a 256 bit random secret can't be guessed, so a slow hash would only slow every tap). The tablet keeps the key in `localStorage` (`eebra.kioskKey`), signs the manager out and opens `/kiosk`. At most 10 kiosks switched on per store, 50 ever.
 - Every `/kiosk` request sends `X-Eebra-Kiosk: <key>`. `kioskGuard` parses it, reads the `KIOSK#` item with a consistent read, compares the hash in constant time, refuses a switched off kiosk or a deleted store (401), and takes the org and store from the saved item, never from the request. Cognito tokens are ignored on `/kiosk`, and the kiosk header is ignored everywhere else. The key is never logged. The last used time is written at most every 5 minutes, best effort.
-- `GET /stores/:storeId/kiosks` lists them (never the key or hash); `POST .../kiosks/:deviceId/revoke` switches one off for good (the first time and name are kept). Store delete refuses while a kiosk is switched on, and removes switched off kiosk records with the store.
+- `GET /stores/:storeId/kiosks` lists them (never the key or hash); `POST .../kiosks/:deviceId/revoke` switches one off for good (the first time and name are kept). Removing a store switches all its kiosks off.
 - PINs: `PUT /stores/:storeId/pins/:staffId` `{ pin }` (4 to 6 digits; no repeated digits, runs, common picks or years) or `{ generate: true }` (a random 6 digit PIN, returned once), `DELETE` clears, `GET /stores/:storeId/pins` lists who has one (`staffId`, `setAt`, `setByEmail`). Saved as `PIN#<staffId>` apart from the Staff list entry, hashed with scrypt (N 2^14, r 8, p 1, 16 byte salt), never returned. PINs need not be unique: the kiosk asks for the name first, so each try is one scrypt check. Deleting the person deletes the PIN in the same transaction. A person in two stores has a PIN per store.
 - `GET /kiosk/me`: store name, time zone (worked out from the state by `storeTimeZone` in `@eebra/core/kiosk`), kiosk name, and the people with a PIN as first name and last initial. `POST /kiosk/check-pin` `{ staffId, pin }`: 200 `{ staffId, displayName }`, 403 `wrongPin` with `triesLeft`, 423 `personLocked`, `personHeld` or `kioskLocked`, 404 `noPin`, 409 `busy`. Each try is counted before the PIN is checked (conditional on a version number), so tries sent at once all count; a right PIN gives the try back. A person locks for 15 minutes after 5 wrong tries in an hour, and after 3 locks in a day until a manager sets a new PIN. A kiosk pauses for 15 minutes after 20 wrong tries in 15 minutes. `checkKioskPin` is shared with the clock routes (part B).
 
@@ -506,7 +506,7 @@ flowchart LR
 - Flags for a manager (`needsDecision`, read by part C's inbox): `earlyStart` when the clock in is more than the store's window before the rostered start, `lateFinish` the same after the rostered finish, `unrostered` when no shift matched, `missingClockOut` when a record was closed with no clock out. Inside the window the real times are paid. The window and overstay minutes are copied onto the record at clock in.
 - Forgotten clock out: a record still open 16 hours after its clock in is closed on the person's next tap as `status: noClockOut` with `outAt` null (no finish time guessed) and `missingClockOut`, and the kiosk says so. Deleting a person who is clocked in closes their record the same way in the delete's transaction.
 - Store `kioskSettings` `{ earlyLateWindowMinutes 0 to 60, overstayMinutes 5 to 240 }`, default 10 and 10, on store POST and PATCH (owners only, merged, locked on `updatedAt`), always returned with defaults. Managers see the window on the Stores table.
-- A store with any `TIME#` record can't be deleted (409 with its own message): clock records are time and wage records Eebra keeps.
+- A store with any `TIME#` record can only be deleted for good 30 days after it was removed, since clock records are time and wage records (see "Removing a store").
 - A person may clock out mid shift and back in; the second record matches the same rostered shift. Part D must allow several records against one roster shift.
 - Kiosk page (`/kiosk`): store name and Eebra's clock (offset from `serverTime` on `/kiosk/me`), name tiles (search past 12 people), PIN pad (portrait stacked, landscape side by side, hardware keys work), the actions screen, a confirmation that goes back after 8 seconds, any other screen back to the names after 20 seconds without a tap, names read again every 5 minutes. Calls give up after 15 seconds; a lost connection says the tap might not have saved and to tap again (a repeat lands on `alreadyIn` and shows what is saved). No offline queue. Screen Wake Lock with a retry on the next tap and the tablet's own auto lock as the backup. The page adds `/kiosk.webmanifest` (full screen, start `/kiosk`) and the Apple home screen tags while it shows. Help explains Guided Access, screen pinning, kiosk browsers and lockable mounts. Leave kiosk mode signs in an owner of this business or a manager of this store, switches the kiosk off and forgets its key.
 
@@ -540,7 +540,7 @@ flowchart LR
 - `POST /inbox/read` `{ notes: [{ storeId, createdAt, noteId }] }` (1 to 100) adds the caller to `readBy`; notes from stores the caller can't see, other businesses or already read are skipped. Returns `{ marked }`.
 - `POST /stores/:storeId/times/:date/:staffId/:timeId/decision` `{ kind, choice, reason?, finishDate?, finishTime? }`: `earlyStart` `clockIn` or `rostered`, `lateFinish` `clockOut` or `rostered`, `unrostered` `approve` or `reject`, `missingClockOut` `setFinish` with the store's own date and time. A reason (up to 200 characters) is needed for `rostered`, `reject` and `setFinish`. A set finish must be after the clock in and every break, within 24 hours and not in the future. 404 for a record not in this store or business, 409 for a kind the record doesn't need (or a finish on a record that has its clock out) and for a second decision (the answer names who decided and what). Saved as `DECISION#<date>#<staffId>#<timeId>#<kind>` with `choice`, `reason`, `finishAt`, `decidedAt`, `decidedByUserId`, `decidedByEmail`.
 - `/attention` sends `pendingClockDecisions` per store (gsi1 keys only), shown on the Dashboard as "N clock times need a decision" linking to `/inbox?store=ID`.
-- Store delete: lockout notes don't block it and are removed after the store goes; anything with clock records still can't be deleted.
+- Deleting a store for good removes its notes and decisions too (see "Removing a store").
 - Web: the bell (`InboxBell` in `AppFrame`) counts waiting decisions, new notes that need none and overstays, from one shared answer reused for a minute, asked again on focus, tab return and after any change, never on a timer. The Inbox page (`pages/InboxPage.tsx`) has Waiting and All, a store filter for owners with several stores, a "Still clocked in past their finish" box, and each note's choices inline: a tap opens "Yes, save" with the reason field (and day and time for a missing clock out). Only notes on screen are marked read. First time tip `inboxDecide`.
 
 - A manager who is also on that store's Staff list can't decide their own clock times (403). The owner can decide anyone's.
@@ -621,6 +621,35 @@ flowchart LR
 - Deterministic: input sorted, a counted budget of 8000 wage engine runs (not a timer), so the same week always gives the same answer. A 30 person, 10 shift, 7 day store takes about 5,500 runs and under a second in the tests.
 - Apply: loads the week again; if any shift changed (signature of date, person, shift, times, sick call, cover and `updatedAt`), the week is locked, or time off or availability now clash, nothing is saved. Otherwise new and changed shifts are saved before any are taken off, and a failure stops with "Saved N of M". On a published week the changes are unpublished changes as usual. Each save is conditional: the PUT carries `expectUpdatedAt` (null: the box must still be empty; a stamp: the shift there must still be that one) and the DELETE `?expectUpdatedAt=<stamp>`, so an edit another manager saves in the same seconds (a sick call, say) is never overwritten; that save answers 409 and Apply stops. Both are optional, so the grid's own picks work as before.
 
+## Removing a store, restoring it and deleting it for good (24 Dec 2026)
+
+Before, a store could only be deleted while it had nothing in it, so a store with any history was stuck forever. No new AWS resources.
+
+```
+BROWSER (Stores page, owner)                 AWS
+                                             EebraApi Lambda            EebraTable
+1 Remove      POST /stores/:id/remove   -->  set removedAt, who     --> STORE item (kept, flagged)   [new]
+                                             switch every kiosk off --> KIOSK# items
+2 any page    any /stores/:id/... route -->  store gate: 410        --> reads STORE item             [changing]
+              lists, /attention, /my, kiosk  live store reader skips it
+3 Restore     POST /stores/:id/restore  -->  clear removedAt        --> STORE item                   [new]
+4 Delete for good, type the name
+              POST /stores/:id/delete   -->  check name, 30 days    --> set deletingSince            [new]
+              again until done: true    -->  one step each call:
+                                             a staff sign ins   --> Cognito, USER#, staff count
+                                             b STORE#<id> items --> batches of 25
+                                             c manager storeIds and left over staff links
+                                             d the STORE item, last
+```
+
+- Every store item is read through `live-stores.ts`, which hides removed stores. `requireStoreAccess` answers 410 and the kiosk guard 401. A test scans the source so no other file reads store items, and a sweep proves every store route refuses a removed store.
+- `GET /stores/removed` `{ stores: [{ storeId, name, address, createdAt, removedAt, removedByEmail, hasClockRecords, deletableFrom, canDeleteNow, deletingSince, deletingByEmail }] }`.
+- `POST /stores/:storeId/remove` and `/restore` take `{}` and are safe to repeat. Kiosks stay off after a restore. Restore is refused (409) once a delete has started. A store removed again starts a new 30 days.
+- `POST /stores/:storeId/delete` `{ confirmName }` returns `{ done, removedCount, waitSeconds }`. A store without clock records can go straight away, one with them 30 days after it was removed, by server time.
+- The first 30 seconds after a removal only answer "wait", which is longer than a request can run, so a clock in or sign in already being saved lands before the clock record check and the delete.
+- Each call works for about 5 seconds on whatever is left, with no saved position, so a closed tab, a failed call or two tabs at once only mean the next call carries on. The `STORE` item goes last, so an unfinished delete is always still listed under Removed stores.
+- Staff sign ins used only at that store are deleted and the staff count goes down; people with another store keep theirs; owners and managers always keep their login. No route deletes an owner's login (`owner-login.test.ts`).
+
 ## Data model
 
 One DynamoDB table, keys `PK` and `SK`, plus index `gsi1` on `GSI1PK` and `GSI1SK`. IDs are ULIDs.
@@ -629,7 +658,7 @@ One DynamoDB table, keys `PK` and `SK`, plus index `gsi1` on `GSI1PK` and `GSI1S
 | --- | --- | --- | --- |
 | Org | `ORG#<orgId>` | `META` | post confirmation Lambda. Holds `ownerEmail` and `staffAccountCount` |
 | User | `ORG#<orgId>` | `USER#<userId>` (gsi1 `SUB#<sub>` / `USER`) | post confirmation Lambda (owners), `/managers` (managers), the staff access route (staff). Optional `staffLinks` and `firstSignedInAt` |
-| Store | `ORG#<orgId>` | `STORE#<storeId>` | `/stores`, includes optional `openingHours` |
+| Store | `ORG#<orgId>` | `STORE#<storeId>` | `/stores`, includes optional `openingHours` Optional `removedAt`, `removedByUserId`, `removedByEmail` while removed, and `deletingSince`, `deletingByUserId`, `deletingByEmail` once a delete for good has started |
 | Staff | `STORE#<storeId>` | `STAFF#<staffId>` | `/stores/:storeId/staff`, includes optional `standingShifts` and `userId` (the linked login) |
 | Shift template | `STORE#<storeId>` | `TEMPLATE#<templateId>` | `/stores/:storeId/shift-templates` |
 | Roster week | `STORE#<storeId>` | `ROSTER#<weekStart>` | `/stores/:storeId/rosters`, created on the first assign or publish. Holds `status`, the `published` copy and `lockedAt` |
