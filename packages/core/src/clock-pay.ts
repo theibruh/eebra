@@ -21,9 +21,8 @@ import { measureShift } from "./shift-math.ts";
 //    unpaid break rounds down.
 // 6. A meal break comes off whatever its length and a rest break is paid whatever its length, since the person said
 //    which it was on the kiosk. A long rest break is only shown to a manager (longRestBreakMinutes), never cut.
-//    A break saved before breaks had a kind is counted as a paid rest break when shorter than 30 minutes. Rest breaks are paid (10 minutes, and
-//    20 minutes under Restaurant and Hospitality) and every award's unpaid meal break is at least 30 minutes, so
-//    only those come off. A short meal break taken unpaid is paid here, which may overstate but never understates.
+//    A break saved before breaks had a kind is counted as a paid rest break when shorter than 30 minutes, since
+//    every award's unpaid meal break is at least that long. That may overstate but never understates.
 // 7. Records of one rostered shift with gaps of an hour or less between them (clocked out for a meal and back in)
 //    are one shift for the engine, a gap of 30 minutes or more an unpaid break. A longer gap starts a separate
 //    shift, so the minimum shift length, split shift and separate block overtime rules see it.
@@ -304,6 +303,9 @@ export interface ClockedWeekInput extends RosterCostInput {
   // the day before its rostered day (clocked in just before midnight) or the day after (clocked in late past midnight)
   records: readonly PayClockRecord[];
   decisions: readonly PayDecision[];
+  // Where a clocked shift's ticks come from, when that is more than `shifts`: a clock in can belong to a shift added
+  // after the week was published, which isn't on the rostered side yet (see rostered-side.ts). Left out: `shifts`.
+  rosterTicks?: readonly RosterTicks[];
   // The store's own date today. Later days use the roster. A rostered shift today or earlier is replaced by its clock
   // records, except one nobody has clocked in for yet today, or one someone is still clocked in for: those stay as
   // rostered until they clock out.
@@ -324,7 +326,7 @@ export interface ClockedWeekCost {
 // are costed as on the roster. Other weeks around it (for rest breaks, the 6th day and roster cycles) stay as rostered.
 export function costClockedWeek(input: ClockedWeekInput): ClockedWeekCost {
   const { weekStart, today } = input;
-  const clocked = clockedShifts(input.zone, input.records, input.decisions, input.shifts, input.nowMillis);
+  const clocked = clockedShifts(input.zone, input.records, input.decisions, input.rosterTicks ?? input.shifts, input.nowMillis);
   const inWeek = (date: string) => isWithinWeek(date, weekStart);
   // Per rostered day and person: whether any record exists, and whether one is still open
   const recordState = new Map<string, "closed" | "stillIn">();

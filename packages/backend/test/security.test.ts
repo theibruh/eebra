@@ -84,7 +84,7 @@ describe("tenant isolation and roles", () => {
         assert.equal(reply.status, 401, `${route.label}: ${reply.text}`);
       } else if (route.kind === "storeScoped") {
         assert.equal(reply.status, 404, `${route.label}: ${reply.text}`);
-      } else if (route.label === "PATCH /stores/:id" || route.label === "DELETE /stores/:id") {
+      } else if (route.label.includes(" /stores/:id")) {
         assert.equal(reply.status, 404, `${route.label}: ${reply.text}`);
       } else if (route.label === "PATCH /managers/:id") {
         // The store list is checked first, and A's stores are not B's
@@ -205,11 +205,21 @@ describe("tenant isolation and roles", () => {
     assert.equal(saved.role, undefined);
   });
 
-  it("does not leak that a store exists in another business when deleting", async () => {
-    const reply = await call("DELETE", `/stores/${world.storeA1}`, { token: world.b.owner.token });
-    assert.equal(reply.status, 404);
-    // It still has staff, which would give a 409 if the delete looked at A's data before checking ownership
+  it("does not leak that a store exists in another business when removing, restoring or deleting", async () => {
+    const missing = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+    for (const [action, body] of [["remove", {}], ["restore", {}], ["delete", { confirmName: "A one" }]] as const) {
+      const theirs = await call("POST", `/stores/${world.storeA1}/${action}`, { token: world.b.owner.token, body });
+      const nothing = await call("POST", `/stores/${missing}/${action}`, { token: world.b.owner.token, body });
+      assert.equal(theirs.status, 404);
+      assert.equal(theirs.text, nothing.text);
+    }
     assert.ok(dynamo.partition(`STORE#${world.storeA1}`).length > 0);
+  });
+
+  it("has no plain delete left that skips removing the store first", async () => {
+    const reply = await call("DELETE", `/stores/${world.storeA1}`, { token: world.a.owner.token });
+    assert.equal(reply.status, 404);
+    assert.ok(dynamo.get(`ORG#${world.a.orgId}`, `STORE#${world.storeA1}`));
   });
 
   it("lets only the owner unlock, and an owner of one business never unlock another's week", async () => {

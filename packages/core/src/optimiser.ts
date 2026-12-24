@@ -13,21 +13,21 @@
 // What it never does: touch today or a past day, touch a locked week, change a sick call or a cover shift,
 // put someone on approved or waiting time off, on their rostered day off, outside their approved
 // availability, past their max weekly hours, over one of their own shifts, or add a roster rule the award
-// says must not be broken. People Eebra can't cost are never added, and their shifts are never moved.
+// says must not be broken. Those checks live in roster-placement.ts and are the ones Fill from standing shifts
+// uses, so the two agree. People Eebra can't cost are never added, and their shifts are never moved.
 // By default every shift already on the roster is kept; with rearrange on it may also drop or swap draft
 // shifts, but never a part timer's agreed shift or a shift with a tick the manager set.
 
 import type { CalendarDate } from "./awards/award-types.ts";
 import { checkDayCover, type DayCover } from "./cover-check.ts";
 import { costRosterWeek, type RosterCostPerson, type RosterCostShift, type RosterCostStore } from "./roster-cost.ts";
-import { checkRosterRules } from "./roster-rules.ts";
+import { personRules, placementBlock, rulesAddedBy, type PersonRules, type PlacementWeek } from "./roster-placement.ts";
 import { addDays, isWithinWeek, weekDates } from "./roster-week.ts";
 import { isWorkedShift } from "./shift-absence.ts";
 import { MINUTES_PER_DAY, measureShift, minuteOfDay } from "./shift-math.ts";
 import { normalizeStandingShifts, weekdayKeyOf } from "./standing-shifts.ts";
-import { shiftInsideAvailability, type AvailabilityPattern } from "./staff-availability.ts";
-import { timeOffOn, type TimeOffItem } from "./staff-requests.ts";
-import { dayOffPatternThatCounts, isDayOffOn } from "./staff-wage-settings.ts";
+import type { AvailabilityPattern } from "./staff-availability.ts";
+import type { TimeOffItem } from "./staff-requests.ts";
 
 export interface OptimiserTemplate {
   templateId: string;
@@ -267,84 +267,25 @@ export function optimiseRoster(input: OptimiserInput): OptimiserResult {
     return entry.totalCents + entry.superCents;
   };
 
-  // Roster rule warnings for one person, as keys, cached until their shifts change
-  const ruleCache = new Map<string, { version: number; mustFix: Set<string>; check: Set<string> }>();
-  const ruleKeysOf = (person: OptimiserPerson, shifts: RosterCostShift[]) => {
-    const worked = shifts.filter(isWorkedShift);
-    const mustFix = new Set<string>();
-    const check = new Set<string>();
-    // This week, and next week too, since a late Sunday shift can break a rule on next Monday (rest, days in a row)
-    for (const [label, start] of [["this", weekStart], ["next", addDays(weekStart, 7)]] as const) {
-      const warnings = checkRosterRules({ awardCode, weekStart: start, people: [person], shifts: worked });
-      for (const warning of warnings) {
-        // The text carries the counts ("1 day off", "6 days in a row"), so a rule already broken that gets
-        // worse reads as a new warning, even when it has no date or is flagged on a run's first day only
-        const key = `${label}|${warning.date ?? "week"}|${warning.kind}|${warning.text}`;
-        (warning.severity === "mustFix" ? mustFix : check).add(key);
-      }
-    }
-    return { mustFix, check };
-  };
-  const currentRules = (person: OptimiserPerson) => {
+  // The checks shared with Fill from standing shifts
+  const placementWeek: PlacementWeek = { awardCode, weekStart, timeOff: input.timeOff, availability: input.availability };
+
+  // Roster rule warnings for one person, cached until their shifts change
+  const ruleCache = new Map<string, { version: number; rules: PersonRules }>();
+  const currentRules = (person: OptimiserPerson): PersonRules => {
     const version = versions.get(person.staffId)!;
     const cached = ruleCache.get(person.staffId);
-    if (cached && cached.version === version) return cached;
-    const found = { version, ...ruleKeysOf(person, personShifts(person.staffId)) };
-    ruleCache.set(person.staffId, found);
-    return found;
-  };
-
-  const weekPaidMinutes = (staffId: string): number => {
-    let total = 0;
-    for (const shift of state.values()) {
-      if (shift.staffId === staffId && isWorkedShift(shift)) {
-        total += measureShift(shift.startTime, shift.endTime, shift.unpaidBreakMinutes).paidMinutes;
-      }
-    }
-    return total;
-  };
-
-  // Absolute minutes, so shifts on neighbouring days can be compared
-  const spanOf = (shift: { date: CalendarDate; startTime: string; endTime: string }) => {
-    const base = (Date.parse(`${shift.date}T00:00:00Z`) / 86_400_000) * MINUTES_PER_DAY;
-    const start = minuteOfDay(shift.startTime);
-    let end = minuteOfDay(shift.endTime);
-    if (end <= start) end += MINUTES_PER_DAY;
-    return { from: base + start, to: base + end };
-  };
-  const overlapsOwnShift = (staffId: string, date: CalendarDate, template: OptimiserTemplate): boolean => {
-    const span = spanOf({ date, startTime: template.startTime, endTime: template.endTime });
-    for (const near of [addDays(date, -1), addDays(date, 1)]) {
-      const others = isWithinWeek(near, weekStart)
-        ? [state.get(cellOf(near, staffId))].filter((shift): shift is OptimiserShift => !!shift)
-        : (nearbyByPerson.get(staffId) ?? []).filter((shift) => shift.date === near);
-      for (const other of others) {
-        if (!isWorkedShift(other)) continue;
-        const otherSpan = spanOf(other);
-        if (otherSpan.from < span.to && span.from < otherSpan.to) return true;
-      }
-    }
-    return false;
+    if (cached && cached.version === version) return cached.rules;
+    const rules = personRules(placementWeek, person, personShifts(person.staffId));
+    ruleCache.set(person.staffId, { version, rules });
+    return rules;
   };
 
   // The quick checks that need no wage engine run: may this person work this template on this day at all
   const allowed = (person: OptimiserPerson, date: CalendarDate, template: OptimiserTemplate): boolean => {
     if (date <= today || !isWithinWeek(date, weekStart) || openHours(date) === null) return false;
     if (state.has(cellOf(date, person.staffId))) return false;
-    if (isDayOffOn(dayOffPatternThatCounts(awardCode, person.employmentType, person.dayOffPattern), date)) return false;
-    if (timeOffOn(input.timeOff, person.staffId, date) !== null) return false;
-    const span = measureShift(template.startTime, template.endTime, template.unpaidBreakMinutes);
-    if (span.crossesMidnight && timeOffOn(input.timeOff, person.staffId, addDays(date, 1)) !== null) return false;
-    if (
-      !shiftInsideAvailability(
-        { staffId: person.staffId, date, startTime: template.startTime, endTime: template.endTime },
-        input.availability,
-      )
-    ) {
-      return false;
-    }
-    if (person.maxWeeklyHours !== null && weekPaidMinutes(person.staffId) + span.paidMinutes > person.maxWeeklyHours * 60) return false;
-    return !overlapsOwnShift(person.staffId, date, template);
+    return placementBlock(placementWeek, person, newShift(person, date, template), personShifts(person.staffId)) === null;
   };
 
   const newShift = (person: OptimiserPerson, date: CalendarDate, template: OptimiserTemplate): OptimiserShift => ({
@@ -366,22 +307,15 @@ export function optimiseRoster(input: OptimiserInput): OptimiserResult {
     let evaluation: Evaluation = { version, ok: false, deltaCents: 0, addsCheck: false };
     if (allowed(person, date, template)) {
       const shifts = [...personShifts(person.staffId), newShift(person, date, template)];
-      const rulesBefore = currentRules(person);
-      const rulesAfter = ruleKeysOf(person, shifts);
-      // A run of too many days in a row is flagged once, on its first day in the week, so a run that was already
-      // too long reads the same when it grows. Asking from the new shift's day flags that day if it joins such a run.
-      const joinsLongRun = checkRosterRules({ awardCode, weekStart, people: [person], shifts: shifts.filter(isWorkedShift), fromDate: date }).some(
-        (warning) => warning.severity === "mustFix" && warning.kind === "tooManyDaysInARow" && warning.date === date,
-      );
-      const addsMustFix = joinsLongRun || [...rulesAfter.mustFix].some((rule) => !rulesBefore.mustFix.has(rule));
-      if (!addsMustFix) {
+      const added = rulesAddedBy(placementWeek, person, currentRules(person), personRules(placementWeek, person, shifts), shifts, date);
+      if (added.mustFix === null) {
         const deltaCents = costOne(person, shifts) - personCost(person);
         if (Number.isFinite(deltaCents)) {
           evaluation = {
             version,
             ok: true,
             deltaCents,
-            addsCheck: [...rulesAfter.check].some((rule) => !rulesBefore.check.has(rule)),
+            addsCheck: added.check,
           };
         }
       }

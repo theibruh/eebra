@@ -15,6 +15,7 @@ import {
   type HistoryForWeek,
 } from "@eebra/core/my-roster";
 import { readBrowserToday } from "../browser-today";
+import { readLiveStore } from "../live-stores";
 import { queryAllPages } from "../query-pages";
 import { ID_PATTERN, readBody } from "../route-helpers";
 
@@ -34,14 +35,13 @@ export interface Place {
   person: StaffRecord;
 }
 
-// The store and the Staff list entry behind one of the caller's links, or null when either is gone or the
-// entry no longer belongs to this login (access removed, or the person deleted from the store)
+// The store and the Staff list entry behind one of the caller's links, or null when either is gone, the store
+// was removed, or the entry no longer belongs to this login (access removed, or the person deleted)
 export async function readPlace(auth: AuthenticatedContext, link: StaffLink): Promise<Place | null> {
-  const [storeLookup, staffLookup] = await Promise.all([
-    myRosterDocClient.send(new GetCommand({ TableName: myRosterTableName, Key: { PK: `ORG#${auth.orgId}`, SK: `STORE#${link.storeId}` } })),
+  const [store, staffLookup] = await Promise.all([
+    readLiveStore(auth.orgId, link.storeId),
     myRosterDocClient.send(new GetCommand({ TableName: myRosterTableName, Key: { PK: `STORE#${link.storeId}`, SK: `STAFF#${link.staffId}` } })),
   ]);
-  const store = storeLookup.Item as StoreRecord | undefined;
   const person = staffLookup.Item as StaffRecord | undefined;
   if (!store || !person || person.orgId !== auth.orgId || person.userId !== auth.userId) return null;
   return { link, store, person };

@@ -19,6 +19,7 @@ import {
 const MAX_ITEM_BYTES = 400 * 1024;
 const MAX_TRANSACTION_ITEMS = 100;
 const MAX_BATCH_KEYS = 100;
+const MAX_BATCH_WRITES = 25;
 
 interface CommandLike {
   constructor: { name: string };
@@ -38,6 +39,8 @@ export class FakeDynamo {
   private items = new Map<string, Item>();
   // A page of a Query holds at most this many items, so every pagination loop in the app gets exercised
   pageCap = 7;
+  // How many of the next batch writes hand back their last item unprocessed, as a busy table does
+  busyBatchWrites = 0;
   readonly log: { command: string; input: Record<string, unknown> }[] = [];
   // Runs before a command is handled. Tests use it to change the table between the app's read and its write.
   private hooks: ((command: string, input: Record<string, unknown>) => void)[] = [];
@@ -49,6 +52,7 @@ export class FakeDynamo {
     this.hooks = [];
     this.failures = [];
     this.pageCap = 7;
+    this.busyBatchWrites = 0;
   }
 
   onCommand(hook: (command: string, input: Record<string, unknown>) => void): void {
@@ -113,6 +117,8 @@ export class FakeDynamo {
         return this.query(input);
       case "BatchGetCommand":
         return this.batchGet(input);
+      case "BatchWriteCommand":
+        return this.batchWrite(input);
       case "TransactWriteCommand":
         return this.transactWrite(input);
       default:
@@ -293,6 +299,26 @@ export class FakeDynamo {
       holders.assertAllUsed();
     }
     return { Responses: responses };
+  }
+
+  // Deletes only, which is all the app sends. Not all or nothing: each item stands on its own.
+  private batchWrite(input: Record<string, unknown>) {
+    const request = input.RequestItems as Record<string, { DeleteRequest?: { Key: unknown } }[]>;
+    const unprocessed: Record<string, unknown[]> = {};
+    for (const [table, writes] of Object.entries(request)) {
+      this.checkTable({ TableName: table });
+      if (writes.length === 0 || writes.length > MAX_BATCH_WRITES) invalid("Too many items requested for the BatchWriteItem call");
+      const keys = writes.map((write) => {
+        if (Object.keys(write).length !== 1 || !write.DeleteRequest) invalid("The fake table only supports DeleteRequest in a batch write");
+        return this.checkKey(write.DeleteRequest!.Key);
+      });
+      if (new Set(keys.map(rawKey)).size !== keys.length) invalid("Provided list of item keys contains duplicates");
+      const heldBack = this.busyBatchWrites > 0 ? 1 : 0;
+      this.busyBatchWrites -= heldBack;
+      for (const key of keys.slice(0, keys.length - heldBack)) this.items.delete(rawKey(key));
+      if (heldBack) unprocessed[table] = writes.slice(-heldBack);
+    }
+    return { UnprocessedItems: unprocessed };
   }
 
   private transactWrite(input: Record<string, unknown>) {

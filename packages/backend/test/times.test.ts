@@ -139,6 +139,27 @@ describe("clock times", () => {
     });
   }
 
+  function seedDraftShift(date: string, extra: Record<string, unknown> = {}) {
+    const staffId = (extra.staffId as string | undefined) ?? alex;
+    dynamo.put({
+      PK: `STORE#${storeId}`,
+      SK: `ROSTER#${WEEK}#SHIFT#${date}#${staffId}`,
+      orgId: org.orgId,
+      storeId,
+      weekStart: WEEK,
+      staffId,
+      date,
+      templateId: timeId(),
+      templateName: "Open",
+      startTime: "09:00",
+      endTime: "13:00",
+      unpaidBreakMinutes: 0,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      ...extra,
+    });
+  }
+
   const week = (weekStart = WEEK, token = org.owner.token, store = storeId) => call("GET", `/stores/${store}/times?weekStart=${weekStart}`, { token });
   const myTimes = (who: Login = staff, day = TODAY) => call("GET", `/my/times?today=${day}`, { token: who.token });
 
@@ -157,6 +178,29 @@ describe("clock times", () => {
       assert.equal(reply.body.decisions[0].choice, "rostered");
       assert.equal(reply.body.decisions[0].decidedByEmail, "boss@example.com");
       assert.doesNotMatch(reply.text, /SECRETDEVICE|punches/);
+    });
+
+    it("compares with the published copy, and keeps shifts added since apart", async () => {
+      publishWeek(WEEK, [{ date: WEEK, staffId: alex, startTime: "09:00", endTime: "13:00" }], "locked");
+      seedDraftShift(WEEK, { startTime: "06:00", absence: { reason: "sick", note: "Private note", paidLeave: false, recordedAt: "x", recordedByEmail: "boss@example.com" } });
+      seedDraftShift(addDaysTo(WEEK, 1), { staffId: bo });
+      const reply = await week();
+      assert.equal(reply.status, 200, reply.text);
+      assert.equal(reply.body.rosterWeek.source, "published");
+      assert.equal(reply.body.rosterWeek.changesNotCounted, 2);
+      assert.deepEqual(
+        reply.body.shifts.map((shift: { staffId: string; startTime: string; absence: unknown }) => [shift.staffId, shift.startTime, shift.absence]),
+        [[alex, "09:00", { reason: "sick", paidLeave: false }]],
+      );
+      assert.deepEqual(reply.body.notPublished.map((shift: { staffId: string }) => shift.staffId), [bo]);
+      assert.doesNotMatch(reply.text, /Private note|boss@example\.com/);
+    });
+
+    it("uses the draft while a week isn't published, and says so", async () => {
+      seedDraftShift(WEEK, { startTime: "06:00" });
+      const reply = await week();
+      assert.deepEqual(reply.body.rosterWeek, { weekStart: WEEK, source: "draft", publishedAt: null, changesNotCounted: 0 });
+      assert.deepEqual(reply.body.shifts.map((shift: { startTime: string }) => shift.startTime), ["06:00"]);
     });
 
     it("works out a forgotten clock out and an overstay as it reads, without writing anything", async () => {
@@ -267,6 +311,15 @@ describe("clock times", () => {
       const thisWeek = reply.body.places[0].weeks[2];
       assert.equal(thisWeek.published, false);
       assert.deepEqual(thisWeek.shifts, []);
+    });
+
+    it("never shows staff an unpublished change to a published week", async () => {
+      publishWeek(WEEK, [{ date: WEEK, staffId: alex, startTime: "09:00", endTime: "13:00" }]);
+      seedDraftShift(WEEK, { startTime: "06:00", templateName: "SECRETDRAFT" });
+      seedDraftShift(addDaysTo(WEEK, 1), { templateName: "SECRETDRAFT" });
+      const reply = await myTimes();
+      assert.deepEqual(reply.body.places[0].weeks[2].shifts.map((shift: { startTime: string }) => shift.startTime), ["09:00"]);
+      assert.doesNotMatch(reply.text, /SECRETDRAFT|06:00|notPublished|changesNotCounted/);
     });
 
     it("costs nothing in hours for a clock in not approved, and a night shift stays on the day it started", async () => {

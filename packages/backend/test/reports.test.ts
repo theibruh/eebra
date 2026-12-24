@@ -24,6 +24,7 @@ import {
 const ZONE = "Australia/Sydney" as const;
 // Monday 28 June 2027: a six week range from here crosses 1 July, when pay rates change
 const FROM = "2027-06-28";
+const PUBLISHED_AT = "2027-06-20T00:00:00.000Z";
 let counter = 0;
 
 function at(date: string, time: string): string {
@@ -79,6 +80,25 @@ describe("wage cost report", () => {
       createdAt: "2027-01-01T00:00:00.000Z",
       updatedAt: "2027-01-01T00:00:00.000Z",
       ...extra,
+    });
+  }
+
+  function seedHeader(weekStart: string, status: "published" | "locked", shifts: { date: string }[]) {
+    dynamo.put({
+      PK: `STORE#${storeId}`,
+      SK: `ROSTER#${weekStart}`,
+      orgId: org.orgId,
+      storeId,
+      weekStart,
+      status,
+      published: {
+        at: PUBLISHED_AT,
+        byUserId: org.owner.userId,
+        byEmail: "boss@example.com",
+        shifts: shifts.map((shift) => ({ ...shift, staffId: alex, templateName: "Open", startTime: "09:00", endTime: "13:00", unpaidBreakMinutes: 0 })),
+      },
+      createdAt: PUBLISHED_AT,
+      updatedAt: PUBLISHED_AT,
     });
   }
 
@@ -157,6 +177,7 @@ describe("wage cost report", () => {
 
   it("never sends kiosk ids, punches, sick call notes, decision reasons or who decided", async () => {
     seedShift(FROM, FROM, { absence: { reason: "sick", note: "Private note about a cold", paidLeave: true, recordedAt: "x", recordedByEmail: "boss@example.com" } });
+    seedHeader(FROM, "published", [{ date: FROM }]);
     const timeId = seedRecord(FROM);
     seedDecision(FROM, timeId);
     const reply = await report(`from=${FROM}&weeks=1`);
@@ -165,9 +186,63 @@ describe("wage cost report", () => {
     assert.doesNotMatch(reply.text, /SECRETDEVICE|punches|Private|boss@example\.com/);
   });
 
+  it("sends a published or locked week's published copy, not its unpublished edits, and says so", async () => {
+    const second = addDaysTo(FROM, 7);
+    const draftWeek = addDaysTo(FROM, 14);
+    // Moved, removed and added since publishing
+    seedHeader(FROM, "published", [{ date: FROM }, { date: addDaysTo(FROM, 1) }]);
+    seedShift(FROM, FROM, { startTime: "06:00", extraHoursAgreed: true, dayOffMoved: true });
+    seedShift(FROM, addDaysTo(FROM, 2), { noSchoolToday: true });
+    seedHeader(second, "locked", [{ date: second }]);
+    seedShift(second, second, { extraHoursAgreed: true });
+    seedShift(draftWeek, draftWeek);
+    const reply = await report(`from=${FROM}&weeks=4`);
+    assert.equal(reply.status, 200, reply.text);
+    const plain = { staffId: alex, startTime: "09:00", endTime: "13:00", unpaidBreakMinutes: 0, extraHoursAgreed: false, noSchoolToday: false, dayOffMoved: false, absence: null };
+    const byDate = (left: { date: string }, right: { date: string }) => left.date.localeCompare(right.date);
+    assert.deepEqual(reply.body.shifts.sort(byDate), [
+      { ...plain, date: FROM, dayOffMoved: true },
+      { ...plain, date: addDaysTo(FROM, 1) },
+      { ...plain, date: second, extraHoursAgreed: true },
+      { ...plain, date: draftWeek },
+    ]);
+    assert.deepEqual(reply.body.notPublished, [{ ...plain, date: addDaysTo(FROM, 2), noSchoolToday: true }]);
+    assert.deepEqual(reply.body.rosterWeeks, [
+      { weekStart: FROM, source: "published", publishedAt: PUBLISHED_AT, changesNotCounted: 3 },
+      { weekStart: second, source: "published", publishedAt: PUBLISHED_AT, changesNotCounted: 0 },
+      { weekStart: draftWeek, source: "draft", publishedAt: null, changesNotCounted: 0 },
+      { weekStart: addDaysTo(FROM, 21), source: "draft", publishedAt: null, changesNotCounted: 0 },
+    ]);
+  });
+
+  it("uses the published copy of the weeks around the period too, without listing them", async () => {
+    const before = addDaysTo(FROM, -7);
+    seedHeader(before, "locked", [{ date: before }]);
+    seedShift(before, addDaysTo(before, 1));
+    const reply = await report(`from=${FROM}&weeks=1`);
+    assert.deepEqual(reply.body.shifts.map((shift: { date: string }) => shift.date), [before]);
+    assert.deepEqual(reply.body.rosterWeeks.map((week: { weekStart: string }) => week.weekStart), [FROM]);
+  });
+
+  it("counts a sick call and the person covering, though neither is published", async () => {
+    const bo = seedStaff(org, storeId, { fullName: "Bo Beta" });
+    seedHeader(FROM, "published", [{ date: FROM }]);
+    seedShift(FROM, FROM, { absence: { reason: "sick", note: null, paidLeave: true, recordedAt: "x", recordedByEmail: "boss@example.com" } });
+    seedShift(FROM, FROM, { SK: `ROSTER#${FROM}#SHIFT#${FROM}#${bo}`, staffId: bo, coversStaffId: alex });
+    const reply = await report(`from=${FROM}&weeks=1`);
+    assert.deepEqual(
+      reply.body.shifts.map((shift: { staffId: string; absence: unknown }) => [shift.staffId, shift.absence]),
+      [[alex, { reason: "sick", paidLeave: true }], [bo, null]],
+    );
+    assert.deepEqual(reply.body.notPublished, []);
+    assert.equal(reply.body.rosterWeeks[0].changesNotCounted, 0);
+  });
+
   it("leaves out anything in the store's partition that belongs to another business", async () => {
     seedRecord(FROM, { orgId: otherOrg.orgId });
+    seedShift(FROM, FROM, { orgId: otherOrg.orgId });
     const reply = await report(`from=${FROM}&weeks=1`);
+    assert.equal(reply.body.shifts.length, 0);
     assert.equal(reply.body.records.length, 0);
   });
 

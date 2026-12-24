@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { AppFrame } from "../components/AppFrame";
 import { FirstTimeTip } from "../components/FirstTimeTip";
 import { useFirstTip } from "../hooks/use-first-tip";
+import { RemovedStores } from "../components/RemovedStores";
 import { OwnerContact } from "../components/OwnerContact";
 import {
   OpeningHoursFields,
@@ -40,6 +41,7 @@ import {
   type KioskSettingsDraft,
 } from "../components/KioskSettingsFields";
 import {
+  announceInboxChange,
   createStore,
   fetchStores,
   fetchWhoAmI,
@@ -106,6 +108,8 @@ export function StoresPage() {
   const [pendingRemovalId, setPendingRemovalId] = useState<string | null>(null);
   const [removingId, setRemovingId] = useState<string | null>(null);
   const [rowProblem, setRowProblem] = useState("");
+  const [removedNotice, setRemovedNotice] = useState("");
+  const [removedReloads, setRemovedReloads] = useState(0);
 
   useEffect(() => {
     let abandoned = false;
@@ -251,17 +255,23 @@ export function StoresPage() {
     }
   }
 
-  async function confirmRemoval(storeId: string) {
-    setRemovingId(storeId);
+  async function confirmRemoval(row: StoreView) {
+    setRemovingId(row.storeId);
     setRowProblem("");
+    setRemovedNotice("");
     try {
-      await removeStore(storeId);
-      setStoreRows((current) => current.filter((row) => row.storeId !== storeId));
-      setPendingRemovalId(null);
+      await removeStore(row.storeId);
+      setStoreRows((current) => current.filter((kept) => kept.storeId !== row.storeId));
+      if (formTarget.kind === "editing" && formTarget.storeId === row.storeId) closeForm();
+      setKioskStoreId((current) => (current === row.storeId ? null : current));
+      setRemovedNotice(`${row.name} was removed. You can restore it under Removed stores, at the bottom of this page.`);
+      setRemovedReloads((count) => count + 1);
+      announceInboxChange();
     } catch (caught) {
       setRowProblem(describeFailure(caught));
     } finally {
       setRemovingId(null);
+      setPendingRemovalId(null);
     }
   }
 
@@ -413,6 +423,12 @@ export function StoresPage() {
             </p>
           )}
 
+          {removedNotice && (
+            <p className="bannerNotice" role="status">
+              {removedNotice}
+            </p>
+          )}
+
           {storeRows.length === 0 && !formIsOpen && (
             <section className="readCard">
               <h2 className="cardTitle">No stores yet</h2>
@@ -497,14 +513,17 @@ export function StoresPage() {
                       <div className="storeRowActions">
                         {pendingRemovalId === row.storeId ? (
                           <>
-                            <span>Delete this store?</span>
+                            <span className="removeStoreConfirmText">
+                              Remove this store? It disappears from every page and its kiosks switch off, so anyone clocked
+                              in there now can't clock out. Nothing is deleted and you can restore it.
+                            </span>
                             <button
                               type="button"
-                              className="dangerButtonFilled"
+                              className="primaryButton"
                               disabled={removingId === row.storeId}
-                              onClick={() => void confirmRemoval(row.storeId)}
+                              onClick={() => void confirmRemoval(row)}
                             >
-                              {removingId === row.storeId ? "Deleting" : "Yes, delete"}
+                              {removingId === row.storeId ? "Removing" : "Yes, remove"}
                             </button>
                             <button
                               type="button"
@@ -522,13 +541,15 @@ export function StoresPage() {
                             </button>
                             <button
                               type="button"
-                              className="dangerButton"
+                              className="secondaryButton"
+                              disabled={removingId !== null}
                               onClick={() => {
                                 setRowProblem("");
+                                setRemovedNotice("");
                                 setPendingRemovalId(row.storeId);
                               }}
                             >
-                              Delete
+                              Remove
                             </button>
                           </>
                         )}
@@ -553,6 +574,17 @@ export function StoresPage() {
             Open the Kiosk page
           </Link>
         </section>
+      )}
+
+      {loadPhase === "ready" && isOwner && (
+        <RemovedStores
+          reloadCount={removedReloads}
+          onRestored={(store) => {
+            setRemovedNotice("");
+            setStoreRows((current) => sortByName([...current.filter((kept) => kept.storeId !== store.storeId), store]));
+            announceInboxChange();
+          }}
+        />
       )}
     </AppFrame>
   );

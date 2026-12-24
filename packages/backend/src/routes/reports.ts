@@ -3,10 +3,10 @@ import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import { storeTimeZone } from "@eebra/core/kiosk";
 import { WEEKDAY_NAMES, addDays, isCalendarDate, isoWeekday } from "@eebra/core/roster-week";
-import type { RosterShiftRecord } from "@eebra/core/types";
 import { REPORT_MAX_WEEKS } from "@eebra/core/wage-report";
 import { readGatedStore, readGatedStoreId, requireStoreAccess } from "../middleware/store-gate";
 import { queryAllPages } from "../query-pages";
+import { readRosteredWeeks } from "../rostered-weeks";
 import type { ClockDecisionRecord } from "./inbox";
 import type { ClockRecord } from "./kiosk";
 
@@ -15,12 +15,11 @@ const reportsTableName = process.env.EEBRA_TABLE_NAME!;
 
 // Stores made before the setting existed read as Monday
 const DEFAULT_WEEK_START_DAY = 1;
-// The engine looks 3 weeks back (roster cycles, rest, the 6th day) and 1 week ahead (the 6th day)
-const WEEKS_BEFORE = 3;
 
 // Store scoped: GET /stores/:storeId/reports/costs?from=&weeks=. Everything the browser needs to cost whole roster
 // weeks rostered and clocked, in three Queries: roster shifts from 3 weeks before to the week after, clock records
-// and decisions from the day before to the day after. Raw data only: the browser costs it with the engine, so no
+// and decisions from the day before to the day after. A published or locked week's roster is its published copy, never
+// an unpublished edit (readRosteredWeeks); a draft week is its draft, and rosterWeeks says which. Raw data only: the browser costs it with the engine, so no
 // amount of money is ever worked out or stored here. Owners reach every store, managers only theirs (store gate).
 export const reportsRouter = Router({ mergeParams: true });
 reportsRouter.use(requireStoreAccess);
@@ -60,10 +59,8 @@ reportsRouter.get("/costs", async (req, res) => {
     ExpressionAttributeValues: { ...partition, ":fromKey": fromKey, ":toKey": toKey },
   });
 
-  const [rosterItems, records, decisions] = await Promise.all([
-    // The week start day can't change once rosters exist, so every week key in the range is one of the store's weeks.
-    // "~" sorts after "#", so the last week's shifts are in. Headers are dropped below.
-    queryAllPages<RosterShiftRecord>(reportsDocClient, between(`ROSTER#${addDays(from, -7 * WEEKS_BEFORE)}`, `ROSTER#${addDays(lastWeek, 7)}#~`)),
+  const [rostered, records, decisions] = await Promise.all([
+    readRosteredWeeks(reportsDocClient, reportsTableName, storeId, orgId, weekStarts),
     // A record's shift can start the day before its date or end the day after, so one day either side
     queryAllPages<ClockRecord>(reportsDocClient, between(`TIME#${addDays(from, -1)}#`, `TIME#${addDays(lastDay, 1)}#~`)),
     queryAllPages<ClockDecisionRecord>(reportsDocClient, between(`DECISION#${addDays(from, -1)}#`, `DECISION#${addDays(lastDay, 1)}#~`)),
@@ -77,20 +74,10 @@ reportsRouter.get("/costs", async (req, res) => {
     // Null when the store has no state: clock times can't be costed then
     timeZone: storeTimeZone(store),
     serverTime: new Date(now).toISOString(),
-    // Only what the wage estimate needs. No sick call notes, no who recorded them.
-    shifts: rosterItems
-      .filter((item) => item.SK.includes("#SHIFT#"))
-      .map((shift) => ({
-        staffId: shift.staffId,
-        date: shift.date,
-        startTime: shift.startTime,
-        endTime: shift.endTime,
-        unpaidBreakMinutes: shift.unpaidBreakMinutes,
-        extraHoursAgreed: shift.extraHoursAgreed === true,
-        noSchoolToday: shift.noSchoolToday === true,
-        dayOffMoved: shift.dayOffMoved === true,
-        absence: shift.absence ? { reason: shift.absence.reason, paidLeave: shift.absence.paidLeave === true } : null,
-      })),
+    // Only what the wage estimate needs. No sick call notes, no who recorded them, no who published.
+    rosterWeeks: rostered.weeks,
+    shifts: rostered.shifts,
+    notPublished: rostered.notPublished,
     // Never the kiosk ids or punch list: the times and what a manager has to decide
     records: records
       .filter((record) => record.orgId === orgId)

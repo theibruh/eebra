@@ -4,6 +4,7 @@ import { DynamoDBDocumentClient, GetCommand, UpdateCommand } from "@aws-sdk/lib-
 import { parseKioskKey, type LockoutState } from "@eebra/core/kiosk";
 import type { StoreRecord } from "@eebra/core/types";
 import { kioskSecretMatches } from "../kiosk-secrets";
+import { readLiveStore } from "../live-stores";
 
 const guardDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 const guardTableName = process.env.EEBRA_TABLE_NAME!;
@@ -77,12 +78,10 @@ export async function kioskGuard(req: Request, res: Response, next: NextFunction
       return;
     }
 
-    const storeLookup = await guardDocClient.send(
-      new GetCommand({ TableName: guardTableName, Key: { PK: `ORG#${device.orgId}`, SK: `STORE#${device.storeId}` } }),
-    );
-    const store = storeLookup.Item as StoreRecord | undefined;
+    // Also stops every kiosk of a store the moment it is removed
+    const store = await readLiveStore(device.orgId, device.storeId);
     if (!store) {
-      refuse(res, "This kiosk's store no longer exists");
+      refuse(res, "This kiosk's store was removed, so the kiosk no longer works");
       return;
     }
 

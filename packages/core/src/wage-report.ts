@@ -14,12 +14,14 @@
 // and people Eebra can't cost go as plain hours with the reason. The same rows are what a later Xero export sends.
 
 import type { WeekShiftCost } from "./awards/week-cost.ts";
-import { costClockedWeek, recordPay, type ClockedShift, type ClockedWeekCost, type PayClockRecord, type PayDecision } from "./clock-pay.ts";
+import { costClockedWeek, recordPay, type ClockedShift, type ClockedWeekCost, type PayClockRecord, type PayDecision, type RosterTicks } from "./clock-pay.ts";
 import { localMomentIn, type StoreTimeZone } from "./kiosk.ts";
 import { costRosterWeek, shiftKey, type PersonCost, type RosterCost, type RosterCostInput, type RosterCostShift } from "./roster-cost.ts";
 import { addDays, isCalendarDate, isWithinWeek, weekStartFor } from "./roster-week.ts";
+import { rosterUsedWords, type RosterSource, type RosteredWeekInfo } from "./rostered-side.ts";
 import { isWorkedShift } from "./shift-absence.ts";
 import { measureShift } from "./shift-math.ts";
+import { writeXlsx, type XlsxCell, type XlsxColumn } from "./xlsx.ts";
 
 // The longest range one report reads: a calendar month touches at most 6 roster weeks
 export const REPORT_MAX_WEEKS = 6;
@@ -54,6 +56,10 @@ export interface ReportInput extends Omit<RosterCostInput, "weekStart"> {
   // Every clock record and decision with a record date from the day before the first week to the day after the last
   records: readonly PayClockRecord[];
   decisions: readonly PayDecision[];
+  // Where clocked shifts' ticks come from, when that is more than `shifts` (see costClockedWeek)
+  rosterTicks?: readonly RosterTicks[];
+  // Which roster each week's shifts came from. A week left out reads as a draft.
+  rosterWeeks?: readonly RosteredWeekInfo[];
   nowMillis: number;
   // Roster week starts to cost, each on the store's week start day
   weekStarts: readonly string[];
@@ -62,6 +68,10 @@ export interface ReportInput extends Omit<RosterCostInput, "weekStart"> {
 export interface ReportWeek {
   weekStart: string;
   weekEnd: string;
+  // The published copy once published, the draft until then
+  rosterSource: RosterSource;
+  // Edits since publishing that the rostered side leaves out
+  changesNotCounted: number;
   rostered: RosterCost;
   // This week's roster shifts, worked or not, for the hours of people who can't be costed
   rosterShifts: RosterCostShift[];
@@ -90,7 +100,7 @@ export function costReportWeeks(input: ReportInput): ReportWeek[] {
     let waitingRecords = 0;
     let undecidedRecords = 0;
     if (input.zone && today && weekRecords.length > 0) {
-      clocked = costClockedWeek({ ...base, zone: input.zone, records: input.records, decisions: input.decisions, today, nowMillis: input.nowMillis });
+      clocked = costClockedWeek({ ...base, zone: input.zone, records: input.records, decisions: input.decisions, rosterTicks: input.rosterTicks, today, nowMillis: input.nowMillis });
       for (const record of weekRecords) {
         const pay = recordPay(record, input.decisions, input.nowMillis);
         if (pay.status === "waitingApproval" || pay.status === "waitingFinish") waitingRecords += 1;
@@ -112,7 +122,8 @@ export function costReportWeeks(input: ReportInput): ReportWeek[] {
     const noClockIn = new Set(
       rosterShifts.filter((shift) => isWorkedShift(shift) && !clockedDays.has(`${shift.staffId}|${shift.date}`)).map((shift) => shift.staffId),
     );
-    return { weekStart, weekEnd, today, rostered, rosterShifts, clocked, finished, waitingRecords, undecidedRecords, noClockIn };
+    const info = input.rosterWeeks?.find((week) => week.weekStart === weekStart);
+    return { weekStart, weekEnd, rosterSource: info?.source ?? "draft", changesNotCounted: info?.changesNotCounted ?? 0, today, rostered, rosterShifts, clocked, finished, waitingRecords, undecidedRecords, noClockIn };
   });
 }
 
@@ -203,6 +214,8 @@ export interface PeriodCost {
   clockedUsesRoster: boolean;
   waitingRecords: number;
   undecidedRecords: number;
+  // Which roster the rostered figures come from, in plain words. Empty when nothing is rostered.
+  rosterUsed: string;
 }
 
 function addSlice(into: Slice, more: Slice): void {
@@ -234,6 +247,7 @@ export function summarisePeriod(weeks: readonly ReportWeek[], range: ReportRange
     clockedUsesRoster: false,
     waitingRecords: 0,
     undecidedRecords: 0,
+    rosterUsed: rosterUsedWords(touching.map((week) => ({ source: week.rosterSource, changesNotCounted: week.changesNotCounted, hasShifts: week.rosterShifts.some((shift) => shift.date >= range.from && shift.date <= range.to) }))),
   };
 
   for (const week of touching) {
@@ -593,6 +607,10 @@ export const COST_CSV_HEADER = [
   "Note",
 ] as const;
 
+function clockedWeeksWords(period: PeriodCost): string {
+  return period.clocked === null ? "No clock times in this period" : `Clocked: ${period.weeksWithClockTimes} of ${period.weekCount} weeks have clock times`;
+}
+
 // The wage cost report as a CSV: one line per person, then the store total
 export function costCsv(period: PeriodCost, storeName: string, nameOf: (staffId: string) => string): string {
   const rows: (string | number | null)[][] = [[...COST_CSV_HEADER]];
@@ -613,8 +631,116 @@ export function costCsv(period: PeriodCost, storeName: string, nameOf: (staffId:
   for (const person of period.people) {
     rows.push(line(person.staffId, nameOf(person.staffId), person.rostered, person.clocked, person.costed, person.costed ? "" : `Not costed: ${person.reason ?? ""}`));
   }
-  const clockedNote = period.clocked === null ? "No clock times in this period" : `Clocked: ${period.weeksWithClockTimes} of ${period.weekCount} weeks have clock times`;
-  rows.push(line("", "Total (costed people)", period.rostered, period.clocked, true, `Estimated wage cost, not payroll. ${clockedNote}`));
+  const clockedNote = clockedWeeksWords(period);
+  rows.push(line("", "Total (costed people)", period.rostered, period.clocked, true, ["Estimated wage cost, not payroll.", period.rosterUsed, clockedNote].filter((part) => part !== "").join(" ")));
   return toCsv(rows);
 }
 
+// Excel files: the same figures as the CSVs for a person to read, check or print. Names come first and the staff ID
+// last, and a second sheet says what the figures are.
+
+const ABOUT_COLUMNS: XlsxColumn[] = [
+  { header: "About this file", kind: "text", width: 24 },
+  { header: "", kind: "note", width: 90 },
+];
+
+// "Mon 8 Mar 2027"
+function longDay(date: string): string {
+  return new Date(`${date}T00:00:00Z`).toLocaleDateString("en-AU", { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }).replace(",", "");
+}
+
+const COST_XLSX_COLUMNS: XlsxColumn[] = [
+  { header: "Person", kind: "text", width: 28 },
+  { header: "From", kind: "date", width: 18 },
+  { header: "To", kind: "date", width: 18 },
+  { header: "Rostered hours", kind: "hours", width: 12 },
+  { header: "Rostered cost", kind: "money", width: 14 },
+  { header: "Rostered super", kind: "money", width: 14 },
+  { header: "Clocked hours", kind: "hours", width: 12 },
+  { header: "Clocked cost", kind: "money", width: 14 },
+  { header: "Clocked super", kind: "money", width: 14 },
+  { header: "Note", kind: "note", width: 40 },
+  { header: "Staff ID", kind: "text", width: 30 },
+];
+
+export function costXlsx(period: PeriodCost, storeName: string, nameOf: (staffId: string) => string): Uint8Array<ArrayBuffer> {
+  const line = (staffId: string, person: string, rostered: Slice, clocked: Slice | null, costed: boolean, note: string): XlsxCell[] => [
+    person,
+    period.range.from,
+    period.range.to,
+    hoursText(rostered.hours),
+    costed ? dollars(rostered.cents) : null,
+    costed ? dollars(rostered.superCents) : null,
+    clocked ? hoursText(clocked.hours) : null,
+    clocked && costed ? dollars(clocked.cents) : null,
+    clocked && costed ? dollars(clocked.superCents) : null,
+    note,
+    staffId,
+  ];
+  const people = period.people
+    .map((person) => line(person.staffId, nameOf(person.staffId), person.rostered, person.clocked, person.costed, person.costed ? "" : `Not costed: ${person.reason ?? ""}`))
+    .sort((left, right) => String(left[0]).localeCompare(String(right[0])));
+  const about: XlsxCell[][] = [
+    ["Store", storeName],
+    ["Period", `${longDay(period.range.from)} to ${longDay(period.range.to)}`],
+    ["What this is", "Estimated wage cost, not payroll. The total is for people Eebra can cost."],
+  ];
+  if (period.rosterUsed !== "") about.push(["Rostered", period.rosterUsed]);
+  about.push(["Clocked", `${clockedWeeksWords(period)}.`]);
+  return writeXlsx([
+    { name: "Wage cost", columns: COST_XLSX_COLUMNS, rows: [...people, line("", "Total (costed people)", period.rostered, period.clocked, true, "")], boldLastRow: true },
+    { name: "About", columns: ABOUT_COLUMNS, rows: about },
+  ]);
+}
+
+const PAYROLL_XLSX_COLUMNS: XlsxColumn[] = [
+  { header: "Date", kind: "date", width: 18 },
+  { header: "Person", kind: "text", width: 28 },
+  { header: "Pay type", kind: "note", width: 34 },
+  { header: "Hours", kind: "hours", width: 10 },
+  { header: "Percent of base rate", kind: "percent", width: 12 },
+  { header: "Base rate per hour", kind: "money", width: 12 },
+  { header: "Allowance amount", kind: "money", width: 12 },
+  { header: "Eebra estimate", kind: "money", width: 13 },
+  { header: "Note", kind: "note", width: 44 },
+  { header: "Week starting", kind: "date", width: 18 },
+  { header: "Staff ID", kind: "text", width: 30 },
+];
+
+export const LEFT_OUT_WORDS: Record<LeftOutReason, string> = {
+  noState: "the store has no state set",
+  notFinished: "isn't over yet, or someone is still clocked in",
+  noClockTimes: "has no clock times",
+};
+
+export function payrollXlsx(exported: PayrollExport, storeName: string, nameOf: (staffId: string) => string): Uint8Array<ArrayBuffer> {
+  const about: XlsxCell[][] = [
+    ["Store", storeName],
+    ["Period", `${longDay(exported.range.from)} to ${longDay(exported.range.to)}`],
+    ["What this is", "Worked hours for your payroll provider, not a payslip: clock times after a manager's decisions, never roster hours, split by day and pay type. To load it into payroll software, use the CSV."],
+    ["Weeks in this file", exported.weeksIncluded.map(longDay).join(", ") || "None"],
+  ];
+  for (const week of exported.weeksLeftOut) about.push(["Week left out", `The week of ${longDay(week.weekStart)} ${LEFT_OUT_WORDS[week.reason]}.`]);
+  if (exported.waitingRecords > 0) about.push(["Not in this file", `Clock times waiting for a decision: ${exported.waitingRecords}`]);
+  if (exported.undecidedRecords > 0) about.push(["At the clock times", `Early starts or late finishes with no decision yet: ${exported.undecidedRecords}`]);
+  return writeXlsx([
+    {
+      name: "Worked hours",
+      columns: PAYROLL_XLSX_COLUMNS,
+      rows: exported.rows.map((row) => [
+        row.date,
+        nameOf(row.staffId),
+        row.payType,
+        hoursText(row.hours),
+        row.percent,
+        dollars(row.baseHourlyCents),
+        dollars(row.amountCents),
+        dollars(row.estimateCents),
+        row.note,
+        row.weekStart,
+        row.staffId,
+      ]),
+    },
+    { name: "About", columns: ABOUT_COLUMNS, rows: about },
+  ]);
+}

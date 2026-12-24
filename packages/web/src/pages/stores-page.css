@@ -22,7 +22,9 @@
   flex-wrap: wrap;
 }
 
+/* Relative, so a hidden label inside a wide table scrolls with it instead of widening the page */
 .storeTableScroller {
+  position: relative;
   overflow-x: auto;
   background: #ffffff;
   border: 1px solid var(--border-cool);
