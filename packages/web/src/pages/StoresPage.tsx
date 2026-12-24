@@ -1,8 +1,8 @@
 import { useEffect, useState, type FormEvent } from "react";
+import { Link } from "react-router-dom";
 import { AppFrame } from "../components/AppFrame";
 import { FirstTimeTip } from "../components/FirstTimeTip";
 import { useFirstTip } from "../hooks/use-first-tip";
-import { KioskDevices } from "../components/KioskDevices";
 import { OwnerContact } from "../components/OwnerContact";
 import {
   OpeningHoursFields,
@@ -49,7 +49,6 @@ import {
   type WhoAmIPayload,
 } from "../api-client";
 import "../components/store-picker.css";
-import "../components/kiosk-devices.css";
 import "./stores-page.css";
 
 type LoadPhase = "loading" | "ready" | "failed";
@@ -106,7 +105,6 @@ export function StoresPage() {
 
   const [pendingRemovalId, setPendingRemovalId] = useState<string | null>(null);
   const [removingId, setRemovingId] = useState<string | null>(null);
-  const [kioskStoreId, setKioskStoreId] = useState<string | null>(null);
   const [rowProblem, setRowProblem] = useState("");
 
   useEffect(() => {
@@ -545,30 +543,15 @@ export function StoresPage() {
       )}
 
       {loadPhase === "ready" && (isOwner || isManager) && storeRows.length > 0 && (
-        <section className="readCard kioskSection">
-          <h2 className="cardTitle">Kiosk devices</h2>
+        <section className="readCard">
+          <h2 className="cardTitle">Clock in tablets</h2>
           {tip.tipId === "storesKiosk" && (
-            <FirstTimeTip onDismiss={tip.dismiss}>
-              Put a tablet on the wall so staff can clock in with a PIN. Open Kiosks on the tablet itself and turn on kiosk mode
-            </FirstTimeTip>
+            <FirstTimeTip onDismiss={tip.dismiss}>Put a tablet on the wall so staff can clock in with a PIN. The Kiosk page sets it up</FirstTimeTip>
           )}
-          <p className="fieldHint">A kiosk is a tablet on the wall where staff clock in with a PIN.</p>
-          {storeRows.map((row) => (
-            <div key={row.storeId} className="kioskStoreRow">
-              <div className="kioskStoreHead">
-                <span className="kioskDevicesStoreName">{row.name}</span>
-                <button
-                  type="button"
-                  className="secondaryButton"
-                  aria-expanded={kioskStoreId === row.storeId}
-                  onClick={() => setKioskStoreId(kioskStoreId === row.storeId ? null : row.storeId)}
-                >
-                  {kioskStoreId === row.storeId ? "Hide kiosks" : "Kiosks"}
-                </button>
-              </div>
-              {kioskStoreId === row.storeId && <KioskDevices storeId={row.storeId} storeName={row.name} />}
-            </div>
-          ))}
+          <p>Set up a tablet where staff clock in with a PIN, or switch one off.</p>
+          <Link className="secondaryButton" to="/kiosks">
+            Open the Kiosk page
+          </Link>
         </section>
       )}
     </AppFrame>

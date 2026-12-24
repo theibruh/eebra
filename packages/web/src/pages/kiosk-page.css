@@ -1,358 +1,459 @@
-/* The wall tablet kiosk. Built for tablets in portrait and landscape first, and still fine on a phone.
-   No app header or links, so staff can't wander off the clock in screen. */
-.kioskScreen {
-  min-height: 100vh;
-  min-height: 100dvh;
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  justify-content: flex-start;
-  padding: max(20px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom))
-    max(20px, env(safe-area-inset-left));
+/* The wall tablet: one fixed screen. The teal panel (logo, clock, store) never changes, so the time is always in
+   the same place; the cream side beside it (or under it, upright) is where people tap. Classes start with "wall"
+   so nothing here touches the kiosk cards managers see in the normal app. */
+.wall {
+  --wall-amber: #fde7c8;
+  --wall-amber-ink: #7a3e00;
+  --wall-mint: #d5ebe7;
+  --wall-off-ink: #6a6555;
+  --wall-gap: clamp(12px, 1.5vw, 20px);
+  --wall-pad: clamp(16px, 3.2vw, 48px);
+  position: fixed;
+  inset: 0;
+  display: grid;
+  grid-template-columns: minmax(300px, 38fr) 62fr;
   background: var(--cream-pale);
-  overflow-x: hidden;
+  color: var(--charcoal);
+  font-size: 18px;
+  overflow: hidden;
   overscroll-behavior: none;
+  touch-action: manipulation;
   -webkit-user-select: none;
   user-select: none;
-  -webkit-tap-highlight-color: transparent;
   -webkit-touch-callout: none;
-  /* Fast taps never zoom the page */
-  touch-action: manipulation;
-  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
 }
-.kioskScreen input {
-  -webkit-user-select: text;
-  user-select: text;
-}
-.kioskCentre {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 16px;
-  text-align: center;
-  max-width: 820px;
-  margin: 0 auto;
-}
-.kioskHeading {
-  margin: 0;
-  font-size: clamp(30px, 5.5vw, 60px);
-  line-height: 1.1;
-  overflow-wrap: anywhere;
-}
-.kioskNote {
-  margin: 0;
-  font-size: clamp(18px, 2.4vw, 24px);
-  color: var(--text-secondary);
-}
-.kioskMessage {
-  margin: 0;
-  font-size: clamp(22px, 3vw, 32px);
-}
-.kioskSmall {
-  font-size: 16px;
-  color: var(--text-secondary);
-}
-.kioskWarning {
-  margin: 0;
-  padding: 12px 16px;
-  border-left: var(--strip-width) solid var(--warning);
-  background: var(--cream-warm);
-  border-radius: var(--radius-sm);
-  font-size: 18px;
-}
-.kioskButton {
-  min-height: 60px;
-  min-width: 220px;
-  font-size: 22px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  text-decoration: none;
-}
-.kioskTextButton {
-  min-height: var(--touch-min);
-  padding: 8px 12px;
-  border: none;
-  background: none;
-  color: var(--teal);
-  font: inherit;
-  font-size: 18px;
-  text-decoration: underline;
-  cursor: pointer;
-  align-self: flex-start;
-}
+.wall p,
+.wall h1,
+.wall h2 { margin: 0; }
+.wall button { font-family: inherit; cursor: pointer; }
+.wall button:disabled { cursor: default; }
+.wall input { -webkit-user-select: text; user-select: text; }
 
-/* Tap your name */
-.kioskNames {
+/* The teal panel */
+.wallPanel {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
   display: flex;
   flex-direction: column;
-  gap: 16px;
-  width: 100%;
-  max-width: 1400px;
-  margin: 0 auto;
+  background: var(--teal);
+  color: #ffffff;
+  padding: calc(var(--wall-pad) + env(safe-area-inset-top)) var(--wall-pad) calc(var(--wall-pad) + env(safe-area-inset-bottom)) calc(var(--wall-pad) + env(safe-area-inset-left));
 }
-.kioskTop {
+.wallStripes {
+  position: absolute;
+  z-index: -1;
+  right: -34%;
+  bottom: -20%;
+  width: 150%;
+  max-width: none;
+  color: #0a5c5c;
+}
+.wallPanelTop {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 16px;
 }
-.kioskStoreName {
-  margin: 0;
-  font-size: 20px;
-  color: var(--text-secondary);
-  overflow-wrap: anywhere;
-}
-.kioskClock {
-  margin: 0;
+.wallLogo { font-size: clamp(44px, 6vw, 84px); line-height: 1; }
+.wallLogo .wordmark { font-size: inherit !important; }
+.wallTimeBlock { margin: auto 0; container-type: inline-size; padding: 24px 0; }
+.wallClock {
+  display: flex;
+  align-items: flex-end;
   font-family: var(--font-brand);
-  font-size: clamp(40px, 7vw, 72px);
-  line-height: 1;
-  color: var(--teal-ink);
+  font-weight: 500;
+  font-size: 9.2vw;
+  font-size: min(30cqw, 210px);
+  line-height: 0.82;
+  letter-spacing: -0.055em;
+  font-variant-numeric: tabular-nums;
 }
-.kioskPrompt {
-  margin: 0;
-  font-size: clamp(28px, 4.5vw, 48px);
+.wallClockSide {
+  display: flex;
+  flex-direction: column;
+  gap: 0.18em;
+  margin-left: 0.32em;
+  font-size: 0.27em;
+  line-height: 1;
+  letter-spacing: -0.02em;
+}
+.wallSeconds { color: var(--cream-period); }
+.wallTicks {
+  position: relative;
+  height: 14px;
+  margin: clamp(18px, 2.4vw, 32px) 0 clamp(16px, 2vw, 26px);
+  background: rgba(255, 255, 255, 0.28);
+  -webkit-mask: repeating-linear-gradient(90deg, #000 0 2px, transparent 2px calc(100% / 60));
+  mask: repeating-linear-gradient(90deg, #000 0 2px, transparent 2px calc(100% / 60));
+}
+.wallTicks::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--cream-period);
+  clip-path: inset(0 calc(100% - var(--wall-sec, 0) * 100% / 60) 0 0);
+}
+.wallDate { font-size: clamp(18px, 2vw, 28px); font-weight: 500; line-height: 1.25; }
+.wallCity { margin-top: 4px !important; font-size: clamp(16px, 1.5vw, 21px); color: var(--cream-warm); }
+.wallPanelFoot { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; }
+.wallStore {
+  font-family: var(--font-brand);
+  font-weight: 500;
+  font-size: clamp(20px, 2.1vw, 30px);
   line-height: 1.15;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.wallHelp {
+  flex: 0 0 auto;
+  min-width: 72px;
+  min-height: 48px;
+  padding: 0 18px;
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  border-radius: 999px;
+  background: var(--teal);
+  color: #ffffff;
+  font-size: 16px;
+  font-weight: 500;
+}
+.wallHelp:focus-visible { outline-color: var(--cream-period); }
+
+/* The side people tap */
+.wallTask {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding: calc(var(--wall-pad) + env(safe-area-inset-top)) calc(var(--wall-pad) + env(safe-area-inset-right)) calc(var(--wall-pad) + env(safe-area-inset-bottom)) var(--wall-pad);
+}
+.wallBody { display: flex; flex-direction: column; flex: 1 0 auto; gap: clamp(16px, 2.2vh, 28px); min-width: 0; }
+.wallTitle {
+  font-family: var(--font-brand);
+  font-weight: 500;
+  font-size: clamp(30px, 3.7vw, 52px);
+  line-height: 1.04;
+  letter-spacing: -0.035em;
   overflow-wrap: anywhere;
 }
-.kioskSearch {
-  font-size: 20px;
-  min-height: 56px;
-  max-width: 480px;
+.wallSub { color: var(--text-secondary); font-size: clamp(16px, 1.5vw, 20px); line-height: 1.4; }
+.wallHead { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.wallHead > div { min-width: 0; }
+.wallBack {
+  flex: 0 0 auto;
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 0 18px 0 12px;
+  border: 1px solid #cfc7b3;
+  border-radius: 999px;
+  background: #ffffff;
+  color: var(--charcoal);
+  font-size: 16px;
+  font-weight: 500;
+  white-space: nowrap;
 }
-.kioskNameGrid {
+
+/* Names */
+.wallFind { display: flex; flex-direction: column; gap: 10px; }
+.wallSearch {
+  width: 100%;
+  min-height: 56px;
+  padding: 0 20px;
+  border: 1px solid var(--border-input);
+  border-radius: 14px;
+  background: #ffffff;
+  color: var(--charcoal);
+  font: inherit;
+  font-size: 18px;
+}
+.wallLetters { display: flex; flex-wrap: wrap; gap: 6px; }
+.wallLetter {
+  flex: 0 0 auto;
+  width: 46px;
+  height: 46px;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: var(--cream-warm);
+  color: var(--charcoal);
+  font-size: 17px;
+  font-weight: 500;
+}
+.wallLetter[aria-pressed="true"] { background: var(--teal); color: #ffffff; }
+.wallNames {
   list-style: none;
   margin: 0;
   padding: 0;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 190px), 1fr));
+  gap: clamp(10px, 1vw, 14px);
 }
-.kioskNameTile {
+.wallNames-roomy { flex: 1 1 auto; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: minmax(92px, 1fr); gap: var(--wall-gap); max-height: calc(var(--wall-rows, 4) * 156px); }
+.wallName {
   width: 100%;
-  min-height: 88px;
+  height: 100%;
+  min-height: 80px;
   display: flex;
   align-items: center;
   gap: 14px;
-  padding: 12px 16px;
+  padding: 12px 16px 12px 12px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: #fff;
-  color: var(--text-primary);
-  font: inherit;
-  font-size: 22px;
+  border-radius: 18px;
+  background: #ffffff;
+  color: var(--charcoal);
+  font-size: 19px;
+  font-weight: 500;
+  line-height: 1.2;
   text-align: left;
-  cursor: pointer;
+  box-shadow: 0 1px 0 #e3d8bf;
+}
+.wallName > span:last-child {
+  min-width: 0;
   overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
-.kioskNameTile:active {
-  background: var(--cream-warm);
-}
-.kioskInitial {
+.wallNames-roomy .wallName { min-height: clamp(92px, 13vh, 124px); padding: 16px 20px; gap: 18px; font-size: clamp(20px, 2vw, 26px); border-radius: 22px; }
+.wallFace {
   flex: 0 0 auto;
+  display: grid;
+  place-items: center;
   width: 52px;
   height: 52px;
   border-radius: 50%;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--teal);
-  color: var(--on-teal);
-  font-size: 24px;
-  font-weight: 500;
-}
-
-/* PIN pad: side by side when there is room (landscape), stacked otherwise (portrait) */
-.kioskPinLayout {
-  flex: 1;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: 24px 48px;
-  width: 100%;
-  max-width: 1100px;
-  margin: 0 auto;
-}
-.kioskPinSide {
-  flex: 1 1 300px;
-  max-width: 460px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-.kioskDots {
-  display: flex;
-  gap: 14px;
-  min-height: 28px;
-  margin: 8px 0;
-}
-.kioskDot {
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  border: 2px solid var(--teal);
-}
-.kioskDotFilled {
-  background: var(--teal);
-}
-.kioskProblem {
-  font-size: 18px;
-}
-.kioskPad {
-  flex: 0 1 420px;
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 12px;
-  width: min(100%, 420px);
-}
-.kioskKey {
-  min-height: 84px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: #fff;
-  color: var(--text-primary);
-  font: inherit;
-  font-size: 34px;
-  font-weight: 500;
-  cursor: pointer;
-  touch-action: manipulation;
-}
-.kioskKey:active {
-  background: var(--cream-warm);
-}
-.kioskKey:disabled {
-  opacity: 0.5;
-}
-.kioskKeySmall {
-  font-size: 20px;
-}
-.kioskKeyGo {
-  background: var(--teal);
-  border-color: var(--teal);
-  color: var(--on-teal);
-  font-size: 24px;
-}
-.kioskKeyGo:active {
-  background: var(--teal-ink);
-}
-
-/* After the PIN */
-.kioskActions {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  width: 100%;
-  max-width: 820px;
-  margin: 0 auto;
-}
-.kioskStateLine {
-  margin: 0;
-  font-size: clamp(22px, 3vw, 30px);
-}
-.kioskActionButtons {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
-  gap: 14px;
-  margin-top: 12px;
-}
-.kioskActionButton {
-  min-height: 96px;
-  font-size: 28px;
-  border-radius: var(--radius-lg);
-  touch-action: manipulation;
-}
-.kioskActionSecondary {
-  border: 2px solid var(--teal);
-  background: #fff;
+  background: var(--wall-mint);
   color: var(--teal-ink);
-  font: inherit;
-  font-size: 28px;
-  cursor: pointer;
+  font-family: var(--font-brand);
+  font-size: 20px;
+  letter-spacing: -0.02em;
 }
-.kioskTick {
-  width: 96px;
-  height: 96px;
-  border-radius: 50%;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--success);
-  color: #fff;
-  font-size: 56px;
-}
+.wallNames-roomy .wallFace { width: 64px; height: 64px; font-size: 24px; }
+li:nth-child(3n + 2) .wallFace { background: var(--wall-amber); color: var(--wall-amber-ink); }
+li:nth-child(3n) .wallFace { background: var(--cream-warm); color: var(--charcoal); }
 
-/* Help and leave kiosk mode */
-.kioskOverlay {
-  position: fixed;
-  inset: 0;
-  z-index: 20;
-  display: flex;
-  align-items: flex-start;
-  justify-content: center;
-  padding: max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom));
-  background: rgba(29, 31, 42, 0.45);
-  overflow-y: auto;
+/* PIN */
+.wallPin { flex: 1 0 auto; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: clamp(14px, 2.4vh, 28px); width: 100%; max-width: 440px; margin: 0 auto; }
+.wallPinTop { text-align: center; display: flex; flex-direction: column; gap: 6px; max-width: 100%; }
+.wallDots { display: flex; justify-content: center; gap: 18px; height: 22px; }
+.wallDot { width: 20px; height: 20px; border-radius: 50%; border: 2px solid var(--teal); }
+.wallDot-on { background: var(--teal); }
+.wallPad { width: 100%; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(8px, 1.1vw, 14px); }
+.wallKey {
+  min-height: clamp(52px, 9.4vh, 92px);
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  background: #ffffff;
+  color: var(--charcoal);
+  font-family: var(--font-brand) !important;
+  font-size: clamp(26px, 3vw, 36px);
+  font-weight: 500;
+  box-shadow: 0 1px 0 #e3d8bf;
 }
-.kioskPanel {
-  outline: none;
-  width: min(100%, 640px);
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 24px;
-  border-radius: var(--radius-lg);
-  background: #fff;
+.wallKey-quiet { background: transparent; border-color: transparent; box-shadow: none; font-size: 18px; }
+.wallKey-go { background: var(--teal); border-color: var(--teal); color: #ffffff; font-size: 22px; box-shadow: none; }
+.wallKey:disabled { opacity: 0.45; }
+.wallKey-go:disabled { opacity: 1; background: #dcd5c4; border-color: #dcd5c4; color: var(--wall-off-ink); }
+.wallProblem {
+  width: 100%;
+  padding: 14px 18px !important;
+  border-radius: 14px;
+  background: #fbe3e5;
+  color: #8c1a2e;
   font-size: 17px;
+  font-weight: 500;
+  line-height: 1.35;
   text-align: left;
-  box-sizing: border-box;
 }
-.kioskPanel h3 {
-  margin: 8px 0 0;
-  font-size: 19px;
-}
-.kioskPanel ul {
-  margin: 0;
-  padding-left: 22px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.kioskPanel p {
-  margin: 0;
-}
-.kioskPanelHeading {
-  margin: 0;
-  font-size: 26px;
-}
-.kioskPanelButtons {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px;
-  margin-top: 8px;
-}
-.kioskField {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  font-size: 17px;
-}
-.kioskField .textField {
-  font-size: 18px;
-  min-height: 48px;
-}
+.wallNotice { padding: 14px 18px !important; border-radius: 14px; background: var(--cream-warm); color: var(--charcoal); font-size: 17px; line-height: 1.4; }
 
-/* Phones and tablets: shorter keys so the whole pad fits a phone held upright */
-@media (max-width: 1024px), (pointer: coarse) and (max-width: 1400px) {
-  .kioskKey {
-    min-height: 72px;
-  }
-  .kioskActionButton {
-    min-height: 80px;
-  }
+/* The day so far: the shift, time worked, breaks, and one bar of the whole shift */
+.wallDay { display: flex; flex-direction: column; gap: clamp(12px, 1.8vh, 20px); }
+.wallFacts { margin: 0; display: grid; grid-template-columns: 1.35fr 1fr 1.2fr; gap: 8px 20px; }
+.wallFacts dt { font-size: 15px; color: var(--text-secondary); }
+.wallFacts dd { margin: 2px 0 0; font-size: clamp(18px, 1.75vw, 23px); font-weight: 500; line-height: 1.25; font-variant-numeric: tabular-nums; }
+.wallFacts dd small { display: block; font-size: 15px; font-weight: 400; color: var(--text-secondary); }
+.wallBar { position: relative; height: 20px; border-radius: 6px; background: #eadfc6; overflow: hidden; }
+.wallBar span { position: absolute; top: 0; bottom: 0; }
+.wallBar-worked { background: var(--teal); }
+.wallBar-meal { background: #f0b45c; }
+.wallBar-rest { background: #8cc9c1; }
+.wallBarEnds { display: flex; justify-content: space-between; margin-top: 6px !important; font-size: 15px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+
+/* The four slots: start on the left, breaks in the middle, finish on the right, always in the same place */
+.wallSlots {
+  flex: 1 1 auto;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(132px, 1fr));
+  grid-template-areas: "start meal end" "start rest end";
+  gap: var(--wall-gap);
+  max-height: 560px;
+}
+.wallSlot-start { grid-area: start; }
+.wallSlot-meal { grid-area: meal; }
+.wallSlot-rest { grid-area: rest; }
+.wallSlot-end { grid-area: end; }
+.wallSlot {
+  position: relative;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: clamp(14px, 1.7vw, 24px);
+  border: 2px solid transparent;
+  border-radius: 24px;
+  color: #ffffff;
+  text-align: left;
+}
+.wallSlot svg { width: clamp(32px, 4.6vw, 64px); height: clamp(32px, 4.6vw, 64px); margin-left: -0.3vw; flex: 0 0 auto; }
+.wallSlotName {
+  display: block;
+  font-family: var(--font-brand);
+  font-weight: 500;
+  font-size: clamp(22px, 2.35vw, 32px);
+  line-height: 1.05;
+  letter-spacing: -0.03em;
+}
+.wallSlotNote { display: block; margin-top: 6px; font-size: clamp(15px, 1.25vw, 17px); font-weight: 400; line-height: 1.3; }
+.wallSlot-start { background: var(--teal); }
+.wallSlot-end { background: var(--teal-ink); }
+.wallSlot-meal { background: var(--wall-amber); color: var(--wall-amber-ink); }
+.wallSlot-rest { background: var(--wall-mint); color: var(--teal-ink); }
+.wallSlot-off,
+.wallSlot-off:disabled { background: transparent; border: 2px dashed #d9ceb4; color: var(--wall-off-ink); }
+.wallSlot-off svg { opacity: 0.45; }
+.wallSlot-on { background: #f0b45c; border-color: #c97a16; color: #4a2500; }
+.wallSlot-rest.wallSlot-on { background: #a5d8d1; border-color: var(--teal); color: var(--teal-ink); }
+.wallSlotTimer { font-family: var(--font-brand); font-weight: 500; font-size: clamp(28px, 3.4vw, 46px); line-height: 1; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+.wallSlot-saving { opacity: 0.75; }
+.wallSlot:not(.wallSlot-off):active,
+.wallName:active,
+.wallKey:active { transform: scale(0.975); }
+
+/* Ending the shift while on a break asks once */
+.wallAsk { flex: 1 1 auto; display: flex; flex-direction: column; justify-content: center; gap: 20px; padding: clamp(20px, 3vw, 40px); border-radius: 24px; background: #ffffff; border: 1px solid var(--border); max-height: 480px; }
+.wallAskButtons { display: flex; flex-wrap: wrap; gap: 12px; }
+.wallButton {
+  min-height: 60px;
+  padding: 0 28px;
+  border: 2px solid var(--teal);
+  border-radius: 16px;
+  background: var(--teal);
+  color: #ffffff;
+  font-size: 19px;
+  font-weight: 500;
+}
+.wallButton-plain { background: #ffffff; color: var(--teal); }
+.wallButton:disabled { opacity: 0.6; }
+
+/* Saved */
+.wallTask[data-tone="start"] { background: var(--wall-mint); }
+.wallTask[data-tone="meal"] { background: var(--wall-amber); }
+.wallTask[data-tone="rest"] { background: var(--wall-mint); }
+.wallTask[data-tone="end"] { background: var(--cream-warm); }
+.wallTask[data-tone] .wallSub { color: #4f4b3f; }
+.wallTask[data-tone] .wallFuse { background: rgba(10, 63, 63, 0.16); }
+.wallDone { flex: 1 0 auto; display: flex; flex-direction: column; justify-content: center; gap: clamp(16px, 2.6vh, 28px); }
+.wallTick { width: clamp(72px, 8vw, 104px); height: clamp(72px, 8vw, 104px); }
+.wallTick circle { fill: var(--teal); }
+.wallTick path { fill: none; stroke: #ffffff; stroke-width: 7; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 60; }
+.wallDoneTime { font-family: var(--font-brand); font-weight: 500; font-size: clamp(60px, 9vw, 124px); line-height: 0.9; letter-spacing: -0.055em; font-variant-numeric: tabular-nums; }
+.wallDoneFoot { display: flex; align-items: center; gap: 20px; margin-top: 8px; }
+.wallFuse { flex: 1 1 auto; max-width: 260px; height: 6px; border-radius: 3px; background: #eadfc6; overflow: hidden; }
+.wallFuse span { display: block; height: 100%; background: var(--teal); transform-origin: left; }
+.wallCentre { flex: 1 0 auto; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 18px; max-width: 620px; }
+
+.wallSlotWords { min-width: 0; }
+.wallDateShort { display: none; }
+.wallNotice-amber { background: var(--wall-amber); color: var(--wall-amber-ink); }
+.wallInfo { font-size: clamp(20px, 2.2vw, 28px); line-height: 1.35; }
+a.wallButton { display: inline-flex; align-items: center; text-decoration: none; }
+a.wallButton:hover { color: #ffffff; }
+.wallDoneTitle { font-family: inherit; font-weight: 500; font-size: clamp(20px, 2.2vw, 28px) !important; }
+.wall .wallDoneTime { margin-top: 10px; }
+.wall .wallFarewell { font-size: clamp(24px, 2.7vw, 36px); line-height: 1.15; max-width: 18em; }
+
+/* Help and leaving, for managers */
+.wallPaper { display: flex; flex-direction: column; gap: 14px; max-width: 720px; line-height: 1.5; font-size: 17px; }
+.wallPaper h2 { margin-top: 8px; font-family: var(--font-brand); font-weight: 500; font-size: 22px; letter-spacing: -0.02em; line-height: 1.2; }
+.wallPaper ul { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; }
+.wallPaper .wallAskButtons { margin-top: 8px; }
+.wallField { display: flex; flex-direction: column; gap: 6px; font-size: 16px; font-weight: 500; }
+
+@keyframes wallIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+@keyframes wallTickDraw { from { stroke-dashoffset: 60; } to { stroke-dashoffset: 0; } }
+@keyframes wallTickPop { from { transform: scale(0.6); } to { transform: scale(1); } }
+@keyframes wallFuseBurn { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+@keyframes wallGlow { 0%, 100% { box-shadow: 0 0 0 0 rgba(201, 122, 22, 0.45); } 60% { box-shadow: 0 0 0 10px rgba(201, 122, 22, 0); } }
+@media (prefers-reduced-motion: no-preference) {
+  .wallBody { animation: wallIn 220ms ease-out; }
+  .wallTick path { animation: wallTickDraw 360ms 140ms ease-out both; }
+  .wallTick circle { transform-origin: center; animation: wallTickPop 260ms cubic-bezier(0.2, 1.4, 0.5, 1); }
+  .wallSlot-on { animation: wallGlow 2.6s ease-out infinite; }
+  .wallSlot, .wallName, .wallKey { transition: transform 90ms ease-out, background-color 160ms ease-out; }
+}
+.wallFuse span { animation: wallFuseBurn 8s linear forwards; }
+
+/* Upright tablets and phones: the teal panel becomes a band across the top */
+@media (orientation: portrait), (max-width: 700px) {
+  .wall { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); --wall-pad: clamp(16px, 5vw, 48px); }
+  .wallPanel { padding: calc(clamp(14px, 4vw, 36px) + env(safe-area-inset-top)) calc(var(--wall-pad) + env(safe-area-inset-right)) clamp(14px, 3.6vw, 32px) calc(var(--wall-pad) + env(safe-area-inset-left)); }
+  .wallStripes { width: 78%; right: -14%; bottom: -120%; }
+  .wallPanelTop { order: 0; align-items: center; }
+  .wallLogo { font-size: clamp(32px, 9vw, 72px); }
+  .wallTimeBlock { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: end; column-gap: clamp(16px, 4vw, 40px); padding: clamp(12px, 3vw, 28px) 0 0; margin: 0; }
+  .wallClock { font-size: 15vw; font-size: min(19cqw, 180px); }
+  .wallTicks { grid-column: 1 / -1; order: 3; height: 10px; margin: clamp(12px, 2.4vw, 22px) 0 0; }
+  .wallWhen { text-align: right; }
+  .wallDate { font-size: clamp(15px, 3.1vw, 28px); }
+  .wallCity { font-size: clamp(15px, 2.5vw, 22px); }
+  .wallPanelFoot { position: absolute; right: calc(var(--wall-pad) + env(safe-area-inset-right)); top: calc(clamp(14px, 4vw, 36px) + env(safe-area-inset-top)); left: 42%; align-items: center; justify-content: flex-end; }
+  .wallStore { text-align: right; font-size: clamp(16px, 2.9vw, 26px); }
+  .wallTask { padding-top: clamp(18px, 4vw, 40px); padding-left: calc(var(--wall-pad) + env(safe-area-inset-left)); }
+  .wallTitle { font-size: clamp(28px, 6vw, 52px); }
+  .wallPin { max-width: 480px; }
+  .wallKey { min-height: clamp(50px, 7.4vh, 92px); }
+  .wallFacts dd { font-size: clamp(17px, 2.7vw, 23px); }
+  .wallSlot svg { width: clamp(28px, 5.4vw, 46px); height: clamp(28px, 5.4vw, 46px); }
+  .wallSlotName { font-size: clamp(20px, 3.6vw, 32px); }
+  .wallSlotNote { font-size: clamp(14px, 2vw, 17px); }
+}
+@media (max-width: 600px) {
+  .wall { font-size: 16px; }
+  .wallFacts { grid-template-columns: 1fr 1fr; }
+  .wallSlots { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: minmax(76px, auto) minmax(104px, auto) minmax(76px, auto); grid-template-areas: "start start" "meal rest" "end end"; flex: 0 0 auto; gap: 10px; }
+  .wallSlot { border-radius: 18px; }
+  .wallSlot-start, .wallSlot-end { flex-direction: row; align-items: center; justify-content: flex-start; gap: 14px; }
+  .wallNames, .wallNames-roomy { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .wallName, .wallNames-roomy .wallName { min-height: 64px; padding: 8px 12px 8px 8px; gap: 10px; font-size: 17px; border-radius: 16px; }
+  .wallFace, .wallNames-roomy .wallFace { width: 42px; height: 42px; font-size: 17px; }
+  .wallLetters { flex-wrap: nowrap; overflow-x: auto; margin-inline: calc(var(--wall-pad) * -1); padding-inline: var(--wall-pad); }
+  .wallHelp { min-width: 60px; padding: 0 14px; }
+  .wallBack { padding: 0 14px 0 8px; }
+  .wallWhen { font-size: 15px; }
+  .wallDate { font-size: 15px; }
+  .wallCity { font-size: 15px; margin-top: 0 !important; }
+}
+@media (max-width: 360px) {
+  .wallDateLong { display: none; }
+  .wallDateShort { display: inline; }
+  .wallHelp { min-height: 44px; }
+  .wallTimeBlock { padding-top: 16px; }
 }

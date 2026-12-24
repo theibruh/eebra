@@ -19,6 +19,8 @@ type GlyphName = "menu" | "dashboard" | "calendar" | "clock" | "bell";
 
 interface NavEntry {
   label: string;
+  // A shorter word for the desktop top bar, where every page has to fit on one line
+  barLabel?: string;
   to: string | null;
   placement: "quick" | "more";
   glyph?: GlyphName;
@@ -34,7 +36,8 @@ const TEAM_ENTRIES: NavEntry[] = [
   { label: "Staff", to: "/staff", placement: "more" },
   { label: "Requests", to: "/requests", placement: "more" },
   { label: "Availability", to: "/availability", placement: "more" },
-  { label: "Clock times", to: "/times", placement: "more" },
+  { label: "Clock times", barLabel: "Times", to: "/times", placement: "more" },
+  { label: "Kiosk", to: "/kiosks", placement: "more" },
   { label: "Reports", to: "/reports", placement: "more" },
   { label: "Managers", to: "/managers", placement: "more" },
 ];
@@ -291,9 +294,10 @@ export function AppFrame({ activeLabel, title, subtitle, profile, bandAside, chi
                 key={entry.label}
                 to={entry.to}
                 className={`navLink${entry.label === activeLabel ? " navLinkActive" : ""}`}
+                title={entry.barLabel ? entry.label : undefined}
                 aria-current={entry.label === activeLabel ? "page" : undefined}
               >
-                {entry.label}
+                {entry.barLabel ?? entry.label}
               </Link>
             ) : (
               <span key={entry.label} className="navLink navLinkDisabled" aria-disabled="true" title="Coming soon">

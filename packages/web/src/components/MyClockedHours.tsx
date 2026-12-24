@@ -1,3 +1,4 @@
+import { breakWords, type BreakKind } from "@eebra/core/clock-times";
 import { useEffect, useState } from "react";
 import { timeWords } from "@eebra/core/clock-inbox";
 import { addDays } from "@eebra/core/roster-week";
@@ -8,6 +9,15 @@ import "./my-clocked-hours.css";
 
 // A staff member's own clocked hours against their published shifts, this week and the two before. Hours only,
 // never money. The paid hours follow the manager's decisions (paid from the roster, approved, finish set).
+
+// ", 1 meal break, 2 rest breaks"
+function breakCounts(breaks: { kind?: BreakKind }[]): string {
+  return ([undefined, "meal", "rest"] as const)
+    .map((kind) => ({ words: breakWords(kind), count: breaks.filter((piece) => piece.kind === kind).length }))
+    .filter((entry) => entry.count > 0)
+    .map((entry) => `, ${entry.count} ${entry.words}${entry.count === 1 ? "" : "s"}`)
+    .join("");
+}
 
 type LoadState = { phase: "loading" } | { phase: "failed"; message: string } | { phase: "ready"; places: MyTimesPlace[] };
 
@@ -80,7 +90,7 @@ function WeekHours({ place, week, title, today }: { place: MyTimesPlace; week: M
                           <span className="myHoursLabel">Clocked</span>
                           <span>
                             {timeWords(zone, time.inAt)} to {time.outAt ? timeWords(zone, time.outAt) : time.stillIn ? "now" : "no clock out"}
-                            {time.breaks.length > 0 ? `, ${time.breaks.length === 1 ? "1 break" : `${time.breaks.length} breaks`}` : ""}
+                            {breakCounts(time.breaks)}
                           </span>
                         </div>
                         <div className="myHoursRow">

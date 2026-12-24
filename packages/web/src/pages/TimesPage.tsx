@@ -1,3 +1,4 @@
+import { breakWords, longRestBreakMinutes } from "@eebra/core/clock-times";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { decidedWords, timeWords } from "@eebra/core/clock-inbox";
@@ -87,11 +88,11 @@ function toPayRecord(record: ClockTimeRecordView): PayClockRecord {
   };
 }
 
-// "8:51am to 1:04pm, break 12:00pm to 12:30pm"
+// "8:51am to 1:04pm, meal break 12:00pm to 12:30pm"
 function clockedWords(zone: StoreTimeZone, record: ClockTimeRecordView): string {
   const finish = record.outAt ? timeWords(zone, record.outAt) : record.status === "open" && !record.forgotten ? "now" : "no clock out";
-  const breaks = record.breaks.map((piece) => `${timeWords(zone, piece.startAt)} to ${piece.endAt ? timeWords(zone, piece.endAt) : "now"}`);
-  return `${timeWords(zone, record.inAt)} to ${finish}${breaks.length > 0 ? `, ${breaks.length === 1 ? "break" : "breaks"} ${breaks.join(" and ")}` : ""}`;
+  const breaks = record.breaks.map((piece) => `${breakWords(piece.kind)} ${timeWords(zone, piece.startAt)} to ${piece.endAt ? timeWords(zone, piece.endAt) : "now"}`);
+  return [`${timeWords(zone, record.inAt)} to ${finish}`, ...breaks].join(", ");
 }
 
 interface Flag {
@@ -110,6 +111,8 @@ function flagsOf(record: ClockTimeRecordView, decisions: ClockTimeDecisionView[]
   if ((record.lateFinishMinutes ?? 0) > 0) {
     flags.push({ text: `${formatDuration(record.lateFinishMinutes!)} late finish`, tone: waiting("lateFinish") ? "amber" : "teal" });
   }
+  // Paid in full, but perhaps the wrong slot was tapped for a meal break
+  for (const minutes of longRestBreakMinutes(record.breaks, Date.now())) flags.push({ text: `${formatDuration(minutes)} rest break, paid`, tone: "amber" });
   if (record.status === "noClockOut" || record.forgotten) flags.push({ text: "No clock out", tone: waiting("missingClockOut") || record.forgotten ? "red" : "teal" });
   if (record.overstayMinutesNow !== null) flags.push({ text: `${formatDuration(record.overstayMinutesNow)} past their finish`, tone: "red" });
   return flags;
@@ -401,7 +404,7 @@ export function TimesPage() {
                     <p className="timesQuiet">Today and later days use the roster until people clock in, so the two estimates only differ by what has happened so far.</p>
                   )}
                   <p className="timesQuiet">
-                    Paid from the real clock times unless you chose otherwise in the inbox. Breaks under 30 minutes are paid rest breaks. Clock ins with no
+                    Paid from the real clock times unless you chose otherwise in the inbox. Meal breaks are unpaid and rest breaks are paid. Clock ins with no
                     shift cost nothing until approved, and a missing clock out until you set the finish.
                   </p>
                   {clockedPeople && clockedPeople.uncostedCount > 0 && (

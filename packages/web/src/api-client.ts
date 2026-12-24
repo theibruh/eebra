@@ -8,6 +8,7 @@ import { fetchAuthSession } from "aws-amplify/auth";
 import type { EmploymentType, OpeningHours, PublishedCopy, RosterStatus, StandingShifts } from "@eebra/core/types";
 import type { SkippedShift } from "@eebra/core/standing-shifts";
 import type { AttentionStoreInput } from "@eebra/core/attention";
+import type { BreakKind, ClockAction } from "@eebra/core/clock-times";
 import type { PublishedChange } from "@eebra/core/roster-lifecycle";
 import type { AbsenceDraft, AbsenceReason, ShiftAbsence } from "@eebra/core/shift-absence";
 import type { StoreWageSettings, StoreWageSettingsPatch } from "@eebra/core/store-wage-settings";
@@ -877,13 +878,14 @@ export async function fetchKioskMe(key: string): Promise<KioskMe> {
 }
 
 // Clocking in and out on the kiosk. Every call sends the PIN again; the server's time is the only time.
-export type KioskClockAction = "clockIn" | "breakStart" | "breakEnd" | "clockOut";
+export type KioskClockAction = ClockAction;
 export type KioskClockState = "out" | "in" | "onBreak";
 
 export interface KioskClockSummary {
   date: string;
   inAt: string;
-  breaks: { startAt: string; endAt: string | null }[];
+  // kind is missing on breaks taken before the kiosk asked which one it was
+  breaks: { startAt: string; endAt: string | null; kind?: BreakKind }[];
   outAt: string | null;
   workedMinutes: number;
   rostered: { date: string; startTime: string; endTime: string; templateName: string } | null;
@@ -898,7 +900,7 @@ export interface KioskStatus {
   state: KioskClockState;
   allowedActions: KioskClockAction[];
   open: KioskClockSummary | null;
-  shift: { date: string; startTime: string; endTime: string; templateName: string } | null;
+  shift: { date: string; startTime: string; endTime: string; templateName: string; unpaidBreakMinutes: number; startAt: string; endAt: string } | null;
   missedClockOut: string | null;
   serverTime: string;
   timeZone: string;
@@ -1101,7 +1103,8 @@ export interface ClockTimeRecordView {
   timeId: string;
   fullName: string;
   inAt: string;
-  breaks: { startAt: string; endAt: string | null }[];
+  // kind is missing on breaks taken before the kiosk asked which one it was
+  breaks: { startAt: string; endAt: string | null; kind?: BreakKind }[];
   outAt: string | null;
   status: "open" | "closed" | "noClockOut";
   // Open 16 hours or more: a forgotten clock out
@@ -1163,7 +1166,8 @@ export interface MyClockedTime {
   date: string;
   timeId: string;
   inAt: string;
-  breaks: { startAt: string; endAt: string | null }[];
+  // kind is missing on breaks taken before the kiosk asked which one it was
+  breaks: { startAt: string; endAt: string | null; kind?: BreakKind }[];
   outAt: string | null;
   stillIn: boolean;
   // Null with no clock out

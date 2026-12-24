@@ -4,6 +4,7 @@ import { confirmSignIn, signIn } from "aws-amplify/auth";
 import { AuthShell } from "../components/AuthShell";
 import { PasswordField } from "../components/PasswordField";
 import { useSession } from "../session-keeper";
+import { pageAfterSignIn } from "../sign-in-return";
 
 // Invited managers and staff sign in with the emailed temporary password, then choose their own
 type LoginStage = "credentials" | "newPassword";
@@ -39,7 +40,7 @@ export function LoginPage() {
 
   async function finishSignIn() {
     await recheck();
-    navigate("/", { replace: true });
+    navigate(pageAfterSignIn(queryBag), { replace: true });
   }
 
   function backToCredentials(note: string | null) {
