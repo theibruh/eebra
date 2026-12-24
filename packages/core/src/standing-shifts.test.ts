@@ -2,41 +2,69 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   emptyStandingShifts,
-  fillCellKey,
+  fillSkipCounts,
+  fillSkipWords,
+  fillSkipsToName,
   normalizeStandingShifts,
   planStandingFill,
   standingAvailabilityNotes,
   standingShiftFitsPattern,
+  type FillSkipReason,
+  type SkippedShift,
   type StandingFillInput,
+  type StandingFillPerson,
   type StandingTemplateTimes,
 } from "./standing-shifts.ts";
 import type { AvailabilityPattern, WeekAvailability } from "./staff-availability.ts";
 import type { TimeOffItem } from "./staff-requests.ts";
 import type { DayOpeningHours, OpeningHours } from "./types.ts";
-import { weekDates } from "./roster-week.ts";
+import type { PlacementShift } from "./roster-placement.ts";
 
 // Monday 21 Dec 2026 to Sunday 27 Dec
-const WEEK = weekDates("2026-12-21");
+const WEEK_START = "2026-12-21";
 const nineToFive: DayOpeningHours = { open: "09:00", close: "17:00", minStaff: 1 };
 const closedSunday: OpeningHours = {
   "1": nineToFive, "2": nineToFive, "3": nineToFive, "4": nineToFive, "5": nineToFive, "6": nineToFive, "7": null,
 };
 
-const TEMPLATES: ReadonlyMap<string, StandingTemplateTimes> = new Map([
-  ["OPEN", { startTime: "07:00", endTime: "15:00" }],
-  ["MID", { startTime: "11:00", endTime: "19:00" }],
+type TemplateMap = StandingFillInput["templates"];
+function template(startTime: string, endTime: string, unpaidBreakMinutes = 30): StandingTemplateTimes & { unpaidBreakMinutes: number } {
+  return { startTime, endTime, unpaidBreakMinutes };
+}
+
+const TEMPLATES: TemplateMap = new Map([
+  ["OPEN", template("07:00", "15:00")],
+  ["MID", template("11:00", "19:00")],
 ]);
+
+function person(overrides: Partial<StandingFillPerson> = {}): StandingFillPerson {
+  return {
+    staffId: "A",
+    dateOfBirth: "1990-05-05",
+    employmentType: "casual",
+    isShiftworker: false,
+    maxWeeklyHours: null,
+    dayOffPattern: null,
+    standingShifts: { "1": "OPEN", "2": null, "3": "OPEN", "4": null, "5": "MID", "6": null, "7": null },
+    ...overrides,
+  };
+}
+
+function onRoster(date: string, startTime = "09:00", endTime = "17:00", extra: Partial<PlacementShift> = {}): PlacementShift {
+  return { staffId: "A", date, startTime, endTime, unpaidBreakMinutes: 30, ...extra };
+}
 
 function input(overrides: Partial<StandingFillInput> = {}): StandingFillInput {
   return {
-    days: WEEK,
+    weekStart: WEEK_START,
     today: "2026-12-16",
+    awardCode: null,
     openingHours: closedSunday,
-    staff: [{ staffId: "A", standingShifts: { "1": "OPEN", "2": null, "3": "OPEN", "4": null, "5": "MID", "6": null, "7": null } }],
+    people: [person()],
     templates: TEMPLATES,
+    shifts: [],
     timeOff: [],
     availability: [],
-    filledCells: new Set(),
     ...overrides,
   };
 }
@@ -52,32 +80,34 @@ test("fills each standing day of a future week", () => {
 });
 
 test("never replaces a shift already on the roster", () => {
-  const plan = planStandingFill(input({ filledCells: new Set([fillCellKey("2026-12-23", "A")]) }));
+  const plan = planStandingFill(input({ shifts: [onRoster("2026-12-23")] }));
   assert.equal(plan.add.length, 2);
   assert.deepEqual(plan.skipped, [{ date: "2026-12-23", staffId: "A", templateId: "OPEN", reason: "filled" }]);
 });
 
-test("skips days before today", () => {
+test("starts from tomorrow, like Suggest cheapest roster: days gone and today are left alone", () => {
   const plan = planStandingFill(input({ today: "2026-12-23" }));
-  assert.deepEqual(plan.skipped.map((item) => [item.date, item.reason]), [["2026-12-21", "past"]]);
-  assert.deepEqual(plan.add.map((item) => item.date), ["2026-12-23", "2026-12-25"]);
+  assert.deepEqual(plan.skipped.map((item) => [item.date, item.reason]), [["2026-12-21", "past"], ["2026-12-23", "today"]]);
+  assert.deepEqual(plan.add.map((item) => item.date), ["2026-12-25"]);
+  const filledToday = planStandingFill(input({ today: "2026-12-23", shifts: [onRoster("2026-12-23")] }));
+  assert.deepEqual(filledToday.skipped.map((item) => item.reason), ["past", "filled"], "a box already filled today says filled");
 });
 
 test("skips closed days, and treats every day as open when hours are not set", () => {
-  const sunday = { staffId: "B", standingShifts: { ...emptyStandingShifts(), "7": "OPEN" } };
-  const closed = planStandingFill(input({ staff: [sunday] }));
+  const sunday = person({ staffId: "B", standingShifts: { ...emptyStandingShifts(), "7": "OPEN" } });
+  const closed = planStandingFill(input({ people: [sunday] }));
   assert.deepEqual(closed.skipped.map((item) => item.reason), ["closed"]);
-  const noHours = planStandingFill(input({ staff: [sunday], openingHours: null }));
+  const noHours = planStandingFill(input({ people: [sunday], openingHours: null }));
   assert.deepEqual(noHours.add, [{ date: "2026-12-27", staffId: "B", templateId: "OPEN" }]);
 });
 
 test("skips a standing shift whose template was deleted", () => {
-  const plan = planStandingFill(input({ templates: new Map([["OPEN", { startTime: "07:00", endTime: "15:00" }]]) }));
+  const plan = planStandingFill(input({ templates: new Map([["OPEN", template("07:00", "15:00")]]) }));
   assert.deepEqual(plan.skipped, [{ date: "2026-12-25", staffId: "A", templateId: "MID", reason: "templateRemoved" }]);
 });
 
 test("people with no standing shifts add nothing", () => {
-  const plan = planStandingFill(input({ staff: [{ staffId: "C", standingShifts: undefined }] }));
+  const plan = planStandingFill(input({ people: [person({ staffId: "C", standingShifts: undefined })] }));
   assert.deepEqual(plan, { add: [], skipped: [] });
 });
 
@@ -90,10 +120,12 @@ test("normalize fills in missing days as null", () => {
 
 test("skips a standing shift on the person's rostered day off", () => {
   // Every 2 weeks on a Friday, starting 11 Dec, so Friday 25 Dec is one
-  const standingShifts = { "1": "OPEN", "2": null, "3": "OPEN", "4": null, "5": "MID", "6": null, "7": null } as const;
-  const plan = planStandingFill(input({ staff: [{ staffId: "A", standingShifts, dayOffPattern: { everyWeeks: 2, firstDate: "2026-12-11" } }] }));
+  const dayOffPattern = { everyWeeks: 2, firstDate: "2026-12-11" };
+  const plan = planStandingFill(input({ awardCode: "MA000009", people: [person({ employmentType: "partTime", dayOffPattern })] }));
   assert.deepEqual(plan.add.map((planned) => planned.date), ["2026-12-21", "2026-12-23"]);
   assert.deepEqual(plan.skipped, [{ date: "2026-12-25", staffId: "A", templateId: "MID", reason: "dayOff" }]);
+  // A saved pattern means nothing for a casual, or under an award without rostered days off
+  assert.equal(planStandingFill(input({ awardCode: "MA000009", people: [person({ dayOffPattern })] })).add.length, 3);
 });
 
 // Any time Monday to Friday, mornings only on Wednesday, not available on weekends
@@ -113,12 +145,15 @@ function leave(overrides: Partial<TimeOffItem> = {}): TimeOffItem {
   };
 }
 
-test("skips a day covered by approved time off, but fills while a request still waits", () => {
+test("skips a day covered by approved time off, and one still waiting for an answer", () => {
   const approved = planStandingFill(input({ timeOff: [leave()] }));
   assert.deepEqual(approved.skipped, [{ date: "2026-12-23", staffId: "A", templateId: "OPEN", reason: "timeOff" }]);
   assert.equal(approved.add.length, 2);
   const waiting = planStandingFill(input({ timeOff: [leave({ status: "pending" })] }));
-  assert.equal(waiting.add.length, 3, "a request still waiting does not stop the fill");
+  assert.deepEqual(waiting.skipped, [{ date: "2026-12-23", staffId: "A", templateId: "OPEN", reason: "timeOffWaiting" }]);
+  // An approved request wins over one still waiting on the same day
+  const both = planStandingFill(input({ timeOff: [leave({ status: "pending" }), leave({ requestId: "R2" })] }));
+  assert.deepEqual(both.skipped.map((item) => item.reason), ["timeOff"]);
   for (const status of ["rejected", "cancelled"] as const) {
     assert.equal(planStandingFill(input({ timeOff: [leave({ status })] })).add.length, 3, status);
   }
@@ -135,7 +170,7 @@ test("time off for someone else, or leave covering part of the week, only skips 
 
 test("a filled cell on a leave day is reported as filled, a past day as past", () => {
   const plan = planStandingFill(
-    input({ today: "2026-12-22", timeOff: [leave({ startDate: "2026-12-21", endDate: "2026-12-23" })], filledCells: new Set([fillCellKey("2026-12-23", "A")]) }),
+    input({ today: "2026-12-22", timeOff: [leave({ startDate: "2026-12-21", endDate: "2026-12-23" })], shifts: [onRoster("2026-12-23")] }),
   );
   assert.deepEqual(plan.skipped.map((item) => [item.date, item.reason]), [["2026-12-21", "past"], ["2026-12-23", "filled"]]);
 });
@@ -164,13 +199,13 @@ test("availability that starts mid week only counts from its start date", () => 
 });
 
 test("an overnight standing shift checks the next morning too", () => {
-  const late: ReadonlyMap<string, StandingTemplateTimes> = new Map([["LATE", { startTime: "20:00", endTime: "02:00" }]]);
-  const staff = [{ staffId: "A", standingShifts: { ...emptyStandingShifts(), "1": "LATE" } }];
+  const late: TemplateMap = new Map([["LATE", template("20:00", "02:00")]]);
+  const people = [person({ standingShifts: { ...emptyStandingShifts(), "1": "LATE" } })];
   const eveningsOnly: WeekAvailability = { "1": { from: "18:00", to: "24:00" }, "2": { from: "00:00", to: "01:00" }, "3": null, "4": null, "5": null, "6": null, "7": null };
-  const short = planStandingFill(input({ staff, templates: late, availability: [{ staffId: "A", effectiveFrom: "2026-01-01", days: eveningsOnly }] }));
+  const short = planStandingFill(input({ people, templates: late, availability: [{ staffId: "A", effectiveFrom: "2026-01-01", days: eveningsOnly }] }));
   assert.deepEqual(short.skipped.map((item) => item.reason), ["outsideAvailability"]);
   const longer = { ...eveningsOnly, "2": { from: "00:00", to: "03:00" } };
-  const fits = planStandingFill(input({ staff, templates: late, availability: [{ staffId: "A", effectiveFrom: "2026-01-01", days: longer }] }));
+  const fits = planStandingFill(input({ people, templates: late, availability: [{ staffId: "A", effectiveFrom: "2026-01-01", days: longer }] }));
   assert.equal(fits.add.length, 1);
 });
 
@@ -237,12 +272,12 @@ test("standing shift notes: clashing today and with a later change gives one not
 });
 
 test("an overnight Sunday shift is checked against the pattern that starts on the Monday after", () => {
-  const late: ReadonlyMap<string, StandingTemplateTimes> = new Map([["LATE", { startTime: "20:00", endTime: "02:00" }]]);
-  const staff = [{ staffId: "A", standingShifts: { ...emptyStandingShifts(), "7": "LATE" } }];
+  const late: TemplateMap = new Map([["LATE", template("20:00", "02:00")]]);
+  const people = [person({ standingShifts: { ...emptyStandingShifts(), "7": "LATE" } })];
   const anyTime: WeekAvailability = { "1": ANY, "2": ANY, "3": ANY, "4": ANY, "5": ANY, "6": ANY, "7": ANY };
   const plan = planStandingFill(
     input({
-      staff,
+      people,
       templates: late,
       openingHours: null,
       availability: [
@@ -252,4 +287,98 @@ test("an overnight Sunday shift is checked against the pattern that starts on th
     }),
   );
   assert.deepEqual(plan.skipped.map((item) => [item.date, item.reason]), [["2026-12-27", "outsideAvailability"]]);
+});
+
+// The checks shared with Suggest cheapest roster
+
+const EVERY_DAY = { "1": "OPEN", "2": "OPEN", "3": "OPEN", "4": "OPEN", "5": "OPEN", "6": "OPEN", "7": "OPEN" } as const;
+
+test("a shift past midnight needs the next day free of time off, one ending at midnight doesn't", () => {
+  const people = [person({ standingShifts: { ...emptyStandingShifts(), "2": "LATE" } })];
+  // Tuesday night, with leave on Wednesday
+  const over = planStandingFill(input({ people, templates: new Map([["LATE", template("20:00", "02:00")]]), timeOff: [leave()] }));
+  assert.deepEqual(over.skipped.map((item) => [item.date, item.reason]), [["2026-12-22", "timeOff"]]);
+  const until = planStandingFill(input({ people, templates: new Map([["LATE", template("18:00", "00:00")]]), timeOff: [leave()] }));
+  assert.equal(until.add.length, 1);
+});
+
+test("a Sunday night shift looks at time off on the Monday after the week", () => {
+  const people = [person({ standingShifts: { ...emptyStandingShifts(), "7": "LATE" } })];
+  const plan = planStandingFill(
+    input({ people, openingHours: null, templates: new Map([["LATE", template("20:00", "02:00")]]), timeOff: [leave({ status: "pending", startDate: "2026-12-28", endDate: "2026-12-28" })] }),
+  );
+  assert.deepEqual(plan.skipped.map((item) => item.reason), ["timeOffWaiting"]);
+});
+
+test("stops at the person's max weekly hours, counting the shifts they already have and the ones it adds", () => {
+  // 7.5 paid hours a shift: three fit in 24 hours, a fourth would make 30
+  const plan = planStandingFill(input({ openingHours: null, people: [person({ maxWeeklyHours: 24, standingShifts: EVERY_DAY })] }));
+  assert.deepEqual(plan.add.map((item) => item.date), ["2026-12-21", "2026-12-22", "2026-12-23"]);
+  assert.equal(plan.skipped.length, 4);
+  assert.deepEqual(plan.skipped[0], { date: "2026-12-24", staffId: "A", templateId: "OPEN", reason: "maxHours", detail: "would be 30h this week, over their 24h limit" });
+  // A Saturday shift already on the roster takes its share first
+  const withSaturday = planStandingFill(input({ openingHours: null, people: [person({ maxWeeklyHours: 24, standingShifts: EVERY_DAY })], shifts: [onRoster("2026-12-26")] }));
+  assert.deepEqual(withSaturday.add.map((item) => item.date), ["2026-12-21", "2026-12-22"]);
+  // A sick call and last week's shifts don't count toward this week's hours
+  const away = planStandingFill(
+    input({ openingHours: null, people: [person({ maxWeeklyHours: 24, standingShifts: EVERY_DAY })], shifts: [onRoster("2026-12-26", "09:00", "17:00", { absence: { reason: "sick" } }), onRoster("2026-12-18")] }),
+  );
+  assert.equal(away.add.length, 3);
+  assert.equal(planStandingFill(input({ people: [person({ maxWeeklyHours: 22.5 })] })).add.length, 3, "exactly at the limit is fine");
+});
+
+test("never adds a day that breaks a must fix rule, and says which one", () => {
+  // Hospitality part timers must have 2 days off a week, so the 6th and 7th day are left out
+  const plan = planStandingFill(input({ awardCode: "MA000009", openingHours: null, people: [person({ employmentType: "partTime", standingShifts: EVERY_DAY })] }));
+  assert.equal(plan.add.length, 5);
+  assert.deepEqual(plan.skipped.map((item) => [item.date, item.reason]), [["2026-12-26", "rosterRule"], ["2026-12-27", "rosterRule"]]);
+  assert.match(plan.skipped[0]!.detail!, /Only 1 day off this week/);
+  // The same week with no award set has no award rules to break
+  assert.equal(planStandingFill(input({ openingHours: null, people: [person({ employmentType: "partTime", standingShifts: EVERY_DAY })] })).add.length, 7);
+});
+
+test("last week's shifts count: a Retail run of 6 days in a row is never made 7", () => {
+  const lastWeek = ["2026-12-17", "2026-12-18", "2026-12-19", "2026-12-20"].map((date) => onRoster(date));
+  const people = [person({ standingShifts: { ...emptyStandingShifts(), "1": "OPEN", "2": "OPEN", "3": "OPEN", "5": "OPEN" } })];
+  const plan = planStandingFill(input({ awardCode: "MA000004", people, shifts: lastWeek }));
+  assert.deepEqual(plan.add.map((item) => item.date), ["2026-12-21", "2026-12-22", "2026-12-25"]);
+  assert.deepEqual(plan.skipped.map((item) => [item.date, item.reason]), [["2026-12-23", "rosterRule"]]);
+  assert.match(plan.skipped[0]!.detail!, /7 in a row/);
+});
+
+test("next week counts: a late Sunday shift that leaves too little rest before Monday is skipped", () => {
+  const people = [person({ employmentType: "fullTime", standingShifts: { ...emptyStandingShifts(), "7": "CLOSE" } })];
+  const templates: TemplateMap = new Map([["CLOSE", template("15:00", "23:30")]]);
+  const monday = onRoster("2026-12-28", "06:00", "14:00");
+  const plan = planStandingFill(input({ awardCode: "MA000119", openingHours: null, people, templates, shifts: [monday] }));
+  assert.deepEqual(plan.skipped.map((item) => item.reason), ["rosterRule"]);
+  assert.match(plan.skipped[0]!.detail!, /Only 6h 30m/);
+  assert.equal(planStandingFill(input({ awardCode: "MA000119", openingHours: null, people, templates })).add.length, 1);
+});
+
+test("a rule that only needs checking doesn't stop a fill", () => {
+  // Retail: a 7.5 hour shift with no unpaid break is a check
+  const templates: TemplateMap = new Map([["OPEN", template("07:00", "14:30", 0)], ["MID", template("11:00", "18:30", 0)]]);
+  assert.equal(planStandingFill(input({ awardCode: "MA000004", templates })).add.length, 3);
+});
+
+test("a rule already broken doesn't stop a day that makes it no worse", () => {
+  // Restaurant full timer already rostered with 5 hours rest between Monday night and Tuesday morning
+  const shifts = [onRoster("2026-12-21", "15:00", "23:59"), onRoster("2026-12-22", "05:00", "13:00")];
+  const people = [person({ employmentType: "fullTime", standingShifts: { ...emptyStandingShifts(), "4": "OPEN" } })];
+  assert.equal(planStandingFill(input({ awardCode: "MA000119", people, shifts })).add.length, 1);
+});
+
+test("skips a shift that would run into another of their own", () => {
+  const people = [person({ standingShifts: { ...emptyStandingShifts(), "2": "OPEN" } })];
+  const plan = planStandingFill(input({ people, shifts: [onRoster("2026-12-21", "22:00", "08:00")] }));
+  assert.deepEqual(plan.skipped.map((item) => item.reason), ["overlap"]);
+});
+
+test("the words for skipped shifts name every reason in plain English", () => {
+  const skip = (reason: FillSkipReason, detail?: string): SkippedShift => ({ date: "2026-12-23", staffId: "A", templateId: "OPEN", reason, ...(detail ? { detail } : {}) });
+  assert.equal(fillSkipCounts([skip("filled"), skip("timeOffWaiting"), skip("filled")]), "2 already filled, 1 on time off still waiting for an answer");
+  assert.equal(fillSkipWords(skip("timeOffWaiting")), "asked for time off, not answered yet");
+  assert.equal(fillSkipWords(skip("maxHours", "would be 40h this week, over their 38h limit")), "it would take them past their max weekly hours (would be 40h this week, over their 38h limit)");
+  assert.deepEqual(fillSkipsToName([skip("past"), skip("closed"), skip("filled"), skip("today"), skip("rosterRule")]).map((item) => item.reason), ["today", "rosterRule"]);
 });

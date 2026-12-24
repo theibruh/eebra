@@ -19,8 +19,8 @@ import type {
 } from "@eebra/core/types";
 import { measureShift } from "@eebra/core/shift-math";
 import { WEEKDAY_NAMES, addDays, isCalendarDate, isWithinWeek, isoWeekday, weekDates } from "@eebra/core/roster-week";
-import { fillCellKey, planStandingFill, type SkippedShift } from "@eebra/core/standing-shifts";
-import { dayOffPatternThatCounts, staffWageExtrasOf } from "@eebra/core/staff-wage-settings";
+import { planStandingFill, type SkippedShift } from "@eebra/core/standing-shifts";
+import { staffWageExtrasOf } from "@eebra/core/staff-wage-settings";
 import {
   PUBLISH_HISTORY_PAGE_SIZE,
   buildPublishHistoryEntry,
@@ -291,54 +291,32 @@ function toNearbyShift(record: RosterShiftRecord) {
   };
 }
 
-export const rostersRouter = Router({ mergeParams: true });
-rostersRouter.use(requireStoreAccess);
-
-rostersRouter.get("/:weekStart", async (req, res) => {
-  const weekStart = checkWeekStart(req.params.weekStart, res);
-  if (!weekStart) return;
-
-  const store = readGatedStore(res);
+// The week, the weeks around it, and who is away or unavailable. The week load sends this to the browser and the fill
+// plans from it, so the browser's "It will skip" line and the fill itself always work from the same things.
+async function readWeekAndAround(storePartition: string, weekStart: string, consistent = false) {
   const headerKey = rosterHeaderKey(weekStart);
   const weekShiftPrefix = `${headerKey}#SHIFT#`;
-  const firstWeek = addDays(weekStart, -7 * NEARBY_WEEKS_BEFORE);
-  const lastWeek = addDays(weekStart, 7);
-
-  // One Query over every week from firstWeek to lastWeek. The week start day is locked once rosters exist,
-  // so every week key in this range is one of those weeks. "~" sorts after "#", so the last week's shifts are in.
-  const weekEnd = addDays(weekStart, 6);
+  // The morning after the week too: an overnight shift on the last day runs into it
+  const dayAfter = addDays(weekStart, 7);
+  const between = (fromKey: string, toKey: string): QueryCommandInput => ({
+    TableName: rosterTableName,
+    KeyConditionExpression: "PK = :storePartition AND SK BETWEEN :fromKey AND :toKey",
+    ExpressionAttributeValues: { ":storePartition": storePartition, ":fromKey": fromKey, ":toKey": toKey },
+    ...(consistent ? { ConsistentRead: true } : {}),
+  });
   const [items, requestItems, availabilityItems] = await Promise.all([
-    queryEvery<RosterRecord | RosterShiftRecord>({
-      TableName: rosterTableName,
-      KeyConditionExpression: "PK = :storePartition AND SK BETWEEN :fromKey AND :toKey",
-      ExpressionAttributeValues: {
-        ":storePartition": `STORE#${store.storeId}`,
-        ":fromKey": rosterHeaderKey(firstWeek),
-        ":toKey": `${rosterHeaderKey(lastWeek)}#~`,
-      },
-    }),
-    // Time off that touches this week. A request is at most a year long, so it started no earlier than that before the week.
-    queryEvery<StaffRequestRecord>({
-      TableName: rosterTableName,
-      KeyConditionExpression: "PK = :storePartition AND SK BETWEEN :fromKey AND :toKey",
-      ExpressionAttributeValues: {
-        ":storePartition": `STORE#${store.storeId}`,
-        ":fromKey": `REQUEST#${addDays(weekStart, -366)}`,
-        ":toKey": `REQUEST#${weekEnd}#~`,
-      },
-    }),
+    // One Query from three weeks before to the week after. The week start day is locked once rosters exist, so every
+    // week key in this range is one of those weeks. "~" sorts after "#", so the last week's shifts are in.
+    queryEvery<RosterRecord | RosterShiftRecord>(
+      between(rosterHeaderKey(addDays(weekStart, -7 * NEARBY_WEEKS_BEFORE)), `${rosterHeaderKey(dayAfter)}#~`),
+    ),
+    // Time off that touches these days. A request is at most a year long, so it started no earlier than that before the week.
+    queryEvery<StaffRequestRecord>(between(`REQUEST#${addDays(weekStart, -366)}`, `REQUEST#${dayAfter}#~`)),
     // Approved weekly availability. Pending and closed changes don't count for the roster.
-    queryEvery<AvailabilityRecord>({
-      TableName: rosterTableName,
-      KeyConditionExpression: "PK = :storePartition AND SK BETWEEN :fromKey AND :toKey",
-      ExpressionAttributeValues: {
-        ":storePartition": `STORE#${store.storeId}`,
-        ":fromKey": "AVAIL#",
-        ":toKey": "AVAIL#~",
-      },
-    }),
+    queryEvery<AvailabilityRecord>(between("AVAIL#", "AVAIL#~")),
   ]);
-  // Per person, the pattern in force at the start of the week plus any that start during it
+
+  // Per person, the pattern in force at the start of the week plus any that start up to the morning after it
   const inForceFrom = new Map<string, string>();
   for (const record of availabilityItems) {
     if (record.status !== "approved" || record.effectiveFrom > weekStart) continue;
@@ -349,12 +327,11 @@ rostersRouter.get("/:weekStart", async (req, res) => {
     .filter(
       (record) =>
         record.status === "approved" &&
-        // The day after the week too: an overnight shift on the last day is checked into that morning
-        record.effectiveFrom <= addDays(weekEnd, 1) &&
+        record.effectiveFrom <= dayAfter &&
         (record.effectiveFrom > weekStart || inForceFrom.get(record.staffId) === record.effectiveFrom),
     )
     .map((record) => ({ staffId: record.staffId, effectiveFrom: record.effectiveFrom, days: record.days }));
-  // Waiting and approved requests show on the grid. Rejected and cancelled ones are over.
+  // Waiting and approved requests. Rejected and cancelled ones are over.
   const timeOff = requestItems
     .filter((request) => isActiveStatus(request.status) && request.endDate >= weekStart)
     .map((request) => ({
@@ -367,10 +344,25 @@ rostersRouter.get("/:weekStart", async (req, res) => {
       shortNotice: request.shortNotice,
     }));
 
-  const header = items.find((item): item is RosterRecord => item.SK === headerKey);
   const allShifts = items.filter((item): item is RosterShiftRecord => item.SK.includes("#SHIFT#"));
-  const shifts = allShifts.filter((shift) => shift.SK.startsWith(weekShiftPrefix));
-  const otherShifts = allShifts.filter((shift) => !shift.SK.startsWith(weekShiftPrefix));
+  return {
+    header: items.find((item): item is RosterRecord => item.SK === headerKey),
+    shifts: allShifts.filter((shift) => shift.SK.startsWith(weekShiftPrefix)),
+    otherShifts: allShifts.filter((shift) => !shift.SK.startsWith(weekShiftPrefix)),
+    timeOff,
+    availability,
+  };
+}
+
+export const rostersRouter = Router({ mergeParams: true });
+rostersRouter.use(requireStoreAccess);
+
+rostersRouter.get("/:weekStart", async (req, res) => {
+  const weekStart = checkWeekStart(req.params.weekStart, res);
+  if (!weekStart) return;
+
+  const store = readGatedStore(res);
+  const { header, shifts, otherShifts, timeOff, availability } = await readWeekAndAround(`STORE#${store.storeId}`, weekStart);
   const dayBefore = addDays(weekStart, -1);
 
   res.json({
@@ -388,7 +380,7 @@ rostersRouter.get("/:weekStart", async (req, res) => {
       .filter((shift) => shift.crossesMidnight),
     // Every shift from three weeks before this week to the end of the week after, for the wage estimate
     nearbyShifts: otherShifts.map(toNearbyShift),
-    // Approved and waiting time off that touches this week, for the blocked days on the grid
+    // Approved and waiting time off that touches this week or the morning after it, for the blocked days on the grid
     timeOff,
     // Approved availability patterns in force this week (and from the morning after it), for the roster's
     // outside availability warnings and the fill banner
@@ -752,9 +744,11 @@ async function writeFilledShift(
   }
 }
 
-// Copies each person's standing shifts into the week's empty cells. Shifts already there are never replaced,
-// and closed days, past days, rostered days off, approved time off, shifts outside approved availability and
-// deleted templates are skipped. Returns what was added and what was skipped.
+// Copies each person's standing shifts into the week's empty cells, from tomorrow on. Shifts already there are never
+// replaced, and a shift is skipped for the same reasons Suggest cheapest roster would not use it (planStandingFill):
+// time off approved or waiting, availability, day off, max hours, an overlap, or a must fix roster rule. Returns what
+// was added and what was skipped, with why. Another manager's edit to a different day in the same second is not seen,
+// so the week can still end up past someone's hours; the roster shows that as a warning, as for any edit.
 rostersRouter.post("/:weekStart/fill", async (req, res) => {
   const weekStart = checkWeekStart(req.params.weekStart, res);
   if (!weekStart) return;
@@ -769,81 +763,49 @@ rostersRouter.post("/:weekStart/fill", async (req, res) => {
 
   const store = readGatedStore(res);
   const storePartition = `STORE#${store.storeId}`;
-  const weekEnd = addDays(weekStart, 6);
-  const [headerLookup, staffItems, templateItems, weekShifts, requestItems, availabilityItems] = await Promise.all([
-    rosterDocClient.send(
-      new GetCommand({ TableName: rosterTableName, Key: { PK: storePartition, SK: rosterHeaderKey(weekStart) } }),
-    ),
+  // Read as they are right now, so a shift or a time off answer saved a moment ago counts
+  const [around, staffItems, templateItems] = await Promise.all([
+    readWeekAndAround(storePartition, weekStart, true),
     queryEvery<StaffRecord>({
       TableName: rosterTableName,
       KeyConditionExpression: "PK = :storePartition AND begins_with(SK, :prefix)",
       ExpressionAttributeValues: { ":storePartition": storePartition, ":prefix": "STAFF#" },
+      ConsistentRead: true,
     }),
     queryEvery<ShiftTemplateRecord>({
       TableName: rosterTableName,
       KeyConditionExpression: "PK = :storePartition AND begins_with(SK, :prefix)",
       ExpressionAttributeValues: { ":storePartition": storePartition, ":prefix": "TEMPLATE#" },
     }),
-    queryEvery<RosterShiftRecord>({
-      TableName: rosterTableName,
-      KeyConditionExpression: "PK = :storePartition AND begins_with(SK, :prefix)",
-      ExpressionAttributeValues: { ":storePartition": storePartition, ":prefix": `${rosterHeaderKey(weekStart)}#SHIFT#` },
-    }),
-    // Time off that touches this week (a request is at most a year long). Only approved ones stop a fill.
-    queryEvery<StaffRequestRecord>({
-      TableName: rosterTableName,
-      KeyConditionExpression: "PK = :storePartition AND SK BETWEEN :fromKey AND :toKey",
-      ExpressionAttributeValues: {
-        ":storePartition": storePartition,
-        ":fromKey": `REQUEST#${addDays(weekStart, -366)}`,
-        ":toKey": `REQUEST#${weekEnd}#~`,
-      },
-    }),
-    queryEvery<AvailabilityRecord>({
-      TableName: rosterTableName,
-      KeyConditionExpression: "PK = :storePartition AND begins_with(SK, :prefix)",
-      ExpressionAttributeValues: { ":storePartition": storePartition, ":prefix": "AVAIL#" },
-    }),
   ]);
 
-  if ((headerLookup.Item as RosterRecord | undefined)?.status === "locked") {
+  if (around.header?.status === "locked") {
     res.status(409).json({ error: LOCKED_MESSAGE });
     return;
   }
 
   const templates = new Map(templateItems.map((template) => [template.templateId, template]));
   const plan = planStandingFill({
-    days: weekDates(weekStart),
+    weekStart,
     today: todayReading.today,
+    awardCode: store.awardCode ?? null,
     openingHours: store.openingHours ?? null,
-    // A standing shift never lands on someone's rostered day off
-    staff: staffItems.map((member) => ({
-      staffId: member.staffId,
-      standingShifts: member.standingShifts,
-      dayOffPattern: dayOffPatternThatCounts(
-        store.awardCode ?? null,
-        member.employmentType ?? null,
-        staffWageExtrasOf(member).dayOffPattern,
-      ),
-    })),
+    people: staffItems.map((member) => {
+      const extras = staffWageExtrasOf(member);
+      return {
+        staffId: member.staffId,
+        standingShifts: member.standingShifts,
+        dateOfBirth: member.dateOfBirth,
+        employmentType: member.employmentType ?? null,
+        maxWeeklyHours: member.maxWeeklyHours ?? null,
+        isShiftworker: extras.isShiftworker,
+        dayOffPattern: extras.dayOffPattern,
+      };
+    }),
     templates,
-    filledCells: new Set(weekShifts.map((shift) => fillCellKey(shift.date, shift.staffId))),
-    // Approved leave and can't work requests: the person is away, so their usual shift is not copied in
-    timeOff: requestItems
-      .filter((request) => request.status === "approved" && request.endDate >= weekStart)
-      .map((request) => ({
-        requestId: request.requestId,
-        staffId: request.staffId,
-        kind: request.kind,
-        startDate: request.startDate,
-        endDate: request.endDate,
-        status: request.status,
-        shortNotice: request.shortNotice,
-      })),
-    // Every approved pattern: the latest one started by each day is the one in force that day
-    availability: availabilityItems
-      .filter((record) => record.status === "approved")
-      .map((record) => ({ staffId: record.staffId, effectiveFrom: record.effectiveFrom, days: record.days })),
+    shifts: [...around.shifts, ...around.otherShifts],
+    timeOff: around.timeOff,
+    availability: around.availability,
   });
 
   const skipped: SkippedShift[] = [...plan.skipped];

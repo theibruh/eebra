@@ -6,7 +6,8 @@ import { localMomentIn, type StoreTimeZone } from "@eebra/core/kiosk";
 import { costRosterWeek } from "@eebra/core/roster-cost";
 import { addDays, isCalendarDate, weekDates, weekStartFor } from "@eebra/core/roster-week";
 import { ABSENCE_REASON_LABELS, isWorkedShift } from "@eebra/core/shift-absence";
-import { formatClockTime, formatDuration } from "@eebra/core/shift-math";
+import { rosterUsedWords, type RosteredShift } from "@eebra/core/rostered-side";
+import { formatClockTime, formatDuration, measureShift } from "@eebra/core/shift-math";
 import { AppFrame } from "../components/AppFrame";
 import { OwnerContact } from "../components/OwnerContact";
 import { StorePicker } from "../components/StorePicker";
@@ -14,13 +15,11 @@ import { useOwnerStores } from "../hooks/use-owner-stores";
 import { dayLabel, formatDay, localToday } from "../dates";
 import {
   fetchClockTimes,
-  fetchRosterWeek,
   fetchShiftTemplates,
   fetchStaff,
   type ClockTimeDecisionView,
   type ClockTimeRecordView,
   type ClockTimesWeekView,
-  type RosterWeekView,
   type ShiftTemplateView,
   type StaffView,
 } from "../api-client";
@@ -28,7 +27,7 @@ import "./stores-page.css";
 import "./roster-page.css";
 import "./times-page.css";
 
-// Clock times for a store's week: each person's rostered shift against what they clocked, the flags and decisions
+// Clock times for a store's week: each person's rostered shift (as published, or the draft until then) against what they clocked, the flags and decisions
 // on each record, the hours paid once decisions are applied, and the week costed from clocked times next to the
 // roster's estimate. Worked out in the browser; nothing about money is stored.
 
@@ -40,11 +39,10 @@ interface WeekLoad {
   failure: string;
   staff: StaffView[];
   templates: ShiftTemplateView[];
-  roster: RosterWeekView | null;
   times: ClockTimesWeekView | null;
 }
 
-const NO_LOAD: WeekLoad = { key: "", phase: "loading", failure: "", staff: [], templates: [], roster: null, times: null };
+const NO_LOAD: WeekLoad = { key: "", phase: "loading", failure: "", staff: [], templates: [], times: null };
 
 const MONEY = new Intl.NumberFormat("en-AU", { style: "currency", currency: "AUD" });
 function formatCents(cents: number): string {
@@ -92,6 +90,12 @@ function clockedWords(zone: StoreTimeZone, record: ClockTimeRecordView): string 
   const finish = record.outAt ? timeWords(zone, record.outAt) : record.status === "open" && !record.forgotten ? "now" : "no clock out";
   const breaks = record.breaks.map((piece) => `${timeWords(zone, piece.startAt)} to ${piece.endAt ? timeWords(zone, piece.endAt) : "now"}`);
   return `${timeWords(zone, record.inAt)} to ${finish}${breaks.length > 0 ? `, ${breaks.length === 1 ? "break" : "breaks"} ${breaks.join(" and ")}` : ""}`;
+}
+
+// "9am to 5pm (7h 30m)"
+function shiftWords(shift: RosteredShift): string {
+  const { paidMinutes } = measureShift(shift.startTime, shift.endTime, shift.unpaidBreakMinutes);
+  return `${formatClockTime(shift.startTime)} to ${formatClockTime(shift.endTime)} (${formatDuration(paidMinutes)})`;
 }
 
 interface Flag {
@@ -149,10 +153,10 @@ export function TimesPage() {
     let abandoned = false;
     // A reload of the week on screen keeps it showing until the new answer lands
     setLoad((current) => (current.key === key && current.phase === "ready" ? current : { ...NO_LOAD, key }));
-    Promise.all([fetchStaff(selectedStoreId), fetchShiftTemplates(selectedStoreId), fetchRosterWeek(selectedStoreId, weekStart), fetchClockTimes(selectedStoreId, weekStart)])
-      .then(([staff, templates, roster, times]) => {
+    Promise.all([fetchStaff(selectedStoreId), fetchShiftTemplates(selectedStoreId), fetchClockTimes(selectedStoreId, weekStart)])
+      .then(([staff, templates, times]) => {
         if (abandoned) return;
-        setLoad({ key, phase: "ready", failure: "", staff: [...staff].sort((left, right) => left.fullName.localeCompare(right.fullName)), templates, roster, times });
+        setLoad({ key, phase: "ready", failure: "", staff: [...staff].sort((left, right) => left.fullName.localeCompare(right.fullName)), templates, times });
       })
       .catch((caught: unknown) => {
         if (abandoned) return;
@@ -173,13 +177,13 @@ export function TimesPage() {
     return () => document.removeEventListener("visibilitychange", onVisible);
   }, []);
 
-  const ready = load.key === key && load.phase === "ready" && load.roster !== null && load.times !== null;
+  const ready = load.key === key && load.phase === "ready" && load.times !== null;
   const zone = load.times?.timeZone ?? null;
 
   const estimates = useMemo(() => {
-    if (!ready || !chosenStore || !zone || !load.roster || !load.times) return null;
+    if (!ready || !chosenStore || !zone || !load.times) return null;
     const templatePaidMinutes = new Map(load.templates.map((template) => [template.templateId, template.paidMinutes]));
-    const shifts = [...load.roster.shifts, ...load.roster.nearbyShifts];
+    const { shifts, notPublished } = load.times;
     const base = { store: chosenStore, weekStart, people: load.staff, shifts, templatePaidMinutes };
     const nowMillis = Date.parse(load.times.serverTime);
     const rostered = costRosterWeek(base);
@@ -188,6 +192,7 @@ export function TimesPage() {
       zone,
       records: load.times.records.map(toPayRecord),
       decisions: load.times.decisions,
+      rosterTicks: [...shifts, ...notPublished],
       today: localMomentIn(zone, nowMillis).date,
       nowMillis,
     });
@@ -198,7 +203,9 @@ export function TimesPage() {
   const nameOf = new Map(load.staff.map((member) => [member.staffId, member.fullName]));
   const records = ready ? load.times!.records : [];
   const decisions = ready ? load.times!.decisions : [];
-  const rosterShifts = ready ? load.roster!.shifts : [];
+  const rosterShifts = ready ? load.times!.shifts.filter((shift) => days.includes(shift.date)) : [];
+  const rosterWeek = ready ? load.times!.rosterWeek : null;
+  const rosterWords = rosterWeek ? rosterUsedWords([{ ...rosterWeek, hasShifts: rosterShifts.length > 0 }]) : "";
   const missing = ready && zone && estimates ? shiftsWithNoClockIn(zone, rosterShifts, records.map(toPayRecord), estimates.nowMillis) : [];
   // Only this week's days: the records either side are read for the estimate
   const waitingCount = records.filter((record) => days.includes(record.date)).reduce(
@@ -223,9 +230,10 @@ export function TimesPage() {
             const shift = dayShifts.find((candidate) => candidate.staffId === entry.staffId);
             const mine = dayRecords.filter((record) => record.staffId === entry.staffId).sort((left, right) => left.inAt.localeCompare(right.inAt));
             const noClockIn = missing.some((gap) => gap.staffId === entry.staffId && gap.date === date);
-            let rosteredText = "Not rostered";
+            const addedSince = load.times!.notPublished.find((candidate) => candidate.staffId === entry.staffId && candidate.date === date);
+            let rosteredText = addedSince ? `Not on the published roster. Added since: ${shiftWords(addedSince)}` : "Not rostered";
             if (shift && !isWorkedShift(shift)) rosteredText = `Away: ${ABSENCE_REASON_LABELS[shift.absence!.reason]}`;
-            else if (shift) rosteredText = `${formatClockTime(shift.startTime)} to ${formatClockTime(shift.endTime)} (${formatDuration(shift.paidMinutes)})`;
+            else if (shift) rosteredText = shiftWords(shift);
             return (
               <li key={entry.staffId} className="timesPerson">
                 <p className="timesName">
@@ -300,7 +308,7 @@ export function TimesPage() {
         <p className="timesCostValue">{formatCents(estimates.clocked.cost.weekCents)}</p>
         <p className="timesCostLine">Plus super {formatCents(estimates.clocked.cost.superCents)}</p>
         <p className="timesCostLine">
-          Roster estimate {formatCents(estimates.rostered.weekCents)}, difference {difference >= 0 ? "+" : "\u2212"}
+          {rosterWeek?.source === "published" ? "Published roster" : "Draft roster"} estimate {formatCents(estimates.rostered.weekCents)}, difference {difference >= 0 ? "+" : "\u2212"}
           {formatCents(Math.abs(difference))}
         </p>
       </div>
@@ -395,6 +403,7 @@ export function TimesPage() {
                   <Link to="/inbox">Open the inbox</Link>
                 </p>
               )}
+              {rosterWords !== "" && <p className="timesQuiet">{rosterWords}</p>}
               {storeCostable && estimates && (
                 <div className="timesNotes">
                   {estimates.clocked.usesRosterForLaterDays && (

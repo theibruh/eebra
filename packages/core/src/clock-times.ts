@@ -197,15 +197,17 @@ interface RosterCellShape {
 
 // The roster shift a person is held to on one day. Once a week is published, staff see the published copy,
 // so its times win over an unpublished draft edit (moved from 9:00 to 12:00 but not published: they were told 9:00).
-// The draft still decides two things: a sick call on the day (they aren't rostered to work it), and a shift
-// added after publishing that has no published copy yet (someone called in to cover today).
+// The draft still decides three things: a sick call on the day (they aren't rostered to work it), a shift added
+// after publishing that has no published copy yet, and a shift covering for someone away, even when it replaced
+// their own published one that day: the hours they cover are the ones they were asked to work (rostered-side.ts
+// counts it the same way).
 // A week never published uses its draft.
 export function rosterCandidateFor(
-  draft: (RosterCellShape & { absence?: unknown }) | null,
+  draft: (RosterCellShape & { absence?: unknown; coversStaffId?: string | null }) | null,
   published: RosterCellShape | null,
 ): RosteredCandidate | null {
   const absent = draft !== null && draft.absence !== undefined && draft.absence !== null;
-  const source = absent ? draft : published ?? draft;
+  const source = absent || draft?.coversStaffId ? draft : published ?? draft;
   if (!source) return null;
   return {
     date: source.date,
