@@ -75,6 +75,7 @@ export interface Reply {
   // Parsed JSON, or null when the body was empty or not JSON
   body: any;
   text: string;
+  headers: Headers;
 }
 
 interface CallOptions {
@@ -104,7 +105,7 @@ export async function call(method: string, path: string, options: CallOptions = 
   } catch {
     parsed = null;
   }
-  return { status: response.status, body: parsed, text };
+  return { status: response.status, body: parsed, text, headers: response.headers };
 }
 
 // ---------------------------------------------------------------- seeding

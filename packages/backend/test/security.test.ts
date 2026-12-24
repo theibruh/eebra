@@ -25,6 +25,17 @@ describe("tenant isolation and roles", () => {
   });
   afterEach(() => assert.deepEqual(takeErrors(), []));
 
+  it("tells browsers never to keep a copy of any reply, signed in or refused, and doesn't name the server software", async () => {
+    for (const route of allRoutes(world)) {
+      for (const token of [world.a.owner.token, null]) {
+        const { headers } = await send(route, token);
+        assert.equal(headers.get("cache-control"), "no-store", route.label);
+        assert.equal(headers.get("x-content-type-options"), "nosniff", route.label);
+        assert.equal(headers.get("x-powered-by"), null, route.label);
+      }
+    }
+  });
+
   it("refuses every route without a token", async () => {
     const before = snapshot();
     for (const route of allRoutes(world)) {
