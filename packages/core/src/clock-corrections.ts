@@ -2,8 +2,8 @@ import { AWARDS } from "./awards/base-rate.ts";
 import type { AwardCode } from "./awards/award-types.ts";
 import type { DecisionChoice } from "./clock-inbox.ts";
 import { momentWords, timeWords } from "./clock-inbox.ts";
-import { recordPay, type PayClockRecord, type PayDecision } from "./clock-pay.ts";
-import { breakWords, decisionsNeeded, earlyStartMinutes, isUnpaidBreak, lateFinishMinutes, type BreakKind, type ClockBreak, type DecisionKind } from "./clock-times.ts";
+import { SAME_SHIFT_GAP_MINUTES, recordPay, type PayClockRecord, type PayDecision } from "./clock-pay.ts";
+import { PAID_BREAK_UNDER_MINUTES, breakWords, decisionsNeeded, earlyStartMinutes, isStaleOpen, isUnpaidBreak, lateFinishMinutes, type BreakKind, type ClockBreak, type DecisionKind } from "./clock-times.ts";
 import { localMomentIn, utcFromLocal, type StoreTimeZone } from "./kiosk.ts";
 import { addDays, isCalendarDate } from "./roster-week.ts";
 import { mealBreakNeededFor } from "./roster-rules.ts";
@@ -177,14 +177,82 @@ export function countsAsMealBreak(awardCode: AwardCode, startAt: string, piece: 
   return minutes >= award.breaks.mealBreakMinMinutes && Date.parse(piece.startAt) >= opensAt;
 }
 
-// Whether a paid record is long enough for the store's award to require a meal break and has none that counts.
-// No award, or a Retail shiftworker (whose meal breaks are paid ones): never.
-export function mealBreakMissing(record: PayClockRecord, decisions: readonly PayDecision[], awardCode: AwardCode | null, isShiftworker: boolean, nowMillis: number): boolean {
+// Another clock record of the person, as it counts now
+export interface ShiftSibling {
+  record: PayClockRecord;
+  decisions: readonly PayDecision[];
+}
+
+interface RunPiece extends ShiftSibling {
+  start: number;
+  end: number;
+  paidMinutes: number;
+}
+
+// The records that are one shift with this one, in time order: the same rostered shift, with gaps no longer than pay
+// joins (clockedShifts in clock-pay.ts). Someone who clocked back in and is still working is its last piece.
+// Empty when the record itself isn't paid.
+function shiftRun(record: PayClockRecord, decisions: readonly PayDecision[], siblings: readonly ShiftSibling[], nowMillis: number): RunPiece[] {
+  const same = siblings.filter(
+    (one) => record.rostered !== null && one.record.timeId !== record.timeId && one.record.staffId === record.staffId && one.record.rostered?.startAt === record.rostered.startAt,
+  );
+  const pieces = [{ record, decisions }, ...same].flatMap((one): RunPiece[] => {
+    const pay = recordPay(one.record, one.decisions, nowMillis);
+    if (pay.status === "paid" && pay.paidMinutes > 0) return [{ ...one, start: Date.parse(pay.paidStartAt!), end: Date.parse(pay.paidEndAt!), paidMinutes: pay.paidMinutes }];
+    if (pay.status === "stillIn" && one.record !== record && !isStaleOpen(one.record, nowMillis)) return [{ ...one, start: Date.parse(one.record.inAt), end: Infinity, paidMinutes: 0 }];
+    return [];
+  });
+  pieces.sort((left, right) => left.start - right.start);
+  let run: RunPiece[] = [];
+  let runEnd = 0;
+  for (const piece of pieces) {
+    if (run.length > 0 && piece.start - runEnd > SAME_SHIFT_GAP_MINUTES * MINUTE) {
+      if (run.some((one) => one.record === record)) return run;
+      run = [];
+    }
+    runEnd = run.length === 0 ? piece.end : Math.max(runEnd, piece.end);
+    run.push(piece);
+  }
+  return run.some((one) => one.record === record) ? run : [];
+}
+
+// When the shift this record belongs to started: its own clock in, or that of an earlier record of the same shift
+export function shiftStartAt(record: PayClockRecord, decisions: readonly PayDecision[], siblings: readonly ShiftSibling[], nowMillis: number): string {
+  return shiftRun(record, decisions, siblings, nowMillis)[0]?.record.inAt ?? record.inAt;
+}
+
+// Whether to ask about a missing meal break on this record: its shift is long enough for the store's award to require
+// one and has none that counts. A shift clocked in pieces (out for lunch and back in) is read as one, the same as its
+// pay: the time between two pieces is a break, and it is asked about once, on the last piece, or on the piece that
+// already has an answer. No award, or a Retail shiftworker (whose meal breaks are paid ones): never.
+export function mealBreakMissing(
+  record: PayClockRecord,
+  decisions: readonly PayDecision[],
+  awardCode: AwardCode | null,
+  isShiftworker: boolean,
+  nowMillis: number,
+  siblings: readonly ShiftSibling[] = [],
+): boolean {
   if (awardCode === null) return false;
-  const pay = recordPay(record, decisions, nowMillis);
-  if (pay.status !== "paid") return false;
-  if (!mealBreakNeededFor(awardCode, isShiftworker, pay.paidMinutes)) return false;
-  return !record.breaks.some((piece) => countsAsMealBreak(awardCode, pay.paidStartAt!, { startAt: piece.startAt, endAt: piece.endAt ?? pay.paidEndAt! }));
+  const run = shiftRun(record, decisions, siblings, nowMillis);
+  if (run.length === 0) return false;
+  const answered = run.find((piece) => piece.decisions.some((made) => made.timeId === piece.record.timeId && made.kind === "noMealBreak"));
+  if ((answered ?? run[run.length - 1]!).record !== record) return false;
+  const shiftStart = new Date(run[0]!.start).toISOString();
+  let paid = 0;
+  let end = run[0]!.start;
+  for (const piece of run) {
+    const gap = (piece.start - end) / MINUTE;
+    if (gap > 0) {
+      if (countsAsMealBreak(awardCode, shiftStart, { startAt: new Date(end).toISOString(), endAt: new Date(piece.start).toISOString() })) return false;
+      if (gap < PAID_BREAK_UNDER_MINUTES) paid += gap;
+    }
+    const finish = Number.isFinite(piece.end) ? piece.end : nowMillis;
+    if (piece.record.breaks.some((one) => countsAsMealBreak(awardCode, shiftStart, { startAt: one.startAt, endAt: one.endAt ?? new Date(finish).toISOString() }))) return false;
+    paid += piece.paidMinutes;
+    end = Math.max(end, finish);
+  }
+  return mealBreakNeededFor(awardCode, isShiftworker, paid) !== null;
 }
 
 // When the award's extra for a missed meal break started on a shift, or null when the award pays none or the shift
@@ -206,6 +274,8 @@ export function questionsFor(
   decisions: readonly PayDecision[],
   store: { awardCode: AwardCode | null; windowMinutes: number; isShiftworker: boolean },
   nowMillis: number,
+  // The person's other records of the same rostered shift
+  siblings: readonly ShiftSibling[] = [],
 ): DecisionKind[] {
   if (record.notWorked) return [];
   const kinds: DecisionKind[] = record.added
@@ -215,7 +285,7 @@ export function questionsFor(
         store.windowMinutes,
       ).filter((kind) => kind !== "lateFinish" || !record.finishTyped);
   if (record.outAt === null) kinds.push("missingClockOut");
-  if (mealBreakMissing(record, decisions, store.awardCode, store.isShiftworker, nowMillis)) kinds.push("noMealBreak");
+  if (mealBreakMissing(record, decisions, store.awardCode, store.isShiftworker, nowMillis, siblings)) kinds.push("noMealBreak");
   return kinds;
 }
 
@@ -328,11 +398,11 @@ export function typedFrom(zone: StoreTimeZone, times: ClockTimes & { outAt: stri
 
 // "They had one": the times in force with the meal break nobody clocked added. Refused when it still wouldn't count
 // as the award's meal break, so the question never just comes back.
-export function planMealBreakAdded(zone: StoreTimeZone, awardCode: AwardCode, current: ClockTimes & { outAt: string }, startTime: string, endTime: string, nowMillis: number): TimesPlan {
+export function planMealBreakAdded(zone: StoreTimeZone, awardCode: AwardCode, current: ClockTimes & { outAt: string }, startTime: string, endTime: string, nowMillis: number, shiftStart: string = current.inAt): TimesPlan {
   const typed = typedFrom(zone, current);
   const plan = planTimes(zone, { ...typed, breaks: [...typed.breaks, { kind: "meal", startTime, endTime }] }, current, nowMillis);
   if (!plan.ok) return plan;
-  if (plan.times.breaks.some((piece) => countsAsMealBreak(awardCode, plan.times.inAt, { startAt: piece.startAt, endAt: piece.endAt! }))) return plan;
+  if (plan.times.breaks.some((piece) => countsAsMealBreak(awardCode, shiftStart, { startAt: piece.startAt, endAt: piece.endAt! }))) return plan;
   return { ok: false, message: "That's too short or too early in the shift to be their meal break. Check the times, or choose It wasn't given" };
 }
 

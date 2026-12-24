@@ -95,7 +95,7 @@ export function costReportWeeks(input: ReportInput): ReportWeek[] {
     const weekEnd = addDays(weekStart, 6);
     const base: RosterCostInput = { ...input, weekStart };
     const rostered = costRosterWeek(base);
-    const weekRecords = input.records.filter((record) => isWithinWeek(record.date, weekStart));
+    const weekRecords = input.records.filter((record) => !record.notWorked && isWithinWeek(record.date, weekStart));
     let clocked: ClockedWeekCost | null = null;
     let waitingRecords = 0;
     let undecidedRecords = 0;

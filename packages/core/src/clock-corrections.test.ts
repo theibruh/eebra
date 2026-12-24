@@ -19,7 +19,7 @@ import {
   type TimeCorrection,
   type TypedTimes,
 } from "./clock-corrections.ts";
-import { costClockedWeek, mealBreakExtraOf, mealBreakExtraWords, recordPay, shiftsWithNoClockIn, type ClockedWeekInput, type PayClockRecord } from "./clock-pay.ts";
+import { costClockedWeek, mealBreakExtraOf, mealBreakExtraWords, recordPay, shiftsWithNoClockIn, type ClockedWeekInput, type PayClockRecord, type PayDecision } from "./clock-pay.ts";
 import { utcFromLocal } from "./kiosk.ts";
 import { costRosterWeek, type RosterCostPerson } from "./roster-cost.ts";
 import { NO_WAGE_EXTRAS } from "./staff-wage-settings.ts";
@@ -358,4 +358,36 @@ test("the note only names an extra once the shift ran past the award's limit", (
   assert.deepEqual(mealBreakExtraFrom("MA000119", at(TUE, "09:00"), at(TUE, "17:00")), { at: at(TUE, "15:00"), percent: 50 });
   assert.equal(mealBreakExtraFrom("MA000119", at(TUE, "09:00"), at(TUE, "14:30")), null);
   assert.equal(mealBreakExtraFrom("MA000004", at(TUE, "09:00"), at(TUE, "17:00")), null);
+});
+
+test("a shift clocked in two pieces is asked about its meal break once, as one shift", () => {
+  const rostered = { ...saved().rostered!, startTime: "09:00", endTime: "17:20", startAt: at(TUE, "09:00"), endAt: at(TUE, "17:20") };
+  const piece = (timeId: string, from: string, to: string | null) =>
+    ({ ...inForce(saved({ timeId, inAt: at(TUE, from), outAt: to === null ? null : at(TUE, to), status: to === null ? "open" : "closed", breaks: [], rostered }), [], []) });
+  const during = Date.parse(at(TUE, "18:00"));
+  const store = { awardCode: "MA000119" as const, windowMinutes: 600, isShiftworker: false };
+  const asks = (one: ReturnType<typeof piece>, others: ReturnType<typeof piece>[], decisions: PayDecision[] = []) => questionsFor(one.record, decisions, store, during, others).includes("noMealBreak");
+
+  // Out for 20 minutes: too short to be the meal break, so the whole shift has none. Neither piece is long enough alone.
+  const morning = piece("T1", "09:00", "13:00");
+  const afternoon = piece("T2", "13:20", "17:20");
+  assert.equal(asks(morning, [afternoon]), false);
+  assert.equal(asks(afternoon, [morning]), true);
+  // An answer on the first piece stands for the shift, so the last one never asks again
+  const declined = { timeId: "T1", kind: "noMealBreak" as const, choice: "declined" as const, finishAt: null };
+  assert.equal(asks(afternoon, [{ ...morning, decisions: [declined] as never }]), false);
+  assert.equal(asks(morning, [afternoon], [declined]), true);
+
+  // Out for 45 minutes: that was the meal break
+  const long = piece("T3", "09:00", "14:00");
+  const back = piece("T4", "14:45", "17:20");
+  assert.equal(asks(long, []), true);
+  assert.equal(asks(long, [back]), false);
+  assert.equal(asks(back, [long]), false);
+  // Back in and still working: asked when they finish, not now
+  assert.equal(asks(long, [piece("T5", "14:10", null)]), false);
+  // More than an hour apart is a separate shift, the same as the pay reads it
+  assert.equal(asks(long, [piece("T6", "15:30", "17:20")]), true);
+  // Another day's or another person's record never counts
+  assert.equal(asks(long, [{ ...back, record: { ...back.record, staffId: "P9" } }]), true);
 });
