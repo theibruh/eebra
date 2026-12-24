@@ -96,6 +96,14 @@ export interface StoreRecord {
   policies?: SavedStorePolicies;
   // Kiosk clock in window and overstay minutes. Missing keys read as 10.
   kioskSettings?: SavedKioskSettings;
+  // Set while the store is removed: hidden everywhere, nothing deleted, taken off again by a restore
+  removedAt?: string;
+  removedByUserId?: string;
+  removedByEmail?: string;
+  // Set once deleting it for good has started. From then it can't be restored, only finished.
+  deletingSince?: string;
+  deletingByUserId?: string;
+  deletingByEmail?: string;
   createdAt: string;
   updatedAt: string;
 }
