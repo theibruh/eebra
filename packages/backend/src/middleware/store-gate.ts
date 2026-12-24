@@ -1,14 +1,12 @@
 import type { Request, Response, NextFunction } from "express";
-import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
-import { DynamoDBDocumentClient, GetCommand } from "@aws-sdk/lib-dynamodb";
+import { isRemovedStore } from "@eebra/core/store-removal";
 import type { StoreRecord } from "@eebra/core/types";
-
-const gateDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
-const gateTableName = process.env.EEBRA_TABLE_NAME!;
+import { REMOVED_STORE_MESSAGE, readStoreEvenRemoved } from "../live-stores";
 
 const STORE_ID_PATTERN = /^[0-9A-HJKMNP-TV-Z]{26}$/;
 
 // Runs before store scoped routes: role check, manager store scope, then proof the store is in the caller's org
+// and has not been removed. This is the one place a removed store is refused for all of them.
 export async function requireStoreAccess(req: Request, res: Response, next: NextFunction): Promise<void> {
   const caller = req.auth!;
   if (caller.role !== "owner" && caller.role !== "manager") {
@@ -29,19 +27,18 @@ export async function requireStoreAccess(req: Request, res: Response, next: Next
     return;
   }
 
-  const storeLookup = await gateDocClient.send(
-    new GetCommand({
-      TableName: gateTableName,
-      Key: { PK: `ORG#${caller.orgId}`, SK: `STORE#${storeId}` },
-    }),
-  );
-  if (!storeLookup.Item) {
+  const store = await readStoreEvenRemoved(caller.orgId, storeId);
+  if (!store) {
     res.status(404).json({ error: "Store not found" });
+    return;
+  }
+  if (isRemovedStore(store)) {
+    res.status(410).json({ error: REMOVED_STORE_MESSAGE });
     return;
   }
 
   res.locals.storeId = storeId;
-  res.locals.store = storeLookup.Item as StoreRecord;
+  res.locals.store = store;
   next();
 }
 

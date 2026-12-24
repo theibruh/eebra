@@ -19,8 +19,10 @@ import {
   LimitExceededException,
   TooManyRequestsException,
 } from "@aws-sdk/client-cognito-identity-provider";
+import { isRemovedStore } from "@eebra/core/store-removal";
 import type { UserRecord } from "@eebra/core/types";
 import { MANAGER_CEILING, SUPPORT_EMAIL } from "@eebra/core/constants";
+import { listStoresEvenRemoved } from "../live-stores";
 import { queryAllPages } from "../query-pages";
 import { clearLinksOfDeletedLogin, findLoginByEmail, isTransactionRefusal } from "../staff-logins";
 
@@ -47,7 +49,8 @@ interface ManagerView {
   invitedAt: string;
 }
 
-type StoreIdsOutcome = { ok: true; storeIds: string[] } | { ok: false; message: string };
+// removedStoreIds: the org's removed stores, which nobody can pick but a manager keeps for a restore
+type StoreIdsOutcome = { ok: true; storeIds: string[]; removedStoreIds: Set<string> } | { ok: false; message: string };
 
 function ownersOnly(req: Request, res: Response, next: NextFunction): void {
   if (req.auth?.role !== "owner") {
@@ -65,7 +68,11 @@ function readUserIdParam(req: Request): string | undefined {
   return rawUserId;
 }
 
-// The list must name at least one store, each a store in the caller's org, with no repeats
+async function readRemovedStoreIds(orgId: string): Promise<Set<string>> {
+  return new Set((await listStoresEvenRemoved(orgId)).filter(isRemovedStore).map((store) => store.storeId));
+}
+
+// The list must name at least one store, each a store in the caller's org that isn't removed, with no repeats
 async function readStoreIds(orgId: string, raw: unknown): Promise<StoreIdsOutcome> {
   if (!Array.isArray(raw) || raw.length === 0) {
     return { ok: false, message: "Pick at least one store" };
@@ -75,17 +82,16 @@ async function readStoreIds(orgId: string, raw: unknown): Promise<StoreIdsOutcom
   }
   const wanted = [...new Set(raw as string[])];
 
-  const orgStores = await queryAllPages<{ storeId: string }>(managerDocClient, {
-    TableName: managerTableName,
-    KeyConditionExpression: "PK = :orgPartition AND begins_with(SK, :storePrefix)",
-    ExpressionAttributeValues: { ":orgPartition": `ORG#${orgId}`, ":storePrefix": "STORE#" },
-    ProjectionExpression: "storeId",
-  });
-  const orgStoreIds = new Set(orgStores.map((item) => item.storeId));
+  const orgStores = await listStoresEvenRemoved(orgId);
+  const removedStoreIds = new Set(orgStores.filter(isRemovedStore).map((store) => store.storeId));
+  if (wanted.some((storeId) => removedStoreIds.has(storeId))) {
+    return { ok: false, message: "One of those stores was removed. Reload and pick again" };
+  }
+  const orgStoreIds = new Set(orgStores.map((store) => store.storeId));
   if (!wanted.every((storeId) => orgStoreIds.has(storeId))) {
     return { ok: false, message: "One of those stores is not in your organisation" };
   }
-  return { ok: true, storeIds: wanted };
+  return { ok: true, storeIds: wanted, removedStoreIds };
 }
 
 // Pages through every user in the org, so the count stays right as orgs grow
@@ -132,11 +138,12 @@ async function readCognitoStatus(email: string): Promise<ManagerStatus> {
   }
 }
 
-function toManagerView(record: UserRecord, status: ManagerStatus): ManagerView {
+// A removed store stays on the manager's record, so a restore gives it back, but is never shown
+function toManagerView(record: UserRecord, status: ManagerStatus, removedStoreIds: ReadonlySet<string>): ManagerView {
   return {
     userId: record.userId,
     email: record.email,
-    storeIds: record.storeIds,
+    storeIds: record.storeIds.filter((storeId) => !removedStoreIds.has(storeId)),
     status,
     invitedAt: record.createdAt,
   };
@@ -146,9 +153,9 @@ export const managersRouter = Router();
 managersRouter.use(ownersOnly);
 
 managersRouter.get("/", async (req, res) => {
-  const managers = await listOrgManagers(req.auth!.orgId);
+  const [managers, removedStoreIds] = await Promise.all([listOrgManagers(req.auth!.orgId), readRemovedStoreIds(req.auth!.orgId)]);
   const statuses = await readStatusesInBatches(managers);
-  const views = managers.map((record, index) => toManagerView(record, statuses[index] ?? "missing"));
+  const views = managers.map((record, index) => toManagerView(record, statuses[index] ?? "missing", removedStoreIds));
   views.sort((left, right) => left.email.localeCompare(right.email));
   res.json({ managers: views });
 });
@@ -236,7 +243,7 @@ managersRouter.post("/", async (req, res) => {
       throw caught;
     }
     const promoted: UserRecord = { ...existingLogin, role: "manager", storeIds: storeOutcome.storeIds };
-    res.status(200).json({ manager: toManagerView(promoted, await readCognitoStatus(email)), promoted: true });
+    res.status(200).json({ manager: toManagerView(promoted, await readCognitoStatus(email), storeOutcome.removedStoreIds), promoted: true });
     return;
   }
 
@@ -305,7 +312,7 @@ managersRouter.post("/", async (req, res) => {
     throw err;
   }
 
-  res.status(201).json({ manager: toManagerView(record, "invited") });
+  res.status(201).json({ manager: toManagerView(record, "invited", storeOutcome.removedStoreIds) });
 });
 
 managersRouter.patch("/:userId", async (req, res) => {
@@ -323,6 +330,14 @@ managersRouter.patch("/:userId", async (req, res) => {
     return;
   }
 
+  const current = await readOrgManager(caller.orgId, userId);
+  if (!current) {
+    res.status(404).json({ error: "Manager not found" });
+    return;
+  }
+  // The owner can't see removed stores here, so the ones this manager holds are kept rather than quietly dropped
+  const heldRemoved = current.storeIds.filter((storeId) => storeOutcome.removedStoreIds.has(storeId));
+
   try {
     const updated = await managerDocClient.send(
       new UpdateCommand({
@@ -332,7 +347,7 @@ managersRouter.patch("/:userId", async (req, res) => {
         ConditionExpression: "attribute_exists(PK) AND #role = :manager",
         ExpressionAttributeNames: { "#role": "role" },
         ExpressionAttributeValues: {
-          ":storeIds": storeOutcome.storeIds,
+          ":storeIds": [...storeOutcome.storeIds, ...heldRemoved],
           ":now": new Date().toISOString(),
           ":manager": "manager",
         },
@@ -341,7 +356,7 @@ managersRouter.patch("/:userId", async (req, res) => {
     );
     const record = updated.Attributes as UserRecord;
     const status = await readCognitoStatus(record.email);
-    res.json({ manager: toManagerView(record, status) });
+    res.json({ manager: toManagerView(record, status, storeOutcome.removedStoreIds) });
   } catch (err) {
     if (err instanceof ConditionalCheckFailedException) {
       res.status(404).json({ error: "Manager not found" });

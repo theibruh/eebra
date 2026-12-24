@@ -469,20 +469,4 @@ describe("kiosk clock in and out", () => {
     assert.equal(right.status, 423);
     assert.equal(timeRecords().length, 0);
   });
-
-  it("keeps a store with clock records from being deleted, with a plain reason", async () => {
-    setStore(world.storeA2, { jurisdiction: "NSW" });
-    const made = await makeKiosk(world.storeA2, "A two counter");
-    const person = seedStaff(world.a, world.storeA2, { fullName: "Cy Gamma" });
-    await setPin(person, "5937", world.storeA2);
-    await clock(made.key, "clockIn", person, "5937");
-    await clock(made.key, "clockOut", person, "5937");
-    const refused = await call("DELETE", `/stores/${world.storeA2}`, { token: world.a.owner.token });
-    assert.equal(refused.status, 409);
-    assert.match(refused.body.error, /switched on|clock in records/);
-    await call("POST", `/stores/${world.storeA2}/kiosks/${made.kiosk.deviceId}/revoke`, { token: world.a.owner.token, body: {} });
-    const again = await call("DELETE", `/stores/${world.storeA2}`, { token: world.a.owner.token });
-    assert.equal(again.status, 409);
-    assert.match(again.body.error, /clock in records/);
-  });
 });

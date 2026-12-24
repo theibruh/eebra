@@ -4,6 +4,7 @@ import { ConditionalCheckFailedException, DynamoDBClient } from "@aws-sdk/client
 import { BatchGetCommand, DynamoDBDocumentClient, GetCommand, QueryCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import type { AuthenticatedContext, StaffLink } from "@eebra/core/types";
 import { isTipId } from "@eebra/core/first-time-help";
+import { isRemovedStore } from "@eebra/core/store-removal";
 
 const meDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 const meTableName = process.env.EEBRA_TABLE_NAME!;
@@ -86,7 +87,7 @@ interface StaffPlace {
 }
 
 // The stores this login works at as staff, with the store's name and their name there.
-// An entry that was deleted, or now points at another login, is left out.
+// An entry that was deleted, or now points at another login, or whose store was removed, is left out.
 async function readStaffPlaces(auth: AuthenticatedContext): Promise<StaffPlace[]> {
   const links: StaffLink[] = auth.staffLinks.slice(0, 50);
   if (links.length === 0) return [];
@@ -105,7 +106,7 @@ async function readStaffPlaces(auth: AuthenticatedContext): Promise<StaffPlace[]
         RequestItems: {
           [meTableName]: {
             Keys: pending,
-            ProjectionExpression: "PK, SK, #storeName, fullName, userId",
+            ProjectionExpression: "PK, SK, #storeName, fullName, userId, removedAt",
             ExpressionAttributeNames: { "#storeName": "name" },
           },
         },
@@ -120,7 +121,7 @@ async function readStaffPlaces(auth: AuthenticatedContext): Promise<StaffPlace[]
   for (const link of links) {
     const store = byKey.get(`ORG#${auth.orgId}|STORE#${link.storeId}`);
     const staff = byKey.get(`STORE#${link.storeId}|STAFF#${link.staffId}`);
-    if (!store || !staff || staff.userId !== auth.userId) continue;
+    if (!store || isRemovedStore(store) || !staff || staff.userId !== auth.userId) continue;
     places.push({ storeId: link.storeId, storeName: store.name as string, staffId: link.staffId, fullName: staff.fullName as string });
   }
   return places.sort((left, right) => left.storeName.localeCompare(right.storeName));

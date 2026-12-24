@@ -145,8 +145,14 @@ export async function resendCognitoInvite(email: string): Promise<void> {
   );
 }
 
-export async function deleteCognitoLogin(email: string): Promise<void> {
+// With expectedSub, only that very login is deleted. A half finished removal can be picked up days later, and by
+// then the same email may have been invited again as a new login, which must be left alone.
+export async function deleteCognitoLogin(email: string, expectedSub?: string): Promise<void> {
   try {
+    if (expectedSub !== undefined) {
+      const found = await cognito.send(new AdminGetUserCommand({ UserPoolId: userPoolId, Username: email }));
+      if (found.UserAttributes?.find((attribute) => attribute.Name === "sub")?.Value !== expectedSub) return;
+    }
     await cognito.send(new AdminDeleteUserCommand({ UserPoolId: userPoolId, Username: email }));
   } catch (err) {
     if (!(err instanceof UserNotFoundException)) throw err;
@@ -208,9 +214,12 @@ export type RemovalOutcome = "removed" | "changedMeanwhile";
 
 // Takes one Staff list entry's access away. When it was a staff login's last link, the login goes
 // too: Cognito first, then the table, so a retry after any failure still finishes the job.
-export async function removeStaffAccess(orgId: string, link: StaffLink, userId: string): Promise<RemovalOutcome> {
+// Owner and manager logins are only ever unlinked, never deleted here (planAccessRemoval).
+// entryGone: the Staff list entry itself no longer exists, so only the login's side is changed.
+export async function removeStaffAccess(orgId: string, link: StaffLink, userId: string, entryGone = false): Promise<RemovalOutcome> {
   const login = await readLogin(orgId, userId);
   if (!login) {
+    if (entryGone) return "removed";
     // The login is already gone, so only the entry's pointer is left to clear
     try {
       await loginDocClient.send(new TransactWriteCommand({ TransactItems: [{ Update: staffLinkUpdate(link, userId, null) }] }));
@@ -223,10 +232,11 @@ export async function removeStaffAccess(orgId: string, link: StaffLink, userId: 
   const summary = toLoginSummary(login);
   const plan = planAccessRemoval(summary, link);
   const loginKey = { PK: `ORG#${orgId}`, SK: `USER#${userId}` };
+  const entryUpdate = entryGone ? [] : [{ Update: staffLinkUpdate(link, userId, null) }];
 
   try {
     if (plan.kind === "deleteLogin") {
-      await deleteCognitoLogin(login.email);
+      await deleteCognitoLogin(login.email, login.cognitoSub);
       await loginDocClient.send(
         new TransactWriteCommand({
           TransactItems: [
@@ -239,7 +249,7 @@ export async function removeStaffAccess(orgId: string, link: StaffLink, userId: 
                 ExpressionAttributeValues: { ":staff": "staff" },
               },
             },
-            { Update: staffLinkUpdate(link, userId, null) },
+            ...entryUpdate,
             {
               Update: {
                 TableName: loginTableName,
@@ -274,7 +284,7 @@ export async function removeStaffAccess(orgId: string, link: StaffLink, userId: 
               },
             },
           },
-          { Update: staffLinkUpdate(link, userId, null) },
+          ...entryUpdate,
         ],
       }),
     );
