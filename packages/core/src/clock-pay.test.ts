@@ -6,6 +6,7 @@ import {
   clockedShifts,
   costClockedWeek,
   recordPay,
+  workOfTimes,
   shiftsWithNoClockIn,
   type ClockedWeekInput,
   type PayClockRecord,
@@ -444,4 +445,8 @@ test("a shift clocked in just before midnight for the first day of the next week
   const nextWeek = costClockedWeek(weekInput({ weekStart: monday, shifts: [rosterShift(monday, "00:00", "06:00")], records: [early] }));
   assert.equal(nextWeek.cost.weekCents, 0);
   assert.ok(nextWeek.problems.some((problem) => problem.kind === "otherWeek"));
+});
+test("the edit form's sum rounds like the pay: seconds never cost anyone a minute", () => {
+  const times = { inAt: "2027-03-08T22:00:10.000Z", outAt: "2027-03-09T05:59:50.000Z", breaks: [{ startAt: "2027-03-09T01:00:00.000Z", endAt: "2027-03-09T01:30:00.000Z", kind: "meal" as const }] };
+  assert.deepEqual(workOfTimes(times), { spanMinutes: 480, unpaidMinutes: 30, workMinutes: 450 });
 });

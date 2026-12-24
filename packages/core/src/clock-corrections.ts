@@ -6,6 +6,7 @@ import { SAME_SHIFT_GAP_MINUTES, recordPay, type PayClockRecord, type PayDecisio
 import { PAID_BREAK_UNDER_MINUTES, breakWords, decisionsNeeded, earlyStartMinutes, isStaleOpen, isUnpaidBreak, lateFinishMinutes, type BreakKind, type ClockBreak, type DecisionKind } from "./clock-times.ts";
 import { localMomentIn, utcFromLocal, type StoreTimeZone } from "./kiosk.ts";
 import { addDays, isCalendarDate } from "./roster-week.ts";
+import type { BreakLengths } from "./kiosk-countdown.ts";
 import { mealBreakNeededFor } from "./roster-rules.ts";
 import { formatDuration, isClockTime } from "./shift-math.ts";
 import { readReason } from "./staff-requests.ts";
@@ -499,4 +500,18 @@ export function historyLines(
 // "8h 30m" between two moments, for the edit form
 export function spanWords(times: { inAt: string; outAt: string }): string {
   return formatDuration(Math.max(0, Math.round((Date.parse(times.outAt) - Date.parse(times.inAt)) / MINUTE)));
+}
+
+// How long a break the kiosk counts down from. The first meal break is as long as the roster planned; anything the
+// roster doesn't say (no shift, nothing planned, a second meal break, or a plan that is really two breaks) is the
+// store's award length. A store with no award yet uses the shortest lengths any of them has.
+export function breakLengths(awardCode: AwardCode | null, plannedUnpaidMinutes: number | null, mealBreaksBefore: number, shiftPaidMinutes = 0): BreakLengths {
+  const rules = AWARDS.find((award) => award.code === awardCode)?.breaks ?? null;
+  const shortest = rules?.mealBreakMinMinutes ?? PAID_BREAK_UNDER_MINUTES;
+  const longest = rules?.mealBreakMaxMinutes ?? 60;
+  const hours = shiftPaidMinutes / 60;
+  const needsTwo = !!rules?.bands.some((band) => band.unpaidMealBreaks > 1 && (band.minInclusive ? hours >= band.minHours : hours > band.minHours));
+  const planned = plannedUnpaidMinutes ?? 0;
+  const fromRoster = mealBreaksBefore === 0 && planned >= shortest && planned <= longest && !(needsTwo && planned >= shortest * 2);
+  return { meal: fromRoster ? planned : shortest, rest: rules?.restBreakMinutes ?? 10 };
 }

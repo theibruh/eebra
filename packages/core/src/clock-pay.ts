@@ -5,7 +5,7 @@ import { costRosterWeek, type RosterCost, type RosterCostInput, type RosterCostS
 import { isWithinWeek } from "./roster-week.ts";
 import { isWorkedShift } from "./shift-absence.ts";
 import { formatClockTime, formatDuration, measureShift } from "./shift-math.ts";
-import type { MealBreakPenalty } from "./awards/week-cost.ts";
+import type { MealBreakPenalty, WeekShiftCost } from "./awards/week-cost.ts";
 
 // Clocked times into pay: which part of each clock record is paid once a manager's decisions are applied, and
 // the wage engine inputs built from them, so a week can be costed from what people actually worked with the same
@@ -107,6 +107,16 @@ function unpaidBreakMillis(breaks: readonly ClockBreak[], breakEndFallback: numb
     if (clippedTo > clippedFrom) total += clippedTo - clippedFrom;
   }
   return total;
+}
+
+// How long finished times come to, rounded the way recordPay rounds them, so a form shows the same minutes Clock times will
+export function workOfTimes(times: { inAt: string; outAt: string; breaks: readonly ClockBreak[] }): { spanMinutes: number; unpaidMinutes: number; workMinutes: number } {
+  const out = Date.parse(times.outAt);
+  const start = floorMinute(Date.parse(times.inAt));
+  const end = Math.max(start, ceilMinute(out));
+  const spanMinutes = (end - start) / MINUTE;
+  const unpaidMinutes = Math.min(spanMinutes, Math.floor(unpaidBreakMillis(times.breaks, out, start, end) / MINUTE));
+  return { spanMinutes, unpaidMinutes, workMinutes: spanMinutes - unpaidMinutes };
 }
 
 const NOT_PAID = { paidStartAt: null, paidEndAt: null, unpaidBreakMinutes: 0, paidMinutes: 0, undecided: [] as DecisionKind[] };
@@ -402,14 +412,19 @@ export function costClockedWeek(input: ClockedWeekInput): ClockedWeekCost {
   return { cost, shifts: weekClocked, problems: problems.filter((problem) => inWeek(problem.date)), usesRosterForLaterDays };
 }
 
-// The late or missed meal break extra on the shift a clock record belongs to, or null. A shift made of two records shows
-// it on the last one, so it is never read as two amounts.
-export function mealBreakExtraOf(week: ClockedWeekCost, timeId: string): MealBreakPenalty | null {
+// What the shift a clock record belongs to costs, or null when it costs nothing or the person can't be costed. A shift
+// made of two records has it on the last one, so it is never read as two amounts.
+export function clockedShiftCostOf(week: ClockedWeekCost, timeId: string): WeekShiftCost | null {
   const shift = week.shifts.find((candidate) => candidate.timeIds[candidate.timeIds.length - 1] === timeId);
   if (!shift) return null;
   const person = week.cost.people.find((candidate) => candidate.staffId === shift.staffId);
   if (person?.status !== "costed") return null;
-  return person.result.shifts.find((cost) => cost.shift.shiftDate === shift.date && cost.shift.startTime === shift.startTime)?.mealBreakPenalty ?? null;
+  return person.result.shifts.find((cost) => cost.shift.shiftDate === shift.date && cost.shift.startTime === shift.startTime) ?? null;
+}
+
+// The late or missed meal break extra on that shift, or null
+export function mealBreakExtraOf(week: ClockedWeekCost, timeId: string): MealBreakPenalty | null {
+  return clockedShiftCostOf(week, timeId)?.mealBreakPenalty ?? null;
 }
 
 // "No meal break: 50% extra from 3:00pm to 5:30pm (2h 30m)"
