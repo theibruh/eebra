@@ -19,7 +19,7 @@ import { AppFrame } from "../components/AppFrame";
 import { FirstTimeTip } from "../components/FirstTimeTip";
 import { OwnerContact } from "../components/OwnerContact";
 import { StorePicker } from "../components/StorePicker";
-import { useFirstTip } from "../hooks/use-first-tip";
+import { usePageTip } from "../hooks/use-first-tip";
 import { useOwnerStores } from "../hooks/use-owner-stores";
 import { formatDay, localToday } from "../dates";
 import { fetchCostReport, fetchShiftTemplates, fetchStaff, type CostReportView, type ShiftTemplateView, type StaffView } from "../api-client";
@@ -152,7 +152,7 @@ export function ReportsPage() {
     // range is fixed by key, which load carries
   }, [ready, chosenStore, load, range.from, range.to]);
 
-  const tip = useFirstTip(phase === "ready" && canManage ? profile : null, [{ id: "reportsPeriod", when: ready }]);
+  const tip = usePageTip(phase === "ready" && canManage ? profile : null, [{ id: "reportsPeriod", when: ready }]);
 
   const nameOf = (staffId: string): string =>
     load.staff.find((member) => member.staffId === staffId)?.fullName ??
@@ -236,7 +236,7 @@ export function ReportsPage() {
       {phase === "ready" && canManage && stores.length > 0 && (
         <>
           {tip.tipId === "reportsPeriod" && (
-            <FirstTimeTip onDismiss={tip.dismiss}>
+            <FirstTimeTip again={tip.again} onDismiss={tip.dismiss}>
               Pick a week or a month. Rostered is what the roster costs, clocked is what people actually worked. The worked hours file is for your payroll provider
             </FirstTimeTip>
           )}

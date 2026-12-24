@@ -34,7 +34,7 @@ import { RosterStatusBar } from "../components/RosterStatusBar";
 import { RosterSuggest } from "../components/RosterSuggest";
 import type { OptimiserChange, OptimiserInput } from "@eebra/core/optimiser";
 import { FirstTimeTip } from "../components/FirstTimeTip";
-import { useFirstTip } from "../hooks/use-first-tip";
+import { usePageTip } from "../hooks/use-first-tip";
 import { usePhoneLayout } from "../hooks/use-phone-layout";
 import { EMPLOYMENT_TYPE_LABELS } from "../employment-labels";
 import { StorePicker } from "../components/StorePicker";
@@ -1629,7 +1629,7 @@ export function RosterPage() {
   // First time tips, one at a time, in the order a new manager meets them
   const phoneLayout = usePhoneLayout();
   const canEditWeek = ready && hasTeam && !weekLocked;
-  const tip = useFirstTip(canManage ? profile : null, [
+  const tip = usePageTip(canManage ? profile : null, [
     { id: "rosterTapShift", when: canEditWeek },
     { id: "rosterFill", when: canEditWeek && fillPlan.add.length > 0 },
     { id: "rosterSuggest", when: canEditWeek && suggestUseful },
@@ -2037,7 +2037,7 @@ export function RosterPage() {
             </div>
           )}
 
-          {tip.tipId && <FirstTimeTip onDismiss={tip.dismiss}>{tipWords[tip.tipId]}</FirstTimeTip>}
+          {tip.tipId && <FirstTimeTip again={tip.again} onDismiss={tip.dismiss}>{tipWords[tip.tipId]}</FirstTimeTip>}
 
           {ready && hasTeam && ruleWarnings.length > 0 && (
             <details

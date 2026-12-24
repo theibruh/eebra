@@ -31,6 +31,9 @@ export interface WhoAmIPayload {
   adminAccess?: boolean;
   // First time tips this person dismissed, on any device. Older answers may leave it out.
   seenTips?: string[];
+  // Settings page: whether tips show, and the store the store pages open on (null for the first one)
+  showTips?: boolean;
+  homeStoreId?: string | null;
 }
 
 export interface StaffPlace {
@@ -240,6 +243,19 @@ export function forgetWhoAmI(): void {
 // Remembers on the person's login that they dismissed a first time tip. Safe to send twice.
 export function markTipSeen(tipId: string): Promise<void> {
   return callApi<void>("/me/seen-tips", "POST", { tipId });
+}
+
+export interface MySettings {
+  showTips: boolean;
+  homeStoreId: string | null;
+  seenTips: string[];
+}
+
+// Changes the signed in person's own settings. The next page asks who they are again, so it sees the change.
+export async function saveMySettings(change: { showTips?: boolean; homeStoreId?: string | null; restartTips?: true }): Promise<MySettings> {
+  const saved = await callApi<MySettings>("/me/settings", "PATCH", change);
+  forgetWhoAmI();
+  return saved;
 }
 
 export async function fetchStores(): Promise<StoreView[]> {

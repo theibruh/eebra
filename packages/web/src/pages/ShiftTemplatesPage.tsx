@@ -5,7 +5,7 @@ import { AppFrame } from "../components/AppFrame";
 import { OwnerContact } from "../components/OwnerContact";
 import { StorePicker } from "../components/StorePicker";
 import { useOwnerStores } from "../hooks/use-owner-stores";
-import { useFirstTip } from "../hooks/use-first-tip";
+import { usePageTip } from "../hooks/use-first-tip";
 import { FirstTimeTip } from "../components/FirstTimeTip";
 import {
   createShiftTemplate,
@@ -235,7 +235,7 @@ export function ShiftTemplatesPage() {
   }
 
   const formIsOpen = formTarget.kind !== "closed";
-  const tip = useFirstTip(canManage ? profile : null, [
+  const tip = usePageTip(canManage ? profile : null, [
     { id: "shiftsFirstShift", when: templatePhase === "ready" && templateRows.length > 0 && !formIsOpen },
   ]);
 
@@ -399,7 +399,7 @@ export function ShiftTemplatesPage() {
               )}
 
               {tip.tipId === "shiftsFirstShift" && (
-                <FirstTimeTip onDismiss={tip.dismiss}>
+                <FirstTimeTip again={tip.again} onDismiss={tip.dismiss}>
                   These shifts are the choices on the roster. Editing one later changes new roster shifts only, not ones already given out
                 </FirstTimeTip>
               )}

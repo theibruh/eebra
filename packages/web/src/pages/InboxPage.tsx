@@ -3,7 +3,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { AppFrame } from "../components/AppFrame";
 import { ClockAnswerForm } from "../components/ClockForms";
 import { FirstTimeTip } from "../components/FirstTimeTip";
-import { useFirstTip } from "../hooks/use-first-tip";
+import { usePageTip } from "../hooks/use-first-tip";
 import { useOwnerStores } from "../hooks/use-owner-stores";
 import {
   announceInboxChange,
@@ -144,7 +144,7 @@ export function InboxPage() {
     // shown is rebuilt every render; the key says when its unread notes changed
   }, [shownUnreadKey]);
 
-  const tip = useFirstTip(loadPhase === "ready" ? profile : null, [{ id: "inboxDecide", when: waiting.length > 0 }]);
+  const tip = usePageTip(loadPhase === "ready" ? profile : null, [{ id: "inboxDecide", when: waiting.length > 0 }]);
 
   function openChoice(note: InboxNote, choice: ClockAnswerChoice, label: string) {
     setRowProblem("");
@@ -187,7 +187,7 @@ export function InboxPage() {
       {phase === "ready" && inbox && (
         <div className="inboxPage">
           {tip.tipId === "inboxDecide" && (
-            <FirstTimeTip onDismiss={tip.dismiss}>Clock in questions land here. Your answer is saved with your name. Change it later on the Clock times page</FirstTimeTip>
+            <FirstTimeTip again={tip.again} onDismiss={tip.dismiss}>Clock in questions land here. Your answer is saved with your name. Change it later on the Clock times page</FirstTimeTip>
           )}
 
           <div className="storeToolbar">

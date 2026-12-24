@@ -439,11 +439,13 @@ flowchart LR
 
 ## First time help (Ticket 10C, 24 Dec 2026)
 
-Tips shown once, and an owner's Get started checklist on the Dashboard. What a person has seen lives on their own login, so it follows them from phone to computer. No new AWS resources; one small write per dismissed tip.
+Tips that wait for "Got it" the first time and come back later as a 4 second reminder, and an owner's Get started checklist on the Dashboard. What a person has seen lives on their own login, so it follows them from phone to computer. No new AWS resources; one small write per dismissed tip.
 
 - `USER#` item gains `seenTips`: a list of tip ids, only ids from `TIP_IDS` in `@eebra/core/first-time-help` (about a dozen), so it can never grow past that. Missing means nothing seen. `authGuard` reads it into `req.auth.seenTips` (unknown ids dropped) and `GET /me` returns it.
 - `POST /me/seen-tips` `{ tipId }`, every role (owner, manager, staff), changes only the caller's own record (keys from `req.auth`). Unknown id or any other key 400. Always 204: `SET seenTips = list_append(if_not_exists(seenTips, :none), :tip)` with `attribute_exists(PK) AND (attribute_not_exists(seenTips) OR NOT contains(seenTips, :tipId))`, so two tabs or a retry add it once; no write at all when the sign in already shows it.
 - `GET /attention` adds `setup { hasShiftTemplates, hasPublished }` per store, only for an owner who has not seen `gettingStarted` yet: two `Limit 1` key only Queries per store (`TEMPLATE#`, `PUBLISH#`), plus any non draft week header already in the window it reads. The checklist (`gettingStartedSteps`, pure, in the browser) ticks each step off from that and the store data. Finishing or hiding it marks `gettingStarted` seen, and the facts stop being read.
+- Reminders (25 Dec 2026): `usePageTip` wraps `useFirstTip` on every page with tips. Once a tip was seen it comes back on a later visit as a small corner reminder that leaves after 4 seconds (resting the mouse on it or tapping it keeps it): at most one each time a page opens, and not again once it has run its 4 seconds until the app is loaded again. The Dashboard checklist never comes back by itself.
+- `PATCH /me/settings` `{ showTips?, homeStoreId?, restartTips?: true }`, every role, changes only the caller's own record. `showTips` false hides every tip, `homeStoreId` is the store the store pages open on (a live store the caller runs, else 404; null for the first by name), `restartTips` empties `seenTips`. Both settings come back on `/me`. The `/settings` page also changes the password and signs out every device, straight with Cognito.
 - Web: `useFirstTip(profile, candidates)` shows at most one tip per page; "Got it" hides it at once, saves it on the account, and keeps a per person copy in the browser in case the save fails (offline). The old per browser keys (`eebra.tip.sickCall`, `eebra.tip.staffTap`, `eebra.tip.agreeChange`) are copied onto the account once and then removed.
 
 ```mermaid
@@ -452,6 +454,8 @@ flowchart LR
   Me -->|seenTips| User[(USER item)]
   Browser -->|2 Got it: POST /me/seen-tips| Seen[/me/seen-tips/]
   Seen -->|conditional list_append, own record only| User
+  Settings[Settings page] -->|PATCH /me/settings| Mine[/me/settings/]
+  Mine -->|showTips, homeStoreId, seenTips emptied| User
   Dashboard[Owner Dashboard] -->|3 GET /attention| Attention[/attention/]
   Attention -->|setup facts until gettingStarted is seen| Store[(STORE partition: TEMPLATE, PUBLISH, ROSTER)]
 ```
@@ -634,6 +638,7 @@ flowchart LR
 - `POST /stores/:storeId/times` `{ staffId, reason, ...times }` adds a record nobody clocked (`addedBy` on the `TIME#` item), matched to the roster as a clock in would be. Up to 7 years back, people on the Staff list only. Paid without another approval.
 - `POST .../decision` also takes `replaces` (the number of the answer being changed, reason required) and `{ kind: "noMealBreak", choice: "notGiven" | "declined" }`, or `choice: "hadBreak"` with `breakStart` and `breakEnd`, which is saved as a correction.
 - When times are corrected, an answer about a start or finish that moved lapses and the question is asked again (the corrected times are paid meanwhile). Approved hours stay approved; a refusal doesn't carry over to new times. Answers that lapsed or were changed stay in History.
+- A shift clocked in two pieces (out for lunch, back in) is judged as one shift: the question is asked once, on one record, and the time off the clock between the pieces counts as the break when it is long enough.
 - No meal break: asked when a finished, paid record is long enough for the store's award to need one (the same limits as the roster rules) and no break counts. Restaurant and Hospitality pay 50% extra until it is answered; Retail and Fast Food have no extra. Never asked without an award or of a Retail shiftworker.
 - The extra is worked out by the wage engine (`mealBreaks`), shown in words on Clock times, as a line on Reports, as its own "meal break extra" row in the payroll export and its own column in the cost export.
 - `GET /stores/:storeId/times` records add `version`, `notWorked`, `added`, `addedBy`, `original` and `corrections`; the answer adds `rosterLocked` and `pastDecisions`. A locked roster doesn't stop a correction. `GET /my/times` adds `added` and `changes` (when, and the times before and after), never who or why.
@@ -784,7 +789,7 @@ One DynamoDB table, keys `PK` and `SK`, plus index `gsi1` on `GSI1PK` and `GSI1S
 | Item | PK | SK | Written by |
 | --- | --- | --- | --- |
 | Org | `ORG#<orgId>` | `META` | post confirmation Lambda. Holds `ownerEmail` and `staffAccountCount` |
-| User | `ORG#<orgId>` | `USER#<userId>` (gsi1 `SUB#<sub>` / `USER`) | post confirmation Lambda (owners), `/managers` (managers), the staff access route (staff). Optional `staffLinks` and `firstSignedInAt` |
+| User | `ORG#<orgId>` | `USER#<userId>` (gsi1 `SUB#<sub>` / `USER`) | post confirmation Lambda (owners), `/managers` (managers), the staff access route (staff). Optional `staffLinks`, `firstSignedInAt`, `adminAccess`, `seenTips`, `showTips` and `homeStoreId` |
 | Activity record | `ORG#<orgId>` | `ACTIVITY#<at>#<id>` (gsi1 `ACT#<storeId>` / `<at>#<id>`, none for managers' records) | every owner and manager change, in the same transaction. Never changed or deleted |
 | Store | `ORG#<orgId>` | `STORE#<storeId>` | `/stores`, includes optional `openingHours` Optional `removedAt`, `removedByUserId`, `removedByEmail` while removed, and `deletingSince`, `deletingByUserId`, `deletingByEmail` once a delete for good has started |
 | Staff | `STORE#<storeId>` | `STAFF#<staffId>` | `/stores/:storeId/staff`, includes optional `standingShifts` and `userId` (the linked login) |

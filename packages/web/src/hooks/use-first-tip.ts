@@ -1,4 +1,4 @@
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import { LEGACY_TIP_KEYS, firstUnseenTip, isTipId, type TipCandidate, type TipId } from "@eebra/core/first-time-help";
 import { markTipSeen, type WhoAmIPayload } from "../api-client";
 
@@ -9,6 +9,8 @@ import { markTipSeen, type WhoAmIPayload } from "../api-client";
 
 // Keyed "userId|tipId", so a second person signing in on the same tab still gets their own tips
 const dismissedThisSession = new Set<string>();
+// Short reminders already shown since the page was last loaded, so each comes back at most once a visit
+const remindedThisVisit = new Set<string>();
 const listeners = new Set<() => void>();
 let version = 0;
 // Old per browser tips already copied onto the account in this tab, so the copy is sent once
@@ -115,9 +117,25 @@ function useLegacyMigration(profile: WhoAmIPayload | null): void {
   }, [profile]);
 }
 
+// Forgets every tip seen in this browser too, after "Start the tips again" on the Settings page
+export function forgetTips(userId: string): void {
+  for (const kept of [dismissedThisSession, remindedThisVisit]) {
+    for (const entry of [...kept]) if (entry.startsWith(`${userId}|`)) kept.delete(entry);
+  }
+  try {
+    window.localStorage.removeItem(localKey(userId));
+  } catch {
+    // Storage switched off: nothing was kept
+  }
+  for (const tipId of legacySeen()) removeLegacyKey(tipId);
+  notify();
+}
+
 export interface FirstTip {
   // The one tip to show on this page right now, or null
   tipId: TipId | null;
+  // They said "Got it" to this one before, so it only pops up for a few seconds as a reminder
+  again: boolean;
   dismiss: () => void;
 }
 
@@ -129,8 +147,44 @@ export function useFirstTip(profile: WhoAmIPayload | null, candidates: readonly 
   const tipId = profile ? firstUnseenTip(candidates, seenTipsOf(profile)) : null;
   return {
     tipId,
+    again: false,
     dismiss: () => {
       if (profile && tipId) dismissTip(profile, tipId);
+    },
+  };
+}
+
+// The tips on a page. New ones wait for "Got it". One already seen comes back on a later visit as a short reminder that
+// goes away by itself, since several people can share a login and a new person may have skipped it: at most one each time
+// a page opens, never straight after a Got it, and never the same one twice before the app is loaded again.
+// Nothing at all when the person switched tips off on the Settings page.
+export function usePageTip(profile: WhoAmIPayload | null, candidates: readonly TipCandidate[]): FirstTip {
+  const wanted = profile?.showTips === false ? null : profile;
+  const first = useFirstTip(wanted, candidates);
+  // The one reminder this opening of the page may show: "open" until it is chosen, "done" once it went or a tip was closed
+  const reminder = useRef<TipId | "open" | "done">("open");
+  if (wanted && first.tipId === null && reminder.current === "open") {
+    reminder.current = candidates.find((candidate) => candidate.when && !remindedThisVisit.has(`${wanted.userId}|${candidate.id}`))?.id ?? "open";
+  }
+  const showing = reminder.current !== "open" && reminder.current !== "done" && candidates.some((candidate) => candidate.when && candidate.id === reminder.current) ? reminder.current : null;
+  if (first.tipId !== null || !wanted || showing === null) {
+    return {
+      ...first,
+      dismiss: () => {
+        reminder.current = "done";
+        // Just read, so it doesn't pop up again until the app is next loaded
+        if (wanted && first.tipId) remindedThisVisit.add(`${wanted.userId}|${first.tipId}`);
+        first.dismiss();
+      },
+    };
+  }
+  return {
+    tipId: showing,
+    again: true,
+    dismiss: () => {
+      remindedThisVisit.add(`${wanted.userId}|${showing}`);
+      reminder.current = "done";
+      notify();
     },
   };
 }

@@ -58,6 +58,9 @@ export interface UserRecord {
   updatedAt?: string;
   // First time tips this person dismissed (ids from TIP_IDS in first-time-help). Missing means none.
   seenTips?: string[];
+  // Settings page choices, changed only by this person. Missing means tips on and no store picked.
+  showTips?: boolean;
+  homeStoreId?: string | null;
   createdAt: string;
 }
 
@@ -75,6 +78,8 @@ export interface AuthenticatedContext {
   firstSignedInAt: string | null;
   // Known tip ids only, read from the login record
   seenTips: string[];
+  showTips: boolean;
+  homeStoreId: string | null;
 }
 
 // Stored as PK ORG#<orgId>, SK STORE#<storeId>

@@ -37,6 +37,7 @@ export function allRoutes(w: World): Route[] {
     { label: "GET /me", method: "GET", path: "/me", kind: "me" },
     // Open to every role, and changes only the caller's own login record (its own tests cover it)
     { label: "POST /me/seen-tips", method: "POST", path: "/me/seen-tips", body: { tipId: "rosterFill" }, kind: "self" },
+    { label: "PATCH /me/settings", method: "PATCH", path: "/me/settings", body: { showTips: true }, kind: "self" },
     { label: "GET /attention", method: "GET", path: `/attention?today=${today}`, kind: "team" },
     // Owners and managers only; each store's notes are filtered to the caller's stores (inbox.test.ts covers it)
     { label: "GET /inbox", method: "GET", path: "/inbox", kind: "team" },

@@ -18,7 +18,7 @@ import { partTimeAgreedHoursMatter } from "@eebra/core/store-wage-settings";
 import { classificationLevels } from "@eebra/core/staff-wage-settings";
 import { EMPLOYMENT_TYPE_LABELS } from "../employment-labels";
 import { useOwnerStores } from "../hooks/use-owner-stores";
-import { useFirstTip } from "../hooks/use-first-tip";
+import { usePageTip } from "../hooks/use-first-tip";
 import { usePhoneLayout } from "../hooks/use-phone-layout";
 import { FirstTimeTip } from "../components/FirstTimeTip";
 import { EMPLOYMENT_TYPES, type EmploymentType } from "@eebra/core/types";
@@ -457,7 +457,7 @@ export function StaffPage() {
   // One tip at a time: on phones, tapping a person comes first; then the Standing shifts tab
   const phoneLayout = usePhoneLayout();
   const onStaffList = staffPhase === "ready" && staffRows.length > 0 && viewTab === "details" && !formIsOpen && !openPersonRow;
-  const tip = useFirstTip(canManage ? profile : null, [
+  const tip = usePageTip(canManage ? profile : null, [
     { id: "staffTap", when: onStaffList && phoneLayout },
     { id: "staffStandingTab", when: onStaffList && templates.length > 0 },
     { id: "staffKioskPin", when: onStaffList },
@@ -560,13 +560,13 @@ export function StaffPage() {
           )}
 
           {tip.tipId === "staffKioskPin" && (
-            <FirstTimeTip onDismiss={tip.dismiss}>
+            <FirstTimeTip again={tip.again} onDismiss={tip.dismiss}>
               Give each person a kiosk PIN so they can clock in on the wall tablet
             </FirstTimeTip>
           )}
 
           {tip.tipId === "staffStandingTab" && (
-            <FirstTimeTip onDismiss={tip.dismiss}>
+            <FirstTimeTip again={tip.again} onDismiss={tip.dismiss}>
               Set each person's usual week on the Standing shifts tab, then the roster can fill those shifts in one tap
             </FirstTimeTip>
           )}
@@ -804,6 +804,7 @@ export function StaffPage() {
                     rows={staffRows}
                     onOpen={openPerson}
                     showTapTip={tip.tipId === "staffTap"}
+                    tapTipAgain={tip.again}
                     onDismissTapTip={tip.dismiss}
                   />
                 )
