@@ -452,10 +452,10 @@ export const activityOf = {
   staffDeleted(person: Person): ActivityEvent {
     return { kind: "staff", action: "staff.delete", what: "deleted {who} from the Staff list", about: person };
   },
-  signInGiven(person: Person, email: string, outcome: "invited" | "linked" | "resent"): ActivityEvent {
+  signInGiven(person: Person, outcome: "invited" | "linked" | "resent"): ActivityEvent {
     const what =
       outcome === "invited" ? "invited {who} to sign in" : outcome === "linked" ? "linked {who} to a sign in that already exists" : "sent {who} the invite email again";
-    return { kind: "signIn", action: `signIn.${outcome}`, what, about: person, after: email };
+    return { kind: "signIn", action: `signIn.${outcome}`, what, about: person };
   },
   signInRemoved(person: Person): ActivityEvent {
     return { kind: "signIn", action: "signIn.remove", what: "removed {whose} sign in at this store", about: person };
