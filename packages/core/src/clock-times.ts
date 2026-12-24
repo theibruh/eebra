@@ -114,6 +114,26 @@ export function longRestBreakMinutes(breaks: readonly ClockBreak[], nowMillis: n
   });
 }
 
+// Longer than any meal break these awards allow, so most likely nobody tapped End
+export const LONG_MEAL_BREAK_MINUTES = 60;
+
+export interface OddMealBreak {
+  kind: "short" | "long";
+  minutes: number;
+}
+
+// Meal breaks whose length doesn't look like one: finished in under 30 minutes (perhaps a paid rest break on the
+// wrong button) or past an hour (perhaps never ended). They stay unpaid as tapped, but both could cost the person
+// pay, so a manager is shown them. One still going is measured to nowMillis and is never called short.
+export function oddMealBreaks(breaks: readonly ClockBreak[], nowMillis: number): OddMealBreak[] {
+  return breaks.flatMap((piece): OddMealBreak[] => {
+    if (piece.kind !== "meal") return [];
+    const minutes = Math.floor(((piece.endAt ? Date.parse(piece.endAt) : nowMillis) - Date.parse(piece.startAt)) / 60000);
+    if (minutes > LONG_MEAL_BREAK_MINUTES) return [{ kind: "long", minutes }];
+    return piece.endAt && minutes < PAID_BREAK_UNDER_MINUTES ? [{ kind: "short", minutes }] : [];
+  });
+}
+
 // "meal break", "rest break", or "break" for one saved before kinds existed
 export function breakWords(kind: BreakKind | undefined): string {
   return kind ? `${kind} break` : "break";

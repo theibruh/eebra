@@ -13,6 +13,7 @@ import {
   isUnpaidBreak,
   kioskSettingsOf,
   longRestBreakMinutes,
+  oddMealBreaks,
   lateFinishMinutes,
   matchRosteredShift,
   mergeKioskSettings,
@@ -136,6 +137,19 @@ test("meal breaks are unpaid and rest breaks paid whatever their length, old one
   const piece = (kind: "meal" | "rest" | undefined, minutes: number) => ({ startAt, endAt: new Date(after(minutes)).toISOString(), ...(kind ? { kind } : {}) });
   assert.deepEqual(longRestBreakMinutes([piece("rest", 10), piece("rest", 29), piece("rest", 42), piece("meal", 60), piece(undefined, 60)], 0), [42]);
   assert.deepEqual(longRestBreakMinutes([{ startAt, endAt: null, kind: "rest" }], after(31)), [31]);
+});
+
+test("a meal break too short or too long to be one is shown to a manager", () => {
+  const startAt = "2027-01-05T01:00:00.000Z";
+  const at = (minutes: number) => Date.parse(startAt) + minutes * 60000;
+  const piece = (kind: "meal" | "rest" | undefined, minutes: number) => ({ startAt, endAt: new Date(at(minutes)).toISOString(), ...(kind ? { kind } : {}) });
+  assert.deepEqual(oddMealBreaks([piece("meal", 29), piece("meal", 30), piece("meal", 60), piece("meal", 61), piece("rest", 10), piece(undefined, 90)], 0), [
+    { kind: "short", minutes: 29 },
+    { kind: "long", minutes: 61 },
+  ]);
+  // Still going: never short, long once past the hour
+  assert.deepEqual(oddMealBreaks([{ startAt, endAt: null, kind: "meal" }], at(5)), []);
+  assert.deepEqual(oddMealBreaks([{ startAt, endAt: null, kind: "meal" }], at(300)), [{ kind: "long", minutes: 300 }]);
 });
 
 test("an open record counts worked time up to now, less a break still going", () => {
