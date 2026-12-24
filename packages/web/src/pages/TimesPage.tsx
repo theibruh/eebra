@@ -25,6 +25,7 @@ import {
 } from "../api-client";
 import "./stores-page.css";
 import "./roster-page.css";
+import { OWNER_DECIDES_WORDS } from "@eebra/core/manager-access";
 import { ownerDecidesFor } from "../own-items";
 import "./times-page.css";
 
@@ -269,6 +270,9 @@ export function TimesPage() {
                             </span>
                           ))}
                         </p>
+                      )}
+                      {made.length < record.needsDecision.length && ownerDecidesFor(profile, selectedStoreId, record.staffId) && (
+                        <p className="timesDecision">{OWNER_DECIDES_WORDS}</p>
                       )}
                       {made.map((decision) => (
                         <p key={decision.kind} className="timesDecision">
