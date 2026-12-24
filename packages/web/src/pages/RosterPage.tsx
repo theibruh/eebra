@@ -4,7 +4,7 @@ import { formatClockTime, formatDuration, minuteOfDay } from "@eebra/core/shift-
 import { addDays, isCalendarDate, isoWeekday, weekDates, weekStartFor } from "@eebra/core/roster-week";
 import type { DayOpeningHours, OpeningHours, WeekdayKey } from "@eebra/core/types";
 import { checkDayCover, type CoverGap, type DayCover } from "@eebra/core/cover-check";
-import { fillCellKey, planStandingFill, type FillSkipReason, type SkippedShift } from "@eebra/core/standing-shifts";
+import { fillSkipCounts, fillSkipWords, fillSkipsToName, planStandingFill, type SkippedShift } from "@eebra/core/standing-shifts";
 import { dayOffPatternThatCounts, isDayOffOn } from "@eebra/core/staff-wage-settings";
 import {
   costRosterWeek,
@@ -152,32 +152,30 @@ function localToday(): string {
   return `${now.getFullYear()}-${month}-${day}`;
 }
 
-const SKIP_WORDS: Record<FillSkipReason, string> = {
-  filled: "already filled",
-  closed: "on a closed day",
-  past: "on a day already past",
-  templateRemoved: "with a deleted shift",
-  dayOff: "on someone's rostered day off",
-  timeOff: "on approved time off",
-  outsideAvailability: "outside the hours the person said they can work",
-};
-
-// "1 already filled, 1 on a closed day"
-function describeSkips(skipped: readonly SkippedShift[]): string {
-  const counts = new Map<FillSkipReason, number>();
-  for (const item of skipped) counts.set(item.reason, (counts.get(item.reason) ?? 0) + 1);
-  return [...counts].map(([reason, count]) => `${count} ${SKIP_WORDS[reason]}`).join(", ");
-}
-
-// "Added 10 shifts. Skipped 2: 1 already filled, 1 on a closed day."
+// "Added 10 shifts. Skipped 2: 1 already filled, 1 on approved time off."
 function describeFill(addedCount: number, skipped: SkippedShift[]): string {
   const added = addedCount === 1 ? "Added 1 shift." : `Added ${addedCount} shifts.`;
   if (skipped.length === 0) return added;
-  return `${added} Skipped ${skipped.length}: ${describeSkips(skipped)}.`;
+  return `${added} Skipped ${skipped.length}: ${fillSkipCounts(skipped)}.`;
 }
 
-// Skips worth naming before a fill: a person away or unavailable. Filled cells and past days are expected.
-const SKIPS_TO_MENTION: ReadonlySet<FillSkipReason> = new Set(["dayOff", "timeOff", "outsideAvailability", "templateRemoved"]);
+// Who the fill leaves out, on which day and why, one line each
+function FillSkipList({ skips, names }: { skips: readonly SkippedShift[]; names: ReadonlyMap<string, string> }) {
+  if (skips.length === 0) return null;
+  const sorted = [...skips].sort((left, right) => left.date.localeCompare(right.date) || (names.get(left.staffId) ?? "").localeCompare(names.get(right.staffId) ?? ""));
+  return (
+    <details className="rosterFillSkips">
+      <summary>See who and why</summary>
+      <ul>
+        {sorted.map((skip) => (
+          <li key={`${skip.date}|${skip.staffId}`}>
+            <strong>{names.get(skip.staffId) ?? "Someone"}</strong>, {formatDay(skip.date, { weekday: "short", day: "numeric", month: "short" })}: {fillSkipWords(skip)}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
 
 function formatDay(calendarDate: string, options: Intl.DateTimeFormatOptions): string {
   return new Intl.DateTimeFormat("en-AU", { ...options, timeZone: "UTC" }).format(
@@ -1346,24 +1344,26 @@ export function RosterPage() {
   }
 
   // What "Fill from standing shifts" would add, worked out with the same rules the server uses
-  const fillPlan = ready
-    ? planStandingFill({
-        days,
-        today,
-        openingHours: chosenStore?.openingHours ?? null,
-        staff: team.staff.map((member) => ({
-          staffId: member.staffId,
-          standingShifts: member.standingShifts,
-          dayOffPattern: dayOffPatternThatCounts(chosenStore?.awardCode ?? null, member.employmentType, member.dayOffPattern),
-        })),
-        templates: new Map(team.templates.map((template) => [template.templateId, template])),
-        filledCells: new Set(week.shifts.map((shift) => fillCellKey(shift.date, shift.staffId))),
-        timeOff: week.timeOff,
-        availability: week.availability,
-      })
-    : { add: [], skipped: [] };
+  const fillPlan = useMemo(
+    () =>
+      ready
+        ? planStandingFill({
+            weekStart,
+            today,
+            awardCode: chosenStore?.awardCode ?? null,
+            openingHours: chosenStore?.openingHours ?? null,
+            people: team.staff,
+            templates: new Map(team.templates.map((template) => [template.templateId, template])),
+            shifts: [...week.shifts, ...week.nearbyShifts],
+            timeOff: week.timeOff,
+            availability: week.availability,
+          })
+        : { add: [], skipped: [] },
+    [ready, weekStart, today, chosenStore, team, week.shifts, week.nearbyShifts, week.timeOff, week.availability],
+  );
   const fillPeople = new Set(fillPlan.add.map((planned) => planned.staffId)).size;
-  const fillSkipsToMention = fillPlan.skipped.filter((item) => SKIPS_TO_MENTION.has(item.reason));
+  const fillSkipsToMention = fillSkipsToName(fillPlan.skipped);
+  const fillResultShown = fillResult !== null && fillResult.key === weekKey;
   const anyStandingShifts = team.staff.some((member) =>
     Object.values(member.standingShifts ?? {}).some((templateId) => templateId !== null),
   );
@@ -1642,7 +1642,7 @@ export function RosterPage() {
     rosterTapShift: phoneLayout
       ? "Pick a shift beside each person to put them on, or pick another to change it"
       : "Click an empty box to add a shift, or click a shift to change it, clear it or record a sick call",
-    rosterFill: "Fill from standing shifts puts everyone's usual shifts into the empty boxes in one tap. Nothing already on the roster is replaced",
+    rosterFill: "Fill from standing shifts puts everyone's usual shifts into the empty boxes in one tap, from tomorrow on. It leaves out anyone who is away or can't work, and nothing already on the roster is replaced",
     rosterSuggest:
       "Gaps in cover? Suggest cheapest roster fills them with the cheapest people who are free. You see every change, and the cost, before anything is saved",
     rosterPublish: "Staff only see this roster once you press Publish. Changes after that wait for Publish changes",
@@ -1947,11 +1947,12 @@ export function RosterPage() {
                   {fillPlan.add.length === 1 ? "1 empty cell" : `${fillPlan.add.length} empty cells`}
                 </strong>{" "}
                 this week for {fillPeople === 1 ? "1 person" : `${fillPeople} people`}.
-                {fillSkipsToMention.length > 0 && ` It will skip ${describeSkips(fillSkipsToMention)}.`}
+                {fillSkipsToMention.length > 0 && ` It will skip ${fillSkipCounts(fillSkipsToMention)}.`}
               </p>
               <button type="button" className="primaryButton" disabled={filling} onClick={() => void fillFromStanding()}>
                 {filling ? "Filling" : "Fill from standing shifts"}
               </button>
+              <FillSkipList skips={fillSkipsToMention} names={staffNames} />
             </div>
           )}
 
@@ -1962,7 +1963,7 @@ export function RosterPage() {
                 {anyStandingShifts ? (
                   <>
                     Standing shifts have nothing to fill this week
-                    {fillSkipsToMention.length > 0 ? ` (${describeSkips(fillSkipsToMention)})` : ""}.
+                    {fillSkipsToMention.length > 0 ? ` (${fillSkipCounts(fillSkipsToMention)})` : ""}.
                   </>
                 ) : (
                   <>
@@ -1974,13 +1975,14 @@ export function RosterPage() {
               <button type="button" className="primaryButton" disabled>
                 Nothing to fill
               </button>
+              <FillSkipList skips={fillSkipsToMention} names={staffNames} />
             </div>
           )}
 
-          {fillResult && fillResult.key === weekKey && (
-            <p className="bannerNotice rosterFillDone" role="status">
-              {fillResult.text}
-            </p>
+          {fillResult && fillResultShown && (
+            <div className="bannerNotice rosterFillDone">
+              <p role="status">{fillResult.text}</p>
+            </div>
           )}
 
           {ready && hasTeam && !weekLocked && (

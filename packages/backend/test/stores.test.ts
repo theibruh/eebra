@@ -1,6 +1,6 @@
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { call, dynamo, resetWorld, seedManager, seedOrg, seedStaff, seedStore, startServer, stopServer, takeErrors, type Org } from "./harness.ts";
+import { call, dynamo, resetWorld, seedManager, seedOrg, seedStore, startServer, stopServer, takeErrors, type Org } from "./harness.ts";
 
 const WEEK = { open: "09:00", close: "17:00", minStaff: 2 };
 function fullWeek(overrides: Record<string, unknown> = {}) {
@@ -186,36 +186,6 @@ describe("stores", () => {
       const reply = await call("PATCH", `/stores/${storeId}`, { token, body: { name: "Ghost" } });
       assert.equal(reply.status, 404);
       assert.equal(dynamo.get(`ORG#${org.orgId}`, `STORE#${storeId}`), undefined, "no half record was created");
-    });
-  });
-
-  describe("delete", () => {
-    it("deletes an empty store, takes it off managers, and is 404 the second time", async () => {
-      const storeId = seedStore(org);
-      const otherStore = seedStore(org);
-      const manager = seedManager(org, [storeId, otherStore]);
-      const first = await call("DELETE", `/stores/${storeId}`, { token });
-      assert.equal(first.status, 204);
-      assert.equal(dynamo.get(`ORG#${org.orgId}`, `STORE#${storeId}`), undefined);
-      assert.deepEqual(dynamo.get(`ORG#${org.orgId}`, `USER#${manager.userId}`)!.storeIds, [otherStore]);
-      const second = await call("DELETE", `/stores/${storeId}`, { token });
-      assert.equal(second.status, 404);
-    });
-
-    it("refuses while staff, templates, rosters or publish history exist", async () => {
-      const storeId = seedStore(org);
-      seedStaff(org, storeId);
-      assert.equal((await call("DELETE", `/stores/${storeId}`, { token })).status, 409);
-      dynamo.reset();
-      const otherOrg = seedOrg("c");
-      void otherOrg;
-    });
-
-    it("refuses while only a publish history record remains", async () => {
-      const ownerOrg = seedOrg("d");
-      const storeId = seedStore(ownerOrg);
-      dynamo.put({ PK: `STORE#${storeId}`, SK: "PUBLISH#2026-12-07#2026-12-01T00:00:00.000Z" });
-      assert.equal((await call("DELETE", `/stores/${storeId}`, { token: ownerOrg.owner.token })).status, 409);
     });
   });
 

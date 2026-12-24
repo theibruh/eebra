@@ -2,7 +2,7 @@ import { Router, type Request, type Response } from "express";
 import { DynamoDBClient, ConditionalCheckFailedException, TransactionCanceledException } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { ulid } from "ulid";
-import type { StaffRecord, StoreRecord } from "@eebra/core/types";
+import type { StaffRecord } from "@eebra/core/types";
 import { addDays, isCalendarDate } from "@eebra/core/roster-week";
 import { storePoliciesOf } from "@eebra/core/store-policies";
 import {
@@ -24,6 +24,7 @@ import { activityOf } from "@eebra/core/activity";
 import { ADMIN_GONE_REFUSAL, OWN_ITEM_REFUSAL, activityPut, adminAccessCheck, adminAccessGone, ownItemRuling, saveTogether, type TransactItem } from "../activity-log";
 import { requireStoreAccess, readGatedStore, readGatedStoreId } from "../middleware/store-gate";
 import { readBrowserToday } from "../browser-today";
+import { readLiveStore } from "../live-stores";
 import { queryAllPages } from "../query-pages";
 import { ID_PATTERN, readBody, readParam } from "../route-helpers";
 
@@ -147,11 +148,10 @@ myRequestsRouter.get("/", async (req, res) => {
   const places = [];
   const requests = [];
   for (const link of staffLinks) {
-    const [storeLookup, staffLookup] = await Promise.all([
-      requestDocClient.send(new GetCommand({ TableName: requestTableName, Key: { PK: `ORG#${orgId}`, SK: `STORE#${link.storeId}` } })),
+    const [store, staffLookup] = await Promise.all([
+      readLiveStore(orgId, link.storeId),
       requestDocClient.send(new GetCommand({ TableName: requestTableName, Key: { PK: `STORE#${link.storeId}`, SK: `STAFF#${link.staffId}` } })),
     ]);
-    const store = storeLookup.Item as StoreRecord | undefined;
     const person = staffLookup.Item as StaffRecord | undefined;
     if (!store || !person) continue;
     places.push({
@@ -198,11 +198,10 @@ myRequestsRouter.post("/", async (req, res) => {
     res.status(400).json({ error: draftReading.message });
     return;
   }
-  const [storeLookup, staffLookup] = await Promise.all([
-    requestDocClient.send(new GetCommand({ TableName: requestTableName, Key: { PK: `ORG#${orgId}`, SK: `STORE#${storeId}` } })),
+  const [store, staffLookup] = await Promise.all([
+    readLiveStore(orgId, storeId),
     requestDocClient.send(new GetCommand({ TableName: requestTableName, Key: { PK: `STORE#${storeId}`, SK: `STAFF#${link.staffId}` } })),
   ]);
-  const store = storeLookup.Item as StoreRecord | undefined;
   if (!store || !staffLookup.Item) {
     res.status(404).json({ error: "You are not on that store's Staff list" });
     return;
@@ -256,7 +255,8 @@ myRequestsRouter.post("/:storeId/:startDate/:requestId/cancel", async (req, res)
   const record = await loadRequest(storeId, keyParts.startDate, keyParts.requestId);
   // Someone else's request looks the same as one that doesn't exist
   const mine = record !== undefined && staffLinks.some((link) => link.storeId === storeId && link.staffId === record.staffId);
-  if (!record || !mine || record.orgId !== req.auth!.orgId) {
+  // Nothing changes at a removed store, not even by the person who asked
+  if (!record || !mine || record.orgId !== req.auth!.orgId || !(await readLiveStore(req.auth!.orgId, storeId))) {
     res.status(404).json({ error: "Request not found" });
     return;
   }

@@ -251,23 +251,6 @@ describe("kiosk devices and PINs", () => {
     assert.equal((await kioskCall("POST", "/kiosk/check-pin", made.key, { staffId: world.staffA1, pin: "5937" })).status, 200);
   });
 
-  it("deletes switched off kiosks with their store, but not while one is switched on", async () => {
-    // Store A2 has nothing else in it
-    const made = await makeKiosk(undefined, world.storeA2);
-    const refused = await call("DELETE", `/stores/${world.storeA2}`, { token: world.a.owner.token });
-    assert.equal(refused.status, 409);
-    assert.match(refused.body.error, /kiosk/);
-    await call("POST", `/stores/${world.storeA2}/kiosks/${made.kiosk.deviceId}/revoke`, { token: world.a.owner.token, body: {} });
-    // A2 still has a template, so the delete waits for that
-    const stillTemplate = await call("DELETE", `/stores/${world.storeA2}`, { token: world.a.owner.token });
-    assert.equal(stillTemplate.status, 409);
-    assert.ok(dynamo.get(`STORE#${world.storeA2}`, `KIOSK#${made.kiosk.deviceId}`), "the kiosk record stays while the store stays");
-    for (const item of dynamo.partition(`STORE#${world.storeA2}`, "TEMPLATE#")) dynamo.remove(String(item.PK), String(item.SK));
-    const deleted = await call("DELETE", `/stores/${world.storeA2}`, { token: world.a.owner.token });
-    assert.equal(deleted.status, 204, deleted.text);
-    assert.deepEqual(dynamo.partition(`STORE#${world.storeA2}`), []);
-  });
-
   it("pauses a kiosk after 20 wrong PINs over everyone", async () => {
     const people: string[] = [];
     for (let index = 0; index < 5; index += 1) {

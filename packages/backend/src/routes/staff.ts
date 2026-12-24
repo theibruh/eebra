@@ -60,6 +60,8 @@ import {
   removeStaffAccess,
   resendCognitoInvite,
   staffLinkUpdate,
+  LOGIN_NOT_DELETING,
+  loginHoldOver,
   toLoginSummary,
   type StaffAccessView,
 } from "../staff-logins";
@@ -651,7 +653,7 @@ staffRouter.delete("/:staffId", async (req, res) => {
       req.auth!.orgId,
       { storeId: storeIdFrom(res), staffId },
       saved.userId,
-      activityPut(req.auth!, readGatedStore(res), activityOf.signInRemoved(person), removedAt),
+      { historyItem: activityPut(req.auth!, readGatedStore(res), activityOf.signInRemoved(person), removedAt) },
     );
     if (removal === "changedMeanwhile") {
       res.status(409).json({ error: "This person's sign in was just changed somewhere else. Reload and try again" });
@@ -677,7 +679,7 @@ staffRouter.delete("/:staffId", async (req, res) => {
 
   try {
     // Their kiosk PIN goes in the same write. A PIN left behind would do nothing (the kiosk needs the
-    // Staff list entry), but it would block the store's delete.
+    // Staff list entry), but there is no reason to keep it.
     await saveTogether([
       {
         Delete: {
@@ -864,11 +866,12 @@ staffRouter.post("/:staffId/access", async (req, res) => {
               UpdateExpression: "SET staffLinks = :links",
               // Locked on the number of links read, so a link added meanwhile is never lost
               ConditionExpression:
-                login.staffLinks.length === 0
+                (login.staffLinks.length === 0
                   ? "attribute_exists(PK) AND (attribute_not_exists(staffLinks) OR size(staffLinks) = :zero)"
-                  : "size(staffLinks) = :readCount",
+                  : "size(staffLinks) = :readCount") + ` AND ${LOGIN_NOT_DELETING}`,
               ExpressionAttributeValues: {
                 ":links": [...login.staffLinks, link],
+                ":holdOver": loginHoldOver(),
                 ...(login.staffLinks.length === 0 ? { ":zero": 0 } : { ":readCount": login.staffLinks.length }),
               },
             },
@@ -989,7 +992,7 @@ staffRouter.delete("/:staffId/access", async (req, res) => {
     req.auth!.orgId,
     { storeId, staffId },
     record.userId,
-    activityPut(req.auth!, readGatedStore(res), activityOf.signInRemoved({ staffId, name: record.fullName }), new Date().toISOString()),
+    { historyItem: activityPut(req.auth!, readGatedStore(res), activityOf.signInRemoved({ staffId, name: record.fullName }), new Date().toISOString()) },
   );
   if (removal === "changedMeanwhile") {
     res.status(409).json({ error: "This person's sign in was just changed somewhere else. Reload and try again" });

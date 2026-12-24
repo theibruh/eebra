@@ -302,6 +302,9 @@ export interface ClockedWeekInput extends RosterCostInput {
   // the day before its rostered day (clocked in just before midnight) or the day after (clocked in late past midnight)
   records: readonly PayClockRecord[];
   decisions: readonly PayDecision[];
+  // Where a clocked shift's ticks come from, when that is more than `shifts`: a clock in can belong to a shift added
+  // after the week was published, which isn't on the rostered side yet (see rostered-side.ts). Left out: `shifts`.
+  rosterTicks?: readonly RosterTicks[];
   // The store's own date today. Later days use the roster. A rostered shift today or earlier is replaced by its clock
   // records, except one nobody has clocked in for yet today, or one someone is still clocked in for: those stay as
   // rostered until they clock out.
@@ -322,7 +325,7 @@ export interface ClockedWeekCost {
 // are costed as on the roster. Other weeks around it (for rest breaks, the 6th day and roster cycles) stay as rostered.
 export function costClockedWeek(input: ClockedWeekInput): ClockedWeekCost {
   const { weekStart, today } = input;
-  const clocked = clockedShifts(input.zone, input.records, input.decisions, input.shifts, input.nowMillis);
+  const clocked = clockedShifts(input.zone, input.records, input.decisions, input.rosterTicks ?? input.shifts, input.nowMillis);
   const inWeek = (date: string) => isWithinWeek(date, weekStart);
   // Per rostered day and person: whether any record exists, and whether one is still open
   const recordState = new Map<string, "closed" | "stillIn">();

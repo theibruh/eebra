@@ -6,6 +6,7 @@ import type { AvailabilityPattern, WeekAvailability } from "@eebra/core/staff-av
 import type { RequestKind, RequestOverride, RequestStatus, TimeOffItem } from "@eebra/core/staff-requests";
 import { fetchAuthSession } from "aws-amplify/auth";
 import type { EmploymentType, OpeningHours, PublishedCopy, RosterStatus, StandingShifts } from "@eebra/core/types";
+import type { RosteredShift, RosteredWeekInfo } from "@eebra/core/rostered-side";
 import type { SkippedShift } from "@eebra/core/standing-shifts";
 import type { AttentionStoreInput } from "@eebra/core/attention";
 import type { PublishedChange } from "@eebra/core/roster-lifecycle";
@@ -241,8 +242,46 @@ export function updateStore(storeId: string, changes: StoreChanges): Promise<Sto
   return callApi<StoreView>(`/stores/${encodeURIComponent(storeId)}`, "PATCH", changes);
 }
 
+// A store the owner removed: hidden everywhere, nothing deleted yet
+export interface RemovedStoreView {
+  storeId: string;
+  name: string;
+  address: string | null;
+  createdAt: string;
+  removedAt: string;
+  removedByEmail: string | null;
+  hasClockRecords: boolean;
+  // Null when it doesn't have to wait
+  deletableFrom: string | null;
+  canDeleteNow: boolean;
+  // Set when a delete for good was started and hasn't finished
+  deletingSince: string | null;
+  deletingByEmail: string | null;
+}
+
+export interface StoreDeletionStep {
+  done: boolean;
+  removedCount: number;
+  waitSeconds: number;
+}
+
+export async function fetchRemovedStores(): Promise<RemovedStoreView[]> {
+  const listing = await callApi<{ stores: RemovedStoreView[] }>("/stores/removed");
+  return listing.stores;
+}
+
 export async function removeStore(storeId: string): Promise<void> {
-  await callApi<void>(`/stores/${encodeURIComponent(storeId)}`, "DELETE");
+  await callApi(`/stores/${encodeURIComponent(storeId)}/remove`, "POST", {});
+}
+
+export async function restoreStore(storeId: string): Promise<StoreView> {
+  const reply = await callApi<{ store: StoreView }>(`/stores/${encodeURIComponent(storeId)}/restore`, "POST", {});
+  return reply.store;
+}
+
+// Deletes one part of a removed store for good. Call again until done. The name is only needed to start.
+export function deleteRemovedStore(storeId: string, confirmName: string | null): Promise<StoreDeletionStep> {
+  return callApi(`/stores/${encodeURIComponent(storeId)}/delete`, "POST", confirmName === null ? {} : { confirmName });
 }
 
 // invited until they choose their own password, missing when the Cognito sign in is gone
@@ -1133,6 +1172,12 @@ export interface ClockTimesWeekView {
   weekStart: string;
   timeZone: StoreTimeZone | null;
   serverTime: string;
+  // The published copy once the week is published, the draft until then
+  rosterWeek: RosteredWeekInfo;
+  // 3 weeks before to the week after, for the wage estimate
+  shifts: RosteredShift[];
+  // Added since their week was published, not published yet
+  notPublished: RosteredShift[];
   records: ClockTimeRecordView[];
   decisions: ClockTimeDecisionView[];
 }
@@ -1147,7 +1192,10 @@ export interface CostReportView {
   weekStarts: string[];
   timeZone: StoreTimeZone | null;
   serverTime: string;
-  shifts: NearbyShiftView[];
+  // One per week asked for: whether its shifts are the published copy or the draft
+  rosterWeeks: RosteredWeekInfo[];
+  shifts: RosteredShift[];
+  notPublished: RosteredShift[];
   records: (Omit<ClockTimeRecordView, "forgotten" | "earlyStartMinutes" | "lateFinishMinutes" | "overstayMinutesNow" | "workedMinutes" | "rostered"> & {
     rostered: Omit<NonNullable<ClockTimeRecordView["rostered"]>, "templateName"> | null;
   })[];

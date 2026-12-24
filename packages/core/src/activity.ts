@@ -502,8 +502,18 @@ export const activityOf = {
       ...(renamed ? { before: before.name, after: sent.name } : {}),
     };
   },
+  storeRemoved(name: string): ActivityEvent {
+    return { kind: "store", action: "store.remove", what: `removed the store ${name}` };
+  },
+  storeRestored(name: string): ActivityEvent {
+    return { kind: "store", action: "store.restore", what: `restored the store ${name}` };
+  },
+  // Deleting takes a while on a big store, so both ends are kept: the moment there was no way back, and the end
+  storeDeleteStarted(name: string): ActivityEvent {
+    return { kind: "store", action: "store.deleteStart", what: `started deleting the store ${name} for good` };
+  },
   storeDeleted(name: string): ActivityEvent {
-    return { kind: "store", action: "store.delete", what: `deleted the store ${name}` };
+    return { kind: "store", action: "store.delete", what: `deleted the store ${name} for good` };
   },
 
   // ---- managers, seen by the owner only

@@ -33,6 +33,7 @@ import { holidaysOn, type Jurisdiction } from "./awards/public-holidays.ts";
 import {
   costWeek,
   SUPER_PERCENT,
+  type MealBreaksInput,
   type WeekCostInput,
   type WeekCostResult,
   type WeekFlag,
@@ -91,6 +92,9 @@ export interface RosterCostShift {
   // With extraHoursAgreed on a clocked shift: the paid minutes agreed in writing (the rostered shift's), so clocked
   // time past them is still overtime. A roster shift leaves it out and its own paid minutes are the agreement.
   agreedPaidMinutes?: number;
+  // Only when the times above are clocked times: the breaks really taken, so Restaurant and Hospitality stores can
+  // cost the extra for a late or missed meal break. Missing on every roster shift.
+  mealBreaks?: MealBreaksInput | null;
 }
 
 export interface RosterCostInput {
@@ -270,6 +274,7 @@ function toEngineShift(shift: RosterCostShift, person: RosterCostPerson): WeekSh
     ...(shift.rosteredStartTime !== undefined && shift.rosteredEndTime !== undefined
       ? { rosteredStartTime: shift.rosteredStartTime, rosteredEndTime: shift.rosteredEndTime }
       : {}),
+    ...(shift.mealBreaks ? { mealBreaks: shift.mealBreaks } : {}),
   };
 }
 

@@ -12,6 +12,7 @@ import { normalizeStandingShifts } from "@eebra/core/standing-shifts";
 import { decisionGsiKey } from "@eebra/core/clock-inbox";
 import { ownItemRuling } from "../activity-log";
 import { readBrowserToday } from "../browser-today";
+import { listLiveStores } from "../live-stores";
 
 const attentionDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 const attentionTableName = process.env.EEBRA_TABLE_NAME!;
@@ -208,11 +209,7 @@ attentionRouter.get("/", async (req, res) => {
   const { today } = todayReading;
 
   // The org always comes from the token. Managers only see the stores they were given.
-  const orgStores = await queryAll<StoreRecord>({
-    TableName: attentionTableName,
-    KeyConditionExpression: "PK = :orgPartition AND begins_with(SK, :storePrefix)",
-    ExpressionAttributeValues: { ":orgPartition": `ORG#${caller.orgId}`, ":storePrefix": "STORE#" },
-  });
+  const orgStores = await listLiveStores(caller.orgId);
   const visibleStores =
     caller.role === "owner" ? orgStores : orgStores.filter((store) => caller.storeIds.includes(store.storeId));
 

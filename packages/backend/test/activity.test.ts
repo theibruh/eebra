@@ -161,7 +161,11 @@ describe("activity history: one record for each change", () => {
     assert.equal(edit.record.before, "Third");
     assert.equal(edit.record.after, "Third St");
     await noRecord(() => call("PATCH", storePath, { token, body: { name: "Third St", policies: { leaveNoticeDays: 7 }, kioskSettings: { overstayMinutes: 10 } } }), 200);
-    await oneRecord(() => call("DELETE", storePath, { token }), "store.delete", /Third St/);
+    await oneRecord(() => call("POST", `${storePath}/remove`, { token, body: {} }), "store.remove", /^removed the store Third St$/);
+    await noRecord(() => call("POST", `${storePath}/remove`, { token, body: {} }), 200);
+    await oneRecord(() => call("POST", `${storePath}/restore`, { token, body: {} }), "store.restore", /^restored the store Third St$/);
+    await noRecord(() => call("POST", `${storePath}/restore`, { token, body: {} }), 200);
+    await noRecord(() => call("POST", `${storePath}/delete`, { token, body: { confirmName: "Third St" } }), 409);
 
     const invited = await oneRecord(() => call("POST", "/managers", { token, body: { email: "m3@example.com", storeIds: [world.storeA1] } }), "manager.invite", /m3@example.com/);
     assert.equal(invited.record.storeId, null);
@@ -306,9 +310,24 @@ describe("GET /activity", () => {
 
   it("keeps a deleted store's history for the owner", async () => {
     const made = await call("POST", "/stores", { token: world.a.owner.token, body: { name: "Gone", awardCode: "MA000004", jurisdiction: "NSW" } });
-    assert.equal((await call("DELETE", `/stores/${made.body.storeId}`, { token: world.a.owner.token })).status, 204);
+    const storePath = `/stores/${made.body.storeId}`;
+    const person = await call("POST", `${storePath}/staff`, { token: world.a.owner.token, body: { fullName: "Eve Gone", dateOfBirth: "1990-02-03", employmentType: "casual" } });
+    assert.equal(person.status, 201);
+    assert.equal((await call("POST", `${storePath}/remove`, { token: world.a.owner.token, body: {} })).status, 200);
+    // Long enough ago for the delete to start straight away
+    const saved = dynamo.get(`ORG#${world.a.orgId}`, `STORE#${made.body.storeId}`)!;
+    dynamo.put({ ...saved, removedAt: new Date(Date.now() - 3600000).toISOString() });
+    let done = false;
+    for (let step = 0; step < 5 && !done; step += 1) {
+      const reply = await call("POST", `${storePath}/delete`, { token: world.a.owner.token, body: { confirmName: "Gone" } });
+      assert.equal(reply.status, 200, reply.text);
+      done = reply.body.done;
+    }
+    assert.ok(done);
+    assert.equal((await call("POST", `${storePath}/delete`, { token: world.a.owner.token, body: { confirmName: "Gone" } })).status, 404);
     const reply = await call("GET", `/activity?store=${made.body.storeId}`, { token: world.a.owner.token });
-    assert.deepEqual(reply.body.entries.map((entry: { action: string }) => entry.action), ["store.delete", "store.add"]);
+    assert.deepEqual(reply.body.entries.map((entry: { action: string }) => entry.action), ["store.delete", "store.deleteStart", "store.remove", "staff.add", "store.add"]);
+    assert.ok(reply.body.entries.every((entry: { storeName: string }) => entry.storeName === "Gone"));
   });
 
   it("has no way to change or delete a record", async () => {
@@ -459,7 +478,9 @@ describe("admin access: deciding your own", () => {
     for (const [method, path, body] of [
       ["POST", "/stores", { name: "Mine", awardCode: "MA000004", jurisdiction: "NSW" }],
       ["PATCH", `/stores/${world.storeA1}`, { name: "Mine" }],
-      ["DELETE", `/stores/${world.storeA1}`, undefined],
+      ["POST", `/stores/${world.storeA1}/remove`, {}],
+      ["POST", `/stores/${world.storeA1}/restore`, {}],
+      ["POST", `/stores/${world.storeA1}/delete`, { confirmName: "A one" }],
       ["GET", "/managers", undefined],
       ["POST", "/managers", { email: "friend@example.com", storeIds: [world.storeA1] }],
       ["PATCH", `/managers/${world.managerA1.userId}`, { storeIds: [world.storeA1, world.storeA2] }],

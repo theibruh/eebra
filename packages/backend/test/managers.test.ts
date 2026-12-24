@@ -163,6 +163,17 @@ describe("managers", () => {
   });
 
   describe("list, change stores, remove", () => {
+    it("refuses a change of stores when they changed between the read and the write", async () => {
+      const manager = seedManager(org, [storeId], "race");
+      const key = [`ORG#${org.orgId}`, `USER#${manager.userId}`] as const;
+      dynamo.onCommand((command) => {
+        if (command === "UpdateCommand") dynamo.put({ ...dynamo.get(...key)!, storeIds: [] });
+      });
+      const reply = await call("PATCH", `/managers/${manager.userId}`, { token, body: { storeIds: [storeId] } });
+      assert.equal(reply.status, 409, reply.text);
+      assert.deepEqual(dynamo.get(...key)!.storeIds, []);
+    });
+
     it("shows each manager's status and sorts by email", async () => {
       const invited = seedManager(org, [storeId], "b");
       const active = seedManager(org, [storeId], "a");

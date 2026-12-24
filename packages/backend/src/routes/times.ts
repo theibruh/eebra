@@ -11,6 +11,7 @@ import type { AuthenticatedContext, PublishedShift, RosterRecord, StaffLink } fr
 import { readBrowserToday } from "../browser-today";
 import { readGatedStore, readGatedStoreId, requireStoreAccess } from "../middleware/store-gate";
 import { queryAllPages } from "../query-pages";
+import { readRosteredWeeks } from "../rostered-weeks";
 import type { ClockDecisionRecord } from "./inbox";
 import type { ClockRecord } from "./kiosk";
 import { readPlace } from "./my-roster";
@@ -46,7 +47,8 @@ function payDecisionsOf(decisions: ClockDecisionRecord[]): PayDecision[] {
   return decisions.map((decision) => ({ timeId: decision.timeId, kind: decision.kind, choice: decision.choice, finishAt: decision.finishAt }));
 }
 
-// Store scoped: GET /stores/:storeId/times?weekStart=. Mounted next to the decision route, with the store gate on
+// Store scoped: GET /stores/:storeId/times?weekStart=. The week's clock records and decisions, and the roster to
+// compare them with: the published copy once the week is published, the draft until then (readRosteredWeeks). Mounted next to the decision route, with the store gate on
 // this route only, so the decision route keeps its own.
 export const storeTimesRouter = Router({ mergeParams: true });
 
@@ -69,7 +71,10 @@ storeTimesRouter.get("/", requireStoreAccess, async (req, res) => {
   }
   const storeId = readGatedStoreId(res);
   const { orgId } = req.auth!;
-  const [records, decisions] = await readClockRange(storeId, addDays(weekStart, -1), addDays(weekStart, 7), null);
+  const [[records, decisions], rostered] = await Promise.all([
+    readClockRange(storeId, addDays(weekStart, -1), addDays(weekStart, 7), null),
+    readRosteredWeeks(timesDocClient, timesTableName, storeId, orgId, [weekStart]),
+  ]);
   const now = Date.now();
   const nowIso = new Date(now).toISOString();
 
@@ -78,6 +83,11 @@ storeTimesRouter.get("/", requireStoreAccess, async (req, res) => {
     weekStart,
     timeZone: storeTimeZone(store),
     serverTime: nowIso,
+    // Which roster this week's rostered shifts come from. The shifts also cover 3 weeks before and the week after,
+    // which the wage estimate needs. No sick call notes, no who recorded them, no who published.
+    rosterWeek: rostered.weeks[0],
+    shifts: rostered.shifts,
+    notPublished: rostered.notPublished,
     // Never the kiosk ids on each punch: managers see times, not devices
     records: records
       .filter((record) => record.orgId === orgId)

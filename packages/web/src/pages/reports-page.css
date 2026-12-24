@@ -12,6 +12,17 @@
 .reportsQuiet { margin: var(--gap-sm) 0; color: var(--text-secondary); }
 .reportsExport { margin-top: var(--gap-md); display: grid; gap: var(--gap-sm); }
 .reportsExport .storeFormActions button { min-height: 44px; }
+.reportsFile {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap-sm);
+  padding-top: var(--gap-sm);
+  border-top: 1px solid var(--border);
+}
+.reportsFileTitle { margin: 0; font-size: 16px; }
+.reportsFile .storeFormActions { margin: 0; }
 .reportsCostCard { text-align: right; }
 .reportsCostLabel { margin: 0; font-size: 13px; color: var(--text-secondary); }
 .reportsCostValue { margin: 2px 0; font-size: 24px; font-weight: 700; font-family: var(--font-brand); }

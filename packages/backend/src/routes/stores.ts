@@ -1,19 +1,16 @@
-import { describeError } from "../safe-log";
 import { WEEKDAY_NAMES } from "@eebra/core/roster-week";
 import { Router, type Request, type Response, type NextFunction } from "express";
 import { DynamoDBClient, TransactionCanceledException } from "@aws-sdk/client-dynamodb";
 import {
   DynamoDBDocumentClient,
-  GetCommand,
   QueryCommand,
-  UpdateCommand,
-  DeleteCommand,
 } from "@aws-sdk/lib-dynamodb";
 import { ulid } from "ulid";
-import { queryAllPages } from "../query-pages";
+import { listLiveStores, readStoreEvenRemoved } from "../live-stores";
 import { activityOf } from "@eebra/core/activity";
 import { activityPut, saveTogether } from "../activity-log";
-import { WEEKDAY_KEYS, type DayOpeningHours, type OpeningHours, type StoreRecord, type UserRecord } from "@eebra/core/types";
+import { readGatedStore, requireStoreAccess } from "../middleware/store-gate";
+import { WEEKDAY_KEYS, type DayOpeningHours, type OpeningHours, type StoreRecord } from "@eebra/core/types";
 import { isClockTime, minuteOfDay } from "@eebra/core/shift-math";
 import {
   NO_WAGE_SETTINGS,
@@ -33,7 +30,6 @@ const storeTableName = process.env.EEBRA_TABLE_NAME!;
 
 const NAME_CEILING = 80;
 const ADDRESS_CEILING = 200;
-const STORE_ID_SHAPE = /^[0-9A-HJKMNP-TV-Z]{26}$/;
 const FIRST_WEEK_DAY = 1;
 const LAST_WEEK_DAY = 7;
 // Monday, so stores created before the setting existed keep behaving the same
@@ -63,7 +59,7 @@ type ParseOutcome =
   | { ok: true; fields: ParsedStoreFields }
   | { ok: false; message: string };
 
-function toStoreView(record: StoreRecord) {
+export function toStoreView(record: StoreRecord) {
   return {
     storeId: record.storeId,
     name: record.name,
@@ -242,39 +238,7 @@ function readStoreFields(rawBody: unknown): ParseOutcome {
   return { ok: true, fields };
 }
 
-// Takes a deleted store off every manager who had it. A leftover id grants nothing, so a failure is only logged.
-async function dropStoreFromManagers(orgId: string, storeId: string): Promise<void> {
-  try {
-    const users = await queryAllPages<UserRecord>(storeDocClient, {
-      TableName: storeTableName,
-      KeyConditionExpression: "PK = :orgPartition AND begins_with(SK, :userPrefix)",
-      ExpressionAttributeValues: { ":orgPartition": `ORG#${orgId}`, ":userPrefix": "USER#" },
-    });
-    const holders = users.filter(
-      (record) => record.role === "manager" && record.storeIds.includes(storeId),
-    );
-    await Promise.all(
-      holders.map((record) =>
-        storeDocClient.send(
-          new UpdateCommand({
-            TableName: storeTableName,
-            Key: { PK: record.PK, SK: record.SK },
-            UpdateExpression: "SET storeIds = :remaining, updatedAt = :now",
-            ConditionExpression: "attribute_exists(PK)",
-            ExpressionAttributeValues: {
-              ":remaining": record.storeIds.filter((heldId) => heldId !== storeId),
-              ":now": new Date().toISOString(),
-            },
-          }),
-        ),
-      ),
-    );
-  } catch (err) {
-    console.error("Could not remove a deleted store from managers:", describeError(err));
-  }
-}
-
-function ownersOnly(req: Request, res: Response, next: NextFunction): void {
+export function ownersOnly(req: Request, res: Response, next: NextFunction): void {
   if (req.auth?.role !== "owner") {
     res.status(403).json({ error: "Only owners can manage stores" });
     return;
@@ -284,22 +248,15 @@ function ownersOnly(req: Request, res: Response, next: NextFunction): void {
 
 export const storesRouter = Router();
 
-// Owners see every store in the org, managers only the stores the owner gave them, view only
+// Owners see every store in the org, managers only the stores the owner gave them, view only. A removed store
+// is left out; routes/removed-stores.ts lists those and handles removing, restoring and deleting for good.
 storesRouter.get("/", async (req, res) => {
   const caller = req.auth!;
   if (caller.role !== "owner" && caller.role !== "manager") {
     res.status(403).json({ error: "Only owners and managers can view stores" });
     return;
   }
-  const orgPartition = `ORG#${caller.orgId}`;
-  const records = await queryAllPages<StoreRecord>(storeDocClient, {
-    TableName: storeTableName,
-    KeyConditionExpression: "PK = :orgPartition AND begins_with(SK, :storePrefix)",
-    ExpressionAttributeValues: {
-      ":orgPartition": orgPartition,
-      ":storePrefix": "STORE#",
-    },
-  });
+  const records = await listLiveStores(caller.orgId);
   const visible = caller.role === "owner" ? records : records.filter((record) => caller.storeIds.includes(record.storeId));
   res.json({ stores: visible.map(toStoreView) });
 });
@@ -354,13 +311,11 @@ storesRouter.post("/", ownersOnly, async (req, res) => {
   res.status(201).json(toStoreView(freshRecord));
 });
 
-storesRouter.patch("/:id", ownersOnly, async (req, res) => {
-  const rawStoreId = req.params.id;
-  const storeId = typeof rawStoreId === "string" ? rawStoreId : undefined;
-  if (!storeId || !STORE_ID_SHAPE.test(storeId)) {
-    res.status(400).json({ error: "Invalid store id" });
-    return;
-  }
+storesRouter.patch("/:storeId", ownersOnly, requireStoreAccess, async (req, res) => {
+  // The wage fields depend on each other (a region belongs to a state, a store
+  // type to the Retail award), so they are checked against the saved store
+  const current = readGatedStore(res);
+  const storeId = current.storeId;
 
   const outcome = readStoreFields(req.body);
   if (!outcome.ok) {
@@ -384,17 +339,6 @@ storesRouter.patch("/:id", ownersOnly, async (req, res) => {
 
   const storeKey = { PK: `ORG#${req.auth!.orgId}`, SK: `STORE#${storeId}` };
 
-  // The wage fields depend on each other (a region belongs to a state, a store
-  // type to the Retail award), so they are checked against the saved store
-  let savedRecord: StoreRecord | undefined;
-  async function loadSaved(): Promise<StoreRecord | undefined> {
-    if (!savedRecord) {
-      const current = await storeDocClient.send(new GetCommand({ TableName: storeTableName, Key: storeKey, ConsistentRead: true }));
-      savedRecord = current.Item as StoreRecord | undefined;
-    }
-    return savedRecord;
-  }
-
   // Saved rosters are keyed by their week start date, so the week start day is fixed once any exist.
   // The edit form always sends the field, so only a real change is refused.
   if (weekStartDay !== undefined) {
@@ -407,11 +351,6 @@ storesRouter.patch("/:id", ownersOnly, async (req, res) => {
       }),
     );
     if ((rosterProbe.Items?.length ?? 0) > 0) {
-      const current = await loadSaved();
-      if (!current) {
-        res.status(404).json({ error: "Store not found" });
-        return;
-      }
       const currentDay = current.weekStartDay ?? DEFAULT_WEEK_START_DAY;
       if (weekStartDay !== currentDay) {
         res.status(409).json({ error: "This store already has rosters, so its week start day can't change" });
@@ -429,11 +368,6 @@ storesRouter.patch("/:id", ownersOnly, async (req, res) => {
   let lockedOnVersion = false;
 
   if (wageSent) {
-    const current = await loadSaved();
-    if (!current) {
-      res.status(404).json({ error: "Store not found" });
-      return;
-    }
     const wageOutcome = mergeStoreWageSettings(storeWageSettingsOf(current), wage, "update");
     if (!wageOutcome.ok) {
       res.status(400).json({ error: wageOutcome.message });
@@ -482,11 +416,6 @@ storesRouter.patch("/:id", ownersOnly, async (req, res) => {
 
   // The notice settings are merged into the saved ones, so the write is locked on the version read
   if (policies !== undefined) {
-    const current = await loadSaved();
-    if (!current) {
-      res.status(404).json({ error: "Store not found" });
-      return;
-    }
     setClauses.push("policies = :storePolicies");
     const mergedPolicies = mergeStorePolicies(current, policies);
     sent.policies = storePoliciesOf({ policies: mergedPolicies });
@@ -497,11 +426,6 @@ storesRouter.patch("/:id", ownersOnly, async (req, res) => {
 
   // The kiosk settings are merged the same way. Records already clocked keep the settings they started with.
   if (kioskSettings !== undefined) {
-    const current = await loadSaved();
-    if (!current) {
-      res.status(404).json({ error: "Store not found" });
-      return;
-    }
     setClauses.push("kioskSettings = :kioskSettings");
     const mergedKiosk = mergeKioskSettings(current, kioskSettings);
     sent.kioskSettings = kioskSettingsOf({ kioskSettings: mergedKiosk });
@@ -534,19 +458,14 @@ storesRouter.patch("/:id", ownersOnly, async (req, res) => {
   }
   const removePart = removeClauses.length > 0 ? ` REMOVE ${removeClauses.join(", ")}` : "";
 
-  const before = await loadSaved();
-  if (!before) {
-    res.status(404).json({ error: "Store not found" });
-    return;
-  }
   const event = activityOf.storeEdited(
     {
-      ...before,
-      ...storeWageSettingsOf(before),
-      weekStartDay: before.weekStartDay ?? DEFAULT_WEEK_START_DAY,
-      openingHours: before.openingHours ?? null,
-      policies: storePoliciesOf(before),
-      kioskSettings: kioskSettingsOf(before),
+      ...current,
+      ...storeWageSettingsOf(current),
+      weekStartDay: current.weekStartDay ?? DEFAULT_WEEK_START_DAY,
+      openingHours: current.openingHours ?? null,
+      policies: storePoliciesOf(current),
+      kioskSettings: kioskSettingsOf(current),
     },
     sent,
   );
@@ -559,17 +478,18 @@ storesRouter.patch("/:id", ownersOnly, async (req, res) => {
           UpdateExpression: `SET ${setClauses.join(", ")}${removePart}`,
           ExpressionAttributeNames: Object.keys(aliasMap).length > 0 ? aliasMap : undefined,
           ExpressionAttributeValues: valueMap,
-          ConditionExpression: lockedOnVersion ? "attribute_exists(PK) AND updatedAt = :readVersion" : "attribute_exists(PK)",
+          // Nothing is saved on a store deleted or removed since it was read
+          ConditionExpression: `attribute_exists(PK) AND attribute_not_exists(removedAt)${lockedOnVersion ? " AND updatedAt = :readVersion" : ""}`,
         },
       },
-      ...(event ? [activityPut(req.auth!, before, event, editStamp)] : []),
+      ...(event ? [activityPut(req.auth!, current, event, editStamp)] : []),
     ]);
-    const saved = await storeDocClient.send(new GetCommand({ TableName: storeTableName, Key: storeKey, ConsistentRead: true }));
-    if (!saved.Item) {
+    const saved = await readStoreEvenRemoved(req.auth!.orgId, storeId);
+    if (!saved) {
       res.status(404).json({ error: "Store not found" });
       return;
     }
-    res.json(toStoreView(saved.Item as StoreRecord));
+    res.json(toStoreView(saved));
   } catch (caught) {
     if (caught instanceof TransactionCanceledException) {
       if (lockedOnVersion || caught.CancellationReasons?.[0]?.Code !== "ConditionalCheckFailed") {
@@ -582,121 +502,3 @@ storesRouter.patch("/:id", ownersOnly, async (req, res) => {
     throw caught;
   }
 });
-
-storesRouter.delete("/:id", ownersOnly, async (req, res) => {
-  const rawStoreId = req.params.id;
-  const storeId = typeof rawStoreId === "string" ? rawStoreId : undefined;
-  if (!storeId || !STORE_ID_SHAPE.test(storeId)) {
-    res.status(400).json({ error: "Invalid store id" });
-    return;
-  }
-
-  // The store must be in the caller's own org before anything else is read, so another business's store
-  // id can never be told apart from one that doesn't exist
-  const ownStore = await storeDocClient.send(
-    new GetCommand({
-      TableName: storeTableName,
-      Key: { PK: `ORG#${req.auth!.orgId}`, SK: `STORE#${storeId}` },
-    }),
-  );
-  if (!ownStore.Item) {
-    res.status(404).json({ error: "Store not found" });
-    return;
-  }
-
-  // A kiosk still switched on blocks the delete. Switched off kiosks are only a record, and go with the store.
-  const kiosks = await queryAllPages<{ PK: string; SK: string; revokedAt?: string | null }>(storeDocClient, {
-    TableName: storeTableName,
-    KeyConditionExpression: "PK = :storePartition AND begins_with(SK, :kioskPrefix)",
-    ExpressionAttributeValues: { ":storePartition": `STORE#${storeId}`, ":kioskPrefix": "KIOSK#" },
-    ProjectionExpression: "PK, SK, revokedAt",
-  });
-  if (kiosks.some((kiosk) => !kiosk.revokedAt)) {
-    res.status(409).json({ error: "This store still has a kiosk switched on. Switch it off first." });
-    return;
-  }
-
-  // Clock in records are time and wage records Eebra keeps, so a store that has any stays
-  const clockProbe = await storeDocClient.send(
-    new QueryCommand({
-      TableName: storeTableName,
-      KeyConditionExpression: "PK = :storePartition AND begins_with(SK, :timePrefix)",
-      ExpressionAttributeValues: { ":storePartition": `STORE#${storeId}`, ":timePrefix": "TIME#" },
-      Limit: 1,
-    }),
-  );
-  if ((clockProbe.Items?.length ?? 0) > 0) {
-    res.status(409).json({ error: "This store has clock in records, which Eebra keeps as time and wage records, so it can't be deleted." });
-    return;
-  }
-
-  // Anything else stored under STORE#<id> (staff, shifts, rosters) blocks the delete: probes around the
-  // kiosk records and the inbox notes, which go with the store
-  const probes = await Promise.all(
-    [
-      { condition: "PK = :storePartition AND SK < :edge", values: { ":edge": "KIOSK#" } },
-      { condition: "PK = :storePartition AND SK BETWEEN :low AND :high", values: { ":low": "KIOSK#~", ":high": "NOTE#" } },
-      { condition: "PK = :storePartition AND SK > :edge", values: { ":edge": "NOTE#~" } },
-    ].map(({ condition, values }) =>
-      storeDocClient.send(
-        new QueryCommand({
-          TableName: storeTableName,
-          KeyConditionExpression: condition,
-          ExpressionAttributeValues: { ":storePartition": `STORE#${storeId}`, ...values },
-          Limit: 1,
-        }),
-      ),
-    ),
-  );
-  if (probes.some((probe) => (probe.Items?.length ?? 0) > 0)) {
-    res.status(409).json({ error: "This store still has staff, shifts or roster data. Remove that first." });
-    return;
-  }
-  for (const kiosk of kiosks) {
-    // A switched off kiosk is never switched on again, so no condition is needed
-    await storeDocClient.send(new DeleteCommand({ TableName: storeTableName, Key: { PK: kiosk.PK, SK: kiosk.SK } }));
-  }
-
-
-  try {
-    const deleted = ownStore.Item as StoreRecord;
-    await saveTogether([
-      {
-        Delete: {
-          TableName: storeTableName,
-          Key: { PK: `ORG#${req.auth!.orgId}`, SK: `STORE#${storeId}` },
-          ConditionExpression: "attribute_exists(PK)",
-        },
-      },
-      // The history sits with the business, not in the store, so it outlives the store
-      activityPut(req.auth!, deleted, activityOf.storeDeleted(deleted.name), new Date().toISOString()),
-    ]);
-    await dropStoreFromManagers(req.auth!.orgId, storeId);
-    await dropStoreNotes(storeId);
-    res.status(204).end();
-  } catch (caught) {
-    if (caught instanceof TransactionCanceledException && caught.CancellationReasons?.[0]?.Code === "ConditionalCheckFailed") {
-      res.status(404).json({ error: "Store not found" });
-      return;
-    }
-    throw caught;
-  }
-});
-
-// Inbox notes left with no clock records (a kiosk lockout) go once the store is gone. Nobody can read them then,
-// so a failure here only leaves unreachable notes behind.
-async function dropStoreNotes(storeId: string): Promise<void> {
-  try {
-    const notes = await queryAllPages<{ PK: string; SK: string }>(storeDocClient, {
-      TableName: storeTableName,
-      KeyConditionExpression: "PK = :storePartition AND begins_with(SK, :notePrefix)",
-      ExpressionAttributeValues: { ":storePartition": `STORE#${storeId}`, ":notePrefix": "NOTE#" },
-      ProjectionExpression: "PK, SK",
-    });
-    for (const note of notes) {
-      await storeDocClient.send(new DeleteCommand({ TableName: storeTableName, Key: { PK: note.PK, SK: note.SK } }));
-    }
-  } catch (caught) {
-    console.error("Could not remove a deleted store's inbox notes", caught instanceof Error ? caught.name : "unknown");
-  }
-}

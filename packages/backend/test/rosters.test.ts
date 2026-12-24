@@ -16,6 +16,7 @@ import {
   today,
   type Org,
 } from "./harness.ts";
+import { planStandingFill } from "@eebra/core/standing-shifts";
 import { transactionClash } from "./fakes/fake-dynamo.ts";
 
 const staffIdPlaceholder = "@@STAFF@@";
@@ -96,13 +97,14 @@ describe("rosters", () => {
       put("01ARZ3NDEKTSV4RRFFQ69G5FA4", addDaysTo(pastWeek, 1), addDaysTo(pastWeek, 1), "rejected");
       put("01ARZ3NDEKTSV4RRFFQ69G5FA5", addDaysTo(pastWeek, 1), addDaysTo(pastWeek, 1), "cancelled");
       put("01ARZ3NDEKTSV4RRFFQ69G5FA6", addDaysTo(pastWeek, 7), addDaysTo(pastWeek, 8), "approved");
+      put("01ARZ3NDEKTSV4RRFFQ69G5FA8", addDaysTo(pastWeek, 8), addDaysTo(pastWeek, 9), "approved");
       put("01ARZ3NDEKTSV4RRFFQ69G5FA7", addDaysTo(pastWeek, -20), addDaysTo(pastWeek, -8), "approved");
       const reply = await call("GET", week(pastWeek), { token });
       assert.equal(reply.status, 200, reply.text);
       assert.deepEqual(
         reply.body.timeOff.map((item: { requestId: string }) => item.requestId).sort(),
-        ["01ARZ3NDEKTSV4RRFFQ69G5FA1", "01ARZ3NDEKTSV4RRFFQ69G5FA2", "01ARZ3NDEKTSV4RRFFQ69G5FA3"],
-        "a request that starts before the week and one that runs past it both count",
+        ["01ARZ3NDEKTSV4RRFFQ69G5FA1", "01ARZ3NDEKTSV4RRFFQ69G5FA2", "01ARZ3NDEKTSV4RRFFQ69G5FA3", "01ARZ3NDEKTSV4RRFFQ69G5FA6"],
+        "a request that starts before the week, one that runs past it, and one from the morning after (for an overnight last shift)",
       );
       assert.ok(!JSON.stringify(reply.body.timeOff).includes("private note"), "notes stay off the roster");
       const first = reply.body.timeOff.find((item: { requestId: string }) => item.requestId.endsWith("FA1"));
@@ -500,7 +502,7 @@ describe("rosters", () => {
     const reasons = (reply: { body: { skipped: Array<{ date: string; staffId: string; reason: string }> } }) =>
       reply.body.skipped.map((skip) => [skip.date, skip.staffId, skip.reason]);
 
-    it("skips days of approved time off, including leave that started before the week, but not a request still waiting", async () => {
+    it("skips days of approved time off, including leave that started before the week, and a request still waiting", async () => {
       // Leave from ten days before the week to its Monday, approved
       putRequest("01ARZ3NDEKTSV4RRFFQ69G5FC1", addDaysTo(futureWeek, -10), futureWeek, "approved");
       // Tuesday asked for but not answered yet, and a rejected and a cancelled request on Tuesday
@@ -511,9 +513,13 @@ describe("rosters", () => {
       putRequest("01ARZ3NDEKTSV4RRFFQ69G5FC5", addDaysTo(futureWeek, 1), addDaysTo(futureWeek, 1), "approved", otherStaff);
       const reply = await fill(futureWeek);
       assert.equal(reply.status, 200, reply.text);
-      assert.deepEqual(reply.body.added.map((shift: { date: string }) => shift.date), [addDaysTo(futureWeek, 1)]);
-      assert.deepEqual(reasons(reply), [[futureWeek, staffId, "timeOff"]]);
+      assert.deepEqual(reply.body.added, []);
+      assert.deepEqual(reasons(reply), [[futureWeek, staffId, "timeOff"], [addDaysTo(futureWeek, 1), staffId, "timeOffWaiting"]]);
       assert.equal(dynamo.get(`STORE#${storeId}`, `ROSTER#${futureWeek}#SHIFT#${futureWeek}#${staffId}`), undefined);
+      // Once the waiting request is turned down, the day fills
+      putRequest("01ARZ3NDEKTSV4RRFFQ69G5FC2", addDaysTo(futureWeek, 1), addDaysTo(futureWeek, 1), "rejected");
+      const after = await fill(futureWeek);
+      assert.deepEqual(after.body.added.map((shift: { date: string }) => shift.date), [addDaysTo(futureWeek, 1)]);
     });
 
     it("writes nothing, not even a week header, when every standing shift is on leave", async () => {
@@ -564,6 +570,78 @@ describe("rosters", () => {
         weekView.body.availability.some((item: { effectiveFrom: string }) => item.effectiveFrom === addDaysTo(futureWeek, 7)),
         "the week sends the pattern from the morning after, so the browser plan agrees",
       );
+    });
+
+    const everyWeekday = () => ({ "1": templateId, "2": templateId, "3": templateId, "4": templateId, "5": templateId, "6": templateId, "7": templateId });
+
+    it("stops at a person's max weekly hours, counting shifts already on the roster, and says the hours", async () => {
+      const record = dynamo.get(`STORE#${storeId}`, `STAFF#${staffId}`)!;
+      dynamo.put({ ...record, maxWeeklyHours: 20, standingShifts: everyWeekday() });
+      // 7.5 paid hours on Sunday already, so only Monday fits as well
+      await assign(futureWeek, addDaysTo(futureWeek, 6));
+      const reply = await fill(futureWeek);
+      assert.deepEqual(reply.body.added.map((shift: { date: string }) => shift.date), [futureWeek]);
+      const tuesday = reply.body.skipped.find((skip: { date: string }) => skip.date === addDaysTo(futureWeek, 1));
+      assert.equal(tuesday.reason, "maxHours");
+      assert.match(tuesday.detail, /22h 30m this week, over their 20h limit/);
+    });
+
+    it("never breaks a must fix roster rule, reading the weeks either side", async () => {
+      const record = dynamo.get(`STORE#${storeId}`, `STAFF#${staffId}`)!;
+      dynamo.put({ ...record, standingShifts: everyWeekday() });
+      // Retail: worked Wednesday to Sunday the week before, so Monday is day 6 in a row and Tuesday would be day 7
+      const weekBefore = addDaysTo(futureWeek, -7);
+      for (const day of [2, 3, 4, 5, 6]) await assign(weekBefore, addDaysTo(weekBefore, day));
+      const reply = await fill(futureWeek);
+      const added = reply.body.added.map((shift: { date: string }) => shift.date).sort();
+      assert.ok(added.includes(futureWeek) && !added.includes(addDaysTo(futureWeek, 1)), added.join());
+      const tuesday = reply.body.skipped.find((skip: { date: string }) => skip.date === addDaysTo(futureWeek, 1));
+      assert.equal(tuesday.reason, "rosterRule");
+      assert.match(tuesday.detail, /day 7 in a row/);
+    });
+
+    it("leaves today alone, like Suggest cheapest roster", async () => {
+      const record = dynamo.get(`STORE#${storeId}`, `STAFF#${staffId}`)!;
+      dynamo.put({ ...record, standingShifts: everyWeekday() });
+      const thisWeek = mondayOf(today());
+      const reply = await fill(thisWeek);
+      assert.equal(reply.status, 200, reply.text);
+      assert.ok(reply.body.added.every((shift: { date: string }) => shift.date > today()));
+      assert.equal(reply.body.skipped.find((skip: { date: string }) => skip.date === today()).reason, "today");
+    });
+
+    it("sends the browser everything the fill used, so its preview gives the same answer", async () => {
+      const record = dynamo.get(`STORE#${storeId}`, `STAFF#${staffId}`)!;
+      dynamo.put({ ...record, employmentType: "partTime", maxWeeklyHours: 40, standingShifts: { ...everyWeekday(), "7": lateTemplate } });
+      dynamo.put({ ...dynamo.get(`STORE#${storeId}`, `STAFF#${otherStaff}`)!, maxWeeklyHours: 10, standingShifts: everyWeekday() });
+      await assign(addDaysTo(futureWeek, 7), addDaysTo(futureWeek, 7));
+      await assign(addDaysTo(futureWeek, -7), addDaysTo(futureWeek, -1), lateTemplate);
+      putRequest("01ARZ3NDEKTSV4RRFFQ69G5FE1", addDaysTo(futureWeek, 2), addDaysTo(futureWeek, 2), "pending");
+      // Only the Monday after the week, which the Sunday night shift runs into
+      putRequest("01ARZ3NDEKTSV4RRFFQ69G5FE2", addDaysTo(futureWeek, 7), addDaysTo(futureWeek, 7), "approved");
+      const [weekView, staffView, templateView] = await Promise.all([
+        call("GET", week(futureWeek), { token }),
+        call("GET", `/stores/${storeId}/staff`, { token }),
+        call("GET", `/stores/${storeId}/shift-templates`, { token }),
+      ]);
+      const list = (body: unknown, name: string) => (Array.isArray(body) ? body : (body as Record<string, unknown[]>)[name]!) as never[];
+      const preview = planStandingFill({
+        weekStart: futureWeek,
+        today: today(),
+        awardCode: "MA000004",
+        openingHours: null,
+        people: list(staffView.body, "staff"),
+        templates: new Map(list(templateView.body, "templates").map((template: { templateId: string }) => [template.templateId, template as never])),
+        shifts: [...weekView.body.shifts, ...weekView.body.nearbyShifts],
+        timeOff: weekView.body.timeOff,
+        availability: weekView.body.availability,
+      });
+      const reply = await fill(futureWeek);
+      const key = (item: { date: string; staffId: string; reason?: string; detail?: string }) => `${item.date}|${item.staffId}|${item.reason ?? ""}|${item.detail ?? ""}`;
+      assert.deepEqual(reply.body.added.map(key).sort(), preview.add.map(key).sort());
+      assert.deepEqual(reply.body.skipped.map(key).sort(), preview.skipped.map(key).sort());
+      const reasonsSeen = new Set(preview.skipped.map((skip) => skip.reason));
+      for (const reason of ["timeOffWaiting", "timeOff", "maxHours"] as const) assert.ok(reasonsSeen.has(reason), reason);
     });
 
     it("fills as usual for someone with no availability on record", async () => {

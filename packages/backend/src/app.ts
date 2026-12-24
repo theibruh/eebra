@@ -4,6 +4,7 @@ import cors from "cors";
 import { healthRouter } from "./routes/health";
 import { meRouter } from "./routes/me";
 import { storesRouter } from "./routes/stores";
+import { removedStoresRouter } from "./routes/removed-stores";
 import { staffRouter } from "./routes/staff";
 import { shiftTemplatesRouter } from "./routes/shift-templates";
 import { rostersRouter } from "./routes/rosters";
@@ -52,7 +53,7 @@ eebraApp.use("/stores/:storeId/pins", authGuard, kioskPinsRouter);
 // The week view has the store gate on its own route and hands anything else on to the decision route
 eebraApp.use("/stores/:storeId/times", authGuard, storeTimesRouter, clockTimesRouter);
 eebraApp.use("/stores/:storeId/reports", authGuard, reportsRouter);
-eebraApp.use("/stores", authGuard, storesRouter);
+eebraApp.use("/stores", authGuard, removedStoresRouter, storesRouter);
 
 // Anything that matched no route
 eebraApp.use((_req: express.Request, res: express.Response) => {

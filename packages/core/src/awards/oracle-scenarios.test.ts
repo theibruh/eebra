@@ -10,6 +10,7 @@ import { test } from "node:test";
 
 import { AUDIT_3B_EXPECTED, AUDIT_3B_SCENARIOS } from "./oracle-audit-3b-scenarios.ts";
 import { AUDIT_EXPECTED, AUDIT_SCENARIOS } from "./oracle-audit-scenarios.ts";
+import { MEAL_BREAK_SCENARIOS } from "./oracle-meal-break-scenarios.ts";
 import { costWeek, type WeekCostInput, type WeekShiftInput } from "./week-cost.ts";
 
 type Scenario = {
@@ -131,5 +132,31 @@ for (const { sc, expected } of allAudits) {
     assert.equal(r.minimumEngagementHoursTotal, expected.topUpHours, sc.text);
     assert.equal(r.allowanceCentsTotal, expected.allowanceCents, sc.text);
     assert.equal(r.superCents, expected.superCents, sc.text);
+  });
+}
+
+// Late or missed meal breaks: within 3 cents of the hand costing on every
+// line, minutes exact, and the extra changes nothing else on the shift.
+for (const sc of MEAL_BREAK_SCENARIOS) {
+  test(`Meal break ${sc.id}: ${sc.text}`, () => {
+    const r = costWeek(sc.input);
+    const near = (engineCents: number, handDollars: number, what: string) => assert.ok(
+      Math.abs(engineCents - handDollars * 100) <= 3,
+      `${what}: engine ${engineCents} cents, hand ${(handDollars * 100).toFixed(2)} cents`,
+    );
+    const penalties = r.shifts.flatMap(shift => shift.mealBreakPenalty == null ? [] : [shift.mealBreakPenalty]);
+    near(r.ordinaryCentsTotal + r.overtimeCentsTotal, sc.hand.wages, "wages");
+    near(r.allowanceCentsTotal, sc.hand.allowances, "allowances");
+    near(r.mealBreakPenaltyCentsTotal, sc.hand.extra, "meal break extra");
+    near(r.superCents, sc.hand.super, "super");
+    assert.equal(r.overtimeHoursTotal, sc.hand.overtimeHours);
+    assert.equal(penalties.reduce((sum, p) => sum + p.minutes, 0), sc.hand.extraMinutes);
+    assert.equal(penalties.reduce((sum, p) => sum + p.overtimeMinutes, 0), sc.hand.extraOvertimeMinutes);
+    assert.equal(r.grandTotalCents, r.ordinaryCentsTotal + r.overtimeCentsTotal + r.allowanceCentsTotal + r.mealBreakPenaltyCentsTotal);
+
+    const without = costWeek({ ...sc.input, shifts: sc.input.shifts.map(shift => ({ ...shift, mealBreaks: undefined })) });
+    assert.equal(without.mealBreakPenaltyCentsTotal, 0);
+    assert.equal(without.grandTotalCents, r.grandTotalCents - r.mealBreakPenaltyCentsTotal);
+    assert.deepEqual(without.shifts.map(shift => shift.segments), r.shifts.map(shift => shift.segments));
   });
 }

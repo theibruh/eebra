@@ -424,11 +424,5 @@ describe("staff requests", () => {
       assert.equal(intoOurs.status, 404);
       assert.equal(dynamo.get(`STORE#${storeId}`, `REQUEST#${made.body.startDate}#${made.body.requestId}`)!.status, "pending");
     });
-
-    it("keeps a request and its record when the store is deleted: the delete is refused", async () => {
-      await submit();
-      const reply = await call("DELETE", `/stores/${storeId}`, { token: org.owner.token });
-      assert.equal(reply.status, 409);
-    });
   });
 });

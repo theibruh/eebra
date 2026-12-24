@@ -21,6 +21,7 @@ import type { AuthenticatedContext, StoreRecord } from "@eebra/core/types";
 import { activityOf } from "@eebra/core/activity";
 import { ADMIN_GONE_REFUSAL, OWN_ITEM_REFUSAL, activityPut, adminAccessCheck, adminAccessGone, ownItemRuling, saveTogether, type TransactItem } from "../activity-log";
 import { readGatedStore, readGatedStoreId, requireStoreAccess } from "../middleware/store-gate";
+import { listLiveStores } from "../live-stores";
 import { queryAllPages } from "../query-pages";
 import { ID_PATTERN, readBody, readParam } from "../route-helpers";
 import { closeWithoutClockOut, type ClockRecord } from "./kiosk";
@@ -61,16 +62,11 @@ function refuseStaff(req: Request, res: Response): boolean {
   return true;
 }
 
-// The stores the caller can see: every store for an owner, the given ones for a manager. The org is the token's.
+// The stores the caller can see: every store for an owner, the given ones for a manager, never a removed one.
+// The org is the token's.
 async function visibleStores(req: Request): Promise<Pick<StoreRecord, "storeId" | "name">[]> {
   const caller = req.auth!;
-  const stores = await queryAllPages<Pick<StoreRecord, "storeId" | "name">>(inboxDocClient, {
-    TableName: inboxTableName,
-    KeyConditionExpression: "PK = :orgPartition AND begins_with(SK, :storePrefix)",
-    ExpressionAttributeValues: { ":orgPartition": `ORG#${caller.orgId}`, ":storePrefix": "STORE#" },
-    ProjectionExpression: "storeId, #storeName",
-    ExpressionAttributeNames: { "#storeName": "name" },
-  });
+  const stores = await listLiveStores(caller.orgId);
   return caller.role === "owner" ? stores : stores.filter((store) => caller.storeIds.includes(store.storeId));
 }
 

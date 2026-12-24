@@ -167,6 +167,8 @@ test("a published week holds people to the published times, the draft only for s
   assert.equal(rosterCandidateFor({ ...cell("09:00", "17:00"), absence: { reason: "sick" } }, cell("09:00", "17:00"))?.absent, true);
   // absence null is an undone sick call
   assert.equal(rosterCandidateFor({ ...cell("09:00", "17:00"), absence: null }, null)?.absent, false);
+  // Taken off their own published shift to cover someone: held to the hours they cover
+  assert.equal(rosterCandidateFor({ ...cell("12:00", "20:00"), coversStaffId: "SAM" }, cell("09:00", "17:00"))?.startTime, "12:00");
   assert.equal(rosterCandidateFor(null, null), null);
 });
 

@@ -2,7 +2,9 @@ import { Router } from "express";
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { BatchGetCommand, DynamoDBDocumentClient, QueryCommand } from "@aws-sdk/lib-dynamodb";
 import { ACTIVITY_PAGE_SIZE, ACTIVITY_PREFIX, activityStoreKey, isActivityKind, type ActivityRecord } from "@eebra/core/activity";
-import type { AuthenticatedContext, StoreRecord, UserRecord } from "@eebra/core/types";
+import { isRemovedStore } from "@eebra/core/store-removal";
+import type { AuthenticatedContext, UserRecord } from "@eebra/core/types";
+import { listStoresEvenRemoved } from "../live-stores";
 import { queryAllPages } from "../query-pages";
 import { ID_PATTERN } from "../route-helpers";
 
@@ -105,16 +107,13 @@ activityRouter.get("/", async (req, res) => {
     return;
   }
 
-  const orgStores = await queryAllPages<StoreRecord & { removedAt?: string | null }>(historyDocClient, {
-    TableName: historyTableName,
-    KeyConditionExpression: "PK = :org AND begins_with(SK, :stores)",
-    ExpressionAttributeValues: { ":org": `ORG#${caller.orgId}`, ":stores": "STORE#" },
-  });
+  // Removed stores too, so the owner can still look back at one
+  const orgStores = await listStoresEvenRemoved(caller.orgId);
   // A manager sees their own stores that are still there. Null means every store, and the managers' records too.
   const seenStoreIds =
     caller.role === "owner"
       ? null
-      : new Set(orgStores.filter((entry) => !entry.removedAt && caller.storeIds.includes(entry.storeId)).map((entry) => entry.storeId));
+      : new Set(orgStores.filter((entry) => !isRemovedStore(entry) && caller.storeIds.includes(entry.storeId)).map((entry) => entry.storeId));
   if (store !== undefined && seenStoreIds !== null && !seenStoreIds.has(store)) {
     res.status(403).json({ error: "You do not manage this store" });
     return;
