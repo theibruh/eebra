@@ -7,7 +7,7 @@ import { KioskTurnOn } from "../components/KioskTurnOn";
 import { OwnerContact } from "../components/OwnerContact";
 import { StorePicker } from "../components/StorePicker";
 import { fetchPins, fetchStaff } from "../api-client";
-import { useFirstTip } from "../hooks/use-first-tip";
+import { usePageTip } from "../hooks/use-first-tip";
 import { useOwnerStores } from "../hooks/use-owner-stores";
 import { useKioskHeadTags } from "../kiosk/kiosk-hooks";
 import "./stores-page.css";
@@ -97,7 +97,7 @@ export function KiosksPage() {
 
   const store = stores.find((option) => option.storeId === selectedStoreId);
   const ready = phase === "ready" && canManage;
-  const tip = useFirstTip(ready ? profile : null, [{ id: "kioskOnTablet", when: store !== undefined }]);
+  const tip = usePageTip(ready ? profile : null, [{ id: "kioskOnTablet", when: store !== undefined }]);
 
   return (
     <AppFrame activeLabel="Kiosk" title="Kiosk" subtitle={ready && store ? `Clock in tablets at ${store.name}` : ""} profile={profile}>
@@ -138,7 +138,7 @@ export function KiosksPage() {
       {ready && store && (
         <>
           {tip.tipId === "kioskOnTablet" && (
-            <FirstTimeTip onDismiss={tip.dismiss}>Open this page on the tablet itself. Step 2 turns whatever you're holding into the kiosk</FirstTimeTip>
+            <FirstTimeTip again={tip.again} onDismiss={tip.dismiss}>Open this page on the tablet itself. Step 2 turns whatever you're holding into the kiosk</FirstTimeTip>
           )}
           {stores.length > 1 && <StorePicker fieldId="kioskStoreSelect" stores={stores} value={selectedStoreId} onChange={pickStore} />}
           {/* A new key per store, so a half typed name never carries over to another store */}

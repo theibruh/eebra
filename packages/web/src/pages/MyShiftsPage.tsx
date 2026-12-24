@@ -7,7 +7,7 @@ import { AppFrame } from "../components/AppFrame";
 import { OwnerContact } from "../components/OwnerContact";
 import { FirstTimeTip } from "../components/FirstTimeTip";
 import { MyClockedHours } from "../components/MyClockedHours";
-import { useFirstTip } from "../hooks/use-first-tip";
+import { usePageTip } from "../hooks/use-first-tip";
 import {
   ApiRejection,
   agreeToChange,
@@ -248,7 +248,7 @@ export function MyShiftsPage() {
   const earlier = changes.filter((change) => !isWaiting(change));
   const storeNames = new Map(places.map((place) => [place.storeId, place.storeName]));
   const manyStores = places.length > 1;
-  const tip = useFirstTip(loadPhase === "ready" ? profile : null, [
+  const tip = usePageTip(loadPhase === "ready" ? profile : null, [
     { id: "myAgreeChange", when: waiting.length > 0 },
     { id: "myTimeOff", when: places.length > 0 },
   ]);
@@ -301,10 +301,10 @@ export function MyShiftsPage() {
       {loadPhase === "ready" && places.length > 0 && (
         <div className="myShiftsPage">
           {tip.tipId === "myAgreeChange" && (
-            <FirstTimeTip onDismiss={tip.dismiss}>Your manager changed a shift? Tap I agree so they know you're fine with it</FirstTimeTip>
+            <FirstTimeTip again={tip.again} onDismiss={tip.dismiss}>Your manager changed a shift? Tap I agree so they know you're fine with it</FirstTimeTip>
           )}
           {tip.tipId === "myTimeOff" && (
-            <FirstTimeTip onDismiss={tip.dismiss}>
+            <FirstTimeTip again={tip.again} onDismiss={tip.dismiss}>
               Can't work a day or need leave? Use the Time off and Availability boxes further down this page
             </FirstTimeTip>
           )}

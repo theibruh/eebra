@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { Wordmark } from "./Wordmark";
 import { useSession } from "../session-keeper";
@@ -19,52 +19,86 @@ type GlyphName = "menu" | "dashboard" | "calendar" | "clock" | "bell";
 
 interface NavEntry {
   label: string;
-  // A shorter word for the desktop top bar, where every page has to fit on one line
-  barLabel?: string;
-  to: string | null;
-  placement: "quick" | "more";
-  // Shown in the desktop top bar only when the window is wide
-  wideOnly?: boolean;
+  to: string;
   glyph?: GlyphName;
+  // One line under the label in a desktop menu, so nobody has to open a page to learn what it is for
+  hint?: string;
 }
 
-// Quick entries sit in the phone bottom bar, more entries live in the phone drawer.
-// Desktop shows every entry inline in the top bar.
-const TEAM_ENTRIES: NavEntry[] = [
-  { label: "Dashboard", to: "/", placement: "quick", glyph: "dashboard" },
-  { label: "Roster", to: "/roster", placement: "quick", glyph: "calendar" },
-  { label: "Shifts", to: "/shifts", placement: "quick", glyph: "clock" },
-  { label: "Stores", to: "/stores", placement: "more" },
-  { label: "Staff", to: "/staff", placement: "more" },
-  { label: "Requests", to: "/requests", placement: "more" },
-  { label: "Availability", to: "/availability", placement: "more" },
-  { label: "Clock times", barLabel: "Times", to: "/times", placement: "more" },
-  { label: "Kiosk", to: "/kiosks", placement: "more" },
-  { label: "Reports", to: "/reports", placement: "more" },
-  { label: "Managers", to: "/managers", placement: "more" },
-];
+// Pages that belong together: one menu in the desktop top bar, one heading in the phone drawer
+interface NavGroup {
+  label: string;
+  entries: NavEntry[];
+}
 
-// The top bar has no room for it on a laptop, so there it sits in the account menu, and in the bar on a wide screen
-const ACTIVITY_ENTRY: NavEntry = { label: "Activity", to: "/activity", placement: "more", wideOnly: true };
-
+const DASHBOARD_ENTRY: NavEntry = { label: "Dashboard", to: "/", glyph: "dashboard" };
+const ROSTER_ENTRY: NavEntry = { label: "Roster", to: "/roster", glyph: "calendar" };
+const SHIFTS_ENTRY: NavEntry = { label: "Shifts", to: "/shifts", glyph: "clock", hint: "The start and finish times you pick from on the roster" };
 // Their own shifts, for staff and for owners or managers who also work shifts
-const MY_SHIFTS_ENTRY: NavEntry = { label: "My shifts", to: "/my", placement: "quick", glyph: "calendar" };
+const MY_SHIFTS_ENTRY: NavEntry = { label: "My shifts", to: "/my", glyph: "calendar" };
 // Asking for days off. Staff have it in their nav; owners and managers reach it from My shifts.
-const TIME_OFF_ENTRY: NavEntry = { label: "Time off", to: "/my/requests", placement: "quick", glyph: "clock" };
+const TIME_OFF_ENTRY: NavEntry = { label: "Time off", to: "/my/requests", glyph: "clock" };
 // The weekly hours someone can work. Same reach as Time off.
-const AVAILABILITY_ENTRY: NavEntry = { label: "Availability", to: "/my/availability", placement: "quick", glyph: "menu" };
+const AVAILABILITY_ENTRY: NavEntry = { label: "Availability", to: "/my/availability", glyph: "menu" };
 const STAFF_ENTRIES = [MY_SHIFTS_ENTRY, TIME_OFF_ENTRY, AVAILABILITY_ENTRY];
+
+const TEAM_GROUP: NavGroup = {
+  label: "Team",
+  entries: [
+    { label: "Staff", to: "/staff", hint: "Their details, pay, usual shifts and sign ins" },
+    { label: "Requests", to: "/requests", hint: "Time off to approve or turn down" },
+    { label: "Availability", to: "/availability", hint: "The hours each person can work" },
+  ],
+};
+const HOURS_GROUP: NavGroup = {
+  label: "Hours and pay",
+  entries: [
+    { label: "Clock times", to: "/times", hint: "What people really worked, and fixing it" },
+    { label: "Reports", to: "/reports", hint: "Wage costs, and the file for payroll" },
+  ],
+};
+const MANAGERS_ENTRY: NavEntry = { label: "Managers", to: "/managers", hint: "Who runs which store" };
+
+function businessGroup(isOwner: boolean): NavGroup {
+  return {
+    label: "Business",
+    entries: [
+      { label: "Stores", to: "/stores", hint: "Opening hours, award and rules" },
+      SHIFTS_ENTRY,
+      { label: "Kiosk", to: "/kiosks", hint: "The tablet staff clock in on" },
+      // Only the owner can invite or change managers
+      ...(isOwner ? [MANAGERS_ENTRY] : []),
+      { label: "Activity", to: "/activity", hint: "Who changed what, and when" },
+    ],
+  };
+}
+
+interface NavPlan {
+  // Always one tap away: the desktop top bar's plain links
+  bar: NavEntry[];
+  groups: NavGroup[];
+  // The phone bottom bar, four at most
+  bottom: NavEntry[];
+  // Own pages that sit in the desktop account menu
+  own: NavEntry[];
+}
 
 // Staff see only their own pages. While the profile loads, the My shifts page assumes staff,
 // and every other page assumes an owner or manager, since staff are sent away from those.
-function navEntriesFor(profile: WhoAmIPayload | null, activeLabel: string): NavEntry[] {
-  if (profile === null) {
-    // Availability exists on both sides, so the address says which one this is
-    return STAFF_ENTRIES.some((entry) => entry.label === activeLabel) && window.location.pathname.startsWith("/my") ? STAFF_ENTRIES : TEAM_ENTRIES;
-  }
-  if (profile.role === "staff") return STAFF_ENTRIES;
-  // Every owner and manager gets it, even with no shifts of their own (the page explains that)
-  return [...TEAM_ENTRIES.slice(0, 3), MY_SHIFTS_ENTRY, ...TEAM_ENTRIES.slice(3), ACTIVITY_ENTRY];
+function navPlanFor(profile: WhoAmIPayload | null, activeLabel: string): NavPlan {
+  const staffPlan: NavPlan = { bar: STAFF_ENTRIES, groups: [], bottom: STAFF_ENTRIES, own: [] };
+  if (profile?.role === "staff") return staffPlan;
+  // Availability exists on both sides, so the address says which one this is
+  if (profile === null && window.location.pathname.startsWith("/my") && STAFF_ENTRIES.some((entry) => entry.label === activeLabel)) return staffPlan;
+  // Every owner and manager gets My shifts (the page explains itself to someone with none). Only someone who works
+  // shifts needs it in the top bar.
+  const worksShifts = (profile?.staffPlaces?.length ?? 0) > 0;
+  return {
+    bar: [DASHBOARD_ENTRY, ROSTER_ENTRY, ...(worksShifts ? [MY_SHIFTS_ENTRY] : [])],
+    groups: [TEAM_GROUP, HOURS_GROUP, businessGroup(profile?.role === "owner")],
+    bottom: [DASHBOARD_ENTRY, ROSTER_ENTRY, SHIFTS_ENTRY, ...(profile ? [MY_SHIFTS_ENTRY] : [])],
+    own: profile && !worksShifts ? [MY_SHIFTS_ENTRY] : [],
+  };
 }
 
 const GLYPH_SHAPES: Record<GlyphName, ReactNode> = {
@@ -191,6 +225,73 @@ function NavGlyph({ name }: { name: GlyphName }) {
   );
 }
 
+// One menu in the desktop top bar. A press opens it; another press, Escape, a press elsewhere or tabbing out closes it.
+function NavMenu({ group, activeLabel }: { group: NavGroup; activeLabel: string }) {
+  const [open, setOpen] = useState(false);
+  const area = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const panelId = useId();
+  const holdsActive = group.entries.some((entry) => entry.label === activeLabel);
+
+  useEffect(() => {
+    if (!open) return;
+    function handlePress(event: PointerEvent) {
+      if (event.target instanceof Node && !area.current?.contains(event.target)) setOpen(false);
+    }
+    function handleEscape(event: KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      setOpen(false);
+      button.current?.focus();
+    }
+    document.addEventListener("pointerdown", handlePress);
+    document.addEventListener("keydown", handleEscape);
+    return () => {
+      document.removeEventListener("pointerdown", handlePress);
+      document.removeEventListener("keydown", handleEscape);
+    };
+  }, [open]);
+
+  return (
+    <div
+      className="navMenu"
+      ref={area}
+      onBlur={(event) => {
+        if (event.relatedTarget instanceof Node && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+      }}
+    >
+      <button
+        ref={button}
+        type="button"
+        className={`navLink navMenuButton${holdsActive ? " navLinkActive" : ""}`}
+        aria-expanded={open}
+        aria-controls={panelId}
+        onClick={() => setOpen((current) => !current)}
+      >
+        {group.label}
+        <svg className="navChevron" width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M2 3.5l3 3 3-3" />
+        </svg>
+      </button>
+      {open && (
+        <div className="navMenuPanel" id={panelId}>
+          {group.entries.map((entry) => (
+            <Link
+              key={entry.to}
+              to={entry.to}
+              className={`navMenuItem${entry.label === activeLabel ? " navMenuItemActive" : ""}`}
+              aria-current={entry.label === activeLabel ? "page" : undefined}
+              onClick={() => setOpen(false)}
+            >
+              <span>{entry.label}</span>
+              {entry.hint && <small>{entry.hint}</small>}
+            </Link>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 const ROLE_LABELS: Record<string, string> = { owner: "Owner", manager: "Manager", staff: "Staff" };
 
 // Who is signed in: the email and an Owner, Manager or Staff label, shown above Sign out
@@ -206,7 +307,19 @@ function AccountIdentity({ profile }: { profile: WhoAmIPayload }) {
   );
 }
 
-export function AppFrame({ activeLabel, title, subtitle, profile, bandAside, children }: AppFrameProps) {
+// For every role: in the account menu on a computer, at the end of the drawer on a phone
+const SETTINGS_ENTRY: NavEntry = { label: "Settings", to: "/settings" };
+
+function DrawerLink({ entry, activeLabel, onClose }: { entry: NavEntry; activeLabel: string; onClose: () => void }) {
+  const active = entry.label === activeLabel;
+  return (
+    <Link to={entry.to} className={`drawerLink${active ? " drawerLinkActive" : ""}`} aria-current={active ? "page" : undefined} onClick={onClose}>
+      {entry.label}
+    </Link>
+  );
+}
+
+export function AppFrame({ activeLabel: pageLabel, title, subtitle, profile, bandAside, children }: AppFrameProps) {
   const initials = profile ? profile.email.slice(0, 2).toUpperCase() : "";
   const { leave } = useSession();
   const [panelOpen, setPanelOpen] = useState(false);
@@ -271,9 +384,10 @@ export function AppFrame({ activeLabel, title, subtitle, profile, bandAside, chi
 
   const showBell = profile !== null && (profile.role === "owner" || profile.role === "manager");
   const inboxCount = useInboxCount(showBell);
-  const navEntries = navEntriesFor(profile, activeLabel);
-  const quickEntries = navEntries.filter((entry) => entry.placement === "quick");
-  const moreEntries = navEntries.filter((entry) => entry.placement === "more");
+  const plan = navPlanFor(profile, pageLabel);
+  // An owner's or manager's own Time off and Availability pages open from My shifts, so that is what lights up, not the
+  // Availability page for the whole team
+  const activeLabel = profile && profile.role !== "staff" && window.location.pathname.startsWith("/my") ? MY_SHIFTS_ENTRY.label : pageLabel;
 
   return (
     <>
@@ -293,23 +407,14 @@ export function AppFrame({ activeLabel, title, subtitle, profile, bandAside, chi
           <Wordmark sizePx={22} tone="onTeal" />
         </Link>
         <nav className="appNavLinks" aria-label="Main">
-          {navEntries.map((entry) =>
-            entry.to ? (
-              <Link
-                key={entry.label}
-                to={entry.to}
-                className={`navLink${entry.wideOnly ? " navLinkWide" : ""}${entry.label === activeLabel ? " navLinkActive" : ""}`}
-                title={entry.barLabel ? entry.label : undefined}
-                aria-current={entry.label === activeLabel ? "page" : undefined}
-              >
-                {entry.barLabel ?? entry.label}
-              </Link>
-            ) : (
-              <span key={entry.label} className="navLink navLinkDisabled" aria-disabled="true" title="Coming soon">
-                {entry.label}
-              </span>
-            ),
-          )}
+          {plan.bar.map((entry) => (
+            <Link key={entry.to} to={entry.to} className={`navLink${entry.label === activeLabel ? " navLinkActive" : ""}`} aria-current={entry.label === activeLabel ? "page" : undefined}>
+              {entry.label}
+            </Link>
+          ))}
+          {plan.groups.map((group) => (
+            <NavMenu key={group.label} group={group} activeLabel={activeLabel} />
+          ))}
         </nav>
         {showBell && <InboxBell count={inboxCount} active={activeLabel === "Inbox"} />}
         <div className="appNavTail">
@@ -330,11 +435,11 @@ export function AppFrame({ activeLabel, title, subtitle, profile, bandAside, chi
             {panelOpen && (
               <div id="accountPanel" className="accountPanel">
                 {profile && <AccountIdentity profile={profile} />}
-                {showBell && (
-                  <Link to="/activity" className="accountPanelItem" onClick={() => setPanelOpen(false)}>
-                    Activity
+                {[...plan.own, SETTINGS_ENTRY].map((entry) => (
+                  <Link key={entry.to} to={entry.to} className="accountPanelItem" onClick={() => setPanelOpen(false)}>
+                    {entry.label}
                   </Link>
-                )}
+                ))}
                 <button
                   type="button"
                   className="accountPanelItem"
@@ -357,19 +462,22 @@ export function AppFrame({ activeLabel, title, subtitle, profile, bandAside, chi
               <Wordmark sizePx={22} tone="onLight" />
             </div>
             <nav className="drawerLinks" aria-label="More pages">
-              {moreEntries.map((entry) =>
-                entry.to ? (
-                  <Link
-                    key={entry.label}
-                    to={entry.to}
-                    className={`drawerLink${entry.label === activeLabel ? " drawerLinkActive" : ""}`}
-                    aria-current={entry.label === activeLabel ? "page" : undefined}
-                    onClick={() => setDrawerOpen(false)}
-                  >
-                    {entry.label}
-                  </Link>
-                ) : null,
-              )}
+              {plan.groups.map((group) => (
+                <div key={group.label} className="drawerGroup" role="group" aria-label={group.label}>
+                  <p className="drawerGroupLabel" aria-hidden="true">
+                    {group.label}
+                  </p>
+                  {/* Pages already in the bottom bar aren't listed twice */}
+                  {group.entries
+                    .filter((entry) => !plan.bottom.includes(entry))
+                    .map((entry) => (
+                      <DrawerLink key={entry.to} entry={entry} activeLabel={activeLabel} onClose={() => setDrawerOpen(false)} />
+                    ))}
+                </div>
+              ))}
+              <div className="drawerGroup">
+                <DrawerLink entry={SETTINGS_ENTRY} activeLabel={activeLabel} onClose={() => setDrawerOpen(false)} />
+              </div>
             </nav>
             <div className="drawerFoot">
               {profile && <AccountIdentity profile={profile} />}
@@ -398,25 +506,12 @@ export function AppFrame({ activeLabel, title, subtitle, profile, bandAside, chi
       </main>
 
       <nav className="bottomBar" aria-label="Quick">
-        {quickEntries.map((entry) => {
-          const glyph = entry.glyph ? <NavGlyph name={entry.glyph} /> : null;
-          return entry.to ? (
-            <Link
-              key={entry.label}
-              to={entry.to}
-              className={`bottomTab${entry.label === activeLabel ? " bottomTabActive" : ""}`}
-              aria-current={entry.label === activeLabel ? "page" : undefined}
-            >
-              {glyph}
-              <span>{entry.label}</span>
-            </Link>
-          ) : (
-            <span key={entry.label} className="bottomTab bottomTabDisabled" aria-disabled="true">
-              {glyph}
-              <span>{entry.label}</span>
-            </span>
-          );
-        })}
+        {plan.bottom.map((entry) => (
+          <Link key={entry.to} to={entry.to} className={`bottomTab${entry.label === activeLabel ? " bottomTabActive" : ""}`} aria-current={entry.label === activeLabel ? "page" : undefined}>
+            {entry.glyph && <NavGlyph name={entry.glyph} />}
+            <span>{entry.label}</span>
+          </Link>
+        ))}
       </nav>
     </>
   );

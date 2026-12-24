@@ -21,13 +21,14 @@ interface StaffPhoneListProps {
   onOpen: (row: StaffView) => void;
   // The page decides, so only one tip shows at a time
   showTapTip: boolean;
+  tapTipAgain: boolean;
   onDismissTapTip: () => void;
 }
 
-export function StaffPhoneList({ rows, onOpen, showTapTip, onDismissTapTip }: StaffPhoneListProps) {
+export function StaffPhoneList({ rows, onOpen, showTapTip, tapTipAgain, onDismissTapTip }: StaffPhoneListProps) {
   return (
     <div className="staffPhoneOnly staffPhoneList">
-      {showTapTip && <FirstTimeTip onDismiss={onDismissTapTip}>Tap a person to edit them, invite them to Eebra or delete them</FirstTimeTip>}
+      {showTapTip && <FirstTimeTip again={tapTipAgain} onDismiss={onDismissTapTip}>Tap a person to edit them, invite them to Eebra or delete them</FirstTimeTip>}
       <ul className="staffPhoneRows">
         {rows.map((row) => (
           <li key={row.staffId}>

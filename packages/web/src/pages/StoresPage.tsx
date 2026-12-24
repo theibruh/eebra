@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { AppFrame } from "../components/AppFrame";
 import { FirstTimeTip } from "../components/FirstTimeTip";
-import { useFirstTip } from "../hooks/use-first-tip";
+import { usePageTip } from "../hooks/use-first-tip";
 import { RemovedStores } from "../components/RemovedStores";
 import { OwnerContact } from "../components/OwnerContact";
 import {
@@ -287,7 +287,7 @@ export function StoresPage() {
   }
 
   const formIsOpen = formTarget.kind !== "closed";
-  const tip = useFirstTip(loadPhase === "ready" && (isOwner || isManager) ? profile : null, [
+  const tip = usePageTip(loadPhase === "ready" && (isOwner || isManager) ? profile : null, [
     { id: "storesOpeningHours", when: isOwner && !formIsOpen && storeRows.some((row) => row.openingHours === null) },
     { id: "storesKiosk", when: !formIsOpen && storeRows.length > 0 },
   ]);
@@ -438,7 +438,7 @@ export function StoresPage() {
       )}
 
       {tip.tipId === "storesOpeningHours" && (
-        <FirstTimeTip onDismiss={tip.dismiss}>
+        <FirstTimeTip again={tip.again} onDismiss={tip.dismiss}>
           Set opening hours on each store, so the roster can warn you about times with nobody on
         </FirstTimeTip>
       )}
@@ -566,7 +566,7 @@ export function StoresPage() {
         <section className="readCard">
           <h2 className="cardTitle">Clock in tablets</h2>
           {tip.tipId === "storesKiosk" && (
-            <FirstTimeTip onDismiss={tip.dismiss}>Put a tablet on the wall so staff can clock in with a PIN. The Kiosk page sets it up</FirstTimeTip>
+            <FirstTimeTip again={tip.again} onDismiss={tip.dismiss}>Put a tablet on the wall so staff can clock in with a PIN. The Kiosk page sets it up</FirstTimeTip>
           )}
           <p>Set up a tablet where staff clock in with a PIN, or switch one off.</p>
           <Link className="secondaryButton" to="/kiosks">

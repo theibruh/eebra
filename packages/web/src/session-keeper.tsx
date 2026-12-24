@@ -8,7 +8,8 @@ type SessionPhase = "checking" | "signedOut" | "signedIn";
 interface SessionShape {
   phase: SessionPhase;
   recheck: () => Promise<void>;
-  leave: () => Promise<void>;
+  // everywhere also ends the sign in on every other device
+  leave: (everywhere?: boolean) => Promise<void>;
 }
 
 const SessionContext = createContext<SessionShape | null>(null);
@@ -32,8 +33,8 @@ export function SessionKeeper({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const leave = useCallback(async () => {
-    await signOut();
+  const leave = useCallback(async (everywhere = false) => {
+    await signOut({ global: everywhere });
     forgetWhoAmI();
     // The next person on this browser never sees the last one's inbox count
     forgetInbox();
