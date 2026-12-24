@@ -69,7 +69,8 @@ export function buildNote(fields: {
 
 // One note per decision kind the record has just gained. The record is the one in force, with the finish a manager set
 // when there was no clock out. mealBreakExtra: when the award's extra for a missed meal break started, if it pays one.
-export function notesForRecord(record: NoteSource, kinds: readonly DecisionKind[], createdAt: string, mealBreakExtra: { at: string; percent: number } | null = null): ClockNoteRecord[] {
+// shiftStart: when the whole shift started, for someone who clocked out during it and back in.
+export function notesForRecord(record: NoteSource, kinds: readonly DecisionKind[], createdAt: string, mealBreakExtra: { at: string; percent: number } | null = null, shiftStart: string = record.inAt): ClockNoteRecord[] {
   return kinds.map((kind) =>
     buildNote({
       orgId: record.orgId,
@@ -80,7 +81,7 @@ export function notesForRecord(record: NoteSource, kinds: readonly DecisionKind[
       timeZone: record.timeZone,
       createdAt,
       timeSK: record.SK,
-      inAt: record.inAt,
+      inAt: kind === "noMealBreak" ? shiftStart : record.inAt,
       outAt: record.outAt,
       rosteredStartAt: record.rostered?.startAt ?? null,
       rosteredEndAt: record.rostered?.endAt ?? null,

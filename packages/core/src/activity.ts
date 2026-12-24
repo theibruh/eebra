@@ -9,7 +9,9 @@ import type { DecisionKind } from "./clock-times.ts";
 // Activity history: one permanent record for each thing an owner or manager did that someone else cares about.
 // Written in the same transaction as the change it describes, never edited and never deleted by any route.
 // The words are saved as they read on the day, so a later rename or delete never changes what the history says.
-// Never put in here: a PIN, a key, a date of birth, a pay amount, or a note or reason someone typed.
+// Never put in here: a PIN, a key, a date of birth, a pay amount, or a note or reason someone typed about time off,
+// availability or a sick call. The one reason kept is why clock times were corrected or added, since that is the point
+// of the paper trail (Fair Work Regulations r.3.44).
 
 export const ACTIVITY_KINDS = [
   "timeOff",

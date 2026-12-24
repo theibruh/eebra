@@ -55,8 +55,9 @@ import { pinMatches } from "../kiosk-secrets";
 import { queryAllPages } from "../query-pages";
 import { ID_PATTERN, readBody } from "../route-helpers";
 import { readStorePins, type KioskPinRecord } from "./kiosk-pins";
-import { mealBreakExtraFrom, questionsFor } from "@eebra/core/clock-corrections";
-import { readAnswers } from "../clock-records";
+import { inForce, mealBreakExtraFrom, questionsFor, shiftStartAt } from "@eebra/core/clock-corrections";
+import type { TransactItem } from "../activity-log";
+import { readAnswers, readShiftSiblings, settleSiblings } from "../clock-records";
 import { buildNote, noteKeysOf, notePuts, notesForRecord } from "../clock-notes";
 
 const kioskRouteDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
@@ -380,6 +381,9 @@ export function closeWithoutClockOutItems(record: ClockRecord, nowIso: string) {
   ];
 }
 
+// Who closed a note when the answer came from the kiosk (they clocked back in after lunch), not from a manager
+const SETTLED_BY_KIOSK = "the kiosk";
+
 // The decision kinds, note keys and new note for closing a record with no clock out
 function missingClockOutChange(record: ClockRecord, nowIso: string) {
   const already = record.needsDecision.includes("missingClockOut");
@@ -638,6 +642,9 @@ kioskRouter.post("/clock", async (req, res) => {
     const notes = notesForRecord(record, record.needsDecision, nowIso);
     record.noteKeys = noteKeysOf(notes);
     const pointer: OpenTimePointer = { PK: partition, SK: `OPENTIME#${staffId}`, staffId, timeSK, inAt: nowIso };
+    // Back from lunch: whether the shift had a meal break is asked when they finish, so a question from before goes
+    const siblings = await readShiftSiblings(record);
+    const settled = settleSiblings({ record: inForce(record, [], []).record, decisions: [] }, siblings, kiosk.store, check.isShiftworker, nowIso, SETTLED_BY_KIOSK);
     try {
       await kioskRouteDocClient.send(
         new TransactWriteCommand({
@@ -655,6 +662,7 @@ kioskRouter.post("/clock", async (req, res) => {
             { Put: { TableName: kioskRouteTableName, Item: pointer, ConditionExpression: "attribute_not_exists(PK)" } },
             { Put: { TableName: kioskRouteTableName, Item: record, ConditionExpression: "attribute_not_exists(PK)" } },
             ...notePuts(notes),
+            ...settled,
           ],
         }),
       );
@@ -698,17 +706,20 @@ kioskRouter.post("/clock", async (req, res) => {
     updatedAt: nowIso,
   };
   let closeNotes: ReturnType<typeof notesForRecord> = [];
+  let settled: TransactItem[] = [];
   if (plan.kind === "close") {
     next.outAt = plan.outAt;
     next.status = "closed";
     next.lateFinishMinutes = current.rostered ? lateFinishMinutes(plan.outAt, current.rostered.endAt) : null;
     // Whether they missed a meal break depends on what is paid, so an answer already given while they worked counts
     const awardCode = kiosk.store.awardCode ?? null;
-    const answers = awardCode === null ? [] : await readAnswers(current);
-    next.needsDecision = questionsFor(next, answers, { awardCode, windowMinutes: current.earlyLateWindowMinutes, isShiftworker: check.isShiftworker }, now);
+    const [answers, siblings] = awardCode === null ? [[], []] : await Promise.all([readAnswers(current), readShiftSiblings(current)]);
+    next.needsDecision = questionsFor(next, answers, { awardCode, windowMinutes: current.earlyLateWindowMinutes, isShiftworker: check.isShiftworker }, now, siblings);
+    const shiftStart = shiftStartAt(next, answers, siblings, now);
     // A late finish or a missing meal break is new at clock out; anything noted at clock in already has its note
     const gained = next.needsDecision.filter((kind) => !current.needsDecision.includes(kind));
-    closeNotes = notesForRecord(next, gained, nowIso, mealBreakExtraFrom(awardCode, next.inAt, plan.outAt));
+    closeNotes = notesForRecord(next, gained, nowIso, mealBreakExtraFrom(awardCode, shiftStart, plan.outAt), shiftStart);
+    settled = settleSiblings(inForce(next, [], answers), siblings, kiosk.store, check.isShiftworker, nowIso, SETTLED_BY_KIOSK);
     next.noteKeys = { ...(current.noteKeys ?? {}), ...noteKeysOf(closeNotes) };
   }
   const recordUpdate = {
@@ -747,6 +758,7 @@ kioskRouter.post("/clock", async (req, res) => {
               },
             },
             ...notePuts(closeNotes),
+            ...settled,
           ],
         }),
       );

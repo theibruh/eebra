@@ -152,7 +152,8 @@ export function InboxPage() {
   }
 
   function reload() {
-    setPending(null);
+    // Never a choice opened on another note while this one was being saved
+    setPending((current) => (current === pending ? null : current));
     announceInboxChange();
     setAttempt((count) => count + 1);
   }

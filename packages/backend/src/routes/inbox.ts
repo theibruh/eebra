@@ -25,6 +25,7 @@ import {
   editCountPut,
   findClash,
   questionsNow,
+  readShiftSiblings,
   readClockEntry,
   readEditCount,
   readIsShiftworker,
@@ -332,8 +333,8 @@ clockTimesRouter.post("/:date/:staffId/:timeId/decision", async (req, res) => {
   }
   const now = Date.now();
   const decidedAt = new Date(now).toISOString();
-  const isShiftworker = await readIsShiftworker(storeId, saved.staffId);
-  const asked = new Set([...(entry.corrections.length === 0 ? saved.needsDecision : []), ...questionsNow(entry, store, isShiftworker, decidedAt)]);
+  const [isShiftworker, siblings] = await Promise.all([readIsShiftworker(storeId, saved.staffId), readShiftSiblings(saved)]);
+  const asked = new Set([...(entry.corrections.length === 0 ? saved.needsDecision : []), ...questionsNow(entry, store, isShiftworker, decidedAt, siblings)]);
   if (entry.record.notWorked || !asked.has(kind)) {
     res.status(409).json({ error: entry.record.notWorked ? "This clock time is marked as not worked" : "This clock time doesn't need that decision" });
     return;
@@ -407,7 +408,7 @@ clockTimesRouter.post("/:date/:staffId/:timeId/decision", async (req, res) => {
     // Every answer is its own item, never replaced: a second manager answering at the same moment is refused
     { Put: { TableName: inboxTableName, Item: decision, ConditionExpression: "attribute_not_exists(PK)" } },
     // What is asked now, and the notes that ask it
-    ...settleItems({ before: entry, answer: decision, store, isShiftworker, at: decidedAt, byEmail: email }).items,
+    ...settleItems({ before: entry, answer: decision, siblings, store, isShiftworker, at: decidedAt, byEmail: email }).items,
     ...(finishAt ? [editCountPut(storeId, orgId, saved.staffId, edits)] : []),
     activityPut(caller, store, activityOf.clockDecided({ staffId: saved.staffId, name: saved.fullName }, entry.record, kind, choice, finishAt, decidedAt, was), decidedAt, ruling),
     ...(ruling.usesAdminAccess ? [adminAccessCheck(caller)] : []),
