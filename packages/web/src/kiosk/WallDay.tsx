@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { BREAK_CEILINGS, longRestBreakMinutes } from "@eebra/core/clock-times";
 import type { StoreTimeZone } from "@eebra/core/kiosk";
 import { formatClockTime, formatDuration } from "@eebra/core/shift-math";
@@ -166,10 +166,13 @@ export function WallDay({ kioskKey, zone, offset, pin, status: initialStatus, on
   // Fresh standing after a clash, so the slots always match what is saved
   const [status, setStatus] = useState(initialStatus);
   const showing = useStillShowing();
+  // Set at once, so two taps in the same instant still send one request
+  const inFlight = useRef(false);
   const now = useEebraNow(offset);
 
   async function act(action: KioskClockAction) {
-    if (sending) return;
+    if (inFlight.current) return;
+    inFlight.current = true;
     setSending(action);
     setProblem("");
     try {
@@ -177,6 +180,7 @@ export function WallDay({ kioskKey, zone, offset, pin, status: initialStatus, on
       if (showing.current) onDone(done);
     } catch (caught) {
       if (!showing.current) return;
+      inFlight.current = false;
       setSending(null);
       if (caught instanceof KioskRejection) {
         if (caught.statusCode === 401) {

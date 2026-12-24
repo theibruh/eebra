@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { KioskRejection, fetchKioskStatus, type KioskStatus } from "../api-client";
 import { useStillShowing } from "./kiosk-hooks";
 
@@ -20,6 +20,8 @@ export function WallPin({ kioskKey, staffId, displayName, firstProblem, onCancel
   const [problem, setProblem] = useState(firstProblem);
   const [sending, setSending] = useState(false);
   const showing = useStillShowing();
+  // Set at once, so two taps in the same instant still send one request
+  const inFlight = useRef(false);
 
   const press = (digit: string) => {
     setProblem("");
@@ -27,7 +29,8 @@ export function WallPin({ kioskKey, staffId, displayName, firstProblem, onCancel
   };
 
   async function submit() {
-    if (pin.length < 4 || sending) return;
+    if (pin.length < 4 || inFlight.current) return;
+    inFlight.current = true;
     setSending(true);
     setProblem("");
     try {
@@ -35,6 +38,7 @@ export function WallPin({ kioskKey, staffId, displayName, firstProblem, onCancel
       if (showing.current) onStatus(pin, status);
     } catch (caught) {
       if (!showing.current) return;
+      inFlight.current = false;
       setPin("");
       setSending(false);
       if (caught instanceof KioskRejection && caught.statusCode === 401) {

@@ -263,7 +263,6 @@ export function StoresPage() {
       await removeStore(row.storeId);
       setStoreRows((current) => current.filter((kept) => kept.storeId !== row.storeId));
       if (formTarget.kind === "editing" && formTarget.storeId === row.storeId) closeForm();
-      setKioskStoreId((current) => (current === row.storeId ? null : current));
       setRemovedNotice(`${row.name} was removed. You can restore it under Removed stores, at the bottom of this page.`);
       setRemovedReloads((count) => count + 1);
       announceInboxChange();

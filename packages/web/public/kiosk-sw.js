@@ -3,6 +3,8 @@
 const SHELF = "eebra-kiosk-1";
 const PAGE = "/kiosk";
 const PAGE_WAIT_MS = 4000;
+// The same file must be found whichever headers it is asked for with (servers often answer "Vary: Origin")
+const ANY = { ignoreVary: true };
 
 self.addEventListener("install", () => self.skipWaiting());
 
@@ -21,7 +23,7 @@ async function keepPage(reply) {
   const html = await reply.clone().text();
   const wanted = [...html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)].map((match) => match[1]);
   if (wanted.length === 0) return;
-  for (const path of wanted) if (!(await shelf.match(path))) await shelf.add(path);
+  for (const path of wanted) if (!(await shelf.match(path, ANY))) await shelf.add(path);
   await shelf.put(PAGE, reply);
   for (const request of await shelf.keys()) {
     const path = new URL(request.url).pathname;
@@ -35,14 +37,14 @@ async function openPage(event) {
     return reply;
   });
   event.waitUntil(live.catch(() => undefined));
-  const kept = await (await caches.open(SHELF)).match(PAGE);
+  const kept = await (await caches.open(SHELF)).match(PAGE, ANY);
   if (!kept) return live;
   const slow = new Promise((resolve) => setTimeout(() => resolve(kept), PAGE_WAIT_MS));
   return Promise.race([live.then((reply) => (reply.ok ? reply : kept)).catch(() => kept), slow]);
 }
 
 async function openFile(request) {
-  const kept = await (await caches.open(SHELF)).match(request);
+  const kept = await (await caches.open(SHELF)).match(request, ANY);
   return kept ?? fetch(request);
 }
 

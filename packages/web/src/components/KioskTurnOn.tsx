@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { signOut } from "aws-amplify/auth";
 import { localMomentIn, parseKioskKey, storeTimeZone, tabletTimeWarning, zoneTimeWords } from "@eebra/core/kiosk";
@@ -27,6 +27,8 @@ export function KioskTurnOn({ store, isOwner, ownerEmail }: KioskTurnOnProps) {
   const [label, setLabel] = useState("");
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState("");
+  // Set at once, so two taps in the same instant still send one request
+  const inFlight = useRef(false);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 10_000);
@@ -48,12 +50,13 @@ export function KioskTurnOn({ store, isOwner, ownerEmail }: KioskTurnOnProps) {
 
   async function handleTurnOn(event: FormEvent) {
     event.preventDefault();
-    if (saving) return;
+    if (inFlight.current) return;
     const cleanLabel = label.trim();
     if (!cleanLabel) {
       setProblem("Give this tablet a name, like Front counter iPad.");
       return;
     }
+    inFlight.current = true;
     setSaving(true);
     setProblem("");
     let made: Awaited<ReturnType<typeof createKiosk>>;
@@ -61,6 +64,7 @@ export function KioskTurnOn({ store, isOwner, ownerEmail }: KioskTurnOnProps) {
       made = await createKiosk(store.storeId, cleanLabel);
     } catch (caught) {
       setProblem(caught instanceof Error ? caught.message : "Something went wrong.");
+      inFlight.current = false;
       setSaving(false);
       return;
     }
@@ -71,6 +75,7 @@ export function KioskTurnOn({ store, isOwner, ownerEmail }: KioskTurnOnProps) {
     if (readKioskKey() !== made.key) {
       await revokeKiosk(store.storeId, made.kiosk.deviceId).catch(() => undefined);
       setProblem("This browser won't let Eebra remember the kiosk. Turn off private browsing, or allow storage for this site, and try again.");
+      inFlight.current = false;
       setSaving(false);
       return;
     }
@@ -81,6 +86,7 @@ export function KioskTurnOn({ store, isOwner, ownerEmail }: KioskTurnOnProps) {
       clearKioskKey();
       await revokeKiosk(store.storeId, made.kiosk.deviceId).catch(() => undefined);
       setProblem("Couldn't sign you out, so kiosk mode wasn't turned on. Check the Wi-Fi and try again.");
+      inFlight.current = false;
       setSaving(false);
       return;
     }
