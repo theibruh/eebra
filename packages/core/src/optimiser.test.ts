@@ -5,7 +5,7 @@ import { costRosterWeek } from "./roster-cost.ts";
 import { checkRosterRules } from "./roster-rules.ts";
 import { addDays, weekDates } from "./roster-week.ts";
 import { NO_WAGE_EXTRAS } from "./staff-wage-settings.ts";
-import { emptyStandingShifts, weekdayKeyOf } from "./standing-shifts.ts";
+import { emptyStandingShifts, planStandingFill, weekdayKeyOf } from "./standing-shifts.ts";
 import { shiftInsideAvailability, type AvailabilityPattern, type WeekAvailability } from "./staff-availability.ts";
 import { timeOffOn, type TimeOffItem } from "./staff-requests.ts";
 import { measureShift } from "./shift-math.ts";
@@ -584,4 +584,29 @@ test("never makes a Retail run of too many days in a row longer", () => {
   // A fresh person is used instead
   const withOther = optimiseRoster({ ...base, people: [worker, person("R2", { classification: { awardCode: "MA000004", levelId: "L1" } })] });
   assert.deepEqual(withOther.changes.map((change) => change.staffId), ["R2"]);
+});
+
+test("Suggest and Fill put a part timer's usual shifts on exactly the same days", () => {
+  let compared = 0;
+  for (let seed = 1; seed <= 60; seed++) {
+    const base = randomWeek(seed, false);
+    const result = optimiseRoster({ ...base, maxCostChecks: 400 });
+    if (result.status !== "ok" || result.stoppedEarly) continue;
+    const costable = base.people.filter((member) => member.employmentType === "partTime" && !result.notCostable.includes(member.staffId));
+    const fill = planStandingFill({
+      weekStart: base.weekStart,
+      today: base.today,
+      awardCode: base.store.awardCode,
+      openingHours: base.store.openingHours,
+      people: costable,
+      templates: new Map(base.templates.map((template) => [template.templateId, template])),
+      shifts: [...base.shifts, ...base.nearbyShifts],
+      timeOff: base.timeOff,
+      availability: base.availability,
+    });
+    const cells = (list: readonly { date: string; staffId: string; templateId: string | null }[]) => list.map((item) => `${item.date}|${item.staffId}|${item.templateId}`).sort();
+    assert.deepEqual(cells(fill.add), cells(result.changes.filter((change) => change.why === "standing")), `seed ${seed}`);
+    compared += fill.add.length + fill.skipped.length;
+  }
+  assert.ok(compared > 50, `only ${compared} usual shifts compared`);
 });
