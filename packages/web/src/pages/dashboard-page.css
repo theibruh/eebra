@@ -195,3 +195,20 @@ a.attentionRow:hover {
   padding: 12px var(--pad-card);
   color: var(--success);
 }
+
+/* The offer to set up a clock in tablet, until the store has one or they say Not now */
+.kioskOffer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 24px;
+  max-width: 760px;
+  padding: var(--pad-card);
+  border-radius: var(--radius-md);
+  background: var(--cream-warm);
+}
+.kioskOffer > div:first-child { flex: 1 1 300px; min-width: 0; overflow-wrap: anywhere; }
+.kioskOffer .cardTitle { margin-bottom: 4px; }
+.kioskOffer p { margin: 0; }
+.kioskOfferButtons { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

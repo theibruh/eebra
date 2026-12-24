@@ -1,0 +1,362 @@
+import { useRef, useState } from "react";
+import { BREAK_CEILINGS, longRestBreakMinutes, oddMealBreaks } from "@eebra/core/clock-times";
+import type { StoreTimeZone } from "@eebra/core/kiosk";
+import { formatClockTime, formatDuration } from "@eebra/core/shift-math";
+import { KioskRejection, sendKioskClock, type KioskClockAction, type KioskClockDone, type KioskClockSummary, type KioskStatus } from "../api-client";
+import { useStillShowing } from "./kiosk-hooks";
+import { SlotIcon, storeTime, useEebraNow, type SlotName } from "./WallPanel";
+import { BackArrow } from "./WallPin";
+
+// The tap may have reached Eebra before the Wi-Fi dropped, so these never say it wasn't saved. Tapping again is
+// safe: a move already saved comes back as "You're already clocked in, since 8:51am".
+const NO_CONNECTION: Record<KioskClockAction, string> = {
+  clockIn: "No connection. Your start might not have saved. Tap again to check",
+  mealStart: "No connection. Your break might not have saved. Tap again to check",
+  restStart: "No connection. Your break might not have saved. Tap again to check",
+  breakEnd: "No connection. Your break might not have saved. Tap again to check",
+  clockOut: "No connection. Your finish might not have saved. Tap again to check",
+};
+
+type SavedBreak = KioskClockSummary["breaks"][number];
+
+function openBreakOf(open: KioskClockSummary | null): SavedBreak | null {
+  const last = open?.breaks[open.breaks.length - 1];
+  return last && last.endAt === null ? last : null;
+}
+
+function breakMinutes(piece: SavedBreak, now: number): number {
+  return Math.max(0, Math.floor(((piece.endAt ? Date.parse(piece.endAt) : now) - Date.parse(piece.startAt)) / 60000));
+}
+
+// "Meal 31m, rest 10m"
+function breaksSoFar(breaks: SavedBreak[], now: number): string {
+  const finished = breaks.filter((piece) => piece.endAt !== null);
+  const parts: string[] = [];
+  for (const [kind, word] of [["meal", "Meal"], ["rest", "Rest"], [undefined, "Break"]] as const) {
+    const mine = finished.filter((piece) => piece.kind === kind);
+    if (mine.length > 0) parts.push(`${word} ${formatDuration(mine.reduce((sum, piece) => sum + breakMinutes(piece, now), 0))}`);
+  }
+  return parts.length > 0 ? parts.join(", ") : "None yet";
+}
+
+// "12:34", or "1:02:34" past an hour
+function timerWords(fromIso: string, now: number): string {
+  const total = Math.max(0, Math.floor((now - Date.parse(fromIso)) / 1000));
+  const two = (value: number) => String(value).padStart(2, "0");
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor(total / 60) % 60;
+  return hours > 0 ? `${hours}:${two(minutes)}:${two(total % 60)}` : `${minutes}:${two(total % 60)}`;
+}
+
+// The shift, the time worked and the breaks, with one bar of the whole shift
+function DaySoFar({ zone, status, now }: { zone: StoreTimeZone; status: KioskStatus; now: number }) {
+  const { open, shift } = status;
+  // The shift matched at clock in is the one being worked, whatever the roster says since
+  const words = open ? open.rostered : shift;
+  const inAt = open ? Date.parse(open.inAt) : null;
+  const from = Math.min(shift ? Date.parse(shift.startAt) : (inAt ?? now), inAt ?? Infinity);
+  const to = Math.max(shift ? Date.parse(shift.endAt) : now, open ? now : 0);
+  const span = Math.max(to - from, 60000);
+  const spot = (startMillis: number, endMillis: number) => ({ left: `${((startMillis - from) / span) * 100}%`, width: `${((endMillis - startMillis) / span) * 100}%` });
+  return (
+    <div className="wallDay">
+      <dl className="wallFacts">
+        <div>
+          <dt>Your shift</dt>
+          <dd>{words ? `${formatClockTime(words.startTime)} to ${formatClockTime(words.endTime)}` : "Not on the roster"}</dd>
+        </div>
+        <div>
+          <dt>Worked so far</dt>
+          <dd>{open ? formatDuration(open.workedMinutes) : "Not started"}</dd>
+        </div>
+        <div>
+          <dt>Breaks</dt>
+          <dd>
+            {open ? breaksSoFar(open.breaks, now) : shift && shift.unpaidBreakMinutes > 0 ? `${formatDuration(shift.unpaidBreakMinutes)} meal planned` : "None yet"}
+          </dd>
+        </div>
+      </dl>
+      {(shift || open) && (
+        <div>
+          <div className="wallBar" aria-hidden="true">
+            {open && inAt !== null && <span className="wallBar-worked" style={spot(inAt, now)} />}
+            {open?.breaks.map((piece) => (
+              <span key={piece.startAt} className={piece.kind === "rest" ? "wallBar-rest" : "wallBar-meal"} style={spot(Date.parse(piece.startAt), piece.endAt ? Date.parse(piece.endAt) : now)} />
+            ))}
+          </div>
+          <p className="wallBarEnds">
+            <span>{storeTime(zone, new Date(from).toISOString())}</span>
+            <span>{shift || !open ? storeTime(zone, new Date(to).toISOString()) : "Now"}</span>
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+interface SlotLook {
+  title: string;
+  note: string;
+  // Null means it can't be tapped right now, and the note says why
+  action: KioskClockAction | null;
+  // When the break it is timing began
+  since?: string;
+}
+
+function slotLooks(zone: StoreTimeZone, status: KioskStatus): Record<SlotName, SlotLook> {
+  const { open, shift, allowedActions } = status;
+  const can = (action: KioskClockAction) => allowedActions.includes(action);
+  const running = openBreakOf(open);
+  // A break from before the kiosk asked which one it was shows in the meal slot
+  const runningSlot: "meal" | "rest" | null = running ? (running.kind === "rest" ? "rest" : "meal") : null;
+
+  const breakSlot = (kind: "meal" | "rest"): SlotLook => {
+    const title = kind === "meal" ? "Meal break" : "Rest break";
+    const pay = kind === "meal" ? "unpaid" : "paid";
+    if (running && runningSlot === kind) {
+      return {
+        title: running.kind ? `End ${title.toLowerCase()}` : "End break",
+        note: running.kind ? `Started ${storeTime(zone, running.startAt)}, ${pay}` : `Started ${storeTime(zone, running.startAt)}`,
+        action: can("breakEnd") ? "breakEnd" : null,
+        since: running.startAt,
+      };
+    }
+    if (!open) return { title, note: "Start your shift first", action: null };
+    if (running) return { title, note: running.kind ? `End your ${running.kind} break first` : "End your break first", action: null };
+    const action = kind === "meal" ? "mealStart" : "restStart";
+    if (!can(action)) return { title, note: `You've had ${BREAK_CEILINGS[kind]}, the most in a shift`, action: null };
+    return { title, note: kind === "meal" ? "Unpaid" : "Paid", action };
+  };
+
+  const finish = open?.rostered ? formatClockTime(open.rostered.endTime) : null;
+  return {
+    start: open
+      ? { title: "Start shift", note: `Started ${storeTime(zone, open.inAt)}`, action: null }
+      : { title: "Start shift", note: shift ? `Rostered for ${formatClockTime(shift.startTime)}` : "Your manager will check it", action: can("clockIn") ? "clockIn" : null },
+    meal: breakSlot("meal"),
+    rest: breakSlot("rest"),
+    end: open
+      ? { title: "End shift", note: finish ? `Rostered until ${finish}` : "Clocks you out", action: can("clockOut") ? "clockOut" : null }
+      : { title: "End shift", note: "You haven't started", action: null },
+  };
+}
+
+const SLOTS: SlotName[] = ["start", "meal", "rest", "end"];
+
+interface WallDayProps {
+  kioskKey: string;
+  zone: StoreTimeZone;
+  offset: number;
+  pin: string;
+  status: KioskStatus;
+  onCancel: () => void;
+  onRefused: () => void;
+  onNoConnection: () => void;
+  onDone: (done: KioskClockDone) => void;
+  onInfo: (message: string) => void;
+  onPinAgain: (problem: string) => void;
+}
+
+// One person's day after their PIN: what they've done so far and the four slots, always in the same places
+export function WallDay({ kioskKey, zone, offset, pin, status: initialStatus, onCancel, onRefused, onNoConnection, onDone, onInfo, onPinAgain }: WallDayProps) {
+  const [sending, setSending] = useState<KioskClockAction | null>(null);
+  const [problem, setProblem] = useState("");
+  // Ending a shift while on a break asks once
+  const [asking, setAsking] = useState(false);
+  // Fresh standing after a clash, so the slots always match what is saved
+  const [status, setStatus] = useState(initialStatus);
+  const showing = useStillShowing();
+  // Set at once, so two taps in the same instant still send one request
+  const inFlight = useRef(false);
+  const now = useEebraNow(offset);
+
+  async function act(action: KioskClockAction) {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setSending(action);
+    setProblem("");
+    try {
+      const done = await sendKioskClock(kioskKey, status.staffId, pin, action);
+      if (showing.current) onDone(done);
+    } catch (caught) {
+      if (!showing.current) return;
+      inFlight.current = false;
+      setSending(null);
+      if (caught instanceof KioskRejection) {
+        if (caught.statusCode === 401) {
+          onRefused();
+          return;
+        }
+        if (caught.statusCode === 0) {
+          onNoConnection();
+          setProblem(NO_CONNECTION[action]);
+          return;
+        }
+        // The PIN no longer works (changed, locked or the person removed): drop it and ask again
+        if (caught.statusCode === 403 || caught.statusCode === 404 || caught.statusCode === 423) {
+          onPinAgain(caught.message);
+          return;
+        }
+        if (caught.standing) {
+          const standing = caught.standing;
+          setStatus((current) => ({ ...current, ...standing }));
+          setAsking(false);
+        }
+        // Already done (a second tap, or a reply lost on the way back): say what is saved
+        if (caught.statusCode === 409 && caught.reason !== "busy" && caught.reason !== "noTimeZone") {
+          onInfo(caught.message);
+          return;
+        }
+      }
+      setProblem(caught instanceof Error ? caught.message : "That didn't work. Try again");
+    }
+  }
+
+  const running = openBreakOf(status.open);
+  const breakName = running?.kind ? `${running.kind} break` : "break";
+  const looks = slotLooks(zone, status);
+  const longRest = running?.kind === "rest" && longRestBreakMinutes([running], now).length > 0;
+  // A meal break someone forgot to end: it is all unpaid, so they hear about it before anything is saved
+  const longMeal = running && oddMealBreaks([running], now).some((odd) => odd.kind === "long") ? running : null;
+  let standingWords = "You're clocked in";
+  if (!status.open) standingWords = "You're not clocked in";
+  else if (running) standingWords = running.kind ? `You're on a ${breakName}` : "You're on a break";
+
+  function tapSlot(look: SlotLook) {
+    if (!look.action) return;
+    if (look.action === "clockOut" && running) setAsking(true);
+    else void act(look.action);
+  }
+
+  return (
+    <>
+      <div className="wallHead">
+        <div>
+          <h1 className="wallTitle">Hi {status.displayName}</h1>
+          <p className="wallSub">{standingWords}</p>
+        </div>
+        <button type="button" className="wallBack" onClick={onCancel} disabled={sending !== null}>
+          <BackArrow />
+          Not you?
+        </button>
+      </div>
+      <DaySoFar zone={zone} status={status} now={now} />
+      {status.missedClockOut && <p className="wallNotice wallNotice-amber">{status.missedClockOut}</p>}
+      {!status.open && !status.shift && <p className="wallNotice">You're not on the roster right now. You can still start, and your manager will check it</p>}
+      {longRest && <p className="wallNotice">This has been a long rest break. If it was your meal break, tell your manager</p>}
+      {longMeal && (
+        <p className="wallNotice wallNotice-amber">
+          Your meal break has run since {storeTime(zone, longMeal.startAt)}, {formatDuration(breakMinutes(longMeal, now))} unpaid. If you went back to work, tell your manager
+        </p>
+      )}
+      {problem && (
+        <p className="wallProblem" role="alert">
+          {problem}
+        </p>
+      )}
+      {asking && running ? (
+        <div className="wallAsk" role="group" aria-label="End your shift">
+          <h2 className="wallTitle">You're still on your {breakName}</h2>
+          <p className="wallSub">Ending your shift now ends the break at the same time.</p>
+          <div className="wallAskButtons">
+            <button type="button" className="wallButton" onClick={() => void act("clockOut")} disabled={sending !== null}>
+              {sending ? "Saving" : "End break and shift"}
+            </button>
+            <button type="button" className="wallButton wallButton-plain" onClick={() => setAsking(false)} disabled={sending !== null}>
+              Go back
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="wallSlots">
+          {SLOTS.map((name) => {
+            const look = looks[name];
+            const saving = sending !== null && sending === look.action;
+            const classes = ["wallSlot", `wallSlot-${name}`];
+            if (!look.action) classes.push("wallSlot-off");
+            if (look.since) classes.push("wallSlot-on");
+            if (saving) classes.push("wallSlot-saving");
+            return (
+              <button key={name} type="button" className={classes.join(" ")} disabled={!look.action || sending !== null} onClick={() => tapSlot(look)}>
+                {look.since ? <span className="wallSlotTimer">{timerWords(look.since, now)}</span> : <SlotIcon name={name} />}
+                <span className="wallSlotWords">
+                  <span className="wallSlotName">{saving ? "Saving" : look.title}</span>
+                  <span className="wallSlotNote">{look.note}</span>
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </>
+  );
+}
+
+function doneTitle(done: KioskClockDone): string {
+  const last = done.record.breaks[done.record.breaks.length - 1];
+  const breakName = last?.kind === "meal" ? "Meal break" : last?.kind === "rest" ? "Rest break" : "Break";
+  if (done.action === "clockIn") return "Shift started";
+  if (done.action === "clockOut") return "Shift ended";
+  return done.action === "breakEnd" ? `${breakName} ended` : `${breakName} started`;
+}
+
+// Which colour the saved screen washes in
+export function doneTone(done: KioskClockDone): SlotName {
+  if (done.action === "clockIn") return "start";
+  if (done.action === "clockOut") return "end";
+  return done.record.breaks[done.record.breaks.length - 1]?.kind === "rest" ? "rest" : "meal";
+}
+
+export function WallDone({ zone, done, onClose }: { zone: StoreTimeZone; done: KioskClockDone; onClose: () => void }) {
+  const record = done.record;
+  const last = record.breaks[record.breaks.length - 1];
+  const name = done.displayName;
+  const notes: string[] = [];
+  let farewell: string;
+  if (done.missedClockOut) notes.push(done.missedClockOut);
+  if (done.action === "clockIn") {
+    farewell = `Have a good shift, ${name}`;
+    if (record.needsDecision.includes("unrostered")) notes.push("You're not on the roster now. Your manager will check this start");
+    if (record.needsDecision.includes("earlyStart") && record.earlyStartMinutes !== null) {
+      notes.push(`You're ${formatDuration(record.earlyStartMinutes)} early. Your manager will confirm when your pay starts`);
+    }
+  } else if (done.action === "clockOut") {
+    farewell = `Thanks, ${name}. You worked ${formatDuration(record.workedMinutes)}`;
+    if (record.needsDecision.includes("lateFinish") && record.lateFinishMinutes !== null) {
+      notes.push(`You finished ${formatDuration(record.lateFinishMinutes)} after your shift. Your manager will confirm your finish time`);
+    }
+  } else if (done.action === "breakEnd") {
+    const minutes = last ? breakMinutes(last, Date.parse(done.at)) : 0;
+    farewell = `Welcome back, ${name}. That was ${minutes < 1 ? "under a minute" : formatDuration(minutes)}`;
+    if (last?.kind === "rest" && longRestBreakMinutes([last], Date.parse(done.at)).length > 0) notes.push("If that was your meal break, tell your manager");
+  } else {
+    farewell = `Enjoy your break, ${name}. Come back here to end it`;
+  }
+
+  return (
+    <div className="wallDone" role="status">
+      <svg className="wallTick" viewBox="0 0 100 100" aria-hidden="true">
+        <circle cx="50" cy="50" r="50" />
+        <path d="M30 52l14 14 27-31" />
+      </svg>
+      <div>
+        <h1 className="wallSub wallDoneTitle">{doneTitle(done)} at</h1>
+        <p className="wallDoneTime">{storeTime(zone, done.at)}</p>
+      </div>
+      <p className="wallTitle wallFarewell">{farewell}</p>
+      {notes.map((note) => (
+        <p key={note} className="wallSub">
+          {note}
+        </p>
+      ))}
+      <div className="wallDoneFoot">
+        <button type="button" className="wallButton" onClick={onClose}>
+          Done
+        </button>
+        <div className="wallFuse" aria-hidden="true">
+          <span />
+        </div>
+      </div>
+    </div>
+  );
+}

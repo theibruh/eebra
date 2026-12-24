@@ -1,7 +1,9 @@
 import { useEffect, useState, type ReactElement } from "react";
-import { Navigate, Route, Routes } from "react-router-dom";
+import { Navigate, Route, Routes, useSearchParams } from "react-router-dom";
 import { fetchWhoAmI } from "./api-client";
+import { readKioskKey } from "./kiosk-key";
 import { useSession } from "./session-keeper";
+import { pageAfterSignIn } from "./sign-in-return";
 import { LoginPage } from "./pages/LoginPage";
 import { SignupPage } from "./pages/SignupPage";
 import { ConfirmPage } from "./pages/ConfirmPage";
@@ -22,6 +24,7 @@ import { AvailabilityPage } from "./pages/AvailabilityPage";
 import { MyAvailabilityPage } from "./pages/MyAvailabilityPage";
 import { RequestsPage } from "./pages/RequestsPage";
 import { KioskPage } from "./pages/KioskPage";
+import { KiosksPage } from "./pages/KiosksPage";
 import { ErrorScroller } from "./components/ErrorScroller";
 
 function MembersOnly({ children }: { children: ReactElement }) {
@@ -55,8 +58,11 @@ function TeamOnly({ children }: { children: ReactElement }) {
 
 function VisitorsOnly({ children }: { children: ReactElement }) {
   const { phase } = useSession();
+  const [query] = useSearchParams();
   if (phase === "checking") return <p className="bootNote">Loading</p>;
-  if (phase === "signedIn") return <Navigate to="/" replace />;
+  if (phase === "signedIn") return <Navigate to={pageAfterSignIn(query)} replace />;
+  // A wall tablet that strays from its screen goes straight back to it. Leaving kiosk mode forgets the key first.
+  if (readKioskKey()) return <Navigate to="/kiosk" replace />;
   return children;
 }
 
@@ -79,6 +85,7 @@ export function App() {
       <Route path="/availability" element={<MembersOnly><TeamOnly><AvailabilityPage /></TeamOnly></MembersOnly>} />
       <Route path="/inbox" element={<MembersOnly><TeamOnly><InboxPage /></TeamOnly></MembersOnly>} />
       <Route path="/times" element={<MembersOnly><TeamOnly><TimesPage /></TeamOnly></MembersOnly>} />
+      <Route path="/kiosks" element={<MembersOnly><TeamOnly><KiosksPage /></TeamOnly></MembersOnly>} />
       <Route path="/activity" element={<MembersOnly><TeamOnly><ActivityPage /></TeamOnly></MembersOnly>} />
       <Route path="/reports" element={<MembersOnly><TeamOnly><ReportsPage /></TeamOnly></MembersOnly>} />
       <Route path="/managers" element={<MembersOnly><TeamOnly><ManagersPage /></TeamOnly></MembersOnly>} />

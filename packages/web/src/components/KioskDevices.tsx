@@ -1,10 +1,6 @@
-import { useEffect, useState, type FormEvent } from "react";
-import { signOut } from "aws-amplify/auth";
-import { createKiosk, fetchKiosks, forgetWhoAmI, revokeKiosk, type KioskView } from "../api-client";
-import { saveKioskKey } from "../kiosk-key";
+import { useEffect, useState } from "react";
+import { fetchKiosks, revokeKiosk, type KioskView } from "../api-client";
 import "./kiosk-devices.css";
-
-const LABEL_CEILING = 40;
 
 function describeFailure(caught: unknown): string {
   return caught instanceof Error ? caught.message : "Something went wrong.";
@@ -26,16 +22,12 @@ function lastUsedWords(isoStamp: string | null): string {
 
 interface KioskDevicesProps {
   storeId: string;
-  storeName: string;
 }
 
-// The kiosk devices of one store: list, switch off, and turn this tablet into a kiosk
-export function KioskDevices({ storeId, storeName }: KioskDevicesProps) {
+// The kiosk devices of one store: when each was last used, and switching one off
+export function KioskDevices({ storeId }: KioskDevicesProps) {
   const [kiosks, setKiosks] = useState<KioskView[] | null>(null);
   const [problem, setProblem] = useState("");
-  const [formOpen, setFormOpen] = useState(false);
-  const [labelDraft, setLabelDraft] = useState("");
-  const [saving, setSaving] = useState(false);
   const [pendingOffId, setPendingOffId] = useState<string | null>(null);
   const [switchingId, setSwitchingId] = useState<string | null>(null);
 
@@ -55,28 +47,6 @@ export function KioskDevices({ storeId, storeName }: KioskDevicesProps) {
       abandoned = true;
     };
   }, [storeId]);
-
-  async function handleTurnOn(event: FormEvent) {
-    event.preventDefault();
-    const label = labelDraft.trim();
-    if (!label) {
-      setProblem("Give this tablet a name, like Front counter iPad.");
-      return;
-    }
-    setSaving(true);
-    setProblem("");
-    try {
-      const made = await createKiosk(storeId, label);
-      saveKioskKey(made.key);
-      await signOut();
-      forgetWhoAmI();
-      // A full reload so the sign in state starts clean on the kiosk screen
-      window.location.assign("/kiosk");
-    } catch (caught) {
-      setProblem(describeFailure(caught));
-      setSaving(false);
-    }
-  }
 
   async function handleSwitchOff(deviceId: string) {
     setSwitchingId(deviceId);
@@ -102,8 +72,8 @@ export function KioskDevices({ storeId, storeName }: KioskDevicesProps) {
 
       {kiosks === null && <p className="fieldHint">Loading your kiosks</p>}
 
-      {kiosks !== null && kiosks.length === 0 && !formOpen && (
-        <p className="fieldHint">No kiosks yet. A kiosk is a tablet on the wall where staff clock in with a PIN.</p>
+      {kiosks !== null && kiosks.length === 0 && !problem && (
+        <p className="kioskPlain">None yet. Once a tablet is turned into a kiosk it shows here, and you can switch it off from anywhere.</p>
       )}
 
       {kiosks !== null && kiosks.length > 0 && (
@@ -167,59 +137,6 @@ export function KioskDevices({ storeId, storeName }: KioskDevicesProps) {
               </article>
             );
           })}
-        </div>
-      )}
-
-      {formOpen ? (
-        <form className="storeFormCard inviteCard" onSubmit={(event) => void handleTurnOn(event)} noValidate>
-          <h3 className="cardTitle">Turn this tablet into a kiosk</h3>
-          <div>
-            <label className="fieldLabel" htmlFor={`kioskLabel-${storeId}`}>
-              Name for this tablet
-            </label>
-            <input
-              id={`kioskLabel-${storeId}`}
-              className="textField"
-              type="text"
-              placeholder="Front counter iPad"
-              value={labelDraft}
-              maxLength={LABEL_CEILING}
-              onChange={(event) => setLabelDraft(event.target.value)}
-              autoFocus
-            />
-            <p className="fieldHint">
-              You'll be signed out on this tablet, and it will only show the clock in screen for {storeName}
-            </p>
-          </div>
-          <div className="storeFormActions">
-            <button type="submit" className="primaryButton" disabled={saving}>
-              {saving ? "Turning on" : "Turn on kiosk mode"}
-            </button>
-            <button
-              type="button"
-              className="secondaryButton"
-              disabled={saving}
-              onClick={() => {
-                setFormOpen(false);
-                setProblem("");
-              }}
-            >
-              Cancel
-            </button>
-          </div>
-        </form>
-      ) : (
-        <div>
-          <button
-            type="button"
-            className="secondaryButton"
-            onClick={() => {
-              setProblem("");
-              setFormOpen(true);
-            }}
-          >
-            Turn this tablet into a kiosk
-          </button>
         </div>
       )}
     </div>

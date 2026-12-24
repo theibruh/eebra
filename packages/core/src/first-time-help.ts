@@ -5,6 +5,8 @@
 export const TIP_IDS = [
   // The Get started checklist. Seen means it was hidden or finished, and it never comes back.
   "gettingStarted",
+  // The Dashboard card offering to set up a clock in tablet. Seen means they chose Not now.
+  "dashboardKiosk",
   // Roster page
   "rosterTapShift",
   "rosterSickCall",
@@ -19,6 +21,8 @@ export const TIP_IDS = [
   // Stores page
   "storesOpeningHours",
   "storesKiosk",
+  // Kiosk page
+  "kioskOnTablet",
   // Shifts page
   "shiftsFirstShift",
   // Inbox (clock time decisions)

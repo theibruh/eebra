@@ -1,4 +1,5 @@
 import type { Jurisdiction } from "./awards/public-holidays.ts";
+import { formatClockTime } from "./shift-math.ts";
 
 // Kiosk clock in rules shared by the API and the website: the store's time zone, the PIN format,
 // the wrong PIN lockout and the shape of a kiosk device key. Pure, so it runs in both places.
@@ -34,6 +35,58 @@ export function storeTimeZone(store: { jurisdiction?: Jurisdiction | null; inBro
   if (!state || !(state in ZONE_OF_STATE)) return null;
   if (state === "NSW" && store.inBrokenHill === true) return "Australia/Broken_Hill";
   return ZONE_OF_STATE[state];
+}
+
+const CITY_OF_ZONE: Record<StoreTimeZone, string> = {
+  "Australia/Sydney": "Sydney",
+  "Australia/Melbourne": "Melbourne",
+  "Australia/Hobart": "Hobart",
+  "Australia/Brisbane": "Brisbane",
+  "Australia/Adelaide": "Adelaide",
+  "Australia/Darwin": "Darwin",
+  "Australia/Perth": "Perth",
+  "Australia/Broken_Hill": "Broken Hill",
+};
+
+// "Brisbane time", shown under every kiosk clock so nobody has to guess whose time it is
+export function zoneTimeWords(zone: StoreTimeZone): string {
+  return `${CITY_OF_ZONE[zone]} time`;
+}
+
+const STATE_NAMES: Record<Jurisdiction, string> = {
+  ACT: "the ACT",
+  NSW: "New South Wales",
+  VIC: "Victoria",
+  TAS: "Tasmania",
+  QLD: "Queensland",
+  SA: "South Australia",
+  NT: "the Northern Territory",
+  WA: "Western Australia",
+};
+
+// The clock time on a device that is offsetMinutes ahead of UTC
+function clockTimeAtOffset(offsetMinutes: number, utcMillis: number): string {
+  return formatClockTime(new Date(utcMillis + offsetMinutes * 60000).toISOString().slice(11, 16));
+}
+
+// Said before a tablet is turned into a kiosk when it keeps a different time from the store right now, which mostly
+// means the store was given the wrong state. tabletOffsetMinutes is minutes ahead of UTC (a browser's
+// getTimezoneOffset is the other way round). Null when the two clocks agree, or the store has no state yet.
+export function tabletTimeWarning(
+  store: { jurisdiction?: Jurisdiction | null; inBrokenHill?: boolean | null },
+  tabletOffsetMinutes: number,
+  utcMillis: number,
+): string | null {
+  const zone = storeTimeZone(store);
+  if (!zone || !store.jurisdiction) return null;
+  const local = localMomentIn(zone, utcMillis);
+  if (local.offsetMinutes === tabletOffsetMinutes) return null;
+  const place = zone === "Australia/Broken_Hill" ? "Broken Hill" : STATE_NAMES[store.jurisdiction];
+  return (
+    `This store is set to ${place}, so the kiosk will show ${zoneTimeWords(zone)}, ${formatClockTime(local.time)}. ` +
+    `This tablet says ${clockTimeAtOffset(tabletOffsetMinutes, utcMillis)}. ` +
+    "If the store is in another state, change it on the Stores page first."
+  );
 }
 
 export interface LocalMoment {

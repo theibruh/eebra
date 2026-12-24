@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { collectAttention, type AttentionShift, type AttentionStaff, type AttentionStoreInput } from "./attention.ts";
+import { collectAttention, storesWithoutKiosk, type AttentionShift, type AttentionStaff, type AttentionStoreInput } from "./attention.ts";
 import type { DayOpeningHours, OpeningHours } from "./types.ts";
 import { addDays, isoWeekday } from "./roster-week.ts";
 
@@ -374,4 +374,12 @@ test("a shift on approved time off or outside availability is listed, with no aw
     TODAY,
   );
   assert.equal([...outside.thisWeek, ...outside.nextWeek].some((item) => item.kind === "rosterRule" && item.rule === "outsideAvailability"), true);
+});
+
+test("a store with staff and no clock in tablet is offered one, without counting as a problem", () => {
+  const none = { ...store(), hasKiosk: false };
+  const named = { storeId: none.storeId, name: none.name };
+  assert.deepEqual(storesWithoutKiosk([none]), [named]);
+  assert.deepEqual(storesWithoutKiosk([{ ...none, hasKiosk: true }, store(), { ...none, staff: [] }]), [], "switched on, not known, and nobody to clock in yet");
+  assert.equal(collectAttention(none, TODAY).total, collectAttention(store(), TODAY).total);
 });

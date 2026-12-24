@@ -49,28 +49,29 @@
     font-size: 16px;
   }
 }
-.kioskSection {
-  margin-top: 16px;
+.kioskPlain {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-primary);
 }
-.kioskStoreRow {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 10px 0;
-  border-top: 1px solid var(--border);
-}
-.kioskStoreHead {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-}
-.kioskDevicesStoreName {
-  font-weight: 600;
+.kioskWarning {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 4px;
+  border-left: var(--strip-width) solid #e08a1e;
+  background: #fde7c8;
+  color: #7a3e00;
   overflow-wrap: anywhere;
 }
-@media (max-width: 1024px), (pointer: coarse) and (max-width: 1400px) {
-  .kioskStoreHead button {
-    min-height: 44px;
-  }
+.kioskWarning a {
+  color: inherit;
+  text-decoration: underline;
+}
+.kioskTurnOn {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.kioskTurnOn .textField {
+  max-width: 360px;
 }

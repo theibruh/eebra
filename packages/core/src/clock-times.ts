@@ -71,11 +71,16 @@ export function mergeKioskSettings(saved: { kioskSettings?: SavedKioskSettings |
 
 // A person's clock state
 
-export const CLOCK_ACTIONS = ["clockIn", "breakStart", "breakEnd", "clockOut"] as const;
+// A meal break is unpaid, a rest break is paid. breakEnd ends whichever one is going.
+export const CLOCK_ACTIONS = ["clockIn", "mealStart", "restStart", "breakEnd", "clockOut"] as const;
 export type ClockAction = (typeof CLOCK_ACTIONS)[number];
+// What a saved tap may say. breakStart is from records made before breaks had a kind, and is never made now.
+export type SavedPunchAction = ClockAction | "breakStart";
 export type ClockState = "out" | "in" | "onBreak";
-// Breaks in one clock record. A fifth is refused, which stops a stuck kiosk filling the record.
-export const BREAK_CEILING = 4;
+export type BreakKind = "meal" | "rest";
+// Breaks of each kind in one clock record. One more is refused, which stops a stuck kiosk filling the record.
+// The longest day an award allows has two meal breaks and two rest breaks, so both leave room.
+export const BREAK_CEILINGS: Record<BreakKind, number> = { meal: 3, rest: 4 };
 
 export function isClockAction(raw: unknown): raw is ClockAction {
   return typeof raw === "string" && (CLOCK_ACTIONS as readonly string[]).includes(raw);
@@ -85,6 +90,53 @@ export interface ClockBreak {
   startAt: string;
   // Null while the break is still going
   endAt: string | null;
+  // Missing on breaks saved before kinds existed: those are paid or not by their length (PAID_BREAK_UNDER_MINUTES)
+  kind?: BreakKind;
+}
+
+// Every award's unpaid meal break is at least this long and every paid rest break is shorter
+export const PAID_BREAK_UNDER_MINUTES = 30;
+
+// Whether a break comes off the paid time: a meal break always, a rest break never whatever its length (the clock
+// never cuts anyone's pay by itself), and one with no kind only from 30 minutes
+export function isUnpaidBreak(piece: ClockBreak, endMillis: number): boolean {
+  if (piece.kind) return piece.kind === "meal";
+  return endMillis - Date.parse(piece.startAt) >= PAID_BREAK_UNDER_MINUTES * 60000;
+}
+
+// Rest breaks as long as a meal break, in whole minutes. Still paid, but a manager is shown them, since it may have
+// been a meal break started on the wrong button. One still going is measured to nowMillis.
+export function longRestBreakMinutes(breaks: readonly ClockBreak[], nowMillis: number): number[] {
+  return breaks.flatMap((piece) => {
+    if (piece.kind !== "rest") return [];
+    const minutes = Math.floor(((piece.endAt ? Date.parse(piece.endAt) : nowMillis) - Date.parse(piece.startAt)) / 60000);
+    return minutes >= PAID_BREAK_UNDER_MINUTES ? [minutes] : [];
+  });
+}
+
+// Longer than any meal break these awards allow, so most likely nobody tapped End
+export const LONG_MEAL_BREAK_MINUTES = 60;
+
+export interface OddMealBreak {
+  kind: "short" | "long";
+  minutes: number;
+}
+
+// Meal breaks whose length doesn't look like one: finished in under 30 minutes (perhaps a paid rest break on the
+// wrong button) or past an hour (perhaps never ended). They stay unpaid as tapped, but both could cost the person
+// pay, so a manager is shown them. One still going is measured to nowMillis and is never called short.
+export function oddMealBreaks(breaks: readonly ClockBreak[], nowMillis: number): OddMealBreak[] {
+  return breaks.flatMap((piece): OddMealBreak[] => {
+    if (piece.kind !== "meal") return [];
+    const minutes = Math.floor(((piece.endAt ? Date.parse(piece.endAt) : nowMillis) - Date.parse(piece.startAt)) / 60000);
+    if (minutes > LONG_MEAL_BREAK_MINUTES) return [{ kind: "long", minutes }];
+    return piece.endAt && minutes < PAID_BREAK_UNDER_MINUTES ? [{ kind: "short", minutes }] : [];
+  });
+}
+
+// "meal break", "rest break", or "break" for one saved before kinds existed
+export function breakWords(kind: BreakKind | undefined): string {
+  return kind ? `${kind} break` : "break";
 }
 
 // The part of an open clock record the moves need
@@ -104,7 +156,14 @@ export function allowedActions(open: OpenClock | null): ClockAction[] {
   const state = clockStateOf(open);
   if (state === "out") return ["clockIn"];
   if (state === "onBreak") return ["breakEnd", "clockOut"];
-  return open!.breaks.length >= BREAK_CEILING ? ["clockOut"] : ["breakStart", "clockOut"];
+  const actions: ClockAction[] = [];
+  if (!isAtBreakCeiling(open!.breaks, "meal")) actions.push("mealStart");
+  if (!isAtBreakCeiling(open!.breaks, "rest")) actions.push("restStart");
+  return [...actions, "clockOut"];
+}
+
+function isAtBreakCeiling(breaks: readonly ClockBreak[], kind: BreakKind): boolean {
+  return breaks.filter((piece) => piece.kind === kind).length >= BREAK_CEILINGS[kind];
 }
 
 export type ClockRefusalReason = "alreadyIn" | "notIn" | "alreadyOnBreak" | "notOnBreak" | "tooManyBreaks";
@@ -146,12 +205,15 @@ export function planClockAction(open: OpenClock | null, action: ClockAction, now
   }
   const breaks = open.breaks.map((piece) => ({ ...piece }));
   const last = breaks[breaks.length - 1];
-  if (action === "breakStart") {
-    if (state === "onBreak") return { ok: false, reason: "alreadyOnBreak", message: `You're already on a break, since ${sinceWords(zone, last!.startAt, nowIso)}` };
-    if (breaks.length >= BREAK_CEILING) {
-      return { ok: false, reason: "tooManyBreaks", message: `That's ${BREAK_CEILING} breaks this shift, the most the kiosk records. Ask a manager to note any more` };
+  if (action === "mealStart" || action === "restStart") {
+    const kind: BreakKind = action === "mealStart" ? "meal" : "rest";
+    if (state === "onBreak") {
+      return { ok: false, reason: "alreadyOnBreak", message: `You're already on a ${breakWords(last!.kind)}, since ${sinceWords(zone, last!.startAt, nowIso)}` };
     }
-    breaks.push({ startAt: nowIso, endAt: null });
+    if (isAtBreakCeiling(breaks, kind)) {
+      return { ok: false, reason: "tooManyBreaks", message: `That's ${BREAK_CEILINGS[kind]} ${kind} breaks this shift, the most the kiosk records. Ask a manager to note any more` };
+    }
+    breaks.push({ startAt: nowIso, endAt: null, kind });
     return { ok: true, kind: "update", breaks };
   }
   if (action === "breakEnd") {
@@ -163,12 +225,14 @@ export function planClockAction(open: OpenClock | null, action: ClockAction, now
   return { ok: true, kind: "close", breaks, outAt: nowIso };
 }
 
-// Whole minutes between clock in and clock out, less the breaks. An open record counts up to nowIso,
+// Whole minutes between clock in and clock out, less the breaks. A rest break is paid work time, so it stays in; a
+// break with no kind (saved before kinds existed) comes off whatever its length, as it always has here. An open record counts up to nowIso,
 // so callers pass the finish they mean for a record closed with no clock out.
 export function workedMinutes(record: { inAt: string; breaks: ClockBreak[]; outAt: string | null }, nowIso: string): number {
   const end = Date.parse(record.outAt ?? nowIso);
   let total = end - Date.parse(record.inAt);
   for (const piece of record.breaks) {
+    if (piece.kind === "rest") continue;
     total -= Date.parse(piece.endAt ?? record.outAt ?? nowIso) - Date.parse(piece.startAt);
   }
   return Math.max(0, Math.floor(total / 60000));

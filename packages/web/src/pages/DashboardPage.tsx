@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { addDays } from "@eebra/core/roster-week";
 import { formatClockTime, formatDuration } from "@eebra/core/shift-math";
 import type { CoverGap } from "@eebra/core/cover-check";
-import { collectAttention, type AttentionItem, type AttentionStoreInput, type StoreAttention } from "@eebra/core/attention";
+import { collectAttention, storesWithoutKiosk, type AttentionItem, type AttentionStoreInput, type StoreAttention } from "@eebra/core/attention";
 import { AppFrame } from "../components/AppFrame";
 import { OwnerContact } from "../components/OwnerContact";
 import { GettingStartedCard } from "../components/GettingStarted";
@@ -355,6 +355,11 @@ export function DashboardPage() {
   ]);
   const showChecklist = checklist.tipId === "gettingStarted";
 
+  // Its own call, so it can sit beside the checklist. Not now is remembered on the login, like a tip.
+  const noKiosk = storesWithoutKiosk(rawStores);
+  const firstNoKiosk = noKiosk[0];
+  const kioskOffer = useFirstTip(loadPhase === "ready" ? profile : null, [{ id: "dashboardKiosk", when: firstNoKiosk !== undefined }]);
+
   // The header line stays quiet while loading, so the page only says "Loading" once, in the body
   let subtitle = "";
   if (loadPhase === "ready" && stores.length > 0) {
@@ -378,6 +383,25 @@ export function DashboardPage() {
       )}
 
       {showChecklist && <GettingStartedCard stores={rawStores} onHide={checklist.dismiss} />}
+
+      {kioskOffer.tipId === "dashboardKiosk" && firstNoKiosk && (
+        <section className="kioskOffer">
+          <div>
+            <h2 className="cardTitle">Set up a clock in tablet</h2>
+            <p>
+              {noKiosk.length === 1 ? `${firstNoKiosk.name} has` : `${noKiosk.length} stores have`} nowhere for staff to clock in yet. Any iPad or Android tablet on the wall will do.
+            </p>
+          </div>
+          <div className="kioskOfferButtons">
+            <Link className="primaryButton" to={`/kiosks?store=${encodeURIComponent(firstNoKiosk.storeId)}`}>
+              Set it up
+            </Link>
+            <button type="button" className="linkButton" onClick={kioskOffer.dismiss}>
+              Not now
+            </button>
+          </div>
+        </section>
+      )}
 
       {loadPhase === "ready" && stores.length === 0 && !showChecklist && (
         <section className="readCard">

@@ -65,6 +65,8 @@ export interface AttentionStoreInput {
   // Kiosk clock times waiting for a manager's decision (early starts, late finishes, clock ins with no shift,
   // missing clock outs). Missing means not known (older answers) and the line is skipped.
   pendingClockDecisions?: number;
+  // True when a clock in tablet is switched on here. Missing means not known (older answers).
+  hasKiosk?: boolean;
   // For the owner's Get started checklist. Only sent to an owner who has not finished or hidden it.
   setup?: AttentionStoreSetup;
 }
@@ -277,6 +279,12 @@ function weekItems(
 function ageOn(dateOfBirth: string, onDate: string): number {
   const years = Number(onDate.slice(0, 4)) - Number(dateOfBirth.slice(0, 4));
   return onDate.slice(5) < dateOfBirth.slice(5) ? years - 1 : years;
+}
+
+// Stores ready for a clock in tablet but without one: they have staff, and no kiosk is switched on.
+// The Dashboard offers to set one up. It is an offer, not a problem, so it never adds to a store's count.
+export function storesWithoutKiosk(stores: readonly AttentionStoreInput[]): { storeId: string; name: string }[] {
+  return stores.filter((store) => store.hasKiosk === false && store.staff.length > 0).map(({ storeId, name }) => ({ storeId, name }));
 }
 
 export function collectAttention(store: AttentionStoreInput, today: string): StoreAttention {
