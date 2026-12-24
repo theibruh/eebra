@@ -537,12 +537,12 @@ flowchart LR
 ```
 
 - Before, a break had no kind and one of 30 minutes or more came off the pay. After, each entry in `breaks` on a `TIME#` record has `kind` `meal` or `rest`, set by the slot tapped. A meal break is unpaid whatever its length, a rest break is paid whatever its length. A break with no kind (saved before) keeps the old rule. At most 3 meal and 4 rest breaks a shift (`BREAK_CEILINGS`).
-- A rest break of 30 minutes or more is still paid in full. Clock times flags it for the manager and the kiosk asks the person to say if it was really their meal break. Eebra never changes it by itself.
+- A rest break of 30 minutes or more is still paid in full. Clock times flags it for the manager and the kiosk asks the person to say if it was really their meal break. Eebra never changes it by itself. A meal break under 30 minutes or over an hour is flagged the same way (`oddMealBreaks`), since either could leave someone short, and the kiosk warns the person while a long one is still running.
 - Ending a shift on a break asks once, then ends both.
 - `/attention` adds `hasKiosk` per store (one small Query for `KIOSK#`, true when any is switched on). The Dashboard offers to set one up for a store that has staff and none; Not now is remembered as the tip `dashboardKiosk`.
 - Time zone: the Kiosk page says which city's time the kiosk will show, and warns before turning on when the tablet is on a different time from the store's state (`tabletTimeWarning`). A store with no state can't be turned on at all.
 - Turning on signs the manager out and replaces the page. If the sign out or saving the key fails, the new kiosk is switched off again. A kiosk the tablet was before is switched off.
-- Keeping going: the service worker keeps the page and its own files (never the API, names or times) so it opens after a power cut; no connection shows a notice and retries every 15 seconds; it looks for a newer Eebra twice an hour while resting and reloads once per version; a crash restarts after 10 seconds; Back stays on the kiosk; the sign in page sends a kiosk tablet back to `/kiosk`. A web page can't lock the tablet, so the page explains Guided Access and app pinning.
+- Keeping going: the service worker keeps the page and its own files (never the API, names or times) so it opens after a power cut; no connection shows a notice and retries every 15 seconds; it looks for a newer Eebra twice an hour while resting and reloads into it (each version at most once in 6 hours); a crash restarts after 10 seconds; Back stays on the kiosk; the sign in page sends a kiosk tablet back to `/kiosk`. A web page can't lock the tablet, so the page explains Guided Access and app pinning.
 
 ## Kiosk clock in: the inbox, the bell and clock time decisions (Ticket 8 part C, 24 Dec 2026)
 
