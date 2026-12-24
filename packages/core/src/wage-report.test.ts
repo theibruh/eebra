@@ -10,10 +10,12 @@ import { emptyStandingShifts } from "./standing-shifts.ts";
 import {
   costCsv,
   costReportWeeks,
+  costXlsx,
   csvCell,
   monthRange,
   payrollCsv,
   payrollExport,
+  payrollXlsx,
   payTypeRows,
   summarisePeriod,
   toCsv,
@@ -446,4 +448,28 @@ test("the clocked side pays the time a manager decided, and the real clock time 
   assert.equal(hours([]), 5);
   assert.equal(hours([{ timeId: early.timeId, kind: "earlyStart", choice: "rostered", finishAt: null }]), 4);
   assert.equal(hours([{ timeId: early.timeId, kind: "earlyStart", choice: "clockIn", finishAt: null }]), 5);
+});
+
+test("the Excel files carry the same figures, with real dates and a sheet saying what they are", () => {
+  const people = [person(), person({ staffId: "P2", classification: null })];
+  const weeks = costReportWeeks(input({ people, shifts: [shift(TUESDAY, "09:00", "13:00", { staffId: "P2" })] }));
+  // Stored without compression, so the text of the file can be read straight off
+  const read = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
+  const names = (id: string) => (id === "P1" ? "=Zed" : "Amy");
+  const costs = read(costXlsx(summarisePeriod(weeks, MONTH_WEEK), "Main & High st", names));
+  // Tuesday 9 March's week starts Monday 8 March 2027, Excel day 46454
+  assert.match(costs, /<v>46454<\/v>/);
+  // 4 hours x $27.81 x 125%
+  assert.match(costs, /<v>139.05<\/v>/);
+  assert.match(costs, /Main &amp; High st/);
+  assert.match(costs, /Mon 8 Mar 2027 to Sun 14 Mar 2027/);
+  assert.match(costs, /The roster isn't published yet, so rostered uses the draft/);
+  assert.match(costs, /Not costed: Missing/);
+  // Sorted by name, the total last
+  assert.ok(costs.indexOf(">=Zed<") > 0 && costs.indexOf(">=Zed<") < costs.indexOf(">Amy<") && costs.indexOf(">Amy<") < costs.indexOf(">Total (costed people)<"));
+  const hours = read(payrollXlsx(payrollExport(weeks, MONTH_WEEK), "Main st", names));
+  assert.match(hours, /<v>1.25<\/v>/);
+  assert.match(hours, /not a payslip/);
+  const empty = read(payrollXlsx(payrollExport(costReportWeeks(input({ records: [] })), MONTH_WEEK), "Main st", names));
+  assert.match(empty, /The week of Mon 8 Mar 2027 has no clock times/);
 });
