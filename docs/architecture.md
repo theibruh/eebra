@@ -681,7 +681,9 @@ BROWSER                                       AWS
 - The rule is one function, `rulingOn` in `@eebra/core/manager-access`, used by the API and by the pages. A person is matched by the Staff entries linked to their login (and by who asked, for requests and availability).
 - Access is read from the `USER#` item on every request, never from the token. That read goes through an index that can run a moment behind, so a change allowed only because of admin access also checks the item itself inside its transaction: taking it away stops the very next change.
 - It never lets a manager add, remove or delete stores, invite, change or remove managers, or give admin access. It only works at the manager's own stores.
-- A manager without it can't enter approved time off or availability for themselves either, and can't cut their own link to the Staff list (delete their own entry or sign in) to get around the rule.
+- A manager without it can't enter approved time off or availability for themselves either. No manager, with or without it, can cut their own link to the Staff list (delete their own entry or sign in), since that would get around the rule.
+- Known gap: Eebra only knows an entry is a manager's own when it is linked to their login. A manager with an unlinked entry (or a second one in their name) is treated as deciding for someone else. Every step still shows on the Activity page. Owners should link managers who work shifts.
+- Marking your own shift on the roster (away, paid leave, extra hours agreed) is not limited, only recorded as their own.
 - Own items a manager can't decide are left out of their bell and Dashboard counts. The inbox marks them `ownerDecides`.
 
 ### Activity history
