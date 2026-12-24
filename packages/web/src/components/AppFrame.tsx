@@ -145,7 +145,8 @@ let inboxAskSeq = 0;
 
 // Waiting decisions, new notes that need no decision, and overstays
 function inboxCountOf(inbox: InboxPayload): number {
-  return inbox.waitingCount + inbox.notes.filter((note) => note.unread && !note.waiting).length + inbox.live.length;
+  // The same rule as the inbox's Waiting list: a clock time already answered has nothing left to open
+  return inbox.waitingCount + inbox.notes.filter((note) => note.unread && !note.waiting && !note.time).length + inbox.live.length;
 }
 
 function useInboxCount(enabled: boolean): number | null {
@@ -309,6 +310,7 @@ function AccountIdentity({ profile }: { profile: WhoAmIPayload }) {
 
 // For every role: in the account menu on a computer, at the end of the drawer on a phone
 const SETTINGS_ENTRY: NavEntry = { label: "Settings", to: "/settings" };
+const HELP_ENTRY: NavEntry = { label: "Help", to: "/help" };
 
 function DrawerLink({ entry, activeLabel, onClose }: { entry: NavEntry; activeLabel: string; onClose: () => void }) {
   const active = entry.label === activeLabel;
@@ -435,7 +437,7 @@ export function AppFrame({ activeLabel: pageLabel, title, subtitle, profile, ban
             {panelOpen && (
               <div id="accountPanel" className="accountPanel">
                 {profile && <AccountIdentity profile={profile} />}
-                {[...plan.own, SETTINGS_ENTRY].map((entry) => (
+                {[...plan.own, HELP_ENTRY, SETTINGS_ENTRY].map((entry) => (
                   <Link key={entry.to} to={entry.to} className="accountPanelItem" onClick={() => setPanelOpen(false)}>
                     {entry.label}
                   </Link>
@@ -476,6 +478,7 @@ export function AppFrame({ activeLabel: pageLabel, title, subtitle, profile, ban
                 </div>
               ))}
               <div className="drawerGroup">
+                <DrawerLink entry={HELP_ENTRY} activeLabel={activeLabel} onClose={() => setDrawerOpen(false)} />
                 <DrawerLink entry={SETTINGS_ENTRY} activeLabel={activeLabel} onClose={() => setDrawerOpen(false)} />
               </div>
             </nav>

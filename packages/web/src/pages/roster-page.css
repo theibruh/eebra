@@ -1070,7 +1070,7 @@
 .rosterNotes summary {
   cursor: pointer;
   /* With the line height this makes a 44px tap target */
-  padding: 10px 0;
+  padding: 12px 0;
   margin: -8px 0;
 }
 

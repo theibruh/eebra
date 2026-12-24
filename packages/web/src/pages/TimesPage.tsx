@@ -3,10 +3,10 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { decidedWords, noteWords, timeWords } from "@eebra/core/clock-inbox";
 import { finishInForce, mealBreakExtraFrom, type ClockTimes, type TypedTimes } from "@eebra/core/clock-corrections";
-import { costClockedWeek, mealBreakExtraOf, mealBreakExtraWords, recordPay, shiftsWithNoClockIn, type ClockedProblem, type PayClockRecord, type RecordPay } from "@eebra/core/clock-pay";
+import { clockedShiftCostOf, costClockedWeek, mealBreakExtraOf, mealBreakExtraWords, recordPay, shiftsWithNoClockIn, type ClockedProblem, type PayClockRecord, type PayDecision, type RecordPay } from "@eebra/core/clock-pay";
 import { localMomentIn, type StoreTimeZone } from "@eebra/core/kiosk";
 import { costRosterWeek } from "@eebra/core/roster-cost";
-import { addDays, isCalendarDate, weekDates, weekStartFor } from "@eebra/core/roster-week";
+import { addDays, isCalendarDate, isWithinWeek, weekDates, weekStartFor } from "@eebra/core/roster-week";
 import { ABSENCE_REASON_LABELS, isWorkedShift } from "@eebra/core/shift-absence";
 import { rosterUsedWords, type RosteredShift } from "@eebra/core/rostered-side";
 import { formatClockTime, formatDuration, measureShift } from "@eebra/core/shift-math";
@@ -259,7 +259,7 @@ export function TimesPage() {
     const base = { store: chosenStore, weekStart, people: load.staff, shifts, templatePaidMinutes };
     const nowMillis = Date.parse(load.times.serverTime);
     const rostered = costRosterWeek(base);
-    const clocked = costClockedWeek({
+    const clockedInput = {
       ...base,
       zone,
       records: load.times.records.map(toPayRecord),
@@ -267,8 +267,16 @@ export function TimesPage() {
       rosterTicks: [...shifts, ...notPublished],
       today: localMomentIn(zone, nowMillis).date,
       nowMillis,
-    });
-    return { rostered, clocked, nowMillis };
+    };
+    const clocked = costClockedWeek(clockedInput);
+    // What saying yes to a clock in with no shift would add, since even a minute is paid as the award's shortest shift
+    const approvalCents = new Map<string, number>();
+    for (const record of clockedInput.records) {
+      if (!isWithinWeek(record.date, weekStart) || recordPay(record, clockedInput.decisions, nowMillis).status !== "waitingApproval") continue;
+      const approved: PayDecision = { timeId: record.timeId, kind: "unrostered", choice: "approve", finishAt: null };
+      approvalCents.set(record.timeId, costClockedWeek({ ...clockedInput, decisions: [...clockedInput.decisions, approved] }).cost.weekCents - clocked.cost.weekCents);
+    }
+    return { rostered, clocked, nowMillis, approvalCents };
   }, [ready, chosenStore, zone, load, weekStart]);
 
   const storeCostable = !!chosenStore && chosenStore.awardCode !== null && chosenStore.jurisdiction !== null;
@@ -428,6 +436,9 @@ export function TimesPage() {
               <div key={kind} className="timesQuestion">
                 <p className="timesQuestionText">{words.question}</p>
                 {words.hint && <p className="fieldHint">{words.hint}</p>}
+                {kind === "unrostered" && (estimates?.approvalCents.get(record.timeId) ?? 0) > 0 && storeCostable && (
+                  <p className="fieldHint">Approving adds about {formatCents(estimates!.approvalCents.get(record.timeId)!)} to this week's wages</p>
+                )}
                 <div className="requestActions">
                   {words.choices.map((option) => (
                     <button
@@ -583,6 +594,8 @@ export function TimesPage() {
                   const pay = recordPay(toPayRecord(record), decisions, estimates.nowMillis);
                   const flags = flagsOf(record, decisions);
                   const extra = mealBreakExtraOf(estimates.clocked, record.timeId);
+                  const shiftCost = clockedShiftCostOf(estimates.clocked, record.timeId);
+                  const topUp = shiftCost?.minimumEngagementHours ?? 0;
                   return (
                     <div key={record.timeId} className="timesRecord">
                       <div className="timesRow">
@@ -602,10 +615,16 @@ export function TimesPage() {
                         <span className="timesLabel">Paid</span>
                         <span className={pay.status === "paid" ? "timesPaid" : "timesWaiting"}>
                           {pay.status === "paid"
-                            ? `${formatDuration(pay.paidMinutes)}${pay.unpaidBreakMinutes > 0 ? `, less ${formatDuration(pay.unpaidBreakMinutes)} unpaid break` : ""}${pay.undecided.length > 0 ? " (from the clock until you decide)" : ""}`
+                            ? `${formatDuration(pay.paidMinutes)}${pay.unpaidBreakMinutes > 0 ? ` (${formatDuration(pay.unpaidBreakMinutes)} unpaid break taken off)` : ""}${pay.undecided.length > 0 ? " (from the clock until you decide)" : ""}`
                             : WAITING_WORDS[pay.status]}
                         </span>
                       </div>
+                      {topUp > 0 && storeCostable && (
+                        <div className="timesRow">
+                          <span className="timesLabel">Shortest shift</span>
+                          <span>Paid as {formatDuration(Math.round((shiftCost!.ordinaryHours + shiftCost!.overtimeHours + topUp) * 60))}, the shortest the award lets you pay</span>
+                        </div>
+                      )}
                       {extra && storeCostable && (
                         <div className="timesRow">
                           <span className="timesLabel">Meal break extra</span>

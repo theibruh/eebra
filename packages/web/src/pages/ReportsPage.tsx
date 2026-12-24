@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { localMomentIn } from "@eebra/core/kiosk";
 import { addDays, weekStartFor } from "@eebra/core/roster-week";
@@ -11,17 +11,20 @@ import {
   payrollCsv,
   payrollExport,
   payrollXlsx,
+  personLines,
   summarisePeriod,
   weeksCovering,
+  type PersonLine,
   type ReportRange,
 } from "@eebra/core/wage-report";
+import { formatDuration } from "@eebra/core/shift-math";
 import { AppFrame } from "../components/AppFrame";
 import { FirstTimeTip } from "../components/FirstTimeTip";
 import { OwnerContact } from "../components/OwnerContact";
 import { StorePicker } from "../components/StorePicker";
 import { usePageTip } from "../hooks/use-first-tip";
 import { useOwnerStores } from "../hooks/use-owner-stores";
-import { formatDay, localToday } from "../dates";
+import { dayLabel, formatDay, localToday } from "../dates";
 import { fetchCostReport, fetchShiftTemplates, fetchStaff, type CostReportView, type ShiftTemplateView, type StaffView } from "../api-client";
 import "./stores-page.css";
 import "./roster-page.css";
@@ -54,6 +57,8 @@ function formatCents(cents: number): string {
 function formatHours(hours: number): string {
   return `${Math.round(hours * 100) / 100}h`;
 }
+
+const LINE_SOURCE_WORDS: Record<PersonLine["source"], string> = { clocked: "", roster: "From the roster", notPaid: "", other: "" };
 
 function describeFailure(caught: unknown): string {
   return caught instanceof Error ? caught.message : "Something went wrong.";
@@ -94,6 +99,8 @@ export function ReportsPage() {
   const [mode, setMode] = useState<Mode>("week");
   const [offset, setOffset] = useState(0);
   const [attempt, setAttempt] = useState(0);
+  // People whose shifts are open under their name
+  const [openPeople, setOpenPeople] = useState<ReadonlySet<string>>(new Set());
   const [load, setLoad] = useState<ReportLoad>(NO_LOAD);
 
   const today = localToday();
@@ -159,6 +166,8 @@ export function ReportsPage() {
     load.report?.records.find((record) => record.staffId === staffId)?.fullName ??
     "Someone removed from the Staff list";
 
+  const reportInput =
+    ready && load.report ? { zone: load.report.timeZone, records: load.report.records, decisions: load.report.decisions, nowMillis: Date.parse(load.report.serverTime) } : null;
   const storeCostable = !!chosenStore && chosenStore.awardCode !== null && chosenStore.jurisdiction !== null;
   const period = computed?.period ?? null;
   const exported = computed?.exported ?? null;
@@ -289,18 +298,20 @@ export function ReportsPage() {
           {ready && period && (
             <>
               {!storeCostable && <p className="bannerNotice">Set this store's award and state on the Stores page to see wage estimates. Hours still show.</p>}
-              <p className="reportsQuiet">
-                Estimated wage cost, not payroll. {period.rosterUsed}{" "}
-                {clockedShown
-                  ? `Clocked: ${period.weeksWithClockTimes} of ${period.weekCount} ${period.weekCount === 1 ? "week has" : "weeks have"} clock times.`
-                  : "No clock times in this period yet."}
-                {clockedShown && period.weeksWithClockTimes < period.weekCount && " Clocked figures and the difference cover only the weeks with clock times."}
-                {mode === "month" && " A week that runs into the next month is costed as a whole week, then cut to this month's days."}
-              </p>
-              {period.clocked && period.clocked.mealBreakCents > 0 && (
-                <p className="reportsQuiet">Clocked cost includes {formatCents(period.clocked.mealBreakCents)} extra for meal breaks that were missed or came late.</p>
-              )}
-              {period.clockedUsesRoster && <p className="reportsQuiet">Days not clocked yet use the roster in the clocked estimate.</p>}
+              <div className="reportsNotes">
+                <p className="reportsQuiet">
+                  Estimated wage cost, not payroll. {period.rosterUsed}{" "}
+                  {clockedShown
+                    ? `Clocked: ${period.weeksWithClockTimes} of ${period.weekCount} ${period.weekCount === 1 ? "week has" : "weeks have"} clock times.`
+                    : "No clock times in this period yet."}
+                  {clockedShown && period.weeksWithClockTimes < period.weekCount && " Clocked figures and the difference cover only the weeks with clock times."}
+                  {mode === "month" && " A week that runs into the next month is costed as a whole week, then cut to this month's days."}
+                </p>
+                {period.clocked && period.clocked.mealBreakCents > 0 && (
+                  <p className="reportsQuiet">Clocked cost includes {formatCents(period.clocked.mealBreakCents)} extra for meal breaks that were missed or came late.</p>
+                )}
+                {period.clockedUsesRoster && <p className="reportsQuiet">Days not clocked yet use the roster in the clocked estimate.</p>}
+              </div>
               {period.waitingRecords > 0 && (
                 <p className="bannerNotice">
                   {period.waitingRecords === 1 ? "1 clock time waits" : `${period.waitingRecords} clock times wait`} for a decision and {period.waitingRecords === 1 ? "costs" : "cost"} nothing until then.{" "}
@@ -334,10 +345,28 @@ export function ReportsPage() {
                       {people.map((person) => {
                         // Against the same weeks as rostered, so weeks with no clock times don't count as savings
                         const difference = person.clocked ? person.clocked.cents - person.rosteredClockedWeeks.cents : null;
+                        const isOpen = openPeople.has(person.staffId);
                         return (
-                          <tr key={person.staffId}>
+                          <Fragment key={person.staffId}>
+                          <tr>
                             <td className="storeNameCell">
-                              {nameOf(person.staffId)}
+                              <button
+                                type="button"
+                                className="reportsPerson"
+                                aria-expanded={isOpen}
+                                onClick={() =>
+                                  setOpenPeople((current) => {
+                                    const next = new Set(current);
+                                    if (!next.delete(person.staffId)) next.add(person.staffId);
+                                    return next;
+                                  })
+                                }
+                              >
+                                <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                  <path d="M3.5 2l3 3-3 3" />
+                                </svg>
+                                {nameOf(person.staffId)}
+                              </button>
                               {!person.costed && <span className="reportsReason">Not costed: {person.reason}</span>}
                             </td>
                             <td>{formatHours(person.rostered.hours)}</td>
@@ -347,11 +376,19 @@ export function ReportsPage() {
                                 <td>{person.clocked ? formatHours(person.clocked.hours) : "None"}</td>
                                 <td>{!person.clocked ? "" : person.costed ? formatCents(person.clocked.cents) : "Hours only"}</td>
                                 <td className={difference !== null && difference > 0 ? "reportsOver" : undefined}>
-                                  {person.costed && difference !== null ? `${difference >= 0 ? "+" : "\u2212"}${formatCents(Math.abs(difference))}` : ""}
+                                  {person.costed && difference !== null ? `${difference === 0 ? "" : difference > 0 ? "+" : "\u2212"}${formatCents(Math.abs(difference))}` : ""}
                                 </td>
                               </>
                             )}
                           </tr>
+                          {isOpen && (
+                            <tr className="reportsLinesRow">
+                              <td colSpan={clockedShown ? 6 : 3}>
+                                <PersonLines lines={personLines(computed!.weeks, reportInput!, range, person)} label={`What ${nameOf(person.staffId)}'s cost is made of, shift by shift`} />
+                              </td>
+                            </tr>
+                          )}
+                          </Fragment>
                         );
                       })}
                     </tbody>
@@ -365,7 +402,7 @@ export function ReportsPage() {
                             <td>{formatHours(period.clocked.hours)}</td>
                             <td>{formatCents(period.clocked.cents)}</td>
                             <td>
-                              {period.clocked.cents - period.rosteredClockedWeeks.cents >= 0 ? "+" : "\u2212"}
+                              {period.clocked.cents === period.rosteredClockedWeeks.cents ? "" : period.clocked.cents > period.rosteredClockedWeeks.cents ? "+" : "\u2212"}
                               {formatCents(Math.abs(period.clocked.cents - period.rosteredClockedWeeks.cents))}
                             </td>
                           </>
@@ -387,6 +424,7 @@ export function ReportsPage() {
                   </table>
                 </div>
               )}
+              {people.length > 0 && <p className="reportsQuiet">Press a name to see each shift and why it costs what it does.</p>}
               <p className="reportsQuiet">Hours are hours worked. Pay for minimum shift top ups is in the cost and in the worked hours file.</p>
               {people.some((person) => !person.costed) && (
                 <p className="reportsQuiet">Totals are for people Eebra can cost. Others show their hours only; fix their pay details on the Staff page.</p>
@@ -448,5 +486,31 @@ export function ReportsPage() {
         </>
       )}
     </AppFrame>
+  );
+}
+
+function PersonLines({ lines, label }: { lines: PersonLine[]; label: string }) {
+  if (lines.length === 0) return <p className="reportsLines reportsQuiet">Nothing in this period.</p>;
+  return (
+    <ul className="reportsLines" aria-label={label}>
+      {lines.map((line) => {
+        const notes = [LINE_SOURCE_WORDS[line.source], ...line.why].filter((words) => words !== "");
+        return (
+          <li key={line.key}>
+            <div className="reportsLineWords">
+              <span>
+                {line.date && `${dayLabel(line.date)}, `}
+                {line.title}
+                {line.hours !== null && ` (${formatDuration(Math.round(line.hours * 60))})`}
+              </span>
+              {notes.map((words) => (
+                <small key={words}>{words}</small>
+              ))}
+            </div>
+            <span className="reportsLineCents">{line.source === "notPaid" ? "Not counted" : line.cents === null ? "Hours only" : formatCents(line.cents)}</span>
+          </li>
+        );
+      })}
+    </ul>
   );
 }

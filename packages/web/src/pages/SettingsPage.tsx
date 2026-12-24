@@ -1,7 +1,6 @@
 import { useState, type FormEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { fetchAuthSession, updatePassword } from "aws-amplify/auth";
-import { SUPPORT_EMAIL } from "@eebra/core/constants";
 import { saveMySettings, type MySettings } from "../api-client";
 import { AppFrame } from "../components/AppFrame";
 import { PasswordField } from "../components/PasswordField";
@@ -69,9 +68,11 @@ export function SettingsPage() {
           )}
           <section className="settingsCard">
             <h2 className="cardTitle">Help</h2>
-            <p>
-              Stuck, or something looks wrong? Email <a href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a>
-            </p>
+            <SettingsRow title="Answers and support" hint="Search for how to do something, or email Eebra support">
+              <Link className="secondaryButton" to="/help">
+                Open Help
+              </Link>
+            </SettingsRow>
           </section>
         </div>
       )}

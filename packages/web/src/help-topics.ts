@@ -1,0 +1,387 @@
+// Everything on the Help page. Button and page names here must match the screens word for word, so change
+// them here too when a screen changes. Written for someone who has never seen Eebra.
+
+export type HelpRole = "owner" | "manager" | "staff";
+
+export interface HelpTopic {
+  id: string;
+  // Asked the way a person would ask it
+  question: string;
+  // One short step or fact each
+  answer: string[];
+  link?: { to: string; label: string };
+  // Other words people search with
+  also?: string;
+  // Left out: every role that sees the group
+  roles?: HelpRole[];
+}
+
+export interface HelpGroup {
+  id: string;
+  title: string;
+  roles: HelpRole[];
+  topics: HelpTopic[];
+}
+
+const TEAM: HelpRole[] = ["owner", "manager"];
+
+export const HELP_GROUPS: HelpGroup[] = [
+  {
+    id: "start",
+    title: "Getting started",
+    roles: ["owner"],
+    topics: [
+      {
+        id: "first-roster",
+        question: "How do I set up my first roster?",
+        answer: [
+          "Add your store on the Stores page, with its state, award and opening hours.",
+          "Add your shifts on the Shifts page, like Open 6am to 2pm.",
+          "Add your people on the Staff page, with their type and classification level.",
+          "Open the Roster page, click an empty box and pick a shift.",
+          "Press Publish week. Staff with a sign in can then see their shifts.",
+        ],
+        link: { to: "/", label: "Open Dashboard" },
+        also: "begin new setup",
+      },
+      {
+        id: "which-award",
+        question: "Which award should I pick?",
+        answer: [
+          "Shops: General Retail. Mostly takeaway food: Fast Food. Mostly eat in: Restaurant. Pubs, hotels and motels: Hospitality.",
+          "A café or restaurant inside a hotel, pub or club usually falls under that venue's award, even if you lease the space.",
+          "Not sure? Check with the Fair Work Ombudsman before you rely on the wage estimates.",
+        ],
+        link: { to: "/stores", label: "Open Stores" },
+      },
+    ],
+  },
+  {
+    id: "rosters",
+    title: "Rosters",
+    roles: TEAM,
+    topics: [
+      {
+        id: "add-shift",
+        question: "How do I give someone a shift?",
+        answer: ["Open the Roster page and pick the week.", "Click an empty box in their row and pick a shift.", "To change or take off a shift, click it again."],
+        link: { to: "/roster", label: "Open Roster" },
+        also: "assign rostering change remove",
+      },
+      {
+        id: "same-every-week",
+        question: "Someone works the same shifts every week. Do I add them each time?",
+        answer: [
+          "No. Set their usual week once, on the Standing shifts tab of the Staff page.",
+          "Then press Fill from standing shifts on the Roster page. It only fills empty boxes, and says who it skipped and why.",
+        ],
+        link: { to: "/staff", label: "Open Staff" },
+        also: "standing repeat copy recurring regular",
+      },
+      {
+        id: "cheapest",
+        question: "What does Suggest cheapest roster do?",
+        answer: [
+          "It finds the cheapest people who are free to cover your opening hours, and shows you the changes and the cost.",
+          "Nothing changes until you press Apply.",
+          "It needs the store's award, state and opening hours, and never uses someone who is on leave or can't work then.",
+        ],
+        link: { to: "/roster", label: "Open Roster" },
+        also: "optimiser save money automatic",
+      },
+      {
+        id: "publish",
+        question: "When do staff see their shifts?",
+        answer: [
+          "Only after you press Publish week. Until then it's a draft only owners and managers can see.",
+          "If you change a published week, press Publish changes so staff see the new version.",
+          "Lock week stops any more changes once the week is over. The owner, or a manager with admin access, can unlock it.",
+        ],
+        link: { to: "/roster", label: "Open Roster" },
+        also: "lock draft",
+      },
+      {
+        id: "sick",
+        question: "Someone called in sick. What do I do?",
+        answer: ["On the Roster page, click their shift and pick Called in sick.", "Eebra lists who is free to cover. Pick one, and both people stay on record.", "Tick paid leave if they're full or part time and have leave left."],
+        link: { to: "/roster", label: "Open Roster" },
+        also: "absent cover replacement no show ill",
+      },
+      {
+        id: "warnings",
+        question: "What do the red and amber warnings mean?",
+        answer: ["Red needs fixing: nobody on, too many hours, a clash with time off, or a broken award rule.", "Amber can be fine, for example if the person agreed. Check it and carry on.", "The Dashboard lists this week's and next week's in one place, with a link to the day."],
+        link: { to: "/", label: "Open Dashboard" },
+        also: "rules colours alerts",
+      },
+    ],
+  },
+  {
+    id: "staff",
+    title: "Staff and sign ins",
+    roles: TEAM,
+    topics: [
+      {
+        id: "invite",
+        question: "How do staff get their own sign in?",
+        answer: ["On the Staff page, press Invite to Eebra beside their name and check their email.", "They get an email with a temporary password that lasts 7 days. Press Resend invite if it ran out.", "They can then see their shifts, ask for time off and set when they can work."],
+        link: { to: "/staff", label: "Open Staff" },
+        also: "login account email password access",
+      },
+      {
+        id: "not-costed",
+        question: "Why does someone say Not costed?",
+        answer: ["Eebra is missing something it needs: their classification level, their type, or the store's award and state.", "Fill in Pay details on the Staff page, or the award and state on the Stores page.", "People on a yearly salary arrangement are never costed by the hour."],
+        link: { to: "/staff", label: "Open Staff" },
+        also: "missing level wage",
+      },
+      {
+        id: "agreed-hours",
+        question: "Why does a part timer cost so much overtime?",
+        answer: ["In Retail and Fast Food, a part timer's agreed hours are their standing shifts. With none set, every hour counts as overtime.", "Set them on the Standing shifts tab of the Staff page."],
+        link: { to: "/staff", label: "Open Staff" },
+        also: "overtime ot contract",
+      },
+    ],
+  },
+  {
+    id: "time-off",
+    title: "Time off and availability",
+    roles: TEAM,
+    topics: [
+      {
+        id: "approve",
+        question: "Where do I approve time off?",
+        answer: ["On the Requests page. The Dashboard also says when one is waiting.", "One sent with less notice than your store asks for needs a reason before you can approve it.", "Approved time off shows on the roster, and Fill and Suggest skip it."],
+        link: { to: "/requests", label: "Open Requests" },
+        also: "leave holiday annual vacation",
+      },
+      {
+        id: "availability",
+        question: "Where do I see when people can work?",
+        answer: ["On the Availability page. Staff send changes, and you approve them.", "You can also set it for someone who has no sign in."],
+        link: { to: "/availability", label: "Open Availability" },
+      },
+    ],
+  },
+  {
+    id: "kiosk",
+    title: "Kiosk and clock times",
+    roles: TEAM,
+    topics: [
+      {
+        id: "set-up-kiosk",
+        question: "How do I set up a clock in tablet?",
+        answer: ["Give each person a PIN on the Staff page.", "On the tablet itself, sign in to Eebra and open the Kiosk page.", "Follow step 2 to turn it into a kiosk. It signs you out, and only shows the clock in screen after that.", "Follow step 3 to lock the tablet to Eebra, so nobody can leave the page."],
+        link: { to: "/kiosks", label: "Open Kiosk" },
+        also: "ipad android punch wall",
+      },
+      {
+        id: "kiosk-time",
+        question: "Why is the kiosk an hour out?",
+        answer: ["The kiosk uses the time of the state your store is set to, not the tablet's clock. Queensland has no daylight saving, so it is an hour behind Sydney in summer.", "Check the store's state on the Stores page. Once people have clocked in there, the state can't move to another time zone."],
+        link: { to: "/stores", label: "Open Stores" },
+        also: "timezone clock wrong daylight saving behind",
+      },
+      {
+        id: "forgot-pin",
+        question: "Someone forgot their PIN",
+        answer: ["On the Staff page, press Reset PIN beside their name and tell them the new one.", "After 5 wrong tries they have to wait 15 minutes. A new PIN lets them in straight away, and is the only way in if it keeps happening."],
+        link: { to: "/staff", label: "Open Staff" },
+        also: "locked out reset",
+      },
+      {
+        id: "forgot-clock",
+        question: "Someone forgot to clock in or out",
+        answer: ["Open Clock times. Press Add missing times for a missed clock in.", "For a wrong or missing finish, press Edit times or answer the question beside it.", "Give a reason. The old times are always kept under History."],
+        link: { to: "/times", label: "Open Clock times" },
+        also: "missed wrong edit fix punch",
+      },
+      {
+        id: "short-clock-in",
+        question: "Why does a two minute clock in cost hours of pay?",
+        answer: ["Awards set a shortest shift. A casual who starts work is usually paid at least 2 or 3 hours, even if they leave straight away.", "If it was a mistake and they did no work, press Mark as not worked on Clock times. Then it costs nothing."],
+        link: { to: "/times", label: "Open Clock times" },
+        also: "minimum engagement test tap mistake",
+      },
+      {
+        id: "no-meal-break",
+        question: "What is the No meal break question?",
+        answer: ["It shows when someone worked long enough to need a meal break and none was clocked.", "Under the Restaurant and Hospitality awards a missed break adds 50% extra. It is counted until you say they had one or chose not to take it.", "Pick They had one if they took it but forgot to clock it."],
+        link: { to: "/inbox", label: "Open Inbox" },
+        also: "lunch penalty break",
+      },
+    ],
+  },
+  {
+    id: "wages",
+    title: "Wages and reports",
+    roles: TEAM,
+    topics: [
+      {
+        id: "rostered-clocked",
+        question: "What is the difference between rostered and clocked?",
+        answer: ["Rostered is what the roster would cost. Clocked is what people really worked, after your answers and edits.", "Press a person's name on Reports to see each shift and why it costs what it does."],
+        link: { to: "/reports", label: "Open Reports" },
+        also: "cost compare actual",
+      },
+      {
+        id: "payroll",
+        question: "How do I send hours to payroll?",
+        answer: ["On Reports, pick the week and download Worked hours for payroll.", "Excel is best to read or print. CSV is for loading into other software.", "A week is only in the file if people clocked in, it's over and nobody is still clocked in."],
+        link: { to: "/reports", label: "Open Reports" },
+        also: "xero myob export csv excel download",
+      },
+      {
+        id: "estimate",
+        question: "Is this what I should pay people?",
+        answer: ["It is an estimate from the award rates, not a payslip. Your payroll provider works out the final pay, tax and leave.", "It doesn't know about above award pay or your own workplace agreement."],
+        also: "payslip accurate tax super",
+      },
+    ],
+  },
+  {
+    id: "business",
+    title: "Stores and managers",
+    roles: TEAM,
+    topics: [
+      {
+        id: "manager-access",
+        question: "What can a manager do?",
+        answer: ["Managers run the stores they're given: rosters, staff, requests and clock times.", "They can't add or change stores, or invite other managers.", "They can't approve their own time off or clock times, or unlock a week, unless the owner gives them admin access on the Managers page."],
+        also: "permission role admin",
+      },
+      {
+        id: "activity",
+        question: "How do I see who changed something?",
+        answer: ["The Activity page lists what owners and managers change, with who and when.", "Clock times also have a History of their own, and the roster has a Publish history."],
+        link: { to: "/activity", label: "Open Activity" },
+        also: "history log audit",
+      },
+      {
+        id: "remove-store",
+        question: "How do I remove a store?",
+        answer: ["On the Stores page, press Remove on the store. It disappears and its kiosks switch off.", "You can bring it back under Removed stores at the bottom of that page, or delete it for good there.", "A store people have clocked in at can only be deleted for good after 30 days."],
+        link: { to: "/stores", label: "Open Stores" },
+        roles: ["owner"],
+        also: "delete close restore",
+      },
+    ],
+  },
+  {
+    id: "my-shifts",
+    title: "Your shifts",
+    roles: ["staff"],
+    topics: [
+      {
+        id: "my-shifts",
+        question: "Where are my shifts?",
+        answer: ["On My shifts. They show once your manager publishes the roster.", "If a week is empty, it may not be published yet. Ask your manager."],
+        link: { to: "/my", label: "Open My shifts" },
+        also: "roster when work",
+      },
+      {
+        id: "my-change",
+        question: "My shift changed. What does I agree mean?",
+        answer: ["It tells your manager you're fine with the new times, and saves the date you said so.", "Not fine with it? Don't press it. Talk to your manager."],
+        link: { to: "/my", label: "Open My shifts" },
+      },
+      {
+        id: "my-hours",
+        question: "The hours I worked look wrong",
+        answer: ["My shifts shows the times you clocked, and says when a manager changed them.", "Only a manager can fix them, so tell yours what the times should be."],
+        link: { to: "/my", label: "Open My shifts" },
+        also: "pay clock",
+      },
+    ],
+  },
+  {
+    id: "my-time-off",
+    title: "Time off and availability",
+    roles: ["staff"],
+    topics: [
+      {
+        id: "my-time-off",
+        question: "How do I ask for time off?",
+        answer: ["Open Time off, pick what it is and the days, and send it.", "Your manager approves it or not, and you'll see the answer on the same page."],
+        link: { to: "/my/requests", label: "Open Time off" },
+        also: "leave holiday annual sick",
+      },
+      {
+        id: "my-availability",
+        question: "How do I change the days I can work?",
+        answer: ["Open Availability, set the hours for each day and when it starts, and send it.", "It counts once your manager approves it."],
+        link: { to: "/my/availability", label: "Open Availability" },
+      },
+    ],
+  },
+  {
+    id: "my-kiosk",
+    title: "Clocking in",
+    roles: ["staff"],
+    topics: [
+      {
+        id: "my-clock-in",
+        question: "How do I clock in?",
+        answer: ["On the tablet at work, tap your name and type your PIN.", "Tap Start shift, and End shift when you finish.", "Tap Meal break or Rest break when it starts, and tap it again when you're back."],
+        also: "kiosk start finish break",
+      },
+      {
+        id: "my-pin",
+        question: "I forgot my PIN",
+        answer: ["Ask your manager for a new one. Nobody can look up the old one.", "After 5 wrong tries you have to wait 15 minutes. A new PIN from your manager works straight away."],
+        also: "locked",
+      },
+    ],
+  },
+  {
+    id: "account",
+    title: "Your account",
+    roles: ["owner", "manager", "staff"],
+    topics: [
+      {
+        id: "password",
+        question: "How do I change my password?",
+        answer: ["Open Settings and press Change password.", "Signed out and can't remember it? Press Forgot password on the sign in page."],
+        link: { to: "/settings", label: "Open Settings" },
+        also: "reset login",
+      },
+      {
+        id: "lost-phone",
+        question: "I lost my phone",
+        answer: ["Open Settings on another device and press Sign out everywhere.", "Then change your password."],
+        link: { to: "/settings", label: "Open Settings" },
+        also: "stolen security",
+      },
+      {
+        id: "tips",
+        question: "How do I turn off the tips?",
+        answer: ["Open Settings and switch off Show tips. You can start them again there too."],
+        link: { to: "/settings", label: "Open Settings" },
+        also: "popup hints got it",
+      },
+    ],
+  },
+];
+
+export function helpFor(role: HelpRole): HelpGroup[] {
+  return HELP_GROUPS.filter((group) => group.roles.includes(role))
+    .map((group) => ({ ...group, topics: group.topics.filter((topic) => !topic.roles || topic.roles.includes(role)) }))
+    .filter((group) => group.topics.length > 0);
+}
+
+// Every word typed has to appear somewhere in the topic, in any order. Words that say nothing are skipped.
+const FILLER = new Set(["a", "an", "the", "i", "do", "how", "my", "to", "is", "of", "in", "can", "what"]);
+export function findTopics(groups: HelpGroup[], search: string): HelpGroup[] {
+  const words = search.toLowerCase().split(/[^a-z0-9]+/).filter((word) => word !== "" && !FILLER.has(word));
+  if (words.length === 0) return groups;
+  return groups
+    .map((group) => ({
+      ...group,
+      topics: group.topics.filter((topic) => {
+        const text = [group.title, topic.question, ...topic.answer, topic.also ?? ""].join(" ").toLowerCase();
+        return words.every((word) => text.includes(word));
+      }),
+    }))
+    .filter((group) => group.topics.length > 0);
+}

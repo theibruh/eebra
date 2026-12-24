@@ -5,13 +5,13 @@ import {
   historyLines,
   kindInForce,
   planTimes,
-  spanWords,
   type AddedBy,
   type ClockTimes,
   type TimeCorrection,
   type TypedTimes,
 } from "@eebra/core/clock-corrections";
-import { isUnpaidBreak, type BreakKind } from "@eebra/core/clock-times";
+import { workOfTimes } from "@eebra/core/clock-pay";
+import { type BreakKind } from "@eebra/core/clock-times";
 import { localMomentIn, type StoreTimeZone } from "@eebra/core/kiosk";
 import { addDays, isCalendarDate } from "@eebra/core/roster-week";
 import { formatDuration } from "@eebra/core/shift-math";
@@ -91,14 +91,11 @@ export function typedTimesOf(zone: StoreTimeZone, times: ClockTimes): TypedTimes
   };
 }
 
-// "8h, less 30m unpaid break"
+// "7h 30m of work: 8h from start to finish, minus 30m of unpaid meal break"
 function summaryWords(times: ClockTimes): string {
-  const finish = times.outAt!;
-  const unpaid = times.breaks.reduce(
-    (sum, piece) => (isUnpaidBreak(piece, Date.parse(piece.endAt!)) ? sum + Math.floor((Date.parse(piece.endAt!) - Date.parse(piece.startAt)) / 60000) : sum),
-    0,
-  );
-  return `${spanWords({ inAt: times.inAt, outAt: finish })} from start to finish${unpaid > 0 ? `, less ${formatDuration(unpaid)} unpaid meal break` : ""}`;
+  const { spanMinutes, unpaidMinutes, workMinutes } = workOfTimes({ ...times, outAt: times.outAt! });
+  const span = `${formatDuration(spanMinutes)} from start to finish`;
+  return unpaidMinutes === 0 ? span : `${formatDuration(workMinutes)} of work: ${span}, minus ${formatDuration(unpaidMinutes)} of unpaid meal break`;
 }
 
 interface ClockTimesFormProps {
