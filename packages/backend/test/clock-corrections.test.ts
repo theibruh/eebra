@@ -290,6 +290,30 @@ describe("correcting clock times", () => {
     assert.equal((await decide(record, { kind: "noMealBreak", choice: "notGiven" })).status, 409);
   });
 
+  it("asks about the meal break once for a shift clocked in two pieces, and not when lunch was the gap", async () => {
+    const morning = seedRecord({ from: "09:00", to: "14:30", needs: ["noMealBreak"] });
+    const afternoon = seedRecord({ from: "15:15", to: "17:45" });
+    // Lunch was 45 minutes clocked out: the morning's question goes, and the afternoon has none
+    assert.equal((await correct(afternoon, times({ startTime: "15:15", finishTime: "17:30" }))).status, 201);
+    assert.deepEqual(saved(morning).needsDecision, []);
+    assert.equal(saved(morning).version, 2);
+    assert.equal(waitingNotes().filter((note) => note.kind === "noMealBreak").length, 0);
+    // Only 10 minutes away after all: one question, on the last piece, about the whole shift
+    assert.equal((await correct(afternoon, times({ version: 2, startTime: "14:40", finishTime: "17:30" }))).status, 201);
+    const asked = waitingNotes().filter((note) => note.kind === "noMealBreak");
+    assert.equal(asked.length, 1);
+    assert.equal(asked[0]!.timeSK, afternoon.SK);
+    assert.equal(asked[0]!.inAt, at(DAY, "09:00"));
+    assert.deepEqual(saved(morning).needsDecision, []);
+    // One answer settles it, and changing the morning after never asks a second time
+    assert.equal((await decide(afternoon, { kind: "noMealBreak", choice: "declined", reason: "Wanted to finish early" })).status, 201);
+    assert.equal((await correct(morning, times({ version: 2, startTime: "09:05", finishTime: "14:30" }))).status, 201);
+    assert.equal(waitingNotes().filter((note) => note.kind === "noMealBreak").length, 0);
+    // The afternoon didn't happen: the morning is the whole shift again
+    assert.equal((await correct(afternoon, { version: Number(saved(afternoon).version), reason: "Wrong person", notWorked: true })).status, 201);
+    assert.equal(waitingNotes().filter((note) => note.kind === "noMealBreak").length, 0, "5h 25m needs none under Hospitality");
+  });
+
   it("not approving hours drops the meal break question, approving them again brings it back", async () => {
     const record = seedRecord({ rostered: false, to: "17:00", needs: ["unrostered"] });
     assert.equal((await decide(record, { kind: "unrostered", choice: "approve" })).status, 201);

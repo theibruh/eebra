@@ -14,6 +14,7 @@ import {
   planMealBreakAdded,
   planTimes,
   questionsFor,
+  shiftStartAt,
   readCorrectionReason,
   readTypedTimes,
   startsNearDay,
@@ -27,7 +28,7 @@ import type { StaffRecord } from "@eebra/core/types";
 import type { ItemRuling } from "@eebra/core/manager-access";
 import { ADMIN_GONE_REFUSAL, OWN_ITEM_REFUSAL, activityPut, adminAccessCheck, adminAccessGone, ownItemRuling, saveTogether, type TransactItem } from "../activity-log";
 import { noteKeysOf, notePuts, notesForRecord } from "../clock-notes";
-import { correctionKey, editCountPut, findClash, questionsNow, readClockEntry, readEditCount, readIsShiftworker, settleItems, timesOf, type ClockCorrectionRecord, type ClockEntry } from "../clock-records";
+import { correctionKey, editCountPut, findClash, questionsNow, readClockEntry, readEditCount, readIsShiftworker, readShiftSiblings, settleItems, settleSiblings, timesOf, type ClockCorrectionRecord, type ClockEntry } from "../clock-records";
 import { readGatedStore, readGatedStoreId, requireStoreAccess } from "../middleware/store-gate";
 import { ID_PATTERN, readBody, readParam } from "../route-helpers";
 import { closeWithoutClockOut, readNearbyShifts, type ClockRecord } from "./kiosk";
@@ -113,8 +114,8 @@ async function saveCorrection(req: Request, res: Response, entry: ClockEntry, af
     beforeNotWorked: entry.record.notWorked,
     after,
   };
-  const isShiftworker = await readIsShiftworker(saved.storeId, saved.staffId);
-  const settled = settleItems({ before: entry, correction, store, isShiftworker, at, byEmail: caller.email });
+  const [isShiftworker, siblings] = await Promise.all([readIsShiftworker(saved.storeId, saved.staffId), readShiftSiblings(saved)]);
+  const settled = settleItems({ before: entry, correction, siblings, store, isShiftworker, at, byEmail: caller.email });
   const words = (times: ClockTimes) => clockTimesWords(saved.timeZone, times);
   const items: TransactItem[] = [
     { Put: { TableName: correctionTableName, Item: correction, ConditionExpression: "attribute_not_exists(PK)" } },
@@ -241,7 +242,8 @@ export async function addMealBreak(req: Request, res: Response, timeSK: string, 
   const ruling = rulingFor(req, res, storeId, entry.saved.staffId);
   if (!ruling) return;
   const current = timesOf(entry);
-  const asked = questionsNow(entry, store, await readIsShiftworker(storeId, entry.saved.staffId), new Date().toISOString());
+  const [isShiftworker, siblings] = await Promise.all([readIsShiftworker(storeId, entry.saved.staffId), readShiftSiblings(entry.saved)]);
+  const asked = questionsNow(entry, store, isShiftworker, new Date().toISOString(), siblings);
   if (!asked.includes("noMealBreak") || !store.awardCode || entry.record.notWorked || entry.record.status === "open" || current.outAt === null) {
     res.status(409).json({ error: "This clock time doesn't need that decision" });
     return;
@@ -251,7 +253,7 @@ export async function addMealBreak(req: Request, res: Response, timeSK: string, 
     res.status(409).json({ error: `${standing.decidedByEmail} already decided this` });
     return;
   }
-  const plan = planMealBreakAdded(entry.saved.timeZone, store.awardCode, { ...current, outAt: current.outAt }, breakStart, breakEnd, Date.now());
+  const plan = planMealBreakAdded(entry.saved.timeZone, store.awardCode, { ...current, outAt: current.outAt }, breakStart, breakEnd, Date.now(), shiftStartAt(entry.record, entry.decisions, siblings, Date.now()));
   if (!plan.ok) {
     res.status(400).json({ error: plan.message });
     return;
@@ -348,13 +350,18 @@ clockCorrectionsRouter.post("/", async (req, res) => {
     updatedAt: at,
   };
   const awardCode = store.awardCode ?? null;
-  record.needsDecision = questionsFor(inForce(record, [], []).record, [], { awardCode, windowMinutes: settings.earlyLateWindowMinutes, isShiftworker: person.isShiftworker === true }, now);
-  const notes = notesForRecord(record, record.needsDecision, at, mealBreakExtraFrom(awardCode, inAt, outAt!));
+  const isShiftworker = person.isShiftworker === true;
+  const siblings = await readShiftSiblings(record);
+  const added = inForce(record, [], []).record;
+  record.needsDecision = questionsFor(added, [], { awardCode, windowMinutes: settings.earlyLateWindowMinutes, isShiftworker }, now, siblings);
+  const shiftStart = shiftStartAt(added, [], siblings, now);
+  const notes = notesForRecord(record, record.needsDecision, at, mealBreakExtraFrom(awardCode, shiftStart, outAt!), shiftStart);
   record.noteKeys = noteKeysOf(notes);
   const items: TransactItem[] = [
     { ConditionCheck: { TableName: correctionTableName, Key: staffKey, ConditionExpression: "attribute_exists(PK)" } },
     { Put: { TableName: correctionTableName, Item: record, ConditionExpression: "attribute_not_exists(PK)" } },
     ...notePuts(notes),
+    ...settleSiblings({ record: added, decisions: [] }, siblings, store, isShiftworker, at, caller.email),
     editCountPut(storeId, caller.orgId, staffId, edits),
     activityPut(caller, store, activityOf.clockTimesAdded({ staffId, name: person.fullName }, date, clockTimesWords(zone, plan.times), reasonReading.reason, at), at, ruling),
     ...(ruling.usesAdminAccess ? [adminAccessCheck(caller)] : []),

@@ -7,6 +7,7 @@ import {
   inForce,
   mealBreakExtraFrom,
   questionsFor,
+  shiftStartAt,
   type ClockTimes,
   type InForce,
   type TimeAnswer,
@@ -165,10 +166,19 @@ export async function readIsShiftworker(storeId: string, staffId: string): Promi
   return (found.Item as Pick<StaffRecord, "isShiftworker"> | undefined)?.isShiftworker === true;
 }
 
-export function questionsNow(entry: Pick<ClockEntry, "record" | "decisions">, store: StoreRecord, isShiftworker: boolean, at: string): DecisionKind[] {
+// The person's other records of the same rostered shift (clocked out for lunch and back in). A meal break is asked about
+// once for the shift, so every change to one of them looks at the others too.
+export async function readShiftSiblings(record: Pick<ClockRecord, "storeId" | "orgId" | "staffId" | "date" | "timeId" | "rostered">): Promise<ClockEntry[]> {
+  const { storeId, orgId, staffId, date, timeId, rostered } = record;
+  if (!rostered) return [];
+  const entries = await readClockEntries({ storeId, orgId, from: date, to: date, staffId, consistent: true });
+  return entries.filter((entry) => entry.saved.timeId !== timeId && entry.saved.rostered?.startAt === rostered.startAt);
+}
+
+export function questionsNow(entry: Pick<ClockEntry, "record" | "decisions">, store: StoreRecord, isShiftworker: boolean, at: string, siblings: readonly ClockEntry[]): DecisionKind[] {
   // Someone still clocked in is only asked about what the kiosk has already noted
   if (entry.record.status === "open") return entry.record.needsDecision;
-  return questionsFor(entry.record, entry.decisions, { awardCode: store.awardCode ?? null, windowMinutes: entry.record.earlyLateWindowMinutes, isShiftworker }, Date.parse(at));
+  return questionsFor(entry.record, entry.decisions, { awardCode: store.awardCode ?? null, windowMinutes: entry.record.earlyLateWindowMinutes, isShiftworker }, Date.parse(at), siblings);
 }
 
 // The writes that keep a record's questions and its inbox notes right after a correction or an answer: what still
@@ -180,15 +190,56 @@ export function settleItems(input: {
   // The one thing just added
   correction?: ClockCorrectionRecord;
   answer?: ClockDecisionRecord;
+  // The person's other records of the same rostered shift: what they ask can change with this one
+  siblings: readonly ClockEntry[];
   store: StoreRecord;
   isShiftworker: boolean;
   at: string;
   byEmail: string;
 }): { items: TransactItem[]; after: ClockEntry; needs: DecisionKind[] } {
-  const { before, correction, answer, store, isShiftworker, at, byEmail } = input;
+  const { before, correction, answer, siblings, store, isShiftworker, at, byEmail } = input;
   const { saved } = before;
   const after = entryOf(saved, correction ? [...before.corrections, correction] : before.corrections, answer ? [...before.answers, answer] : before.answers);
-  const needs = questionsNow(after, store, isShiftworker, at);
+  const needs = questionsNow(after, store, isShiftworker, at, siblings);
+  const items = settleRecord({ before, after, needs, correction, answer, shiftStart: shiftStartAt(after.record, after.decisions, siblings, Date.parse(at)), store, at, byEmail });
+  return { items: [...items, ...settleSiblings(after, siblings, store, isShiftworker, at, byEmail)], after, needs };
+}
+
+// The meal break question of the other records of a shift, once one of them has changed. changed is the record as it
+// will be saved. Nothing else about them is touched, and most often nothing is written.
+export function settleSiblings(
+  changed: Pick<ClockEntry, "record" | "decisions">,
+  siblings: readonly ClockEntry[],
+  store: StoreRecord,
+  isShiftworker: boolean,
+  at: string,
+  byEmail: string,
+): TransactItem[] {
+  return siblings.flatMap((entry) => {
+    if (entry.record.status === "open") return [];
+    const others = [changed, ...siblings.filter((other) => other !== entry)] as ClockEntry[];
+    const asked = entry.saved.needsDecision.includes("noMealBreak");
+    const asks = questionsNow(entry, store, isShiftworker, at, others).includes("noMealBreak");
+    if (asked === asks) return [];
+    const needs: DecisionKind[] = asks ? [...entry.saved.needsDecision, "noMealBreak"] : entry.saved.needsDecision.filter((kind) => kind !== "noMealBreak");
+    return settleRecord({ before: entry, after: entry, needs, shiftStart: shiftStartAt(entry.record, entry.decisions, others, Date.parse(at)), store, at, byEmail });
+  });
+}
+
+function settleRecord(input: {
+  before: ClockEntry;
+  after: ClockEntry;
+  needs: DecisionKind[];
+  correction?: ClockCorrectionRecord;
+  answer?: ClockDecisionRecord;
+  // When the whole shift started, for the words and the extra of a missing meal break
+  shiftStart: string;
+  store: StoreRecord;
+  at: string;
+  byEmail: string;
+}): TransactItem[] {
+  const { before, after, needs, correction, answer, shiftStart, store, at, byEmail } = input;
+  const { saved } = before;
   const waitingOf = (entry: ClockEntry, kinds: readonly DecisionKind[]) => kinds.filter((kind) => !entry.decisions.some((made) => made.kind === kind));
   const wasWaiting = new Set(waitingOf(before, saved.needsDecision));
   const nowWaiting = waitingOf(after, needs);
@@ -233,7 +284,8 @@ export function settleItems(input: {
     { ...after.record, outAt: times.outAt, earlyStartMinutes: after.record.earlyStartMinutes ?? null, lateFinishMinutes: after.record.lateFinishMinutes ?? null },
     asked,
     at,
-    times.outAt ? mealBreakExtraFrom(store.awardCode ?? null, times.inAt, times.outAt) : null,
+    times.outAt ? mealBreakExtraFrom(store.awardCode ?? null, shiftStart, times.outAt) : null,
+    shiftStart,
   );
   items.push(
     {
@@ -247,7 +299,7 @@ export function settleItems(input: {
     },
     ...notePuts(notes),
   );
-  return { items, after, needs };
+  return items;
 }
 
 // ---------------------------------------------------------------- one person's times never overlap
