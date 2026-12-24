@@ -48,6 +48,12 @@ export interface UserRecord {
   // Set by /me the first time this login gets through, which is after the person chose their
   // own password. Missing means an invited person has not signed in yet.
   firstSignedInAt?: string;
+  // Managers only, given and taken away by the owner: they may decide their own time off, availability and clock
+  // times and unlock a week, at their own stores. Missing means no.
+  adminAccess?: boolean;
+  adminAccessSince?: string | null;
+  // Managers only: when their stores or admin access last changed
+  updatedAt?: string;
   // First time tips this person dismissed (ids from TIP_IDS in first-time-help). Missing means none.
   seenTips?: string[];
   createdAt: string;
@@ -61,6 +67,8 @@ export interface AuthenticatedContext {
   role: EebraAccessTier;
   storeIds: string[];
   staffLinks: StaffLink[];
+  // A manager the owner gave admin access. Always false for owners, who can already do everything, and for staff.
+  adminAccess: boolean;
   // Null until /me records their first visit
   firstSignedInAt: string | null;
   // Known tip ids only, read from the login record
