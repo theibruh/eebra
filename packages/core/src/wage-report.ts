@@ -14,10 +14,11 @@
 // and people Eebra can't cost go as plain hours with the reason. The same rows are what a later Xero export sends.
 
 import type { WeekShiftCost } from "./awards/week-cost.ts";
-import { costClockedWeek, recordPay, type ClockedShift, type ClockedWeekCost, type PayClockRecord, type PayDecision } from "./clock-pay.ts";
+import { costClockedWeek, recordPay, type ClockedShift, type ClockedWeekCost, type PayClockRecord, type PayDecision, type RosterTicks } from "./clock-pay.ts";
 import { localMomentIn, type StoreTimeZone } from "./kiosk.ts";
 import { costRosterWeek, shiftKey, type PersonCost, type RosterCost, type RosterCostInput, type RosterCostShift } from "./roster-cost.ts";
 import { addDays, isCalendarDate, isWithinWeek, weekStartFor } from "./roster-week.ts";
+import { rosterUsedWords, type RosterSource, type RosteredWeekInfo } from "./rostered-side.ts";
 import { isWorkedShift } from "./shift-absence.ts";
 import { measureShift } from "./shift-math.ts";
 
@@ -54,6 +55,10 @@ export interface ReportInput extends Omit<RosterCostInput, "weekStart"> {
   // Every clock record and decision with a record date from the day before the first week to the day after the last
   records: readonly PayClockRecord[];
   decisions: readonly PayDecision[];
+  // Where clocked shifts' ticks come from, when that is more than `shifts` (see costClockedWeek)
+  rosterTicks?: readonly RosterTicks[];
+  // Which roster each week's shifts came from. A week left out reads as a draft.
+  rosterWeeks?: readonly RosteredWeekInfo[];
   nowMillis: number;
   // Roster week starts to cost, each on the store's week start day
   weekStarts: readonly string[];
@@ -62,6 +67,10 @@ export interface ReportInput extends Omit<RosterCostInput, "weekStart"> {
 export interface ReportWeek {
   weekStart: string;
   weekEnd: string;
+  // The published copy once published, the draft until then
+  rosterSource: RosterSource;
+  // Edits since publishing that the rostered side leaves out
+  changesNotCounted: number;
   rostered: RosterCost;
   // This week's roster shifts, worked or not, for the hours of people who can't be costed
   rosterShifts: RosterCostShift[];
@@ -90,7 +99,7 @@ export function costReportWeeks(input: ReportInput): ReportWeek[] {
     let waitingRecords = 0;
     let undecidedRecords = 0;
     if (input.zone && today && weekRecords.length > 0) {
-      clocked = costClockedWeek({ ...base, zone: input.zone, records: input.records, decisions: input.decisions, today, nowMillis: input.nowMillis });
+      clocked = costClockedWeek({ ...base, zone: input.zone, records: input.records, decisions: input.decisions, rosterTicks: input.rosterTicks, today, nowMillis: input.nowMillis });
       for (const record of weekRecords) {
         const pay = recordPay(record, input.decisions, input.nowMillis);
         if (pay.status === "waitingApproval" || pay.status === "waitingFinish") waitingRecords += 1;
@@ -112,7 +121,8 @@ export function costReportWeeks(input: ReportInput): ReportWeek[] {
     const noClockIn = new Set(
       rosterShifts.filter((shift) => isWorkedShift(shift) && !clockedDays.has(`${shift.staffId}|${shift.date}`)).map((shift) => shift.staffId),
     );
-    return { weekStart, weekEnd, today, rostered, rosterShifts, clocked, finished, waitingRecords, undecidedRecords, noClockIn };
+    const info = input.rosterWeeks?.find((week) => week.weekStart === weekStart);
+    return { weekStart, weekEnd, rosterSource: info?.source ?? "draft", changesNotCounted: info?.changesNotCounted ?? 0, today, rostered, rosterShifts, clocked, finished, waitingRecords, undecidedRecords, noClockIn };
   });
 }
 
@@ -203,6 +213,8 @@ export interface PeriodCost {
   clockedUsesRoster: boolean;
   waitingRecords: number;
   undecidedRecords: number;
+  // Which roster the rostered figures come from, in plain words. Empty when nothing is rostered.
+  rosterUsed: string;
 }
 
 function addSlice(into: Slice, more: Slice): void {
@@ -234,6 +246,7 @@ export function summarisePeriod(weeks: readonly ReportWeek[], range: ReportRange
     clockedUsesRoster: false,
     waitingRecords: 0,
     undecidedRecords: 0,
+    rosterUsed: rosterUsedWords(touching.map((week) => ({ source: week.rosterSource, changesNotCounted: week.changesNotCounted, hasShifts: week.rosterShifts.some((shift) => shift.date >= range.from && shift.date <= range.to) }))),
   };
 
   for (const week of touching) {
@@ -614,7 +627,7 @@ export function costCsv(period: PeriodCost, storeName: string, nameOf: (staffId:
     rows.push(line(person.staffId, nameOf(person.staffId), person.rostered, person.clocked, person.costed, person.costed ? "" : `Not costed: ${person.reason ?? ""}`));
   }
   const clockedNote = period.clocked === null ? "No clock times in this period" : `Clocked: ${period.weeksWithClockTimes} of ${period.weekCount} weeks have clock times`;
-  rows.push(line("", "Total (costed people)", period.rostered, period.clocked, true, `Estimated wage cost, not payroll. ${clockedNote}`));
+  rows.push(line("", "Total (costed people)", period.rostered, period.clocked, true, ["Estimated wage cost, not payroll.", period.rosterUsed, clockedNote].filter((part) => part !== "").join(" ")));
   return toCsv(rows);
 }
 

@@ -4,6 +4,7 @@ import { costWeek, type WeekCostInput } from "./awards/week-cost.ts";
 import type { PayClockRecord, PayDecision } from "./clock-pay.ts";
 import { utcFromLocal } from "./kiosk.ts";
 import type { RosterCostPerson, RosterCostShift } from "./roster-cost.ts";
+import { rosteredSideOfWeek, type DraftShift } from "./rostered-side.ts";
 import { NO_WAGE_EXTRAS } from "./staff-wage-settings.ts";
 import { emptyStandingShifts } from "./standing-shifts.ts";
 import {
@@ -376,4 +377,73 @@ test("the payroll and cost CSVs carry names safely and every row", () => {
   const costLines = cost.trim().split("\r\n");
   assert.equal(costLines.length, 3);
   assert.match(costLines[2]!, /Total/);
+});
+
+// The rostered side: the published copy once published, the draft until then
+
+const MONTH_WEEK = { from: WEEK, to: "2027-03-14" };
+
+function draftShift(date: string, startTime: string, endTime: string, extra: Partial<DraftShift> = {}): DraftShift {
+  return { staffId: "P1", date, templateName: "Open", startTime, endTime, unpaidBreakMinutes: 0, ...extra };
+}
+
+function publishedWeek(published: DraftShift[], draft: DraftShift[], overrides: Partial<ReportInput> = {}) {
+  const side = rosteredSideOfWeek(WEEK, { status: "published", published: { at: "2027-03-01T00:00:00.000Z", shifts: published } }, draft);
+  const weeks = costReportWeeks(input({ shifts: side.shifts, rosterTicks: [...side.shifts, ...side.notPublished], rosterWeeks: [side.info], ...overrides }));
+  return { side, weeks, period: summarisePeriod(weeks, MONTH_WEEK) };
+}
+
+test("a published week is rostered as published, not as the unpublished draft", () => {
+  const { period } = publishedWeek([draftShift(TUESDAY, "09:00", "13:00")], [draftShift(TUESDAY, "09:00", "17:00"), draftShift("2027-03-10", "09:00", "17:00")], { records: [] });
+  assert.equal(period.rostered.hours, 4);
+  // 4 hours x $27.81 x 125%
+  assert.equal(period.rostered.cents, 13905);
+  assert.equal(period.rosterUsed, "Rostered is the published roster, the one staff were shown. 2 roster changes aren't published yet, so they aren't counted.");
+  assert.match(costCsv(period, "Main st", () => "Sam"), /Rostered is the published roster/);
+});
+
+test("a draft week says it uses the draft, and an empty week says nothing about it", () => {
+  assert.equal(summarisePeriod(costReportWeeks(input()), MONTH_WEEK).rosterUsed, "The roster isn't published yet, so rostered uses the draft.");
+  assert.equal(summarisePeriod(costReportWeeks(input({ shifts: [], records: [] })), MONTH_WEEK).rosterUsed, "");
+});
+
+test("a sick call on a published week still pays leave and drops the hours, though it is only on the draft", () => {
+  const fullTimer = person({ employmentType: "fullTime" });
+  const run = (paidLeave: boolean) => publishedWeek(
+    [draftShift(TUESDAY, "09:00", "13:00")],
+    [draftShift(TUESDAY, "09:00", "13:00", { absence: { reason: "sick", paidLeave } })],
+    { people: [fullTimer], records: [clock("2027-03-10", "09:00", "13:00")] },
+  );
+  const { weeks, period } = run(true);
+  assert.equal(period.rostered.hours, 0);
+  // Unpaid leave costs 4 hours at the base rate less than paid leave
+  assert.equal(period.rostered.cents - run(false).period.rostered.cents, 11124);
+  const leave = payrollExport(weeks, MONTH_WEEK).rows.filter((row) => row.kind === "leave");
+  assert.deepEqual(leave.map((row) => [row.date, row.hours, row.estimateCents]), [[TUESDAY, 4, 11124]]);
+});
+
+test("cover for a sick call counts as rostered before it is published", () => {
+  const away = draftShift(TUESDAY, "09:00", "13:00", { absence: { reason: "sick", paidLeave: false } });
+  const cover = draftShift(TUESDAY, "09:00", "13:00", { staffId: "P2", coversStaffId: "P1" });
+  const { period } = publishedWeek([draftShift(TUESDAY, "09:00", "13:00")], [away, cover], { people: [person(), person({ staffId: "P2" })], records: [] });
+  assert.deepEqual(period.people.map((one) => [one.staffId, one.rostered.hours]), [["P2", 4]]);
+  assert.equal(period.rosterUsed, "Rostered is the published roster, the one staff were shown.");
+});
+
+test("someone added after publishing isn't rostered, but the hours they clocked are paid with the ticks on their shift", () => {
+  // A part timer with no agreed shift that day: without the tick every hour is overtime
+  const partTimer = person({ employmentType: "partTime" });
+  const cost = (extraHoursAgreed: boolean) => publishedWeek([], [draftShift(TUESDAY, "09:00", "13:00", { extraHoursAgreed })], { people: [partTimer] }).period;
+  assert.equal(cost(true).rostered.cents, 0);
+  assert.equal(cost(true).clocked!.cents, 11124);
+  assert.ok(cost(false).clocked!.cents > 11124);
+});
+
+test("the clocked side pays the time a manager decided, and the real clock time until they do", () => {
+  const early = clock(TUESDAY, "09:00", "13:00", { inAt: at(TUESDAY, "08:00"), needsDecision: ["earlyStart"] });
+  const roster = [draftShift(TUESDAY, "09:00", "13:00")];
+  const hours = (decisions: PayDecision[]) => publishedWeek(roster, roster, { records: [early], decisions }).period.clocked!.hours;
+  assert.equal(hours([]), 5);
+  assert.equal(hours([{ timeId: early.timeId, kind: "earlyStart", choice: "rostered", finishAt: null }]), 4);
+  assert.equal(hours([{ timeId: early.timeId, kind: "earlyStart", choice: "clockIn", finishAt: null }]), 5);
 });
