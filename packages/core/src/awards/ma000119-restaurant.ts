@@ -289,7 +289,15 @@ export const RESTAURANT_AWARD: AwardData = {
     ],
     noBreakInFirstOrLastHour: false,
     maxHoursWithoutMealBreak: 6,
-    lateMealBreakPenalty: { extraPercent: 50, afterHours: 6, ref: { clause: "16.6" } },
+    lateMealBreakPenalty: {
+      extraPercent: 50,
+      afterHours: 6,
+      afterHoursByAgreement: 6.5,
+      fromRosteredTime: true,
+      notBeforeHours: 1,
+      onlyShiftsOverHours: null,
+      ref: { clause: "16.5 and 16.6" },
+    },
   },
 
   // 15.1(e) sets 10 hours between days but no payment for a breach
