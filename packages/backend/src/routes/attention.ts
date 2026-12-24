@@ -37,7 +37,7 @@ async function loadStore(store: StoreRecord, today: string, withSetup: boolean):
   const thisWeekStart = weekStartFor(today, weekStartDay);
   const storePartition = `STORE#${store.storeId}`;
 
-  const [staffItems, rosterItems, requestItems, availabilityItems, setupFound, waitingClockNotes] = await Promise.all([
+  const [staffItems, rosterItems, requestItems, availabilityItems, setupFound, waitingClockNotes, kiosks] = await Promise.all([
     queryAll<StaffRecord>({
       TableName: attentionTableName,
       KeyConditionExpression: "PK = :storePartition AND begins_with(SK, :staffPrefix)",
@@ -79,6 +79,13 @@ async function loadStore(store: StoreRecord, today: string, withSetup: boolean):
       KeyConditionExpression: "GSI1PK = :waiting",
       ExpressionAttributeValues: { ":waiting": decisionGsiKey(store.storeId) },
       ProjectionExpression: "PK",
+    }),
+    // Clock in tablets, at most 50 small records, for the offer to set one up
+    queryAll<{ revokedAt?: string | null }>({
+      TableName: attentionTableName,
+      KeyConditionExpression: "PK = :storePartition AND begins_with(SK, :kioskPrefix)",
+      ExpressionAttributeValues: { ":storePartition": storePartition, ":kioskPrefix": "KIOSK#" },
+      ProjectionExpression: "revokedAt",
     }),
   ]);
   const waitingAvailability = availabilityItems.filter((item) => item.status === "pending");
@@ -165,6 +172,7 @@ async function loadStore(store: StoreRecord, today: string, withSetup: boolean):
       shortNoticeCount: waitingAvailability.filter((item) => item.shortNotice).length,
     },
     pendingClockDecisions: waitingClockNotes.length,
+    hasKiosk: kiosks.some((kiosk) => !kiosk.revokedAt),
   };
 }
 

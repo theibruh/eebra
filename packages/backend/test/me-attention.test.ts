@@ -233,6 +233,23 @@ describe("attention", () => {
     assert.deepEqual(reply.body.stores[0].pendingAvailability, { count: 1, shortNoticeCount: 1 });
   });
 
+  it("says whether a clock in tablet is switched on at each store, and nothing else about it", async () => {
+    const other = seedStore(org, { name: "Quay" });
+    const has = async () => {
+      const reply = await read();
+      assert.equal(reply.status, 200, reply.text);
+      assert.ok(!reply.text.includes("keyHash") && !reply.text.includes("Front counter"));
+      return Object.fromEntries(reply.body.stores.map((entry: { name: string; hasKiosk: boolean }) => [entry.name, entry.hasKiosk]));
+    };
+    assert.deepEqual(await has(), { Harbour: false, Quay: false });
+    const made = await call("POST", `/stores/${storeId}/kiosks`, { token, body: { label: "Front counter" } });
+    assert.equal(made.status, 201, made.text);
+    assert.deepEqual(await has(), { Harbour: true, Quay: false });
+    const second = await call("POST", `/stores/${other}/kiosks`, { token, body: { label: "Front counter" } });
+    await call("POST", `/stores/${other}/kiosks/${second.body.kiosk.deviceId}/revoke`, { token, body: {} });
+    assert.deepEqual(await has(), { Harbour: true, Quay: false }, "a switched off tablet doesn't count");
+  });
+
   it("says no requests are waiting when there are none", async () => {
     const reply = await read();
     assert.deepEqual(reply.body.stores[0].pendingRequests, { count: 0, shortNoticeCount: 0 });

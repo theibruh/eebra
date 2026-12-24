@@ -77,7 +77,7 @@ describe("kiosk clock in and out", () => {
     return dynamo.partition(`STORE#${storeId}`, "TIME#");
   }
 
-  it("clocks a full shift: in, break, back, out, with server times and the kiosk of every tap", async () => {
+  it("clocks a full shift: in, meal break, back, rest break, back, out, with server times and the kiosk of every tap", async () => {
     const made = await makeKiosk();
     await setPin(world.staffA1, "4821");
     const shift = seedShift(world.staffA1, 5, 8 * 60);
@@ -87,6 +87,9 @@ describe("kiosk clock in and out", () => {
     assert.equal(before.body.state, "out");
     assert.deepEqual(before.body.allowedActions, ["clockIn"]);
     assert.equal(before.body.shift.startTime, shift.startTime);
+    assert.equal(before.body.shift.unpaidBreakMinutes, 30);
+    assert.equal(localMomentIn(ZONE, Date.parse(before.body.shift.startAt)).time, shift.startTime);
+    assert.equal(localMomentIn(ZONE, Date.parse(before.body.shift.endAt)).time, shift.endTime);
     assert.equal(before.body.timeZone, ZONE);
 
     const started = Date.now();
@@ -98,11 +101,20 @@ describe("kiosk clock in and out", () => {
     assert.deepEqual(clockedIn.body.record.needsDecision, [], "a few minutes early is inside the window");
     assert.ok(clockedIn.body.record.earlyStartMinutes >= 3 && clockedIn.body.record.earlyStartMinutes <= 5);
 
-    assert.equal((await clock(made.key, "breakStart")).status, 200);
-    const twice = await clock(made.key, "breakStart");
-    assert.equal(twice.status, 409);
-    assert.equal(twice.body.reason, "alreadyOnBreak");
-    assert.match(twice.body.error, /already on a break, since \d{1,2}:\d{2}(am|pm)/);
+    const onMeal = await clock(made.key, "mealStart");
+    assert.equal(onMeal.status, 200, onMeal.text);
+    assert.equal(onMeal.body.record.breaks[0].kind, "meal");
+    assert.deepEqual(onMeal.body.allowedActions, ["breakEnd", "clockOut"]);
+    // A second tap, or the other kind of break, says which one is going
+    for (const action of ["mealStart", "restStart"]) {
+      const twice = await clock(made.key, action);
+      assert.equal(twice.status, 409);
+      assert.equal(twice.body.reason, "alreadyOnBreak");
+      assert.match(twice.body.error, /already on a meal break, since \d{1,2}:\d{2}(am|pm)/);
+      assert.equal(twice.body.open.breaks[0].kind, "meal");
+    }
+    assert.equal((await clock(made.key, "breakEnd")).status, 200);
+    assert.equal((await clock(made.key, "restStart")).status, 200);
     assert.equal((await clock(made.key, "breakEnd")).status, 200);
     const out = await clock(made.key, "clockOut");
     assert.equal(out.status, 200, out.text);
@@ -114,9 +126,9 @@ describe("kiosk clock in and out", () => {
     assert.equal(record.status, "closed");
     assert.equal(record.date, shift.date);
     assert.equal(record.fullName, "Alex Alpha");
-    assert.equal((record.breaks as unknown[]).length, 1);
+    assert.deepEqual((record.breaks as { kind: string; endAt: string | null }[]).map((piece) => [piece.kind, piece.endAt !== null]), [["meal", true], ["rest", true]]);
     const punches = record.punches as { action: string; deviceId: string; at: string }[];
-    assert.deepEqual(punches.map((punch) => punch.action), ["clockIn", "breakStart", "breakEnd", "clockOut"]);
+    assert.deepEqual(punches.map((punch) => punch.action), ["clockIn", "mealStart", "breakEnd", "restStart", "breakEnd", "clockOut"]);
     assert.ok(punches.every((punch) => punch.deviceId === made.kiosk.deviceId));
     // Times are saved to the millisecond, never rounded to a minute
     assert.equal(record.inAt, clockedIn.body.at);
@@ -149,33 +161,53 @@ describe("kiosk clock in and out", () => {
   it("refuses moves that don't fit, and clock out on a break ends the break", async () => {
     const made = await makeKiosk();
     await setPin(world.staffA1, "4821");
-    for (const action of ["clockOut", "breakStart", "breakEnd"]) {
+    for (const action of ["clockOut", "mealStart", "restStart", "breakEnd"]) {
       const reply = await clock(made.key, action);
       assert.equal(reply.status, 409, action);
       assert.equal(reply.body.reason, "notIn");
     }
     await clock(made.key, "clockIn");
     assert.equal((await clock(made.key, "breakEnd")).body.reason, "notOnBreak");
-    await clock(made.key, "breakStart");
+    await clock(made.key, "restStart");
     const out = await clock(made.key, "clockOut");
     assert.equal(out.status, 200);
     const [record] = timeRecords();
-    const breaks = record!.breaks as { startAt: string; endAt: string | null }[];
+    const breaks = record!.breaks as { startAt: string; endAt: string | null; kind: string }[];
     assert.equal(breaks[0]!.endAt, record!.outAt);
+    assert.equal(breaks[0]!.kind, "rest");
   });
 
-  it("stops at 4 breaks in one shift", async () => {
+  it("refuses the old untyped break and any made up action", async () => {
     const made = await makeKiosk();
     await setPin(world.staffA1, "4821");
     await clock(made.key, "clockIn");
-    for (let round = 0; round < 4; round += 1) {
-      assert.equal((await clock(made.key, "breakStart")).status, 200);
-      assert.equal((await clock(made.key, "breakEnd")).status, 200);
+    for (const action of ["breakStart", "mealbreak", "mealEnd"]) {
+      const reply = await clock(made.key, action);
+      assert.equal(reply.status, 400, action);
+      assert.match(reply.body.error, /mealStart, restStart/);
     }
-    const fifth = await clock(made.key, "breakStart");
-    assert.equal(fifth.status, 409);
-    assert.equal(fifth.body.reason, "tooManyBreaks");
-    assert.deepEqual(fifth.body.allowedActions, ["clockOut"]);
+    assert.deepEqual(timeRecords()[0]!.breaks, []);
+  });
+
+  it("stops at 3 meal breaks and 4 rest breaks in one shift", async () => {
+    const made = await makeKiosk();
+    await setPin(world.staffA1, "4821");
+    await clock(made.key, "clockIn");
+    const fill = async (action: string, times: number) => {
+      for (let round = 0; round < times; round += 1) {
+        assert.equal((await clock(made.key, action)).status, 200);
+        assert.equal((await clock(made.key, "breakEnd")).status, 200);
+      }
+    };
+    await fill("mealStart", 3);
+    const fourthMeal = await clock(made.key, "mealStart");
+    assert.equal(fourthMeal.status, 409);
+    assert.equal(fourthMeal.body.reason, "tooManyBreaks");
+    assert.deepEqual(fourthMeal.body.allowedActions, ["restStart", "clockOut"]);
+    await fill("restStart", 4);
+    const fifthRest = await clock(made.key, "restStart");
+    assert.equal(fifthRest.status, 409);
+    assert.deepEqual(fifthRest.body.allowedActions, ["clockOut"]);
   });
 
   it("marks a clock in with no rostered shift, or on a sick call, for a manager to approve", async () => {

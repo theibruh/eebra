@@ -46,6 +46,7 @@ import {
   type DecisionKind,
   type RosteredCandidate,
   type RosteredMatch,
+  type SavedPunchAction,
 } from "@eebra/core/clock-times";
 import { addDays, weekStartFor } from "@eebra/core/roster-week";
 import type { RosterRecord, RosterShiftRecord, StaffRecord } from "@eebra/core/types";
@@ -292,7 +293,7 @@ export interface ClockRecord {
   // noClockOut: closed with no clock out (forgotten for 16 hours, or the person was deleted); outAt stays null
   status: "open" | "closed" | "noClockOut";
   // Every tap, with the kiosk it came from, in order
-  punches: { action: ClockAction; at: string; deviceId: string }[];
+  punches: { action: SavedPunchAction; at: string; deviceId: string }[];
   // The roster shift at clock in (the roster as it stood then, draft or published), or null when unrostered
   rostered: RosteredMatch | null;
   // Whole minutes before the rostered start, and after the rostered finish once clocked out
@@ -518,7 +519,18 @@ kioskRouter.post("/status", async (req, res) => {
     state: clockStateOf(open),
     allowedActions: allowedActions(open),
     open: open ? recordSummary(open, nowIso) : null,
-    shift: matched ? { date: matched.date, startTime: matched.startTime, endTime: matched.endTime, templateName: matched.templateName } : null,
+    shift: matched
+      ? {
+          date: matched.date,
+          startTime: matched.startTime,
+          endTime: matched.endTime,
+          templateName: matched.templateName,
+          unpaidBreakMinutes: matched.unpaidBreakMinutes,
+          // The real moments, so the kiosk can draw the shift against the time worked
+          startAt: matched.startAt,
+          endAt: matched.endAt,
+        }
+      : null,
     missedClockOut: staleClosed ? missedClockOutWords(zone, staleClosed, nowIso) : null,
     serverTime: nowIso,
     timeZone: zone,
@@ -529,12 +541,12 @@ function missedClockOutWords(zone: StoreTimeZone, record: ClockRecord, nowIso: s
   return `Your clock in from ${sinceWords(zone, record.inAt, nowIso)} had no clock out, so a manager will set the finish time`;
 }
 
-// Clock in, start a break, end a break or clock out. The PIN is checked every time and the time is the server's.
+// Clock in, start a meal or rest break, end the break or clock out. The PIN is checked every time and the time is the server's.
 kioskRouter.post("/clock", async (req, res) => {
   const body = readBody(req, res, ["staffId", "pin", "action"]);
   if (!body) return;
   if (!isClockAction(body.action)) {
-    res.status(400).json({ error: "Action must be clockIn, breakStart, breakEnd or clockOut" });
+    res.status(400).json({ error: "Action must be clockIn, mealStart, restStart, breakEnd or clockOut" });
     return;
   }
   const action = body.action;
