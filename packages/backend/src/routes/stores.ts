@@ -1,14 +1,14 @@
 import { WEEKDAY_NAMES } from "@eebra/core/roster-week";
 import { Router, type Request, type Response, type NextFunction } from "express";
-import { DynamoDBClient, ConditionalCheckFailedException } from "@aws-sdk/client-dynamodb";
+import { DynamoDBClient, TransactionCanceledException } from "@aws-sdk/client-dynamodb";
 import {
   DynamoDBDocumentClient,
   QueryCommand,
-  PutCommand,
-  UpdateCommand,
 } from "@aws-sdk/lib-dynamodb";
 import { ulid } from "ulid";
-import { listLiveStores } from "../live-stores";
+import { listLiveStores, readStoreEvenRemoved } from "../live-stores";
+import { activityOf } from "@eebra/core/activity";
+import { activityPut, saveTogether } from "../activity-log";
 import { readGatedStore, requireStoreAccess } from "../middleware/store-gate";
 import { WEEKDAY_KEYS, type DayOpeningHours, type OpeningHours, type StoreRecord } from "@eebra/core/types";
 import { isClockTime, minuteOfDay } from "@eebra/core/shift-math";
@@ -304,13 +304,10 @@ storesRouter.post("/", ownersOnly, async (req, res) => {
     freshRecord.kioskSettings = mergeKioskSettings({}, outcome.fields.kioskSettings);
   }
 
-  await storeDocClient.send(
-    new PutCommand({
-      TableName: storeTableName,
-      Item: freshRecord,
-      ConditionExpression: "attribute_not_exists(PK)",
-    }),
-  );
+  await saveTogether([
+    { Put: { TableName: storeTableName, Item: freshRecord, ConditionExpression: "attribute_not_exists(PK)" } },
+    activityPut(req.auth!, freshRecord, activityOf.storeAdded(freshRecord.name), stamp),
+  ]);
   res.status(201).json(toStoreView(freshRecord));
 });
 
@@ -364,7 +361,10 @@ storesRouter.patch("/:storeId", ownersOnly, requireStoreAccess, async (req, res)
 
   const setClauses = ["updatedAt = :editStamp"];
   const aliasMap: Record<string, string> = {};
-  const valueMap: Record<string, unknown> = { ":editStamp": new Date().toISOString() };
+  const editStamp = new Date().toISOString();
+  const valueMap: Record<string, unknown> = { ":editStamp": editStamp };
+  // What was sent, as it will read once saved, so the history names only the settings that really changed
+  const sent: Record<string, unknown> & { name?: string } = { name, address, weekStartDay, openingHours };
   let lockedOnVersion = false;
 
   if (wageSent) {
@@ -402,6 +402,7 @@ storesRouter.patch("/:storeId", ownersOnly, requireStoreAccess, async (req, res)
       "inBrokenHill = :inBrokenHill",
       "hospitalityBusiness = :hospitalityBusiness",
     );
+    Object.assign(sent, settings);
     valueMap[":awardCode"] = settings.awardCode;
     valueMap[":jurisdiction"] = settings.jurisdiction;
     valueMap[":holidayRegion"] = settings.holidayRegion;
@@ -416,7 +417,9 @@ storesRouter.patch("/:storeId", ownersOnly, requireStoreAccess, async (req, res)
   // The notice settings are merged into the saved ones, so the write is locked on the version read
   if (policies !== undefined) {
     setClauses.push("policies = :storePolicies");
-    valueMap[":storePolicies"] = mergeStorePolicies(current, policies);
+    const mergedPolicies = mergeStorePolicies(current, policies);
+    sent.policies = storePoliciesOf({ policies: mergedPolicies });
+    valueMap[":storePolicies"] = mergedPolicies;
     valueMap[":readVersion"] = current.updatedAt;
     lockedOnVersion = true;
   }
@@ -424,7 +427,9 @@ storesRouter.patch("/:storeId", ownersOnly, requireStoreAccess, async (req, res)
   // The kiosk settings are merged the same way. Records already clocked keep the settings they started with.
   if (kioskSettings !== undefined) {
     setClauses.push("kioskSettings = :kioskSettings");
-    valueMap[":kioskSettings"] = mergeKioskSettings(current, kioskSettings);
+    const mergedKiosk = mergeKioskSettings(current, kioskSettings);
+    sent.kioskSettings = kioskSettingsOf({ kioskSettings: mergedKiosk });
+    valueMap[":kioskSettings"] = mergedKiosk;
     valueMap[":readVersion"] = current.updatedAt;
     lockedOnVersion = true;
   }
@@ -453,23 +458,41 @@ storesRouter.patch("/:storeId", ownersOnly, requireStoreAccess, async (req, res)
   }
   const removePart = removeClauses.length > 0 ? ` REMOVE ${removeClauses.join(", ")}` : "";
 
+  const event = activityOf.storeEdited(
+    {
+      ...current,
+      ...storeWageSettingsOf(current),
+      weekStartDay: current.weekStartDay ?? DEFAULT_WEEK_START_DAY,
+      openingHours: current.openingHours ?? null,
+      policies: storePoliciesOf(current),
+      kioskSettings: kioskSettingsOf(current),
+    },
+    sent,
+  );
   try {
-    const changed = await storeDocClient.send(
-      new UpdateCommand({
-        TableName: storeTableName,
-        Key: storeKey,
-        UpdateExpression: `SET ${setClauses.join(", ")}${removePart}`,
-        ExpressionAttributeNames: Object.keys(aliasMap).length > 0 ? aliasMap : undefined,
-        ExpressionAttributeValues: valueMap,
-        // Nothing is saved on a store deleted or removed since it was read
-        ConditionExpression: `attribute_exists(PK) AND attribute_not_exists(removedAt)${lockedOnVersion ? " AND updatedAt = :readVersion" : ""}`,
-        ReturnValues: "ALL_NEW",
-      }),
-    );
-    res.json(toStoreView(changed.Attributes as StoreRecord));
+    await saveTogether([
+      {
+        Update: {
+          TableName: storeTableName,
+          Key: storeKey,
+          UpdateExpression: `SET ${setClauses.join(", ")}${removePart}`,
+          ExpressionAttributeNames: Object.keys(aliasMap).length > 0 ? aliasMap : undefined,
+          ExpressionAttributeValues: valueMap,
+          // Nothing is saved on a store deleted or removed since it was read
+          ConditionExpression: `attribute_exists(PK) AND attribute_not_exists(removedAt)${lockedOnVersion ? " AND updatedAt = :readVersion" : ""}`,
+        },
+      },
+      ...(event ? [activityPut(req.auth!, current, event, editStamp)] : []),
+    ]);
+    const saved = await readStoreEvenRemoved(req.auth!.orgId, storeId);
+    if (!saved) {
+      res.status(404).json({ error: "Store not found" });
+      return;
+    }
+    res.json(toStoreView(saved));
   } catch (caught) {
-    if (caught instanceof ConditionalCheckFailedException) {
-      if (lockedOnVersion) {
+    if (caught instanceof TransactionCanceledException) {
+      if (lockedOnVersion || caught.CancellationReasons?.[0]?.Code !== "ConditionalCheckFailed") {
         res.status(409).json({ error: "This store was changed by someone else just now. Reload and try again." });
         return;
       }

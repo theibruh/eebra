@@ -143,6 +143,8 @@ meRouter.get("/", async (req, res) => {
     email: authContext.email,
     role: authContext.role,
     storeIds: authContext.storeIds,
+    // A manager the owner trusts with their own time off, availability and clock times, and unlocking weeks
+    adminAccess: authContext.adminAccess,
     ownerEmail,
     // Where they work as staff. Empty for owners and managers who don't also work shifts.
     staffPlaces,

@@ -29,6 +29,15 @@ function snapshot(): string {
   return JSON.stringify(dynamo.all().sort((l, r) => `${l.PK}|${l.SK}`.localeCompare(`${r.PK}|${r.SK}`)));
 }
 
+// The change in a transaction comes first, with its history record after it
+type Writes = { Update?: { UpdateExpression?: string }; Delete?: { Key: { SK: string } } }[];
+function updateIn(input: Record<string, unknown>): string {
+  return String((input.TransactItems as Writes | undefined)?.[0]?.Update?.UpdateExpression ?? "");
+}
+function deletesKey(prefix: string) {
+  return (input: Record<string, unknown>) => ((input.TransactItems as Writes | undefined) ?? []).some((item) => item.Delete?.Key.SK.startsWith(prefix));
+}
+
 describe("removed stores", () => {
   let world: World;
   let owner: string;
@@ -102,6 +111,8 @@ describe("removed stores", () => {
       const kiosk = dynamo.get(`STORE#${world.storeA1}`, `KIOSK#${deviceId}`)!;
       assert.ok(kiosk.revokedAt);
       assert.equal(kiosk.revokedByEmail, world.a.owner.email);
+      const history = dynamo.partition(`ORG#${world.a.orgId}`).filter((item) => String(item.SK).startsWith("ACTIVITY#"));
+      assert.equal(history.filter((item) => item.action === "kiosk.off" && item.storeId === world.storeA1).length, 1);
       assert.deepEqual((await removedList()).map((store) => store.storeId), [world.storeA1]);
     });
 
@@ -121,7 +132,7 @@ describe("removed stores", () => {
     it("keeps the first removal when two taps land together", async () => {
       let raced = false;
       dynamo.onCommand((command) => {
-        if (command === "UpdateCommand" && !raced) {
+        if (command === "TransactWriteCommand" && !raced) {
           raced = true;
           setStore(world.storeA1, { removedAt: "2026-12-01T00:00:00.000Z", removedByEmail: "first@example.com" });
         }
@@ -283,7 +294,7 @@ describe("removed stores", () => {
     it("saves nothing when the store is removed between an edit's read and its write", async () => {
       let raced = false;
       dynamo.onCommand((command) => {
-        if (command === "UpdateCommand" && !raced) {
+        if (command === "TransactWriteCommand" && !raced) {
           raced = true;
           setStore(world.storeA1, { removedAt: new Date().toISOString() });
         }
@@ -333,7 +344,7 @@ describe("removed stores", () => {
       const { deletingSince: _gone, ...item } = storeItem()!;
       dynamo.put(item);
       dynamo.onCommand((command, input) => {
-        if (command === "UpdateCommand" && String(input.UpdateExpression).startsWith("REMOVE removedAt")) setStore(world.storeA1, { deletingSince: new Date().toISOString() });
+        if (command === "TransactWriteCommand" && updateIn(input).startsWith("REMOVE removedAt")) setStore(world.storeA1, { deletingSince: new Date().toISOString() });
       });
       assert.equal((await act("restore")).status, 409);
       assert.ok(storeItem()!.removedAt);
@@ -457,7 +468,7 @@ describe("removed stores", () => {
       await removeStore();
       let raced = false;
       dynamo.onCommand((command, input) => {
-        if (command !== "UpdateCommand" || raced || !String(input.UpdateExpression).startsWith("SET deletingSince")) return;
+        if (command !== "TransactWriteCommand" || raced || !updateIn(input).startsWith("SET deletingSince")) return;
         raced = true;
         setStore(world.storeA1, { removedAt: new Date().toISOString() });
       });
@@ -526,14 +537,19 @@ describe("removed stores", () => {
     });
 
     it("finishes after a call dies half way, at every kind of write", async () => {
-      for (const command of ["TransactWriteCommand", "BatchWriteCommand", "DeleteCommand"]) {
+      // Taking a sign in away, emptying the store, and the store item itself
+      for (const [command, match] of [
+        ["TransactWriteCommand", deletesKey("USER#")],
+        ["BatchWriteCommand", () => true],
+        ["TransactWriteCommand", deletesKey("STORE#")],
+      ] as const) {
         resetWorld();
         world = buildWorld();
         owner = world.a.owner.token;
         dynamo.put({ ...dynamo.get(`ORG#${world.a.orgId}`, "META")!, staffAccountCount: 1 });
         addShifts(20);
         await removeStore();
-        dynamo.failNext(command, new Error("the call was cut off"));
+        dynamo.failNext(command, new Error("the call was cut off"), match);
         const cut = await act("delete", { confirmName: NAME });
         assert.equal(cut.status, 500, command);
         assert.equal(takeErrors().length, 1);
@@ -549,7 +565,7 @@ describe("removed stores", () => {
 
     it("leaves a new login alone when a cut off delete is carried on after the same email was invited again", async () => {
       await removeStore();
-      dynamo.failNext("TransactWriteCommand", new Error("the call was cut off"));
+      dynamo.failNext("TransactWriteCommand", new Error("the call was cut off"), deletesKey("USER#"));
       assert.equal((await act("delete", { confirmName: NAME })).status, 500);
       takeErrors();
       assert.equal(cognito.find(world.staffLoginA.email), undefined, "the old login went before the cut");

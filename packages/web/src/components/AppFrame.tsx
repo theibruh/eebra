@@ -23,6 +23,8 @@ interface NavEntry {
   barLabel?: string;
   to: string | null;
   placement: "quick" | "more";
+  // Shown in the desktop top bar only when the window is wide
+  wideOnly?: boolean;
   glyph?: GlyphName;
 }
 
@@ -42,6 +44,9 @@ const TEAM_ENTRIES: NavEntry[] = [
   { label: "Managers", to: "/managers", placement: "more" },
 ];
 
+// The top bar has no room for it on a laptop, so there it sits in the account menu, and in the bar on a wide screen
+const ACTIVITY_ENTRY: NavEntry = { label: "Activity", to: "/activity", placement: "more", wideOnly: true };
+
 // Their own shifts, for staff and for owners or managers who also work shifts
 const MY_SHIFTS_ENTRY: NavEntry = { label: "My shifts", to: "/my", placement: "quick", glyph: "calendar" };
 // Asking for days off. Staff have it in their nav; owners and managers reach it from My shifts.
@@ -59,7 +64,7 @@ function navEntriesFor(profile: WhoAmIPayload | null, activeLabel: string): NavE
   }
   if (profile.role === "staff") return STAFF_ENTRIES;
   // Every owner and manager gets it, even with no shifts of their own (the page explains that)
-  return [...TEAM_ENTRIES.slice(0, 3), MY_SHIFTS_ENTRY, ...TEAM_ENTRIES.slice(3)];
+  return [...TEAM_ENTRIES.slice(0, 3), MY_SHIFTS_ENTRY, ...TEAM_ENTRIES.slice(3), ACTIVITY_ENTRY];
 }
 
 const GLYPH_SHAPES: Record<GlyphName, ReactNode> = {
@@ -293,7 +298,7 @@ export function AppFrame({ activeLabel, title, subtitle, profile, bandAside, chi
               <Link
                 key={entry.label}
                 to={entry.to}
-                className={`navLink${entry.label === activeLabel ? " navLinkActive" : ""}`}
+                className={`navLink${entry.wideOnly ? " navLinkWide" : ""}${entry.label === activeLabel ? " navLinkActive" : ""}`}
                 title={entry.barLabel ? entry.label : undefined}
                 aria-current={entry.label === activeLabel ? "page" : undefined}
               >
@@ -325,6 +330,11 @@ export function AppFrame({ activeLabel, title, subtitle, profile, bandAside, chi
             {panelOpen && (
               <div id="accountPanel" className="accountPanel">
                 {profile && <AccountIdentity profile={profile} />}
+                {showBell && (
+                  <Link to="/activity" className="accountPanelItem" onClick={() => setPanelOpen(false)}>
+                    Activity
+                  </Link>
+                )}
                 <button
                   type="button"
                   className="accountPanelItem"

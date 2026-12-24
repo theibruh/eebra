@@ -1,3 +1,4 @@
+import type { ActivityKind } from "@eebra/core/activity";
 import type { StorePolicies } from "@eebra/core/store-policies";
 import type { KioskSettings } from "@eebra/core/clock-times";
 import type { RecordPayStatus } from "@eebra/core/clock-pay";
@@ -25,6 +26,8 @@ export interface WhoAmIPayload {
   ownerEmail: string | null;
   // Where they work as staff, with their name there. Empty for owners and managers who don't work shifts.
   staffPlaces: StaffPlace[];
+  // Managers only, given by the owner: they may decide their own requests and clock times and unlock a week
+  adminAccess?: boolean;
   // First time tips this person dismissed, on any device. Older answers may leave it out.
   seenTips?: string[];
 }
@@ -294,6 +297,8 @@ export interface ManagerView {
   storeIds: string[];
   status: ManagerStatus;
   invitedAt: string;
+  adminAccess: boolean;
+  adminAccessSince: string | null;
 }
 
 export async function fetchManagers(): Promise<ManagerView[]> {
@@ -311,6 +316,60 @@ export async function updateManagerStores(userId: string, storeIds: string[]): P
     storeIds,
   });
   return reply.manager;
+}
+
+export async function setManagerAdminAccess(userId: string, adminAccess: boolean): Promise<ManagerView> {
+  const reply = await callApi<{ manager: ManagerView }>(`/managers/${encodeURIComponent(userId)}`, "PATCH", { adminAccess });
+  return reply.manager;
+}
+
+// One line of the activity history. `what` reads on from the name: "approved their own annual leave, 4 to 6 Jan".
+export interface ActivityEntry {
+  id: string;
+  at: string;
+  kind: ActivityKind;
+  action: string;
+  storeId: string | null;
+  storeName: string | null;
+  byUserId: string;
+  byEmail: string;
+  byRole: string;
+  what: string;
+  before: string | null;
+  after: string | null;
+  ownItem: boolean;
+  usedAdminAccess: boolean;
+}
+
+export interface ActivityPerson {
+  userId: string;
+  email: string;
+  role: string;
+  name: string | null;
+}
+
+export interface ActivityFilters {
+  store: string;
+  by: string;
+  kind: string;
+}
+
+export interface ActivityPagePayload {
+  entries: ActivityEntry[];
+  // Where the next page starts. Set with few or no entries when there was a lot to look through.
+  nextBefore: string | null;
+  // Only with the first page
+  people?: ActivityPerson[];
+}
+
+export function fetchActivity(filters: ActivityFilters, before: string | null): Promise<ActivityPagePayload> {
+  const query = new URLSearchParams();
+  if (filters.store) query.set("store", filters.store);
+  if (filters.by) query.set("by", filters.by);
+  if (filters.kind) query.set("kind", filters.kind);
+  if (before) query.set("before", before);
+  const text = query.toString();
+  return callApi<ActivityPagePayload>(`/activity${text ? `?${text}` : ""}`);
 }
 
 export async function removeManager(userId: string): Promise<void> {
@@ -1035,6 +1094,8 @@ export interface InboxNote {
   rosteredEndAt: string | null;
   unread: boolean;
   waiting: boolean;
+  // The viewer's own clock time, which only the owner decides
+  ownerDecides?: boolean;
   words: {
     title: string;
     detail: string;

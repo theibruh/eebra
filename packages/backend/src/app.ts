@@ -10,6 +10,7 @@ import { shiftTemplatesRouter } from "./routes/shift-templates";
 import { rostersRouter } from "./routes/rosters";
 import { attentionRouter } from "./routes/attention";
 import { managersRouter } from "./routes/managers";
+import { activityRouter } from "./routes/activity";
 import { myRequestsRouter, storeRequestsRouter } from "./routes/requests";
 import { myAvailabilityRouter, storeAvailabilityRouter } from "./routes/availability";
 import { myRosterRouter } from "./routes/my-roster";
@@ -19,6 +20,7 @@ import { kioskRouter } from "./routes/kiosk";
 import { clockTimesRouter, inboxRouter } from "./routes/inbox";
 import { myTimesRouter, storeTimesRouter } from "./routes/times";
 import { reportsRouter } from "./routes/reports";
+import { isClashOnly } from "./activity-log";
 import { authGuard } from "./middleware/auth-guard";
 import "./augmentations";
 
@@ -31,6 +33,7 @@ eebraApp.use("/health", healthRouter);
 eebraApp.use("/me", authGuard, meRouter);
 eebraApp.use("/attention", authGuard, attentionRouter);
 eebraApp.use("/managers", authGuard, managersRouter);
+eebraApp.use("/activity", authGuard, activityRouter);
 eebraApp.use("/inbox", authGuard, inboxRouter);
 // Staff (and anyone linked to a Staff list entry) reach only their own requests here
 eebraApp.use("/my/requests", authGuard, myRequestsRouter);
@@ -81,6 +84,11 @@ eebraApp.use((err: unknown, _req: express.Request, res: express.Response, next: 
   const clientStatus = clientErrorStatus(err);
   if (clientStatus !== null) {
     res.status(clientStatus).json({ error: CLIENT_ERROR_MESSAGES[clientStatus] ?? "The request could not be processed" });
+    return;
+  }
+  // Two saves kept meeting on the same item. Nothing was saved, so trying again is the right answer.
+  if (isClashOnly(err)) {
+    res.status(409).json({ error: "Something else changed at the same moment. Try again" });
     return;
   }
   console.error("Unhandled error:", describeError(err));

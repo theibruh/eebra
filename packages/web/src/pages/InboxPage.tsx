@@ -15,6 +15,7 @@ import {
   type InboxNote,
   type InboxPayload,
 } from "../api-client";
+import { OWNER_DECIDES_WORDS } from "@eebra/core/manager-access";
 import "./stores-page.css";
 import "../components/request-parts.css";
 import "./inbox-page.css";
@@ -130,7 +131,8 @@ export function InboxPage() {
     .filter((note) => !storeFilter || note.storeId === storeFilter)
     .map((note) => (decidedIds.has(note.noteId) && note.waiting ? { ...note, waiting: false } : note));
   const live = (inbox?.live ?? []).filter((item) => !storeFilter || item.storeId === storeFilter);
-  const waiting = notes.filter((note) => note.waiting);
+  // Their own clock times stay on the list, but only the owner can answer them
+  const waiting = notes.filter((note) => note.waiting && !note.ownerDecides);
   // The Waiting list also shows a new note that needs no decision (a kiosk lockout), so it is never missed
   const toLookAt = notes.filter((note) => note.waiting || (!note.time && newIds.has(note.noteId)));
   const shown = filter === "waiting" ? toLookAt : notes;
@@ -331,7 +333,8 @@ export function InboxPage() {
                     </div>
                   )}
 
-                  {note.waiting && note.time && active === null && (
+                  {note.waiting && note.ownerDecides && <p className="requestHint">{OWNER_DECIDES_WORDS}</p>}
+                  {note.waiting && note.time && active === null && !note.ownerDecides && (
                     <>
                       {note.words.question && <p className="inboxQuestion">{note.words.question}</p>}
                       {note.words.hint && <p className="fieldHint">{note.words.hint}</p>}

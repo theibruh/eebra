@@ -1,8 +1,10 @@
 import { DynamoDBClient, ConditionalCheckFailedException } from "@aws-sdk/client-dynamodb";
-import { BatchWriteCommand, DeleteCommand, DynamoDBDocumentClient, QueryCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
-import type { StaffRecord, UserRecord } from "@eebra/core/types";
+import { BatchWriteCommand, DynamoDBDocumentClient, QueryCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import { activityOf } from "@eebra/core/activity";
+import type { AuthenticatedContext, StaffRecord, StoreRecord, UserRecord } from "@eebra/core/types";
+import { activityPut, saveTogether } from "./activity-log";
 import { queryAllPages } from "./query-pages";
-import { removeStaffAccess } from "./staff-logins";
+import { refusedAt, removeStaffAccess } from "./staff-logins";
 
 // Deletes a removed store a part at a time, since one request has 20 seconds at most. Each step starts from what
 // is still there, never from a saved position, so a step can be repeated, cut off, or run in two tabs at once.
@@ -45,14 +47,16 @@ function isBusy(caught: unknown): boolean {
 }
 
 // Only call on a store with deletingSince set: every other route refuses it, so nothing new is written meanwhile
-export async function deleteStoreStep(orgId: string, storeId: string): Promise<DeleteStepResult> {
+export async function deleteStoreStep(caller: AuthenticatedContext, store: StoreRecord): Promise<DeleteStepResult> {
+  const { orgId } = caller;
+  const { storeId } = store;
   const progress: DeleteStepResult = { done: false, removedCount: 0, waitSeconds: 0 };
   const deadline = Date.now() + STEP_MS;
   try {
     if (!(await removeSignIns(orgId, storeId, progress, deadline))) return progress;
     if (!(await emptyPartition(storeId, progress, deadline))) return progress;
     if (!(await dropOrgPointers(orgId, storeId))) return progress;
-    await deleteStoreItem(orgId, storeId);
+    await deleteStoreItem(caller, store);
     progress.done = true;
     return progress;
   } catch (caught) {
@@ -162,23 +166,27 @@ async function dropOrgPointers(orgId: string, storeId: string): Promise<boolean>
     }
     for (const link of login.staffLinks ?? []) {
       if (link.storeId !== storeId) continue;
-      if ((await removeStaffAccess(orgId, link, login.userId, true)) !== "removed") clean = false;
+      if ((await removeStaffAccess(orgId, link, login.userId, { entryGone: true })) !== "removed") clean = false;
     }
   }
   return clean;
 }
 
-async function deleteStoreItem(orgId: string, storeId: string): Promise<void> {
+// The last write, with its history record. The history sits with the business, not in the store, so it outlives it.
+async function deleteStoreItem(caller: AuthenticatedContext, store: StoreRecord): Promise<void> {
   try {
-    await deletionDocClient.send(
-      new DeleteCommand({
-        TableName: deletionTableName,
-        Key: { PK: `ORG#${orgId}`, SK: `STORE#${storeId}` },
-        ConditionExpression: "attribute_exists(deletingSince)",
-      }),
-    );
+    await saveTogether([
+      {
+        Delete: {
+          TableName: deletionTableName,
+          Key: { PK: `ORG#${caller.orgId}`, SK: `STORE#${store.storeId}` },
+          ConditionExpression: "attribute_exists(deletingSince)",
+        },
+      },
+      activityPut(caller, store, activityOf.storeDeleted(store.name), new Date().toISOString()),
+    ]);
   } catch (caught) {
     // Another tab finished it a moment ago
-    if (!(caught instanceof ConditionalCheckFailedException)) throw caught;
+    if (!refusedAt(caught, 0)) throw caught;
   }
 }

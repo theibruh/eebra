@@ -1,16 +1,12 @@
 import { Router } from "express";
-import { DynamoDBClient, ConditionalCheckFailedException } from "@aws-sdk/client-dynamodb";
-import {
-  DynamoDBDocumentClient,
-  GetCommand,
-  PutCommand,
-  UpdateCommand,
-  DeleteCommand,
-} from "@aws-sdk/lib-dynamodb";
+import { DynamoDBClient, TransactionCanceledException } from "@aws-sdk/client-dynamodb";
+import { DynamoDBDocumentClient, GetCommand } from "@aws-sdk/lib-dynamodb";
 import { ulid } from "ulid";
 import type { ShiftTemplateRecord } from "@eebra/core/types";
 import { isClockTime, measureShift } from "@eebra/core/shift-math";
-import { requireStoreAccess, readGatedStoreId } from "../middleware/store-gate";
+import { activityOf } from "@eebra/core/activity";
+import { activityPut, saveTogether } from "../activity-log";
+import { requireStoreAccess, readGatedStore, readGatedStoreId } from "../middleware/store-gate";
 import { queryAllPages } from "../query-pages";
 
 const templateDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
@@ -160,13 +156,10 @@ shiftTemplatesRouter.post("/", async (req, res) => {
     updatedAt: stamp,
   };
 
-  await templateDocClient.send(
-    new PutCommand({
-      TableName: templateTableName,
-      Item: freshRecord,
-      ConditionExpression: "attribute_not_exists(PK)",
-    }),
-  );
+  await saveTogether([
+    { Put: { TableName: templateTableName, Item: freshRecord, ConditionExpression: "attribute_not_exists(PK)" } },
+    activityPut(req.auth!, readGatedStore(res), activityOf.templateAdded(freshRecord), stamp),
+  ]);
   res.status(201).json(toTemplateView(freshRecord));
 });
 
@@ -195,15 +188,13 @@ shiftTemplatesRouter.patch("/:templateId", async (req, res) => {
   // break longer than the shift
   const { startTime, endTime, unpaidBreakMinutes } = outcome.fields;
   let savedStamp: string | null = null;
+  const existing = await templateDocClient.send(new GetCommand({ TableName: templateTableName, Key: itemKey, ConsistentRead: true }));
+  if (!existing.Item) {
+    res.status(404).json({ error: "Shift template not found" });
+    return;
+  }
+  const current = existing.Item as ShiftTemplateRecord;
   if (startTime !== undefined || endTime !== undefined || unpaidBreakMinutes !== undefined) {
-    const existing = await templateDocClient.send(
-      new GetCommand({ TableName: templateTableName, Key: itemKey }),
-    );
-    if (!existing.Item) {
-      res.status(404).json({ error: "Shift template not found" });
-      return;
-    }
-    const current = existing.Item as ShiftTemplateRecord;
     const shiftProblem = describeShiftProblem(
       startTime ?? current.startTime,
       endTime ?? current.endTime,
@@ -218,7 +209,8 @@ shiftTemplatesRouter.patch("/:templateId", async (req, res) => {
 
   const setClauses = ["updatedAt = :editStamp"];
   const aliasMap: Record<string, string> = {};
-  const valueMap: Record<string, unknown> = { ":editStamp": new Date().toISOString() };
+  const editStamp = new Date().toISOString();
+  const valueMap: Record<string, unknown> = { ":editStamp": editStamp };
   if (savedStamp !== null) valueMap[":savedStamp"] = savedStamp;
 
   Object.entries(outcome.fields).forEach(([fieldName, fieldValue], position) => {
@@ -228,23 +220,34 @@ shiftTemplatesRouter.patch("/:templateId", async (req, res) => {
     valueMap[`:value${position}`] = fieldValue;
   });
 
+  const after = {
+    name: outcome.fields.name ?? current.name,
+    startTime: startTime ?? current.startTime,
+    endTime: endTime ?? current.endTime,
+    unpaidBreakMinutes: unpaidBreakMinutes ?? current.unpaidBreakMinutes,
+  };
+  const event = activityOf.templateEdited(current, after);
   try {
-    const changed = await templateDocClient.send(
-      new UpdateCommand({
-        TableName: templateTableName,
-        Key: itemKey,
-        UpdateExpression: `SET ${setClauses.join(", ")}`,
-        ExpressionAttributeNames: aliasMap,
-        ExpressionAttributeValues: valueMap,
-        ConditionExpression: savedStamp === null ? "attribute_exists(PK)" : "attribute_exists(PK) AND updatedAt = :savedStamp",
-        ReturnValues: "ALL_NEW",
-      }),
-    );
-    res.json(toTemplateView(changed.Attributes as ShiftTemplateRecord));
+    await saveTogether([
+      {
+        Update: {
+          TableName: templateTableName,
+          Key: itemKey,
+          UpdateExpression: `SET ${setClauses.join(", ")}`,
+          ExpressionAttributeNames: aliasMap,
+          ExpressionAttributeValues: valueMap,
+          ConditionExpression: savedStamp === null ? "attribute_exists(PK)" : "attribute_exists(PK) AND updatedAt = :savedStamp",
+        },
+      },
+      // Saving the form with nothing different is not worth a line in the history
+      ...(event ? [activityPut(req.auth!, readGatedStore(res), event, editStamp)] : []),
+    ]);
+    const saved = await templateDocClient.send(new GetCommand({ TableName: templateTableName, Key: itemKey, ConsistentRead: true }));
+    res.json(toTemplateView((saved.Item as ShiftTemplateRecord | undefined) ?? { ...current, ...after, updatedAt: editStamp }));
   } catch (caught) {
-    if (caught instanceof ConditionalCheckFailedException) {
+    if (caught instanceof TransactionCanceledException) {
       // Having just read the template, a failed check means it was changed or deleted meanwhile
-      if (savedStamp !== null) {
+      if (savedStamp !== null || caught.CancellationReasons?.[0]?.Code !== "ConditionalCheckFailed") {
         res.status(409).json({ error: "This shift was just changed somewhere else. Reload and try again" });
         return;
       }
@@ -262,17 +265,24 @@ shiftTemplatesRouter.delete("/:templateId", async (req, res) => {
     return;
   }
 
+  const itemKey = { PK: `STORE#${readGatedStoreId(res)}`, SK: `TEMPLATE#${templateId}` };
+  const existing = await templateDocClient.send(new GetCommand({ TableName: templateTableName, Key: itemKey, ConsistentRead: true }));
+  if (!existing.Item) {
+    res.status(404).json({ error: "Shift template not found" });
+    return;
+  }
   try {
-    await templateDocClient.send(
-      new DeleteCommand({
-        TableName: templateTableName,
-        Key: { PK: `STORE#${readGatedStoreId(res)}`, SK: `TEMPLATE#${templateId}` },
-        ConditionExpression: "attribute_exists(PK)",
-      }),
-    );
+    await saveTogether([
+      { Delete: { TableName: templateTableName, Key: itemKey, ConditionExpression: "attribute_exists(PK)" } },
+      activityPut(req.auth!, readGatedStore(res), activityOf.templateDeleted(existing.Item as ShiftTemplateRecord), new Date().toISOString()),
+    ]);
     res.status(204).end();
   } catch (caught) {
-    if (caught instanceof ConditionalCheckFailedException) {
+    if (caught instanceof TransactionCanceledException) {
+      if (caught.CancellationReasons?.[0]?.Code !== "ConditionalCheckFailed") {
+        res.status(409).json({ error: "This shift was just changed somewhere else. Reload and try again" });
+        return;
+      }
       res.status(404).json({ error: "Shift template not found" });
       return;
     }

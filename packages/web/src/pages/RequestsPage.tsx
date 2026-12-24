@@ -15,7 +15,9 @@ import {
 } from "../api-client";
 import { REQUEST_KINDS, REQUEST_KIND_LABELS, planNotice, readRequestDraft, type RequestKind } from "@eebra/core/staff-requests";
 import { addDays } from "@eebra/core/roster-week";
+import { OWNER_DECIDES_WORDS } from "@eebra/core/manager-access";
 import { localToday } from "../dates";
+import { ownerDecidesFor } from "../own-items";
 import "./stores-page.css";
 import "../components/request-parts.css";
 
@@ -96,7 +98,10 @@ export function RequestsPage() {
     };
   }, [phase, selectedStoreId, listAttempt]);
 
-  const waiting = requests.filter((request) => request.status === "pending");
+  const isOwnersCall = (staffId: string) => ownerDecidesFor(profile, selectedStoreId, staffId);
+  const waiting = requests.filter((request) => request.status === "pending" && !isOwnersCall(request.staffId));
+  // Entering one for yourself is approving it yourself
+  const pickable = staffRows.filter((person) => !isOwnersCall(person.staffId));
   const shown = requests.filter((request) => (filter === "waiting" ? request.status === "pending" : filter === "approved" ? request.status === "approved" : true));
 
   function replaceRequest(changed: RequestView) {
@@ -144,7 +149,7 @@ export function RequestsPage() {
   function openForm() {
     setFormOpen(true);
     setFormProblem("");
-    setFormStaffId((current) => (staffRows.some((person) => person.staffId === current) ? current : (staffRows[0]?.staffId ?? "")));
+    setFormStaffId((current) => (pickable.some((person) => person.staffId === current) ? current : (pickable[0]?.staffId ?? "")));
   }
 
   async function handleEnter(event: FormEvent) {
@@ -252,7 +257,7 @@ export function RequestsPage() {
                   </button>
                 ))}
                 {!formOpen && (
-                  <button type="button" className="secondaryButton" onClick={openForm} disabled={staffRows.length === 0}>
+                  <button type="button" className="secondaryButton" onClick={openForm} disabled={pickable.length === 0}>
                     Enter a request for someone
                   </button>
                 )}
@@ -267,12 +272,13 @@ export function RequestsPage() {
                       Person
                     </label>
                     <select id="enter-person" className="textField pickerSelect" value={formStaffId} disabled={saving} onChange={(event) => setFormStaffId(event.target.value)}>
-                      {staffRows.map((person) => (
+                      {pickable.map((person) => (
                         <option key={person.staffId} value={person.staffId}>
                           {person.fullName}
                         </option>
                       ))}
                     </select>
+                    {pickable.length < staffRows.length && <p className="fieldHint">You aren't in this list. {OWNER_DECIDES_WORDS}. Ask for yours from My shifts.</p>}
                   </div>
                   <div>
                     <label className="fieldLabel" htmlFor="enter-kind">
@@ -373,7 +379,8 @@ export function RequestsPage() {
                   return (
                     <li key={request.requestId} className="requestCard">
                       <RequestDetails request={request} heading={request.staffName} />
-                      {request.status === "pending" && active === null && (
+                      {open && isOwnersCall(request.staffId) && <p className="requestHint">{OWNER_DECIDES_WORDS}</p>}
+                      {request.status === "pending" && active === null && !isOwnersCall(request.staffId) && (
                         <div className="requestActions">
                           <button type="button" className="primaryButton" disabled={working} onClick={() => startAction(request, "approve")}>
                             {request.shortNotice ? "Approve with a reason" : "Approve"}
@@ -383,7 +390,7 @@ export function RequestsPage() {
                           </button>
                         </div>
                       )}
-                      {request.status === "approved" && active === null && (
+                      {request.status === "approved" && active === null && !isOwnersCall(request.staffId) && (
                         <div className="requestActions">
                           <button type="button" className="secondaryButton" disabled={working} onClick={() => startAction(request, "cancel")}>
                             Cancel request

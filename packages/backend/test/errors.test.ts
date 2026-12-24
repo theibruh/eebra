@@ -161,7 +161,7 @@ describe("error handling", () => {
   });
 
   it("keeps personal details out of the logs when a request fails", async () => {
-    dynamo.failNext("PutCommand", new Error("boom"));
+    dynamo.failNext("TransactWriteCommand", new Error("boom"));
     const reply = await call("POST", `/stores/${world.storeA1}/staff`, {
       token: world.a.owner.token,
       body: { fullName: "Secret Person", dateOfBirth: "1990-02-03", employmentType: "casual", contactEmail: "secret.person@example.com", contactPhone: "0400 000 000" },

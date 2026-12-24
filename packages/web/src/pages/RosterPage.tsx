@@ -1929,7 +1929,7 @@ export function RosterPage() {
                 const type = team.staff.find((member) => member.staffId === staffId)?.employmentType;
                 return type ? EMPLOYMENT_TYPE_LABELS[type].toLowerCase() : null;
               }}
-              isOwner={isOwner}
+              canUnlock={isOwner || profile?.adminAccess === true}
               onLifecycle={(next) =>
                 setWeek((current) => (current.key !== weekKey ? current : { ...current, lifecycle: next }))
               }

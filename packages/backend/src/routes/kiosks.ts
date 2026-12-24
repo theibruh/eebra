@@ -1,10 +1,12 @@
 import { Router } from "express";
-import { DynamoDBClient, ConditionalCheckFailedException } from "@aws-sdk/client-dynamodb";
-import { DynamoDBDocumentClient, GetCommand, PutCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import { DynamoDBClient, TransactionCanceledException } from "@aws-sdk/client-dynamodb";
+import { DynamoDBDocumentClient, GetCommand } from "@aws-sdk/lib-dynamodb";
 import { ulid } from "ulid";
 import { ACTIVE_KIOSK_CEILING, KIOSK_RECORD_CEILING, buildKioskKey, readKioskLabel } from "@eebra/core/kiosk";
 import { SUPPORT_EMAIL } from "@eebra/core/constants";
-import { requireStoreAccess, readGatedStoreId } from "../middleware/store-gate";
+import { activityOf } from "@eebra/core/activity";
+import { activityPut, saveTogether } from "../activity-log";
+import { requireStoreAccess, readGatedStore, readGatedStoreId } from "../middleware/store-gate";
 import type { KioskDeviceRecord } from "../middleware/kiosk-guard";
 import { hashKioskSecret, newKioskSecret } from "../kiosk-secrets";
 import { queryAllPages } from "../query-pages";
@@ -86,9 +88,10 @@ kiosksRouter.post("/", async (req, res) => {
     revokedByUserId: null,
     revokedByEmail: null,
   };
-  await kioskDocClient.send(
-    new PutCommand({ TableName: kioskTableName, Item: record, ConditionExpression: "attribute_not_exists(PK)" }),
-  );
+  await saveTogether([
+    { Put: { TableName: kioskTableName, Item: record, ConditionExpression: "attribute_not_exists(PK)" } },
+    activityPut(caller, readGatedStore(res), activityOf.kioskOn(record.label), now),
+  ]);
   // The key is shown this once and only its hash is kept, so a lost key means a new kiosk
   res.set("Cache-Control", "no-store");
   res.status(201).json({ kiosk: toKioskView(record), key: buildKioskKey({ storeId, deviceId, secret }) });
@@ -106,28 +109,37 @@ kiosksRouter.post("/:deviceId/revoke", async (req, res) => {
   const storeId = readGatedStoreId(res);
   const key = { PK: `STORE#${storeId}`, SK: `KIOSK#${deviceId}` };
   const caller = req.auth!;
-  try {
-    const updated = await kioskDocClient.send(
-      new UpdateCommand({
-        TableName: kioskTableName,
-        Key: key,
-        UpdateExpression: "SET revokedAt = :now, revokedByUserId = :who, revokedByEmail = :email",
-        // Only the first switch off is recorded; a second tap leaves the first one's time and name
-        ConditionExpression: "attribute_exists(PK) AND revokedAt = :never",
-        ExpressionAttributeValues: { ":now": new Date().toISOString(), ":who": caller.userId, ":email": caller.email, ":never": null },
-        ReturnValues: "ALL_NEW",
-      }),
-    );
-    res.json({ kiosk: toKioskView(updated.Attributes as KioskDeviceRecord) });
-  } catch (caught) {
-    if (!(caught instanceof ConditionalCheckFailedException)) throw caught;
+  const now = new Date().toISOString();
+  const readSaved = async () => {
     const lookup = await kioskDocClient.send(new GetCommand({ TableName: kioskTableName, Key: key, ConsistentRead: true }));
-    const saved = lookup.Item as KioskDeviceRecord | undefined;
-    if (!saved) {
-      res.status(404).json({ error: "Kiosk not found" });
-      return;
+    return lookup.Item as KioskDeviceRecord | undefined;
+  };
+  const found = await readSaved();
+  // Already switched off: the same answer as the first time, and nothing new on the history
+  if (found && !found.revokedAt) {
+    try {
+      await saveTogether([
+        {
+          Update: {
+            TableName: kioskTableName,
+            Key: key,
+            UpdateExpression: "SET revokedAt = :now, revokedByUserId = :who, revokedByEmail = :email",
+            // Only the first switch off is recorded; a second tap leaves the first one's time and name
+            ConditionExpression: "attribute_exists(PK) AND revokedAt = :never",
+            ExpressionAttributeValues: { ":now": now, ":who": caller.userId, ":email": caller.email, ":never": null },
+          },
+        },
+        activityPut(caller, readGatedStore(res), activityOf.kioskOff(found.label), now),
+      ]);
+    } catch (caught) {
+      // Someone else switched it off at that moment, which is what was asked for
+      if (!(caught instanceof TransactionCanceledException) || caught.CancellationReasons?.[0]?.Code !== "ConditionalCheckFailed") throw caught;
     }
-    // Already switched off: the same answer as the first time
-    res.json({ kiosk: toKioskView(saved) });
   }
+  const saved = found ? await readSaved() : undefined;
+  if (!saved) {
+    res.status(404).json({ error: "Kiosk not found" });
+    return;
+  }
+  res.json({ kiosk: toKioskView(saved) });
 });
