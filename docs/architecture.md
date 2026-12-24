@@ -546,7 +546,7 @@ flowchart LR
 
 ## Kiosk clock in: the inbox, the bell and clock time decisions (Ticket 8 part C, 24 Dec 2026)
 
-Owners and managers get a bell in the header and an Inbox page. Notes are written in the same transaction as the kiosk tap they are about, so a saved punch always has its note and a note never points at a punch that wasn't saved. Overstays are worked out when the inbox is read and never stored. Decisions are their own records, one per kind per clock record, never edited or deleted; the clock record keeps its real times. No new AWS resources: one inbox load is about 4 queries per store plus a BatchGet of open records.
+Owners and managers get a bell in the header and an Inbox page. Notes are written in the same transaction as the kiosk tap they are about, so a saved punch always has its note and a note never points at a punch that wasn't saved. Overstays are worked out when the inbox is read and never stored. Decisions are their own records, never edited or deleted (changing one adds another, see "Correcting clock times"); the clock record keeps its real times. No new AWS resources: one inbox load is about 4 queries per store plus a BatchGet of open records.
 
 ```mermaid
 flowchart LR
@@ -568,7 +568,7 @@ flowchart LR
   Dash -->|GET /attention pendingClockDecisions| Table
 ```
 
-- Notes `STORE#<storeId>` / `NOTE#<createdAt>#<noteId>`: `kind` (`earlyStart`, `lateFinish`, `unrostered`, `missingClockOut`, `personHeld`), the person's id and name, the store time zone, the clock record key (`timeSK`, null for a lockout), its in, out and rostered times, minutes early or late, `readBy` (user ids, at most 120), `needsDecision`. A note waiting for a decision carries gsi1 `DECIDE#<storeId>` / `<createdAt>#<noteId>` until decided, so the waiting ones are one small query; deciding removes the index keys and sets `resolvedAt`, `resolvedByEmail`, `resolvedChoice`, `resolvedFinishAt`. The words are worked out on read (`noteWords` in `@eebra/core/clock-inbox`).
+- Notes `STORE#<storeId>` / `NOTE#<createdAt>#<noteId>`: `kind` (`earlyStart`, `lateFinish`, `unrostered`, `missingClockOut`, `noMealBreak`, `personHeld`), the person's id and name, the store time zone, the clock record key (`timeSK`, null for a lockout), its in, out and rostered times, minutes early or late, `readBy` (user ids, at most 120), `needsDecision`. A note waiting for a decision carries gsi1 `DECIDE#<storeId>` / `<createdAt>#<noteId>` until decided, so the waiting ones are one small query; deciding removes the index keys and sets `resolvedAt`, `resolvedByEmail`, `resolvedChoice`, `resolvedFinishAt`. The words are worked out on read (`noteWords` in `@eebra/core/clock-inbox`).
 - When notes are written: early start and clock in with no shift at clock in; late finish at clock out; missing clock out when a record open 16 hours is closed (next kiosk tap, the inbox read, or the person being deleted); a kiosk lockout when a person is held for a manager after three locks in a day (best effort, outside the lockout write). The clock record gains `noteKeys` (decision kind to note key) so a decision settles its note with a plain key.
 - `GET /inbox` (owners every store, managers their stores, staff 403, no query allowed) returns `notes` (newest 50 a store plus up to 200 waiting a store, newest first), `live` (open records past `rostered.endAt` plus the overstay minutes), `unreadCount`, `waitingCount` (the full count) and `serverTime`. It also closes forgotten clock outs it finds, so a manager hears about one even if the person never taps again.
 - `POST /inbox/read` `{ notes: [{ storeId, createdAt, noteId }] }` (1 to 100) adds the caller to `readBy`; notes from stores the caller can't see, other businesses or already read are skipped. Returns `{ marked }`.
@@ -608,6 +608,36 @@ flowchart LR
 - Into the engine (`clockedShifts`): records of one rostered shift no more than an hour apart are one shift (gaps of 30 minutes or more unpaid), further apart they are separate shifts. Each shift gets the roster's start and finish as saved at clock in, so work outside the roster is overtime where the award says; an approved clock in with no shift is all outside the roster. The roster's ticks (extra hours agreed in writing, no school, day off moved) carry over, and agreed hours in writing are the rostered shift's, never the clocked length. A shift is dated by when it started.
 - The week (`costClockedWeek`): today and earlier days use the clock records in place of the roster shift; later days, today's shifts nobody has clocked in for yet, and shifts someone is still clocked in for use the roster. Sick calls cost as on the roster. Weeks around it (rest breaks, the 6th day, roster cycles) stay as rostered. Flags shown on the page: started the day before the rostered day (outside roster overtime not costed), longer than a day, started in the week next door, worked across a daylight saving change.
 - Web: `pages/TimesPage.tsx` at `/times` (drawer entry "Clock times", link from the Roster week bar): the estimate card in the cream band ("Estimated wage cost from clocked times", plus super, published or draft roster estimate and the difference), a line saying which roster was used, a waiting decisions line linking to the inbox, then a card per day with each person's rostered shift, clocked times, flags (early, late finish, no shift, no clock in, no clock out, past their finish), decisions with who made them, and paid hours. `components/MyClockedHours.tsx` on My shifts: per week, rostered so far against paid, and each day's rostered shift, clocked times and paid hours.
+
+## Correcting clock times, missing times and missed meal breaks (24 Dec 2026)
+
+What the kiosk saved is never changed. A manager's fix is its own item beside it with who, when, the reason and the times before and after (Fair Work Regulations r.3.44). One function, `inForce` in `@eebra/core/clock-corrections`, works out the times and answers that count, and every reader goes through it on the server (`readClockEntries` in `backend/src/clock-records.ts`): Clock times, My shifts, reports, exports, the inbox and pay. No new AWS resources: a save is one transaction of a few small items.
+
+```mermaid
+flowchart LR
+  subgraph Browser[Owner or manager browser]
+    Times[1 Clock times: Edit times, Mark as not worked, Add missing times, Change to, History]
+    Inbox[1 Inbox: No meal break, three choices]
+  end
+  Times -->|2 POST .../corrections with version and reason| Fix[corrections route, store gate, own item rule]
+  Times -->|2 POST /stores/:storeId/times| Add[add a missing record]
+  Times -->|2 POST .../decision with replaces| Decide[decision route]
+  Inbox -->|2 POST .../decision noMealBreak| Decide
+  Fix -->|3 one transaction: CORRECT put only if new, TIME version, TIMEEDIT count, NOTE settled or raised, ACTIVITY| Table[(STORE and ORG partitions)]
+  Add -->|3 TIME with addedBy, TIMEEDIT count, NOTE, ACTIVITY| Table
+  Decide -->|3 DECISION numbered, or a correction when they had a break| Table
+  Table -->|4 TIME, CORRECT and DECISION read together| Now[inForce: the times and answers that count]
+  Now --> Readers[5 Clock times, My shifts, Reports, exports, pay]
+```
+
+- `POST /stores/:storeId/times/:date/:staffId/:timeId/corrections` `{ version, reason, startDate, startTime, finishDate, finishTime, breaks: [{ kind, startTime, endTime }] }` or `{ version, reason, notWorked: true }`. Store local times; times left as shown keep their exact seconds. 201 `{ correction, needsDecision, version }`. 409 when the record changed since it was loaded, the person is still clocked in, the times run into another of their records, or after 20 corrections. 400 for a finish before the start or in the future, over 24 hours, a break outside the shift, or a start more than a day from the record's day. 403 for a manager's own times without admin access.
+- `POST /stores/:storeId/times` `{ staffId, reason, ...times }` adds a record nobody clocked (`addedBy` on the `TIME#` item), matched to the roster as a clock in would be. Up to 7 years back, people on the Staff list only. Paid without another approval.
+- `POST .../decision` also takes `replaces` (the number of the answer being changed, reason required) and `{ kind: "noMealBreak", choice: "notGiven" | "declined" }`, or `choice: "hadBreak"` with `breakStart` and `breakEnd`, which is saved as a correction.
+- When times are corrected, an answer about a start or finish that moved lapses and the question is asked again (the corrected times are paid meanwhile). Approved hours stay approved; a refusal doesn't carry over to new times. Answers that lapsed or were changed stay in History.
+- No meal break: asked when a finished, paid record is long enough for the store's award to need one (the same limits as the roster rules) and no break counts. Restaurant and Hospitality pay 50% extra until it is answered; Retail and Fast Food have no extra. Never asked without an award or of a Retail shiftworker.
+- The extra is worked out by the wage engine (`mealBreaks`), shown in words on Clock times, as a line on Reports, as its own "meal break extra" row in the payroll export and its own column in the cost export.
+- `GET /stores/:storeId/times` records add `version`, `notWorked`, `added`, `addedBy`, `original` and `corrections`; the answer adds `rosterLocked` and `pastDecisions`. A locked roster doesn't stop a correction. `GET /my/times` adds `added` and `changes` (when, and the times before and after), never who or why.
+- Web: `components/ClockForms.tsx` holds the inline forms and History, used by `pages/TimesPage.tsx` and `pages/InboxPage.tsx`.
 
 ## Wage cost reports and the worked hours export (Ticket 10 steps 1 and 2, 24 Dec 2026)
 
@@ -768,7 +798,9 @@ One DynamoDB table, keys `PK` and `SK`, plus index `gsi1` on `GSI1PK` and `GSI1S
 | Clock record | `STORE#<storeId>` | `TIME#<date>#<staffId>#<timeId>` | `POST /kiosk/clock`. `date` is the matched roster shift's day, else the store's date at clock in. `inAt`, `breaks` (`kind` meal or rest, `startAt`, `endAt`), `outAt`, `status` (`open`, `closed`, `noClockOut`), `punches` (action, time, kiosk), `rostered` (the shift at clock in, with real `startAt` and `endAt`) or null, `earlyStartMinutes`, `lateFinishMinutes`, `needsDecision`, `noteKeys`, the store's window and overstay minutes at clock in, `fullName` at clock in, `version`. Times never rounded or edited |
 | Open clock pointer | `STORE#<storeId>` | `OPENTIME#<staffId>` | `POST /kiosk/clock`. `timeSK` of the person's one open record; put at clock in only if missing, deleted at clock out |
 | Inbox note | `STORE#<storeId>` | `NOTE#<createdAt>#<noteId>` (gsi1 `DECIDE#<storeId>` / `<createdAt>#<noteId>` while waiting) | the kiosk clock routes, the inbox read and staff delete. `kind`, person, clock record key, times, `readBy`, `resolvedAt` and choice once decided |
-| Clock decision | `STORE#<storeId>` | `DECISION#<date>#<staffId>#<timeId>#<kind>` | `POST /stores/:storeId/times/.../decision`. `choice`, `reason`, `finishAt`, who and when. One per kind per clock record, never changed |
+| Clock decision | `STORE#<storeId>` | `DECISION#<date>#<staffId>#<timeId>#<kind>` | `POST /stores/:storeId/times/.../decision`. `choice`, `reason`, `finishAt`, who and when, `about` (the times it was about). A changed answer is another item with `#<nn>` on the end and `number`. Never changed |
+| Clock correction | `STORE#<storeId>` | `CORRECT#<date>#<staffId>#<timeId>#<nn>` | `POST /stores/:storeId/times/.../corrections`. `number`, `at`, `byEmail`, `reason`, `before`, `after` (null: not worked). At most 20 a record, never changed |
+| Clock edit count | `STORE#<storeId>` | `TIMEEDIT#<staffId>` | `count`, moved by every correction and added record, so two managers can't save overlapping times at once |
 
 A roster shift keeps a copy of the template's name, times and break taken at assign time, so editing a template never changes an existing roster. It can also hold two wage ticks, `extraHoursAgreed` and `noSchoolToday` (missing reads as false). A sick call is saved on the shift as `absence` `{ reason, note, paidLeave, recordedAt, recordedByEmail }`, and a replacement shift can carry `coversStaffId`, the person it covers for. Paid hours are calculated with `measureShift` on read. Loading a week is one Query over the key range from three weeks before to the week after, which returns the header, every shift of the week and the nearby shifts the wage estimate needs. There is one shift per staff member per day.
 
