@@ -45,6 +45,8 @@ export interface UserRecord {
   // The Staff list entries this login belongs to. Any role can have them (a manager who also
   // works shifts). Missing on older records, which means none.
   staffLinks?: StaffLink[];
+  // Set just before this staff login is deleted, so nobody links or promotes it in the same moment
+  loginDeletingAt?: string;
   // Set by /me the first time this login gets through, which is after the person chose their
   // own password. Missing means an invited person has not signed in yet.
   firstSignedInAt?: string;
@@ -257,7 +259,7 @@ export interface RosterRecord {
 }
 
 // Stored as PK STORE#<storeId>, SK PUBLISH#<weekStart>#<at>, one per publish, never changed afterwards.
-// Kept outside the ROSTER# keys on purpose, so no roster read ever picks it up. It still blocks a store delete.
+// Kept outside the ROSTER# keys on purpose, so no roster read ever picks it up. Deleted only with the whole store.
 export interface PublishHistoryRecord extends PublishHistoryEntry {
   PK: string;
   SK: string;
