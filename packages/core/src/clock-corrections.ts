@@ -74,7 +74,8 @@ export interface SavedClockRecord extends Omit<PayClockRecord, "notWorked" | "ad
 }
 
 export type InForce<R extends SavedClockRecord, D extends TimeAnswer> = {
-  record: R & { notWorked: boolean; added: boolean };
+  // finishTyped: they never clocked out, so any finish is one a manager gave
+  record: R & { notWorked: boolean; added: boolean; finishTyped: boolean };
   // The latest answer of each kind, when it is still about the times in force
   decisions: D[];
   corrections: TimeCorrection[];
@@ -140,6 +141,7 @@ export function inForce<R extends SavedClockRecord, D extends TimeAnswer>(saved:
     status: latest && now.outAt !== null ? ("closed" as const) : saved.status,
     notWorked: latest !== undefined && latest.after === null,
     added: !!saved.addedBy,
+    finishTyped: saved.outAt === null,
     ...(latest && saved.rostered
       ? {
           earlyStartMinutes: earlyStartMinutes(now.inAt, saved.rostered.startAt),
@@ -197,9 +199,10 @@ export function mealBreakExtraFrom(awardCode: AwardCode | null, startAt: string,
 // ---------------------------------------------------------------- what needs a decision
 
 // Every question a finished record raises for the times in force. A record a manager added raises none about its start,
-// finish or missing shift: the manager typed what was worked. A record not worked raises none at all.
+// finish or missing shift: the manager typed what was worked, and the same goes for the finish of someone who never
+// clocked out. A record not worked raises none at all.
 export function questionsFor(
-  record: PayClockRecord,
+  record: PayClockRecord & { finishTyped?: boolean },
   decisions: readonly PayDecision[],
   store: { awardCode: AwardCode | null; windowMinutes: number; isShiftworker: boolean },
   nowMillis: number,
@@ -210,7 +213,7 @@ export function questionsFor(
     : decisionsNeeded(
         { inAt: record.inAt, outAt: record.outAt, rosteredStartAt: record.rostered?.startAt ?? null, rosteredEndAt: record.rostered?.endAt ?? null },
         store.windowMinutes,
-      );
+      ).filter((kind) => kind !== "lateFinish" || !record.finishTyped);
   if (record.outAt === null) kinds.push("missingClockOut");
   if (mealBreakMissing(record, decisions, store.awardCode, store.isShiftworker, nowMillis)) kinds.push("noMealBreak");
   return kinds;
