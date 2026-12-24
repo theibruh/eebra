@@ -36,6 +36,8 @@ export function buildNote(fields: {
   rosteredStartAt?: string | null;
   rosteredEndAt?: string | null;
   minutes?: number | null;
+  extraFromAt?: string | null;
+  extraPercent?: number | null;
 }): ClockNoteRecord {
   const noteId = ulid();
   const needsDecision = fields.kind !== "personHeld";
@@ -57,6 +59,7 @@ export function buildNote(fields: {
     rosteredStartAt: fields.rosteredStartAt ?? null,
     rosteredEndAt: fields.rosteredEndAt ?? null,
     minutes: fields.minutes ?? null,
+    ...(fields.kind === "noMealBreak" ? { extraFromAt: fields.extraFromAt ?? null, extraPercent: fields.extraPercent ?? null } : {}),
     readBy: [],
     needsDecision,
     // Only notes waiting for a decision carry the index key, so the waiting ones are one small query
@@ -64,8 +67,9 @@ export function buildNote(fields: {
   };
 }
 
-// One note per decision kind the record has just gained
-export function notesForRecord(record: NoteSource, kinds: readonly DecisionKind[], createdAt: string): ClockNoteRecord[] {
+// One note per decision kind the record has just gained. The record is the one in force, with the finish a manager set
+// when there was no clock out. mealBreakExtra: when the award's extra for a missed meal break started, if it pays one.
+export function notesForRecord(record: NoteSource, kinds: readonly DecisionKind[], createdAt: string, mealBreakExtra: { at: string; percent: number } | null = null): ClockNoteRecord[] {
   return kinds.map((kind) =>
     buildNote({
       orgId: record.orgId,
@@ -81,6 +85,8 @@ export function notesForRecord(record: NoteSource, kinds: readonly DecisionKind[
       rosteredStartAt: record.rostered?.startAt ?? null,
       rosteredEndAt: record.rostered?.endAt ?? null,
       minutes: kind === "earlyStart" ? record.earlyStartMinutes : kind === "lateFinish" ? record.lateFinishMinutes : null,
+      extraFromAt: mealBreakExtra?.at ?? null,
+      extraPercent: mealBreakExtra?.percent ?? null,
     }),
   );
 }

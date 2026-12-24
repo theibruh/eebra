@@ -15,6 +15,8 @@ export interface RosteredWeeks {
   notPublished: RosteredShift[];
   // Which roster was used, for the weeks asked for
   weeks: RosteredWeekInfo[];
+  // The weeks asked for whose roster is locked
+  lockedWeeks: string[];
 }
 
 // The rostered side of one or more roster weeks, in one Query. For owners and managers only: it can hold draft shifts.
@@ -57,5 +59,6 @@ export async function readRosteredWeeks(
     shifts: sides.flatMap((side) => side.shifts),
     notPublished: sides.flatMap((side) => side.notPublished),
     weeks: sides.map((side) => side.info).filter((info) => asked.has(info.weekStart)),
+    lockedWeeks: weekStarts.filter((weekStart) => byWeek.get(weekStart)?.header?.status === "locked"),
   };
 }

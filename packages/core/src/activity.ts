@@ -230,6 +230,18 @@ const REQUEST_WORDS: Record<RequestKind, string> = {
   other: "other leave",
 };
 
+// A typed reason never reads as one of the {who} slots
+function plainReason(reason: string): string {
+  return reason.replace(/[{}]/g, "");
+}
+
+const CHANGED_TO: Partial<Record<DecisionChoice, string>> = {
+  approve: "Approved",
+  reject: "Not approved",
+  notGiven: "The meal break wasn't given",
+  declined: "It was offered and they chose not to take it",
+};
+
 type Decided = "approve" | "reject" | "cancel";
 const DECIDED_VERBS: Record<Decided, string> = { approve: "approved", reject: "didn't approve", cancel: "cancelled" };
 
@@ -342,7 +354,14 @@ export const activityOf = {
     choice: DecisionChoice,
     finishAt: string | null,
     at: string,
+    // What the answer said before, when this one changes it
+    was: string | null = null,
   ): ActivityEvent {
+    if (was !== null) {
+      const event = activityOf.clockDecided(person, record, kind, choice, finishAt, at);
+      const now = event.after ?? CHANGED_TO[choice] ?? null;
+      return { ...event, action: `${event.action}.changed`, what: `changed an answer: ${event.what}`, before: was, after: now };
+    }
     const time = (iso: string | null | undefined) => (iso ? momentOf(record.timeZone, iso, at).time : "an unknown time");
     const day = activityDay(record.date, at);
     const base = { kind: "clockTimes" as const, action: `clock.${kind}.${choice}`, about: person };
@@ -365,6 +384,13 @@ export const activityOf = {
     if (kind === "unrostered") {
       return { ...base, what: `${choice === "approve" ? "approved" : "didn't approve"} {whose} clock in with no rostered shift on ${day}` };
     }
+    if (kind === "noMealBreak") {
+      return {
+        ...base,
+        what: `answered about {whose} missing meal break on ${day}`,
+        after: CHANGED_TO[choice],
+      };
+    }
     const finish = finishAt ? momentOf(record.timeZone, finishAt, at) : null;
     return {
       ...base,
@@ -372,6 +398,21 @@ export const activityOf = {
       before: `Clocked in ${time(record.inAt)}, no clock out`,
       after: finish ? `Finished ${finish.time} ${finish.day}` : null,
     };
+  },
+
+  // The words of the times come from clockTimesWords, so the history, the Clock times page and this always agree
+  clockTimesCorrected(person: Person, date: string, before: string, after: string | null, reason: string, at: string): ActivityEvent {
+    return {
+      kind: "clockTimes",
+      action: after === null ? "clock.notWorked" : "clock.corrected",
+      what: `${after === null ? "marked {whose} clock time as not worked" : "corrected {whose} clock times"} on ${activityDay(date, at)}: ${plainReason(reason)}`,
+      about: person,
+      before,
+      after: after ?? "Not worked, costs nothing",
+    };
+  },
+  clockTimesAdded(person: Person, date: string, after: string, reason: string, at: string): ActivityEvent {
+    return { kind: "clockTimes", action: "clock.added", what: `added clock times for {who} on ${activityDay(date, at)}: ${plainReason(reason)}`, about: person, before: "No clock times", after };
   },
 
   // ---- roster

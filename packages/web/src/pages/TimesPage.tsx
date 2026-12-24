@@ -1,8 +1,9 @@
 import { breakWords, longRestBreakMinutes, oddMealBreaks } from "@eebra/core/clock-times";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { decidedWords, timeWords } from "@eebra/core/clock-inbox";
-import { costClockedWeek, recordPay, shiftsWithNoClockIn, type ClockedProblem, type PayClockRecord, type RecordPay } from "@eebra/core/clock-pay";
+import { decidedWords, noteWords, timeWords } from "@eebra/core/clock-inbox";
+import { finishInForce, mealBreakExtraFrom, type ClockTimes, type TypedTimes } from "@eebra/core/clock-corrections";
+import { costClockedWeek, mealBreakExtraOf, mealBreakExtraWords, recordPay, shiftsWithNoClockIn, type ClockedProblem, type PayClockRecord, type RecordPay } from "@eebra/core/clock-pay";
 import { localMomentIn, type StoreTimeZone } from "@eebra/core/kiosk";
 import { costRosterWeek } from "@eebra/core/roster-cost";
 import { addDays, isCalendarDate, weekDates, weekStartFor } from "@eebra/core/roster-week";
@@ -10,14 +11,20 @@ import { ABSENCE_REASON_LABELS, isWorkedShift } from "@eebra/core/shift-absence"
 import { rosterUsedWords, type RosteredShift } from "@eebra/core/rostered-side";
 import { formatClockTime, formatDuration, measureShift } from "@eebra/core/shift-math";
 import { AppFrame } from "../components/AppFrame";
+import { ClockAnswerForm, ClockHistory, ClockTimesForm, NotWorkedForm, typedTimesOf } from "../components/ClockForms";
 import { OwnerContact } from "../components/OwnerContact";
 import { StorePicker } from "../components/StorePicker";
 import { useOwnerStores } from "../hooks/use-owner-stores";
 import { dayLabel, formatDay, localToday } from "../dates";
 import {
+  addClockTimes,
+  announceInboxChange,
+  correctClockTime,
   fetchClockTimes,
   fetchShiftTemplates,
   fetchStaff,
+  type ClockAnswerChoice,
+  type ClockDecisionKind,
   type ClockTimeDecisionView,
   type ClockTimeRecordView,
   type ClockTimesWeekView,
@@ -62,7 +69,7 @@ function weeksBetween(fromWeekStart: string, toWeekStart: string): number {
 
 const PROBLEM_WORDS: Record<ClockedProblem["kind"], string> = {
   rosterDayDiffers: "clocked in before midnight for a shift starting after it, so time outside the roster isn't costed as overtime",
-  tooLong: "has clock times longer than a day, which can't be costed. Check the times in the inbox",
+  tooLong: "has clock times longer than a day, which can't be costed. Use Edit times to fix them",
   otherWeek: "has a shift that started in the week next to this one, so it is costed in that week",
   clocksChanged: "worked across a daylight saving change, so this estimate may be out by up to an hour",
 };
@@ -72,6 +79,7 @@ const WAITING_WORDS: Record<Exclude<RecordPay["status"], "paid">, string> = {
   waitingApproval: "No shift: waiting for approval, not paid yet",
   notApproved: "Not approved, not paid",
   waitingFinish: "No clock out: waiting for a finish time, not paid yet",
+  notWorked: "Marked as not worked, not paid",
 };
 
 function toPayRecord(record: ClockTimeRecordView): PayClockRecord {
@@ -85,6 +93,8 @@ function toPayRecord(record: ClockTimeRecordView): PayClockRecord {
     status: record.status,
     rostered: record.rostered,
     needsDecision: record.needsDecision,
+    notWorked: record.notWorked,
+    added: record.added,
   };
 }
 
@@ -109,8 +119,11 @@ interface Flag {
 function flagsOf(record: ClockTimeRecordView, decisions: ClockTimeDecisionView[]): Flag[] {
   const decided = new Set(decisions.filter((decision) => decision.timeId === record.timeId).map((decision) => decision.kind));
   const flags: Flag[] = [];
+  if (record.added) flags.push({ text: "Added by a manager", tone: "teal" });
+  if (record.notWorked) return [...flags, { text: "Not worked", tone: "teal" }];
+  if (record.corrections.length > 0) flags.push({ text: "Times corrected", tone: "teal" });
   const waiting = (kind: ClockTimeRecordView["needsDecision"][number]) => record.needsDecision.includes(kind) && !decided.has(kind);
-  if (record.rostered === null) flags.push({ text: waiting("unrostered") ? "No shift, to approve" : "No shift", tone: waiting("unrostered") ? "red" : "teal" });
+  if (record.rostered === null && !record.added) flags.push({ text: waiting("unrostered") ? "No shift, to approve" : "No shift", tone: waiting("unrostered") ? "red" : "teal" });
   if ((record.earlyStartMinutes ?? 0) > 0) {
     flags.push({ text: `${formatDuration(record.earlyStartMinutes!)} early`, tone: waiting("earlyStart") ? "amber" : "teal" });
   }
@@ -124,8 +137,40 @@ function flagsOf(record: ClockTimeRecordView, decisions: ClockTimeDecisionView[]
   // Unpaid, but the length says the wrong slot was tapped or the break was never ended
   for (const odd of oddMealBreaks(breaks, Date.now())) flags.push({ text: `${formatDuration(odd.minutes)} meal break, unpaid`, tone: "amber" });
   if (record.status === "noClockOut" || record.forgotten) flags.push({ text: "No clock out", tone: waiting("missingClockOut") || record.forgotten ? "red" : "teal" });
+  if (waiting("noMealBreak")) flags.push({ text: "No meal break", tone: "amber" });
   if (record.overstayMinutesNow !== null) flags.push({ text: `${formatDuration(record.overstayMinutesNow)} past their finish`, tone: "red" });
   return flags;
+}
+
+// The one form open on the page. key is a clock record's id, or "date|staffId" for times being added.
+type OpenForm =
+  | { kind: "edit"; key: string; version: number }
+  | { kind: "notWorked"; key: string; version: number }
+  | { kind: "answer"; key: string; question: ClockDecisionKind; choice: ClockAnswerChoice; label: string; replaces: number | null }
+  | { kind: "add"; key: string }
+  | null;
+
+const ANY_PERSON = "anyone";
+
+// The times in force on a record: a set finish counts as its finish
+function timesInForce(record: ClockTimeRecordView, decisions: ClockTimeDecisionView[]): ClockTimes {
+  return { inAt: record.inAt, outAt: finishInForce(toPayRecord(record), decisions), breaks: record.breaks };
+}
+
+// The times that counted at a moment, so an old answer in History reads with the times it was about
+function timesAt(record: ClockTimeRecordView, moment: string): ClockTimes {
+  const earlier = record.corrections.filter((one) => one.at <= moment);
+  const last = earlier[earlier.length - 1];
+  return last ? (last.after ?? last.before) : record.original;
+}
+
+function answerWords(zone: StoreTimeZone, record: ClockTimeRecordView, decision: ClockTimeDecisionView): string {
+  const times = timesAt(record, decision.decidedAt);
+  return decidedWords(
+    { kind: decision.kind, timeZone: zone, inAt: times.inAt, outAt: times.outAt, rosteredStartAt: record.rostered?.startAt ?? null, rosteredEndAt: record.rostered?.endAt ?? null },
+    decision.choice,
+    decision.finishAt,
+  );
 }
 
 export function TimesPage() {
@@ -135,6 +180,17 @@ export function TimesPage() {
   const [attempt, setAttempt] = useState(0);
   const [load, setLoad] = useState<WeekLoad>(NO_LOAD);
   const [searchParams, setSearchParams] = useSearchParams();
+
+  const [open, setOpen] = useState<OpenForm>(null);
+  // Counts up to start an edit form again from the latest times
+  const [formRound, setFormRound] = useState(0);
+  const [historyOf, setHistoryOf] = useState<ReadonlySet<string>>(new Set());
+  // Someone answered first: said beside the record, or at the top when the record isn't shown any more
+  const [staleWords, setStaleWords] = useState("");
+  const [addPersonId, setAddPersonId] = useState("");
+  // Read by the tab return listener, which must never reload under a form being filled in
+  const formOpen = useRef(false);
+  formOpen.current = open !== null;
 
   const today = localToday();
   const weekStartDay = chosenStore?.weekStartDay ?? 1;
@@ -156,6 +212,13 @@ export function TimesPage() {
     }
     setSearchParams({}, { replace: true });
   }, [phase, stores, searchParams, pickStore, setSearchParams]);
+
+  // Another store or week closes whatever was open
+  useEffect(() => {
+    setOpen(null);
+    setHistoryOf(new Set());
+    setStaleWords("");
+  }, [key]);
 
   useEffect(() => {
     if (!selectedStoreId) return;
@@ -180,7 +243,7 @@ export function TimesPage() {
   // Coming back to the tab reloads, so times clocked meanwhile show (never on a timer)
   useEffect(() => {
     const onVisible = () => {
-      if (document.visibilityState === "visible") setAttempt((count) => count + 1);
+      if (document.visibilityState === "visible" && !formOpen.current) setAttempt((count) => count + 1);
     };
     document.addEventListener("visibilitychange", onVisible);
     return () => document.removeEventListener("visibilitychange", onVisible);
@@ -222,6 +285,247 @@ export function TimesPage() {
     0,
   );
 
+  function openForm(form: OpenForm) {
+    setStaleWords("");
+    setOpen(form);
+  }
+
+  function reload() {
+    announceInboxChange();
+    setAttempt((count) => count + 1);
+  }
+
+  function saved() {
+    setOpen(null);
+    reload();
+  }
+
+  function answeredMeanwhile(message: string) {
+    setOpen(null);
+    setStaleWords(message);
+    reload();
+  }
+
+  // The first day of this week that has started, for a time added with no shift to go by
+  const firstAddDay = days.includes(today) ? today : weekStart;
+  const canAddTimes = weekStart <= today;
+  const addablePeople = load.staff.filter((member) => !ownerDecidesFor(profile, selectedStoreId, member.staffId));
+
+  function renderAddForm(formKey: string, date: string, staffId: string | null, name: string | null, shift: RosteredShift | undefined) {
+    if (!zone) return null;
+    const overnight = shift ? shift.endTime <= shift.startTime : false;
+    const initial: TypedTimes = {
+      startDate: date,
+      startTime: shift?.startTime ?? "",
+      finishDate: overnight ? addDays(date, 1) : date,
+      finishTime: shift?.endTime ?? "",
+      breaks: [],
+    };
+    const plannedBreak = shift && shift.unpaidBreakMinutes > 0 ? ` They were rostered a ${formatDuration(shift.unpaidBreakMinutes)} meal break, so add it if they took it.` : "";
+    return (
+      <ClockTimesForm
+        key={formKey}
+        title={name ? `Add missing times for ${name}` : "Add missing times"}
+        hint={`${shift ? "These are the rostered times. Change them to what was really worked." : "For someone who forgot to clock in. Enter what was really worked."}${plannedBreak} Shown as added by a manager, with your name`}
+        zone={zone}
+        initial={initial}
+        current={null}
+        saveLabel="Add times"
+        problemBefore={() => (staffId === null && !addPersonId ? "Pick a person" : null)}
+        save={(times, reason) => addClockTimes(selectedStoreId, staffId ?? addPersonId, reason, times)}
+        onSaved={saved}
+        onCancel={() => setOpen(null)}
+        onRefused={reload}
+      >
+        {staffId === null && (
+          <div>
+            <label className="fieldLabel" htmlFor="timesAddPerson">
+              Person
+            </label>
+            <select id="timesAddPerson" className="textField" value={addPersonId} onChange={(event) => setAddPersonId(event.target.value)}>
+              <option value="">Pick a person</option>
+              {addablePeople.map((member) => (
+                <option key={member.staffId} value={member.staffId}>
+                  {member.fullName}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+      </ClockTimesForm>
+    );
+  }
+
+  // Everything a manager can do with one record: answer what it asks, change an answer, edit its times, see its history
+  function renderRecordActions(record: ClockTimeRecordView) {
+    if (!zone || !load.times) return null;
+    const made = decisions.filter((decision) => decision.timeId === record.timeId);
+    const mine = open !== null && open.key === record.timeId ? open : null;
+    const name = record.fullName.trim().split(/\s+/)[0] || "them";
+    const ownerOnly = ownerDecidesFor(profile, selectedStoreId, record.staffId);
+    // Someone still working ends their shift on the kiosk first
+    const editable = !ownerOnly && (record.status !== "open" || record.forgotten);
+    const place = { storeId: selectedStoreId, date: record.date, staffId: record.staffId, timeId: record.timeId };
+    const inForce = timesInForce(record, decisions);
+    // From the paid start, the way the estimate counts it
+    const pay = recordPay(toPayRecord(record), decisions, Date.parse(load.times.serverTime));
+    const extraFrom = pay.paidStartAt && pay.paidEndAt ? mealBreakExtraFrom(chosenStore?.awardCode ?? null, pay.paidStartAt, pay.paidEndAt) : null;
+    const wordsFor = (kind: ClockDecisionKind) =>
+      noteWords({
+        kind,
+        fullName: record.fullName,
+        timeZone: zone,
+        inAt: record.inAt,
+        outAt: inForce.outAt,
+        rosteredStartAt: record.rostered?.startAt ?? null,
+        rosteredEndAt: record.rostered?.endAt ?? null,
+        minutes: kind === "earlyStart" ? record.earlyStartMinutes : record.lateFinishMinutes,
+        createdAt: record.inAt,
+        extraFromAt: extraFrom?.at ?? null,
+        extraPercent: extraFrom?.percent ?? null,
+      });
+    const waitingKinds = record.notWorked ? [] : record.needsDecision.filter((kind) => !made.some((decision) => decision.kind === kind));
+    const startEdit = () => openForm({ kind: "edit", key: record.timeId, version: record.version });
+    return (
+      <>
+        {made.map((decision) => {
+          const changing = mine?.kind === "answer" && mine.question === decision.kind && mine.replaces !== null ? mine : null;
+          const others = wordsFor(decision.kind).choices.filter((option) => option.choice !== decision.choice || option.choice === "setFinish");
+          const canChange = !ownerOnly && !record.notWorked;
+          return (
+            <div key={decision.kind}>
+              <p className="timesDecision">
+                {answerWords(zone, record, decision)} by {decision.decidedByEmail}
+                {decision.reason ? `: ${decision.reason}` : ""}
+              </p>
+              {canChange && changing === null && (
+                <div className="requestActions">
+                  {others.map((option) => (
+                    <button
+                      key={option.choice}
+                      type="button"
+                      className="linkButton timesLink"
+                      onClick={() => openForm({ kind: "answer", key: record.timeId, question: decision.kind, choice: option.choice, label: option.label, replaces: decision.number })}
+                    >
+                      Change to {option.label.charAt(0).toLowerCase() + option.label.slice(1)}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })}
+        {!ownerOnly &&
+          waitingKinds.map((kind) => {
+            if (mine?.kind === "answer" && mine.question === kind) return null;
+            const words = wordsFor(kind);
+            return (
+              <div key={kind} className="timesQuestion">
+                <p className="timesQuestionText">{words.question}</p>
+                {words.hint && <p className="fieldHint">{words.hint}</p>}
+                <div className="requestActions">
+                  {words.choices.map((option) => (
+                    <button
+                      key={option.choice}
+                      type="button"
+                      className="secondaryButton"
+                      onClick={() => openForm({ kind: "answer", key: record.timeId, question: kind, choice: option.choice, label: option.label, replaces: null })}
+                    >
+                      {option.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            );
+          })}
+        {waitingKinds.length > 0 && ownerOnly && <p className="timesDecision">{OWNER_DECIDES_WORDS}</p>}
+        {mine?.kind === "answer" && (
+          <ClockAnswerForm
+            key={`${mine.question}|${mine.choice}`}
+            place={place}
+            kind={mine.question}
+            choice={mine.choice}
+            label={mine.label}
+            name={name}
+            timeZone={zone}
+            inAt={record.inAt}
+            replaces={mine.replaces}
+            onSaved={saved}
+            onCancel={() => setOpen(null)}
+            onStale={answeredMeanwhile}
+          />
+        )}
+        {mine?.kind === "edit" && (
+          <ClockTimesForm
+            key={formRound}
+            title={record.notWorked ? `What did ${name} work?` : `Edit times for ${name}`}
+            hint={`What the kiosk saved is kept in History, and ${name} sees that the times were changed.${pastWeek ? " If this week has already been paid, tell whoever runs your payroll." : ""}`}
+            zone={zone}
+            initial={typedTimesOf(zone, inForce)}
+            current={inForce}
+            sameAllowed={record.notWorked}
+            changedSince={record.version !== mine.version}
+            onStartAgain={() => {
+              setFormRound((count) => count + 1);
+              startEdit();
+            }}
+            saveLabel="Save times"
+            save={(times, reason) => correctClockTime(place, mine.version, reason, times)}
+            onSaved={saved}
+            onCancel={() => setOpen(null)}
+            onRefused={reload}
+          />
+        )}
+        {mine?.kind === "notWorked" && (
+          <NotWorkedForm
+            name={name}
+            save={(reason) => correctClockTime(place, mine.version, reason, { notWorked: true })}
+            onSaved={saved}
+            onCancel={() => setOpen(null)}
+            onStale={answeredMeanwhile}
+          />
+        )}
+        <div className="requestActions timesActions">
+          {editable && mine?.kind !== "edit" && (
+            <button type="button" className="linkButton timesLink" onClick={startEdit}>
+              Edit times
+            </button>
+          )}
+          {editable && !record.notWorked && mine?.kind !== "notWorked" && (
+            <button type="button" className="linkButton timesLink" onClick={() => openForm({ kind: "notWorked", key: record.timeId, version: record.version })}>
+              Mark as not worked
+            </button>
+          )}
+          <button
+            type="button"
+            className="linkButton timesLink"
+            aria-expanded={historyOf.has(record.timeId)}
+            onClick={() =>
+              setHistoryOf((current) => {
+                const next = new Set(current);
+                if (!next.delete(record.timeId)) next.add(record.timeId);
+                return next;
+              })
+            }
+          >
+            {historyOf.has(record.timeId) ? "Hide history" : "History"}
+          </button>
+        </div>
+        {historyOf.has(record.timeId) && (
+          <ClockHistory
+            zone={zone}
+            original={record.original}
+            addedBy={record.addedBy}
+            corrections={record.corrections}
+            answers={[...made, ...load.times.pastDecisions.filter((decision) => decision.timeId === record.timeId)].map((decision) => ({ ...decision, words: answerWords(zone, record, decision) }))}
+          />
+        )}
+      </>
+    );
+  }
+
+  const pastWeek = addDays(weekStart, 6) < today;
+
   function renderDay(date: string) {
     if (!zone || !estimates) return null;
     const dayRecords = records.filter((record) => record.date === date);
@@ -259,10 +563,21 @@ export function TimesPage() {
                     <span>{noClockIn ? <span className="timesFlag timesFlag-red">No clock in</span> : "Not yet"}</span>
                   </div>
                 )}
+                {mine.length === 0 && noClockIn && !entry.removed && !ownerDecidesFor(profile, selectedStoreId, entry.staffId) && (
+                  <>
+                    {open?.kind === "add" && open.key === `${date}|${entry.staffId}` ? (
+                      renderAddForm(open.key, date, entry.staffId, entry.name.split(" ")[0]!, shift)
+                    ) : (
+                      <button type="button" className="linkButton timesLink" onClick={() => openForm({ kind: "add", key: `${date}|${entry.staffId}` })}>
+                        Add missing times
+                      </button>
+                    )}
+                  </>
+                )}
                 {mine.map((record) => {
                   const pay = recordPay(toPayRecord(record), decisions, estimates.nowMillis);
                   const flags = flagsOf(record, decisions);
-                  const made = decisions.filter((decision) => decision.timeId === record.timeId);
+                  const extra = mealBreakExtraOf(estimates.clocked, record.timeId);
                   return (
                     <div key={record.timeId} className="timesRecord">
                       <div className="timesRow">
@@ -278,20 +593,6 @@ export function TimesPage() {
                           ))}
                         </p>
                       )}
-                      {made.length < record.needsDecision.length && ownerDecidesFor(profile, selectedStoreId, record.staffId) && (
-                        <p className="timesDecision">{OWNER_DECIDES_WORDS}</p>
-                      )}
-                      {made.map((decision) => (
-                        <p key={decision.kind} className="timesDecision">
-                          {decidedWords(
-                            { kind: decision.kind, timeZone: zone, inAt: record.inAt, outAt: record.outAt, rosteredStartAt: record.rostered?.startAt ?? null, rosteredEndAt: record.rostered?.endAt ?? null },
-                            decision.choice,
-                            decision.finishAt,
-                          )}{" "}
-                          by {decision.decidedByEmail}
-                          {decision.reason ? `: ${decision.reason}` : ""}
-                        </p>
-                      ))}
                       <div className="timesRow">
                         <span className="timesLabel">Paid</span>
                         <span className={pay.status === "paid" ? "timesPaid" : "timesWaiting"}>
@@ -300,6 +601,15 @@ export function TimesPage() {
                             : WAITING_WORDS[pay.status]}
                         </span>
                       </div>
+                      {extra && storeCostable && (
+                        <div className="timesRow">
+                          <span className="timesLabel">Meal break extra</span>
+                          <span>
+                            {mealBreakExtraWords(extra)}, {formatCents(extra.cents)}, included in the estimate
+                          </span>
+                        </div>
+                      )}
+                      {renderRecordActions(record)}
                     </div>
                   );
                 })}
@@ -409,10 +719,33 @@ export function TimesPage() {
 
           {ready && zone && (
             <>
+              {staleWords && (
+                <p className="bannerProblem" role="alert">
+                  {staleWords}
+                </p>
+              )}
+              {load.times?.rosterLocked && <p className="timesQuiet">This week's roster is locked. Clock times can still be corrected, and every change is kept in History.</p>}
+              {canAddTimes && addablePeople.length > 0 && (
+                <div className="timesAddAny">
+                  {open?.kind === "add" && open.key === ANY_PERSON ? (
+                    renderAddForm(ANY_PERSON, firstAddDay, null, null, undefined)
+                  ) : (
+                    <button
+                      type="button"
+                      className="secondaryButton"
+                      onClick={() => {
+                        setAddPersonId("");
+                        openForm({ kind: "add", key: ANY_PERSON });
+                      }}
+                    >
+                      Add missing times
+                    </button>
+                  )}
+                </div>
+              )}
               {waitingCount > 0 && (
                 <p className="bannerNotice">
-                  {waitingCount === 1 ? "1 clock time needs" : `${waitingCount} clock times need`} a decision.{" "}
-                  <Link to="/inbox">Open the inbox</Link>
+                  {waitingCount === 1 ? "1 clock time needs" : `${waitingCount} clock times need`} an answer. Answer below, or <Link to="/inbox">open the inbox</Link>
                 </p>
               )}
               {rosterWords !== "" && <p className="timesQuiet">{rosterWords}</p>}
@@ -422,7 +755,7 @@ export function TimesPage() {
                     <p className="timesQuiet">Today and later days use the roster until people clock in, so the two estimates only differ by what has happened so far.</p>
                   )}
                   <p className="timesQuiet">
-                    Paid from the real clock times unless you chose otherwise in the inbox. Meal breaks are unpaid and rest breaks are paid. Clock ins with no
+                    Paid from the real clock times unless you chose otherwise. Meal breaks are unpaid and rest breaks are paid. Clock ins with no
                     shift cost nothing until approved, and a missing clock out until you set the finish.
                   </p>
                   {clockedPeople && clockedPeople.uncostedCount > 0 && (

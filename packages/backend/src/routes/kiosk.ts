@@ -55,6 +55,8 @@ import { pinMatches } from "../kiosk-secrets";
 import { queryAllPages } from "../query-pages";
 import { ID_PATTERN, readBody } from "../route-helpers";
 import { readStorePins, type KioskPinRecord } from "./kiosk-pins";
+import { mealBreakExtraFrom, questionsFor } from "@eebra/core/clock-corrections";
+import { readAnswers } from "../clock-records";
 import { buildNote, noteKeysOf, notePuts, notesForRecord } from "../clock-notes";
 
 const kioskRouteDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
@@ -98,7 +100,7 @@ kioskRouter.get("/me", async (_req, res) => {
 });
 
 export type PinCheck =
-  | { ok: true; staffId: string; displayName: string; fullName: string }
+  | { ok: true; staffId: string; displayName: string; fullName: string; isShiftworker: boolean }
   | { ok: false; status: number; body: Record<string, unknown> };
 
 type ItemKey = { PK: string; SK: string };
@@ -199,9 +201,9 @@ export async function checkKioskPin(kiosk: KioskContext, staffId: unknown, pin: 
 
   // Nobody to guess for: not counted, since there is no PIN to find (and the name list shows who has one)
   const staffLookup = await kioskRouteDocClient.send(
-    new GetCommand({ TableName: kioskRouteTableName, Key: { PK: partition, SK: `STAFF#${staffId}` }, ProjectionExpression: "staffId, fullName" }),
+    new GetCommand({ TableName: kioskRouteTableName, Key: { PK: partition, SK: `STAFF#${staffId}` }, ProjectionExpression: "staffId, fullName, isShiftworker" }),
   );
-  const person = staffLookup.Item as Pick<StaffRecord, "staffId" | "fullName"> | undefined;
+  const person = staffLookup.Item as Pick<StaffRecord, "staffId" | "fullName" | "isShiftworker"> | undefined;
   if (!person) return NO_PIN;
 
   const deviceClaim = await claimTry(deviceKey, DEVICE_LOCKOUT, now);
@@ -228,7 +230,7 @@ export async function checkKioskPin(kiosk: KioskContext, staffId: unknown, pin: 
       releaseTry(pinKey, { ...EMPTY_LOCKOUT, recentLocks: personClaim.before.recentLocks, firstLockAt: personClaim.before.firstLockAt }, personClaim.version),
       releaseTry(deviceKey, deviceClaim.before, deviceClaim.version),
     ]);
-    return { ok: true, staffId, displayName: kioskDisplayName(person.fullName), fullName: person.fullName };
+    return { ok: true, staffId, displayName: kioskDisplayName(person.fullName), fullName: person.fullName, isShiftworker: person.isShiftworker === true };
   }
 
   // A person held for the day goes to the manager's inbox, once, when the hold starts
@@ -292,7 +294,7 @@ export interface ClockRecord {
   outAt: string | null;
   // noClockOut: closed with no clock out (forgotten for 16 hours, or the person was deleted); outAt stays null
   status: "open" | "closed" | "noClockOut";
-  // Every tap, with the kiosk it came from, in order
+  // Every tap, with the kiosk it came from, in order. Empty on a record a manager added.
   punches: { action: SavedPunchAction; at: string; deviceId: string }[];
   // The roster shift at clock in (the roster as it stood then, draft or published), or null when unrostered
   rostered: RosteredMatch | null;
@@ -306,6 +308,10 @@ export interface ClockRecord {
   // The store's settings at clock in, so a later change never moves an old record
   earlyLateWindowMinutes: number;
   overstayMinutes: number;
+  // A manager added the whole record because nobody clocked in on a kiosk (missing on every other record)
+  addedBy?: { at: string; byUserId: string; byEmail: string; reason: string };
+  // Goes up with every change around the record (a tap, a correction, an answer), so two at once are never both saved.
+  // The times above are what the kiosk saved and are never changed by a manager: clock-records.ts reads corrections.
   version: number;
   createdAt: string;
   updatedAt: string;
@@ -413,7 +419,8 @@ async function readRecentClockOut(kiosk: KioskContext, staffId: string, zone: St
     found.push(...((page.Items ?? []) as ClockRecord[]));
   }
   const recent = found
-    .filter((record) => record.outAt !== null && now - Date.parse(record.outAt) <= RECENT_OUT_MINUTES * 60000)
+    // The times the kiosk saved, since this answers a tap. A record a manager added was never one.
+    .filter((record) => !record.addedBy && record.outAt !== null && now - Date.parse(record.outAt) <= RECENT_OUT_MINUTES * 60000)
     .sort((left, right) => Date.parse(right.outAt!) - Date.parse(left.outAt!));
   return recent[0] ?? null;
 }
@@ -446,7 +453,7 @@ async function readOpenRecord(storeId: string, staffId: string): Promise<ClockRe
 
 // The person's roster shifts on the store days a clock in now could belong to (yesterday, today, tomorrow).
 // A published week holds them to its published copy (what they were told); see rosterCandidateFor.
-async function readNearbyShifts(kiosk: KioskContext, staffId: string, zone: StoreTimeZone, now: number): Promise<RosteredCandidate[]> {
+export async function readNearbyShifts(kiosk: Pick<KioskContext, "store" | "storeId">, staffId: string, zone: StoreTimeZone, now: number): Promise<RosteredCandidate[]> {
   const weekStartDay = kiosk.store.weekStartDay ?? 1;
   const partition = `STORE#${kiosk.storeId}`;
   const days = candidateDates(zone, now).map((date) => ({ date, weekStart: weekStartFor(date, weekStartDay) }));
@@ -695,12 +702,13 @@ kioskRouter.post("/clock", async (req, res) => {
     next.outAt = plan.outAt;
     next.status = "closed";
     next.lateFinishMinutes = current.rostered ? lateFinishMinutes(plan.outAt, current.rostered.endAt) : null;
-    next.needsDecision = decisionsNeeded(
-      { inAt: current.inAt, outAt: plan.outAt, rosteredStartAt: current.rostered?.startAt ?? null, rosteredEndAt: current.rostered?.endAt ?? null },
-      current.earlyLateWindowMinutes,
-    );
-    // A late finish is new at clock out; anything noted at clock in already has its note
-    closeNotes = notesForRecord(next, next.needsDecision.filter((kind) => !current.needsDecision.includes(kind)), nowIso);
+    // Whether they missed a meal break depends on what is paid, so an answer already given while they worked counts
+    const awardCode = kiosk.store.awardCode ?? null;
+    const answers = awardCode === null ? [] : await readAnswers(current);
+    next.needsDecision = questionsFor(next, answers, { awardCode, windowMinutes: current.earlyLateWindowMinutes, isShiftworker: check.isShiftworker }, now);
+    // A late finish or a missing meal break is new at clock out; anything noted at clock in already has its note
+    const gained = next.needsDecision.filter((kind) => !current.needsDecision.includes(kind));
+    closeNotes = notesForRecord(next, gained, nowIso, mealBreakExtraFrom(awardCode, next.inAt, plan.outAt));
     next.noteKeys = { ...(current.noteKeys ?? {}), ...noteKeysOf(closeNotes) };
   }
   const recordUpdate = {

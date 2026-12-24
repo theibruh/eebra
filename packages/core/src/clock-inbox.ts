@@ -12,7 +12,7 @@ import type { ClockBreak, DecisionKind } from "./clock-times.ts";
 
 // personHeld: a person locked out of the kiosk for the day after too many wrong PINs (no decision, a new PIN fixes it)
 export type NoteKind = DecisionKind | "personHeld";
-export const NOTE_KINDS: readonly NoteKind[] = ["earlyStart", "lateFinish", "unrostered", "missingClockOut", "personHeld"];
+export const NOTE_KINDS: readonly NoteKind[] = ["earlyStart", "lateFinish", "unrostered", "missingClockOut", "noMealBreak", "personHeld"];
 
 // PK STORE#<storeId>, SK NOTE#<createdAt>#<noteId>. Written once when the thing happened, never reworded.
 // A note that needs a decision carries GSI1PK DECIDE#<storeId> until it is decided, so the waiting ones are one
@@ -43,6 +43,15 @@ export interface ClockNoteRecord {
   resolvedByEmail?: string;
   resolvedChoice?: DecisionChoice;
   resolvedFinishAt?: string | null;
+  // The answer was changed after it was first made
+  resolvedChanged?: boolean;
+  // The clock times were corrected after this note was written, so what it says about them is history
+  correctedAt?: string;
+  // A later answer made the question go away (someone's hours weren't approved, so their break no longer matters)
+  closedUnasked?: boolean;
+  // noMealBreak only: when the award's extra started, or null when none is owed on this shift
+  extraFromAt?: string | null;
+  extraPercent?: number | null;
   GSI1PK?: string;
   GSI1SK?: string;
 }
@@ -60,7 +69,7 @@ export function decisionGsiKey(storeId: string): string {
 
 // Decisions
 
-export type DecisionChoice = "clockIn" | "clockOut" | "rostered" | "approve" | "reject" | "setFinish";
+export type DecisionChoice = "clockIn" | "clockOut" | "rostered" | "approve" | "reject" | "setFinish" | "notGiven" | "declined";
 
 export const DECISION_CHOICES: Record<DecisionKind, readonly DecisionChoice[]> = {
   // Pay from the real clock in, or from the rostered start
@@ -69,6 +78,9 @@ export const DECISION_CHOICES: Record<DecisionKind, readonly DecisionChoice[]> =
   lateFinish: ["clockOut", "rostered"],
   unrostered: ["approve", "reject"],
   missingClockOut: ["setFinish"],
+  // It wasn't given (any extra the award pays is owed), or it was offered and they chose not to take it (no extra).
+  // "They had one" is not a decision: it is a correction that adds the break.
+  noMealBreak: ["notGiven", "declined"],
 };
 
 export function isDecisionKind(raw: unknown): raw is DecisionKind {
@@ -77,7 +89,7 @@ export function isDecisionKind(raw: unknown): raw is DecisionKind {
 
 // A reason is needed whenever the choice pays less than the clock shows, or sets a time the clock never saved
 export function reasonNeeded(choice: DecisionChoice): boolean {
-  return choice === "rostered" || choice === "reject" || choice === "setFinish";
+  return choice === "rostered" || choice === "reject" || choice === "setFinish" || choice === "declined";
 }
 
 export interface ClockDecisionInput {
@@ -92,7 +104,7 @@ export interface ClockDecisionInput {
 export type ClockDecisionReading = { ok: true; input: ClockDecisionInput } | { ok: false; message: string };
 
 export function readClockDecision(body: Record<string, unknown>): ClockDecisionReading {
-  if (!isDecisionKind(body.kind)) return { ok: false, message: "Kind must be earlyStart, lateFinish, unrostered or missingClockOut" };
+  if (!isDecisionKind(body.kind)) return { ok: false, message: "Kind must be earlyStart, lateFinish, unrostered, missingClockOut or noMealBreak" };
   const kind = body.kind;
   const choices = DECISION_CHOICES[kind];
   if (typeof body.choice !== "string" || !(choices as readonly string[]).includes(body.choice)) {
@@ -186,7 +198,8 @@ function minutesWords(minutes: number): string {
 }
 
 export interface NoteChoice {
-  choice: DecisionChoice;
+  // hadBreak: they had one, so the break is added to the clock times
+  choice: DecisionChoice | "hadBreak";
   label: string;
 }
 
@@ -204,7 +217,7 @@ function firstName(fullName: string): string {
 }
 
 // What a note says, worked out when read so wording fixes reach old notes too
-export function noteWords(note: Pick<ClockNoteRecord, "kind" | "fullName" | "timeZone" | "inAt" | "outAt" | "rosteredStartAt" | "rosteredEndAt" | "minutes" | "createdAt">): NoteWords {
+export function noteWords(note: Pick<ClockNoteRecord, "kind" | "fullName" | "timeZone" | "inAt" | "outAt" | "rosteredStartAt" | "rosteredEndAt" | "minutes" | "createdAt" | "extraFromAt" | "extraPercent">): NoteWords {
   const zone = note.timeZone;
   const name = firstName(note.fullName);
   if (note.kind === "earlyStart" && note.inAt && note.rosteredStartAt) {
@@ -256,6 +269,22 @@ export function noteWords(note: Pick<ClockNoteRecord, "kind" | "fullName" | "tim
       choices: [{ choice: "setFinish", label: "Set finish time" }],
     };
   }
+  if (note.kind === "noMealBreak" && note.inAt) {
+    const extra = note.extraFromAt
+      ? `The award pays an extra ${note.extraPercent ?? 50}% from ${timeWords(zone, note.extraFromAt)} when the break isn't given. It is counted until you answer.`
+      : "The award says they should get one, with no extra pay when they don't.";
+    return {
+      title: `${name} has no meal break for ${dayWords(localMomentIn(zone, Date.parse(note.inAt)).date)}`,
+      detail: `Worked ${timeWords(zone, note.inAt)}${note.outAt ? ` to ${timeWords(zone, note.outAt)}` : ""} with no meal break of 30 minutes clocked`,
+      question: "Did they have a meal break?",
+      hint: `${extra} Ask them before you answer.`,
+      choices: [
+        { choice: "hadBreak", label: "They had one" },
+        { choice: "notGiven", label: "It wasn't given" },
+        { choice: "declined", label: "They chose not to take it" },
+      ],
+    };
+  }
   if (note.kind === "personHeld") {
     return {
       title: `${name} was locked out of the kiosk`,
@@ -286,6 +315,8 @@ export function decidedWords(
   if (choice === "rostered") return note.kind === "lateFinish" ? `Paid to ${at(note.rosteredEndAt)}` : `Paid from ${at(note.rosteredStartAt)}`;
   if (choice === "approve") return "Approved";
   if (choice === "reject") return "Not approved";
+  if (choice === "notGiven") return "Meal break wasn't given";
+  if (choice === "declined") return "Meal break offered, they chose not to take it";
   return finishAt ? `Finish set to ${momentWords(zone, finishAt)}` : "Finish set";
 }
 

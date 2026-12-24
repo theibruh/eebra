@@ -209,10 +209,11 @@ type Add = (warning: Omit<RosterWarning, "staffId">) => void;
 
 // Retail Table 3 and 16.5(c): more than 5 hours worked needs a 30 minute unpaid meal break, 10 hours or
 // more needs two. Fast Food Table 2 and 14.5(c): 5 hours or more. Restaurant Table 2: 5 hours or more.
-// Hospitality Table 2: more than 6 hours.
-function checkMealBreak(awardCode: AwardCode, person: RosterRulesPerson, shift: PlacedShift, add: Add): void {
-  if (awardCode === RETAIL && person.isShiftworker) return;
-  const worked = shift.workedMinutes;
+// Hospitality Table 2: more than 6 hours. Null when a shift this long needs none.
+// The roster warning and the inbox note about a shift worked with no meal break both ask here.
+export function mealBreakNeededFor(awardCode: AwardCode, isShiftworker: boolean, workedMinutes: number): { neededMinutes: number; clause: string } | null {
+  if (awardCode === RETAIL && isShiftworker) return null;
+  const worked = workedMinutes;
   let neededMinutes = 0;
   let clause = "";
   if (awardCode === RETAIL) {
@@ -229,7 +230,14 @@ function checkMealBreak(awardCode: AwardCode, person: RosterRulesPerson, shift: 
     clause = "MA000009 16.2 Table 2, 16.5";
     if (worked > 360) neededMinutes = 30;
   }
-  if (neededMinutes === 0 || shift.unpaidBreakMinutes >= neededMinutes) return;
+  return neededMinutes === 0 ? null : { neededMinutes, clause };
+}
+
+function checkMealBreak(awardCode: AwardCode, person: RosterRulesPerson, shift: PlacedShift, add: Add): void {
+  const worked = shift.workedMinutes;
+  const needed = mealBreakNeededFor(awardCode, person.isShiftworker, worked);
+  if (!needed || shift.unpaidBreakMinutes >= needed.neededMinutes) return;
+  const { neededMinutes, clause } = needed;
 
   let text: string;
   if (neededMinutes === 60) {

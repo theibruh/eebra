@@ -344,7 +344,8 @@ export function candidateDates(zone: StoreTimeZone, nowMillis: number): string[]
 // Early and late
 
 // missingClockOut: the record was closed with no clock out (forgotten, or the person was deleted), so a manager sets the finish
-export type DecisionKind = "earlyStart" | "lateFinish" | "unrostered" | "missingClockOut";
+// noMealBreak: long enough for the award to require a meal break, and none was clocked (clock-corrections.ts works it out)
+export type DecisionKind = "earlyStart" | "lateFinish" | "unrostered" | "missingClockOut" | "noMealBreak";
 
 // Whole minutes the clock in was before the rostered start (0 when on time or late)
 export function earlyStartMinutes(inAt: string, rosteredStartAt: string): number {

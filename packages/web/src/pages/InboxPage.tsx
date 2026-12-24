@@ -1,16 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { AppFrame } from "../components/AppFrame";
+import { ClockAnswerForm } from "../components/ClockForms";
 import { FirstTimeTip } from "../components/FirstTimeTip";
 import { useFirstTip } from "../hooks/use-first-tip";
 import { useOwnerStores } from "../hooks/use-owner-stores";
 import {
-  ApiRejection,
   announceInboxChange,
-  decideClockTime,
   fetchInbox,
   markNotesRead,
-  type ClockDecisionChoice,
+  type ClockAnswerChoice,
   type ClockDecisionKind,
   type InboxNote,
   type InboxPayload,
@@ -24,10 +23,7 @@ type Filter = "waiting" | "all";
 type LoadPhase = "loading" | "ready" | "failed";
 
 // A choice waiting for "Yes, save": which note and which choice
-type Pending = { noteId: string; choice: ClockDecisionChoice; label: string } | null;
-
-// Choices that pay less than the clock shows, or set a time it never saved, need a reason (the API refuses otherwise)
-const REASON_CHOICES: ReadonlySet<ClockDecisionChoice> = new Set(["rostered", "reject", "setFinish"]);
+type Pending = { noteId: string; choice: ClockAnswerChoice; label: string } | null;
 
 function describeFailure(caught: unknown): string {
   return caught instanceof Error ? caught.message : "Something went wrong.";
@@ -45,16 +41,8 @@ function whenWords(iso: string, timeZone: string): string {
   }
 }
 
-// The store's own date and time of a moment, for the finish time fields
-function localParts(iso: string, timeZone: string): { date: string; time: string } {
-  const parts = new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone })
-    .formatToParts(new Date(iso))
-    .reduce<Record<string, string>>((all, part) => ({ ...all, [part.type]: part.value }), {});
-  return { date: `${parts.year}-${parts.month}-${parts.day}`, time: `${parts.hour}:${parts.minute}` };
-}
-
 // Clock time questions from the kiosk: early starts, late finishes, clock ins with no shift, forgotten clock outs,
-// kiosk lockouts, and who is still clocked in past their finish. Each answer is saved with the person's name.
+// missing meal breaks, kiosk lockouts, and who is still clocked in past their finish. Each answer is saved with the person's name.
 export function InboxPage() {
   const { phase, failure, profile, stores, retry } = useOwnerStores();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -73,10 +61,6 @@ export function InboxPage() {
   const loadSeq = useRef(0);
 
   const [pending, setPending] = useState<Pending>(null);
-  const [reasonText, setReasonText] = useState("");
-  const [finishDate, setFinishDate] = useState("");
-  const [finishTime, setFinishTime] = useState("");
-  const [working, setWorking] = useState(false);
   const [rowProblem, setRowProblem] = useState("");
 
   // Links such as /inbox?store=ID open on that store, then the address is cleared
@@ -114,10 +98,10 @@ export function InboxPage() {
   }, [phase, attempt]);
 
   // Coming back to the tab asks again, so an answer from another manager shows up (iPhones often send only
-  // visibilitychange). Never while a choice is open or saving.
+  // visibilitychange). Never while a choice is open.
   useEffect(() => {
     function handleVisible() {
-      if (document.visibilityState === "visible" && !working && pending === null) setAttempt((count) => count + 1);
+      if (document.visibilityState === "visible" && pending === null) setAttempt((count) => count + 1);
     }
     window.addEventListener("focus", handleVisible);
     document.addEventListener("visibilitychange", handleVisible);
@@ -125,7 +109,7 @@ export function InboxPage() {
       window.removeEventListener("focus", handleVisible);
       document.removeEventListener("visibilitychange", handleVisible);
     };
-  }, [working, pending]);
+  }, [pending]);
 
   const notes = (inbox?.notes ?? [])
     .filter((note) => !storeFilter || note.storeId === storeFilter)
@@ -162,49 +146,15 @@ export function InboxPage() {
 
   const tip = useFirstTip(loadPhase === "ready" ? profile : null, [{ id: "inboxDecide", when: waiting.length > 0 }]);
 
-  function openChoice(note: InboxNote, choice: ClockDecisionChoice, label: string) {
+  function openChoice(note: InboxNote, choice: ClockAnswerChoice, label: string) {
     setRowProblem("");
-    setReasonText("");
-    setFinishDate(choice === "setFinish" && note.inAt ? localParts(note.inAt, note.timeZone).date : "");
-    setFinishTime("");
     setPending({ noteId: note.noteId, choice, label });
   }
 
-  async function saveChoice(note: InboxNote) {
-    if (!pending || !note.time) return;
-    const reason = reasonText.trim();
-    if (REASON_CHOICES.has(pending.choice) && reason.length === 0) {
-      setRowProblem("Write a reason. It is kept on record with your name.");
-      return;
-    }
-    if (pending.choice === "setFinish" && (!finishDate || !finishTime)) {
-      setRowProblem("Pick the day and time they finished.");
-      return;
-    }
-    setWorking(true);
-    setRowProblem("");
-    try {
-      await decideClockTime(note, {
-        kind: note.kind as ClockDecisionKind,
-        choice: pending.choice,
-        ...(reason ? { reason } : {}),
-        ...(pending.choice === "setFinish" ? { finishDate, finishTime } : {}),
-      });
-      setDecidedIds((current) => new Set([...current, note.noteId]));
-      setPending(null);
-      announceInboxChange();
-      setAttempt((count) => count + 1);
-    } catch (caught) {
-      setRowProblem(describeFailure(caught));
-      // Someone else decided it, or it no longer needs this: show what is saved now, with the message above the list
-      if (caught instanceof ApiRejection && (caught.statusCode === 409 || caught.statusCode === 404)) {
-        setPending(null);
-        announceInboxChange();
-        setAttempt((count) => count + 1);
-      }
-    } finally {
-      setWorking(false);
-    }
+  function reload() {
+    setPending(null);
+    announceInboxChange();
+    setAttempt((count) => count + 1);
   }
 
   const subtitle = loadPhase === "ready" && inbox ? (waitingTotal === 0 ? "Nothing waiting for you" : `${waitingTotal} waiting for a decision`) : "";
@@ -236,7 +186,7 @@ export function InboxPage() {
       {phase === "ready" && inbox && (
         <div className="inboxPage">
           {tip.tipId === "inboxDecide" && (
-            <FirstTimeTip onDismiss={tip.dismiss}>Clock in questions land here. Your answer is saved with your name and can't be changed</FirstTimeTip>
+            <FirstTimeTip onDismiss={tip.dismiss}>Clock in questions land here. Your answer is saved with your name. Change it later on the Clock times page</FirstTimeTip>
           )}
 
           <div className="storeToolbar">
@@ -291,7 +241,7 @@ export function InboxPage() {
           {shown.length === 0 && (
             <section className="readCard">
               <h2 className="cardTitle">{filter === "waiting" ? "Nothing waiting" : "Nothing here yet"}</h2>
-              <p>Early clock ins, late finishes, clock ins with no shift and forgotten clock outs show here for you to decide.</p>
+              <p>Early clock ins, late finishes, clock ins with no shift, forgotten clock outs and missing meal breaks show here for you to decide.</p>
             </section>
           )}
 
@@ -321,7 +271,7 @@ export function InboxPage() {
                   {note.resolved && (
                     <p className="inboxResolved">
                       {note.resolved.words}
-                      {note.resolved.byEmail ? `, by ${note.resolved.byEmail}` : ""} on {whenWords(note.resolved.at, note.timeZone)}. Saved and can't be changed
+                      {note.resolved.byEmail ? `, by ${note.resolved.byEmail}` : ""} on {whenWords(note.resolved.at, note.timeZone)}
                     </p>
                   )}
 
@@ -344,7 +294,6 @@ export function InboxPage() {
                             key={option.choice}
                             type="button"
                             className={index === 0 ? "primaryButton" : "secondaryButton"}
-                            disabled={working}
                             onClick={() => openChoice(note, option.choice, option.label)}
                           >
                             {option.label}
@@ -355,56 +304,33 @@ export function InboxPage() {
                   )}
 
                   {note.waiting && note.time && active !== null && (
-                    <div className="requestForm requestInlineForm">
-                      <p className="inboxQuestion">
-                        {active.choice === "setFinish" ? `When did ${note.fullName.split(" ")[0]} finish?` : `${active.label}?`} This is saved with your name and can't be changed.
-                      </p>
-                      {active.choice === "setFinish" && (
-                        <div className="inboxFinishFields">
-                          <label>
-                            <span className="fieldLabel">Day</span>
-                            <input type="date" className="textField" value={finishDate} disabled={working} onChange={(event) => setFinishDate(event.target.value)} />
-                          </label>
-                          <label>
-                            <span className="fieldLabel">Finish time</span>
-                            <input type="time" className="textField" value={finishTime} disabled={working} onChange={(event) => setFinishTime(event.target.value)} />
-                          </label>
-                        </div>
-                      )}
-                      <label className="fieldLabel" htmlFor={`reason-${note.noteId}`}>
-                        {REASON_CHOICES.has(active.choice) ? "Reason (needed, kept on record)" : "Note (optional, kept on record)"}
-                      </label>
-                      <textarea
-                        id={`reason-${note.noteId}`}
-                        className="textField"
-                        rows={2}
-                        maxLength={200}
-                        value={reasonText}
-                        disabled={working}
-                        onChange={(event) => setReasonText(event.target.value)}
-                      />
-                      {rowProblem && (
-                        <p className="bannerProblem" role="alert">
-                          {rowProblem}
-                        </p>
-                      )}
-                      <div className="requestActions">
-                        <button type="button" className="primaryButton" disabled={working} onClick={() => void saveChoice(note)}>
-                          {working ? "Saving" : "Yes, save"}
-                        </button>
-                        <button
-                          type="button"
-                          className="secondaryButton"
-                          disabled={working}
-                          onClick={() => {
-                            setPending(null);
-                            setRowProblem("");
-                          }}
-                        >
-                          Back
-                        </button>
-                      </div>
-                    </div>
+                    <ClockAnswerForm
+                      key={active.choice}
+                      place={{ storeId: note.storeId, ...note.time }}
+                      kind={note.kind as ClockDecisionKind}
+                      choice={active.choice}
+                      label={active.label}
+                      name={note.fullName.trim().split(/\s+/)[0] || "them"}
+                      timeZone={note.timeZone}
+                      inAt={note.inAt}
+                      replaces={null}
+                      onSaved={() => {
+                        setDecidedIds((current) => new Set([...current, note.noteId]));
+                        reload();
+                      }}
+                      onCancel={() => setPending(null)}
+                      onStale={(message) => {
+                        // Someone else answered it, or it no longer needs this: show what is saved now
+                        setRowProblem(message);
+                        reload();
+                      }}
+                    />
+                  )}
+
+                  {note.time && active === null && (
+                    <Link className="inboxTimesLink" to={`/times?store=${encodeURIComponent(note.storeId)}&week=${note.time.date}`}>
+                      {note.waiting ? "Open clock times" : "Open clock times to change this"}
+                    </Link>
                   )}
                 </li>
               );

@@ -161,7 +161,9 @@ describe("clock time inbox and decisions", () => {
     assert.equal(decisions.length, 1);
     assert.equal(decisions[0]!.choice, "rostered");
     assert.equal(decisions[0]!.reason, "Came early for a coffee, no work");
-    assert.deepEqual(timeRecord(), before, "the clock record is never changed by a decision");
+    const afterwards = timeRecord();
+    assert.deepEqual({ ...afterwards, version: before.version, updatedAt: before.updatedAt }, before, "nothing the kiosk saved is changed by a decision");
+    assert.equal(afterwards.version, (before.version as number) + 1);
     const note = notes()[0]!;
     assert.ok(note.resolvedAt);
     assert.equal(note.GSI1PK, undefined);
@@ -177,6 +179,25 @@ describe("clock time inbox and decisions", () => {
     const today = new Date().toISOString().slice(0, 10);
     const attention = await call("GET", `/attention?today=${today}`, { token: world.a.owner.token });
     assert.equal(attention.body.stores.find((entry: { storeId: string }) => entry.storeId === world.storeA1).pendingClockDecisions, 0);
+  });
+
+  it("notes a missing meal break at clock out when the store's award requires one, and never without an award", async () => {
+    for (const awardCode of ["MA000009", null]) {
+      resetWorld();
+      world = buildWorld();
+      dynamo.put({ ...dynamo.get(`ORG#${world.a.orgId}`, `STORE#${world.storeA1}`)!, jurisdiction: "NSW", awardCode });
+      const key = await makeKiosk();
+      await setPin(world.staffA1);
+      assert.equal((await clock(key, "clockIn")).status, 201);
+      // Clocked in 7 hours ago, approved while they were still working
+      const open = timeRecord();
+      assert.equal((await call("POST", decisionPath(open), { token: world.managerA1.token, body: { kind: "unrostered", choice: "approve" } })).status, 201);
+      dynamo.put({ ...timeRecord(), inAt: new Date(Date.now() - 7 * 60 * MINUTE).toISOString() });
+      assert.equal((await clock(key, "clockOut")).status, 200);
+      const kinds = notes().map((note) => note.kind).sort();
+      assert.deepEqual(kinds, awardCode ? ["noMealBreak", "unrostered"] : ["unrostered"]);
+      assert.deepEqual(timeRecord().needsDecision, awardCode ? ["unrostered", "noMealBreak"] : ["unrostered"]);
+    }
   });
 
   it("lets only one of two managers deciding at the same moment win", async () => {

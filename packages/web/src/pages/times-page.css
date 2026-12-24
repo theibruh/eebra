@@ -33,6 +33,13 @@
 .timesFlag-red { color: var(--danger-text); background: #fbe9ec; }
 .timesFlag-teal { color: var(--teal); }
 .timesDecision { margin: 2px 0; font-size: 14px; color: var(--text-secondary); }
+/* Links lined up with the text above them, the tap area stays full height */
+.timesLink { padding: 0; margin-right: 12px; text-align: left; }
+.timesActions { gap: 0 var(--gap-sm); }
+.timesQuestion { display: grid; gap: 6px; margin: 6px 0; }
+.timesQuestionText { margin: 0; font-weight: 600; }
+.timesQuestion .fieldHint { margin: 0; }
+.timesAddAny { margin-bottom: var(--gap-sm); }
 .timesCostCard { text-align: right; }
 .timesCostLabel { margin: 0; font-size: 13px; color: var(--text-secondary); }
 .timesCostValue { margin: 2px 0; font-size: 24px; font-weight: 700; font-family: var(--font-brand); }

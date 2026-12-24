@@ -14,7 +14,7 @@
 // and people Eebra can't cost go as plain hours with the reason. The same rows are what a later Xero export sends.
 
 import type { WeekShiftCost } from "./awards/week-cost.ts";
-import { costClockedWeek, recordPay, type ClockedShift, type ClockedWeekCost, type PayClockRecord, type PayDecision, type RosterTicks } from "./clock-pay.ts";
+import { costClockedWeek, mealBreakExtraWords, recordPay, type ClockedShift, type ClockedWeekCost, type PayClockRecord, type PayDecision, type RosterTicks } from "./clock-pay.ts";
 import { localMomentIn, type StoreTimeZone } from "./kiosk.ts";
 import { costRosterWeek, shiftKey, type PersonCost, type RosterCost, type RosterCostInput, type RosterCostShift } from "./roster-cost.ts";
 import { addDays, isCalendarDate, isWithinWeek, weekStartFor } from "./roster-week.ts";
@@ -118,7 +118,7 @@ export function costReportWeeks(input: ReportInput): ReportWeek[] {
     const finished = today !== null && weekEnd < today && !stillIn && !(clocked?.usesRosterForLaterDays ?? false);
     const rosterShifts = input.shifts.filter((shift) => isWithinWeek(shift.date, weekStart));
     // Rostered days (person and date) with a clock record, so a rostered shift nobody clocked in for can be told apart
-    const clockedDays = new Set(input.records.flatMap((record) => (record.rostered ? [`${record.staffId}|${record.rostered.date}`] : [])));
+    const clockedDays = new Set(input.records.flatMap((record) => (record.rostered && !record.notWorked ? [`${record.staffId}|${record.rostered.date}`] : [])));
     const noClockIn = new Set(
       rosterShifts.filter((shift) => isWorkedShift(shift) && !clockedDays.has(`${shift.staffId}|${shift.date}`)).map((shift) => shift.staffId),
     );
@@ -132,10 +132,12 @@ interface Slice {
   hours: number;
   cents: number;
   superCents: number;
+  // The part of cents that is the extra for a late or missed meal break (clocked times only, never a roster)
+  mealBreakCents: number;
 }
 
 function emptySlice(): Slice {
-  return { hours: 0, cents: 0, superCents: 0 };
+  return { hours: 0, cents: 0, superCents: 0, mealBreakCents: 0 };
 }
 
 // What a costed person's week puts inside the range: shifts and leave by their date, allowances by their date (or
@@ -151,6 +153,10 @@ function personSlice(cost: RosterCost, person: PersonCost & { status: "costed" }
     if (!inRange(date)) continue;
     slice.cents += shift.totalCents;
     slice.hours += shift.ordinaryHours + shift.overtimeHours;
+  }
+  // Already inside each shift's total: counted again here only to be shown
+  for (const shift of person.result.shifts) {
+    if (inRange(shift.shift.shiftDate)) slice.mealBreakCents += shift.mealBreakPenalty?.cents ?? 0;
   }
   for (const [key, absence] of cost.absences) {
     const [date, staffId] = key.split("|") as [string, string];
@@ -222,6 +228,7 @@ function addSlice(into: Slice, more: Slice): void {
   into.hours += more.hours;
   into.cents += more.cents;
   into.superCents += more.superCents;
+  into.mealBreakCents += more.mealBreakCents;
 }
 
 // The weeks' costs cut to the range, per person and for the store, rostered and clocked side by side
@@ -271,7 +278,7 @@ export function summarisePeriod(weeks: readonly ReportWeek[], range: ReportRange
         if (person?.status === "costed") {
           slice = personSlice(cost, person, week.weekEnd, range);
         } else {
-          slice = { hours: plainHours(shifts, staffId, range), cents: 0, superCents: 0 };
+          slice = { ...emptySlice(), hours: plainHours(shifts, staffId, range) };
           if (slice.hours > 0) {
             const target = entry(staffId);
             target.costed = false;
@@ -313,7 +320,7 @@ function clockedSideShifts(week: ReportWeek): RosterCostShift[] {
 
 // The worked hours export
 
-export type ExportRowKind = "hours" | "adjustment" | "allowance" | "leave" | "guaranteedHours" | "notCosted";
+export type ExportRowKind = "hours" | "mealBreak" | "adjustment" | "allowance" | "leave" | "guaranteedHours" | "notCosted";
 
 export interface ExportRow {
   weekStart: string;
@@ -327,7 +334,7 @@ export interface ExportRow {
   percent: number | null;
   baseHourlyCents: number | null;
   hours: number | null;
-  // Allowances only: the amount to pay
+  // Allowances, the meal break extra and adjustments: the amount to pay
   amountCents: number | null;
   // Hours rows only: what Eebra estimates the row pays, so the totals can be checked against payroll
   estimateCents: number | null;
@@ -360,6 +367,7 @@ interface PayTypeRow {
 // its hours at its own percent. The engine takes the whole break off at the lowest percent, so when the break is
 // longer than the lowest row (or higher duties pay sits on the shift outside its pieces) the rows add up to a little
 // less than the shift's pay: `adjustmentCents` is that difference, exported as its own amount so nothing is lost.
+// The extra for a late or missed meal break is not in it: that is its own row.
 export function payTypeRows(shift: WeekShiftCost): { rows: PayTypeRow[]; adjustmentCents: number } {
   const groups = new Map<string, PayTypeRow>();
   for (const segment of shift.segments) {
@@ -383,7 +391,7 @@ export function payTypeRows(shift: WeekShiftCost): { rows: PayTypeRow[]; adjustm
   }
   const kept = rows.filter((row) => row.hours > HOURS_EPSILON);
   const keptCents = kept.reduce((sum, row) => sum + row.cents, 0);
-  return { rows: kept, adjustmentCents: shift.totalCents - keptCents };
+  return { rows: kept, adjustmentCents: shift.totalCents - (shift.mealBreakPenalty?.cents ?? 0) - keptCents };
 }
 
 function leftOutReason(week: ReportWeek): LeftOutReason | null {
@@ -434,6 +442,24 @@ export function payrollExport(weeks: readonly ReportWeek[], range: ReportRange):
             amountCents: null,
             estimateCents: row.cents,
             note,
+          });
+        }
+        const mealBreak = shiftCost.mealBreakPenalty;
+        if (mealBreak && mealBreak.cents !== 0) {
+          // An amount, not hours: these minutes are already in the hours rows, and a second lot of hours would make the
+          // person look like they worked longer
+          result.rows.push({
+            ...base,
+            date,
+            staffId,
+            kind: "mealBreak",
+            payType: mealBreak.reason === "late" ? "Late meal break extra" : "Missed meal break extra",
+            percent: mealBreak.percent,
+            baseHourlyCents: shiftCost.base.permanentHourlyCents,
+            hours: null,
+            amountCents: mealBreak.cents,
+            estimateCents: null,
+            note: `${note}. ${mealBreakExtraWords(mealBreak)}, on top of the hours`,
           });
         }
         if (split.adjustmentCents !== 0) {
@@ -604,6 +630,7 @@ export const COST_CSV_HEADER = [
   "Clocked hours",
   "Clocked estimate",
   "Clocked super",
+  "Clocked meal break extra",
   "Note",
 ] as const;
 
@@ -626,6 +653,7 @@ export function costCsv(period: PeriodCost, storeName: string, nameOf: (staffId:
     clocked ? hoursText(clocked.hours) : null,
     clocked && costed ? dollars(clocked.cents) : null,
     clocked && costed ? dollars(clocked.superCents) : null,
+    clocked && costed ? dollars(clocked.mealBreakCents) : null,
     note,
   ];
   for (const person of period.people) {
@@ -659,6 +687,7 @@ const COST_XLSX_COLUMNS: XlsxColumn[] = [
   { header: "Clocked hours", kind: "hours", width: 12 },
   { header: "Clocked cost", kind: "money", width: 14 },
   { header: "Clocked super", kind: "money", width: 14 },
+  { header: "Meal break extra (in clocked cost)", kind: "money", width: 18 },
   { header: "Note", kind: "note", width: 40 },
   { header: "Staff ID", kind: "text", width: 30 },
 ];
@@ -674,6 +703,7 @@ export function costXlsx(period: PeriodCost, storeName: string, nameOf: (staffId
     clocked ? hoursText(clocked.hours) : null,
     clocked && costed ? dollars(clocked.cents) : null,
     clocked && costed ? dollars(clocked.superCents) : null,
+    clocked && costed ? dollars(clocked.mealBreakCents) : null,
     note,
     staffId,
   ];

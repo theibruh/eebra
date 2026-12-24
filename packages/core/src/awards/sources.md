@@ -1619,7 +1619,7 @@ How Eebra applies it:
 1. Save the real server times of every clock in, break and clock out, never rounded and never edited.
 2. Pay from the real clock in and clock out by default.
 3. An early start or late finish past the store's window (default 10 minutes) goes to the manager's inbox: "Sam clocked in 9 minutes early. Pay from 8:51 or from 9:00?". The inbox says pay from 9:00 is only right if Sam wasn't asked to come in early and did no work (opening up, till counts, handover all count as work).
-4. The decision is a separate record (who, when, which choice), never edited or replaced. As built (24 Dec 2026) there is one decision per kind per record and no way to correct one yet; a later "correct a decision" feature would add a new linked record, never change the first. The raw times stay untouched.
+4. The decision is a separate record (who, when, which choice), never edited. Changing one adds a new numbered answer with a reason beside it, and the latest counts. Wrong or missing times are fixed the same way (reg 3.44): a correction with who, when, why and the times before is added, and what the kiosk saved stays untouched (`@eebra/core/clock-corrections`).
 5. Records are kept 7 years (see security backlog 25) and are exportable for the employee or an inspector (Ticket 10).
 
 Clocked hours into the wage estimate (Ticket 8 part D, 24 Dec 2026, `@eebra/core/clock-pay`):
@@ -1650,7 +1650,7 @@ Readings:
 - **Rostered outside the window (Restaurant).** Rostered past 6 hours with no 16.4 agreement: due at 6 hours (past 6.5 with one: at 6.5). Read strictly neither 16.5 nor 16.6 pays, so this is the reading that never underpays. A rostered time in the first hour counts as no rostered time.
 - **Short shifts.** Restaurant 16.5 has no minimum length, so someone sent home after 4 hours whose rostered break had passed is paid from that time (Table 2 only gives a break from 5 hours; both checkers paid). Hospitality needs more than 6 hours worked, unpaid breaks not counted.
 - **Two blocks in a day.** A gap up to 60 minutes is a break inside one shift: from 30 minutes it is the meal break, shorter it is not and the extra runs through it. A longer gap starts a new shift with its own 6 hours. The awards don't say; this matches how the engine already tells a break from a split.
-- **"Does not allow."** The extra is for a break the employer did not allow. A clock can't show that, so it is paid unless a manager records that the break was offered and freely declined (`offeredAndDeclined`).
+- **"Does not allow."** The extra is for a break the employer did not allow. A clock can't show that, so it is paid unless a manager records that the break was offered and freely declined (`offeredAndDeclined`). In the app that is the "No meal break" question in the inbox: they had one (the break is added to the times), it wasn't given, or they chose not to take it (reason needed). The extra is counted until someone answers.
 - **Topped up minimum hours** are not worked and never earn it.
 - **Super.** The award text cannot answer it. Counted on minutes that are not overtime, like a penalty rate, not on overtime minutes. Not checked with the ATO.
 
