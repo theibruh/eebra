@@ -30,7 +30,7 @@ test("a tablet keeping a different time from the store is warned about before it
   const summer = Date.parse("2026-12-24T10:50:00.000Z");
   assert.equal(
     tabletTimeWarning({ jurisdiction: "QLD" }, 660, summer),
-    "This store is set to Queensland, so the kiosk will show Brisbane time, 8:50pm. This tablet says 9:50pm. If the store is in another state, change it on the Stores page first.",
+    "This store is set to Queensland, so the kiosk will show Brisbane time, 8:50pm. This tablet says 9:50pm. If the store is in another state, set it on the Stores page before anyone clocks in.",
   );
   assert.equal(tabletTimeWarning({ jurisdiction: "NSW" }, 660, summer), null);
   // Melbourne and Sydney keep the same time, so the wrong one of those two is not noticed here

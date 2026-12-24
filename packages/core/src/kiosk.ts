@@ -85,7 +85,7 @@ export function tabletTimeWarning(
   return (
     `This store is set to ${place}, so the kiosk will show ${zoneTimeWords(zone)}, ${formatClockTime(local.time)}. ` +
     `This tablet says ${clockTimeAtOffset(tabletOffsetMinutes, utcMillis)}. ` +
-    "If the store is in another state, change it on the Stores page first."
+    "If the store is in another state, set it on the Stores page before anyone clocks in."
   );
 }
 
