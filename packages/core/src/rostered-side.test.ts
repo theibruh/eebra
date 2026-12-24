@@ -99,5 +99,9 @@ test("the words say which roster was used", () => {
   assert.equal(rosterUsedWords([week("published"), week("draft", 0, false)]), "Rostered is the published roster, the one staff were shown.");
   assert.equal(rosterUsedWords([week("draft"), week("draft")]), "None of these rosters are published yet, so rostered uses the drafts.");
   assert.equal(rosterUsedWords([week("published"), week("draft")]), "Rostered is the published roster, except 1 week that isn't published yet, which uses its draft.");
+  assert.equal(
+    rosterUsedWords([week("published", 2), week("published")]),
+    "Rostered is the published roster, the one staff were shown. 2 roster changes in the weeks this period touches aren't published yet, so they aren't counted.",
+  );
   assert.equal(rosterUsedWords([week("published", 1, false)]), "1 roster change isn't published yet, so it isn't counted.");
 });

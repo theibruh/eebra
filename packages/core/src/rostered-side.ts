@@ -142,7 +142,9 @@ export function rosterUsedWords(weeks: readonly { source: RosterSource; changesN
   }
   const waiting = weeks.reduce((sum, week) => sum + week.changesNotCounted, 0);
   if (waiting > 0) {
-    sentences.push(`${waiting === 1 ? "1 roster change isn't" : `${waiting} roster changes aren't`} published yet, so ${waiting === 1 ? "it isn't" : "they aren't"} counted.`);
+    // A month counts whole weeks, so a change can sit just outside its days
+    const where = weeks.length > 1 ? " in the weeks this period touches" : "";
+    sentences.push(`${waiting === 1 ? `1 roster change${where} isn't` : `${waiting} roster changes${where} aren't`} published yet, so ${waiting === 1 ? "it isn't" : "they aren't"} counted.`);
   }
   return sentences.join(" ");
 }

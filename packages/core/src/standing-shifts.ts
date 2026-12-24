@@ -193,7 +193,7 @@ const FILL_SKIP_COUNT_WORDS: Record<FillSkipReason, string> = {
   past: "on a day already past",
   closed: "on a closed day",
   filled: "already filled",
-  today: "today (add it by hand if you need it)",
+  today: "today, already under way",
   templateRemoved: "with a deleted shift",
   dayOff: "on someone's rostered day off",
   timeOff: "on approved time off",

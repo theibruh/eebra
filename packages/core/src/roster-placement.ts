@@ -91,8 +91,10 @@ export function placementBlock(
     if (otherSpan.from < placed.to && placed.from < otherSpan.to) return { reason: "overlap" };
     if (isWithinWeek(other.date, week.weekStart)) weekMinutes += paidMinutesOf(other);
   }
-  if (person.maxWeeklyHours !== null && weekMinutes > person.maxWeeklyHours * 60) {
-    return { reason: "maxHours", wouldBeMinutes: weekMinutes, limitMinutes: person.maxWeeklyHours * 60 };
+  // Rounded: 16.1 hours times 60 isn't a whole number of minutes in floating point
+  const limitMinutes = person.maxWeeklyHours === null ? null : Math.round(person.maxWeeklyHours * 60);
+  if (limitMinutes !== null && weekMinutes > limitMinutes) {
+    return { reason: "maxHours", wouldBeMinutes: weekMinutes, limitMinutes };
   }
   return null;
 }
