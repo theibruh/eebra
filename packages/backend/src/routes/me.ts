@@ -5,6 +5,8 @@ import { BatchGetCommand, DynamoDBDocumentClient, GetCommand, QueryCommand, Upda
 import type { AuthenticatedContext, StaffLink } from "@eebra/core/types";
 import { isTipId } from "@eebra/core/first-time-help";
 import { isRemovedStore } from "@eebra/core/store-removal";
+import { readLiveStore } from "../live-stores";
+import { ID_PATTERN, readBody } from "../route-helpers";
 
 const meDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 const meTableName = process.env.EEBRA_TABLE_NAME!;
@@ -148,8 +150,11 @@ meRouter.get("/", async (req, res) => {
     ownerEmail,
     // Where they work as staff. Empty for owners and managers who don't also work shifts.
     staffPlaces,
-    // First time tips they dismissed, so a tip never shows again on any device
+    // First time tips they said "Got it" to, on any device. Those come back only as a short reminder.
     seenTips: authContext.seenTips,
+    // Settings page: whether tips show at all, and the store pages open on. A store since taken away is ignored by the pages.
+    showTips: authContext.showTips,
+    homeStoreId: authContext.homeStoreId,
   });
 });
 
@@ -191,4 +196,72 @@ meRouter.post("/seen-tips", async (req, res) => {
     if (!(err instanceof ConditionalCheckFailedException)) throw err;
   }
   res.status(204).end();
+});
+
+// The caller's own settings: { showTips?, homeStoreId?, restartTips? }. Every role has them, and nobody can change
+// anyone else's. restartTips forgets every "Got it", so tips and the Get started list show as they did the first time.
+meRouter.patch("/settings", async (req, res) => {
+  const authContext = req.auth!;
+  const body = readBody(req, res, ["showTips", "homeStoreId", "restartTips"]);
+  if (!body) return;
+  const { showTips, homeStoreId, restartTips } = body;
+  if (showTips !== undefined && typeof showTips !== "boolean") {
+    res.status(400).json({ error: "showTips must be true or false" });
+    return;
+  }
+  if (restartTips !== undefined && restartTips !== true) {
+    res.status(400).json({ error: "restartTips can only be true" });
+    return;
+  }
+  if (homeStoreId !== undefined && homeStoreId !== null && (typeof homeStoreId !== "string" || !ID_PATTERN.test(homeStoreId))) {
+    res.status(400).json({ error: "Pick a store" });
+    return;
+  }
+  if (showTips === undefined && homeStoreId === undefined && restartTips === undefined) {
+    res.status(400).json({ error: "Nothing to change" });
+    return;
+  }
+  if (typeof homeStoreId === "string") {
+    const runsIt = authContext.role === "owner" || (authContext.role === "manager" && authContext.storeIds.includes(homeStoreId));
+    if (!runsIt || !(await readLiveStore(authContext.orgId, homeStoreId))) {
+      res.status(404).json({ error: "Store not found" });
+      return;
+    }
+  }
+
+  const sets: string[] = [];
+  const values: Record<string, unknown> = {};
+  if (showTips !== undefined) {
+    sets.push("showTips = :showTips");
+    values[":showTips"] = showTips;
+  }
+  if (homeStoreId !== undefined) {
+    sets.push("homeStoreId = :homeStoreId");
+    values[":homeStoreId"] = homeStoreId;
+  }
+  if (restartTips) {
+    sets.push("seenTips = :none");
+    values[":none"] = [];
+  }
+  try {
+    await meDocClient.send(
+      new UpdateCommand({
+        TableName: meTableName,
+        Key: { PK: `ORG#${authContext.orgId}`, SK: `USER#${authContext.userId}` },
+        UpdateExpression: `SET ${sets.join(", ")}`,
+        ConditionExpression: "attribute_exists(PK)",
+        ExpressionAttributeValues: values,
+      }),
+    );
+  } catch (err) {
+    if (!(err instanceof ConditionalCheckFailedException)) throw err;
+    // The login was removed since the sign in check: never written back as half a record
+    res.status(403).json({ error: "This login was removed" });
+    return;
+  }
+  res.json({
+    showTips: showTips ?? authContext.showTips,
+    homeStoreId: homeStoreId === undefined ? authContext.homeStoreId : homeStoreId,
+    seenTips: restartTips ? [] : authContext.seenTips,
+  });
 });

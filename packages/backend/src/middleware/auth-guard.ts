@@ -66,6 +66,8 @@ export async function authGuard(req: Request, res: Response, next: NextFunction)
       adminAccess: userRecord.role === "manager" && userRecord.adminAccess === true,
       firstSignedInAt: userRecord.firstSignedInAt ?? null,
       seenTips: readSeenTips(userRecord.seenTips),
+      showTips: userRecord.showTips !== false,
+      homeStoreId: userRecord.homeStoreId ?? null,
     };
 
     next();
