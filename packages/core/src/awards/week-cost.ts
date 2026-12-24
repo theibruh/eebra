@@ -44,9 +44,11 @@
 // for the day it falls on (Monday to Saturday, Sunday, public holiday,
 // including part day holidays), and the "first hours" count starts again at
 // midnight.
-// Late or missed meal break penalty: Retail and Fast Food set none. Restaurant
-// and Hospitality do (50 percent extra), but a planned roster has its break,
-// so it is only costed once actual hours exist (Ticket 8).
+// Late or missed meal break extra (Restaurant and Hospitality 16.5 and 16.6,
+// Retail and Fast Food set none): 50 percent of the plain hourly rate on top of
+// whatever the time already pays, from when the break was due until it starts
+// or the shift ends. Only costed when a shift passes mealBreaks, which says
+// what breaks were really taken. A planned roster leaves it out.
 //
 // Restaurant and Hospitality (push 3B, see sources.md):
 //   - Saturday overtime has its own tiers (Restaurant 175% then 200%,
@@ -113,6 +115,7 @@ import type {
   CalendarDate,
   Cents,
   ClockTime,
+  LateMealBreakPenalty,
   OvertimeTier,
   ShiftworkRules,
   SpanExceptionId,
@@ -184,6 +187,52 @@ export interface WeekShiftInput {
   // rostered (or accrued) day off. All overtime at 200% or more, at least 4
   // hours. Full and part time only; ignored for other awards.
   rosteredDayOff?: boolean;
+  // Restaurant and Hospitality 16.5 and 16.6: the breaks really taken, when the
+  // times above are what was worked. The engine works out from them whether the
+  // meal break was late or missed. Missing means not known (every roster
+  // estimate) and no extra is costed. Other awards ignore it.
+  mealBreaks?: MealBreaksInput | null;
+}
+
+export interface MealBreaksInput {
+  // Every break taken on this shift, paid or not, in any order. An empty list
+  // means none was taken. A break under 30 minutes, or one taken before the
+  // award's window opens, is not the meal break. A time before the shift's
+  // start means the next day.
+  taken: { startTime: ClockTime; minutes: number }[];
+  // The clock time the meal break was rostered for, or agreed for under
+  // Restaurant 16.4. Leave out when only its length was rostered. Restaurant
+  // only: Hospitality always counts from the 6 hour mark.
+  rosteredStartTime?: ClockTime | null;
+  // Restaurant 16.4: an agreement made that day to take it within 6.5 hours
+  agreedLaterBreak?: boolean;
+  // A manager recorded that the break was offered and the person freely
+  // declined it, so no extra is owed. Never set this from a clock record alone.
+  offeredAndDeclined?: boolean;
+}
+
+// late: a proper meal break came, but after it was due. notTaken: no break at
+// all. tooShort and tooEarly: only breaks that do not count as the meal break.
+export type MealBreakPenaltyReason = "late" | "notTaken" | "tooShort" | "tooEarly";
+
+// The meal break extra on one shift. Not inside ordinaryCents, overtimeCents or
+// the segments: it is its own pay line, and is part of totalCents.
+export interface MealBreakPenalty {
+  reason: MealBreakPenaltyReason;
+  // When the extra was paid, in clock time
+  fromDate: CalendarDate;
+  fromTime: ClockTime;
+  toDate: CalendarDate;
+  toTime: ClockTime;
+  minutes: number;
+  // How many of those minutes were overtime
+  overtimeMinutes: number;
+  // Percent of the plain hourly rate
+  percent: number;
+  cents: Cents;
+  // The two parts of cents. Super is counted on the ordinary part only.
+  ordinaryCents: Cents;
+  overtimeCents: Cents;
 }
 
 // Each flag pays only if the store's award defines that allowance. Amounts,
@@ -304,6 +353,9 @@ export interface WeekShiftCost {
   minimumEngagementHours: number;
   // Extra pay for higher duties, already inside ordinaryCents and overtimeCents
   higherDutiesCents: number;
+  // Late or missed meal break extra, in totalCents but not in ordinaryCents or
+  // overtimeCents. Null when none is owed or breaks are not known.
+  mealBreakPenalty: MealBreakPenalty | null;
 }
 
 export interface WeekCostResult {
@@ -317,10 +369,12 @@ export interface WeekCostResult {
   // Shift-tied and person-tied allowances applied for the week
   allowanceCentsTotal: number;
   allowances: AllowanceLine[];
-  // Grand total includes ordinary + overtime + allowances
+  // Late or missed meal break extra for the week, its own line
+  mealBreakPenaltyCentsTotal: number;
+  // Grand total includes ordinary + overtime + allowances + meal break extra
   grandTotalCents: number;
   // Super at SUPER_PERCENT of ordinary earnings plus the allowances that
-  // count for super. Not on overtime, expense allowances or recall top ups.
+  // count for super and the meal break extra on ordinary hours. Not on overtime, expense allowances or recall top ups.
   superCents: number;
   // Guaranteed ordinary hours not covered by this week's shifts. Null when
   // none are missing, for casuals, and when a roster cycle averages the hours.
@@ -360,13 +414,18 @@ export interface WeekFlag {
     | "restAfterOvertime"
     | "publicHolidayMinimum"
     | "rosteredDayOff"
-    | "christmasOnWeekend";
+    | "christmasOnWeekend"
+    | "mealBreakPenalty"
+    | "mealBreakDeclined";
   date?: CalendarDate;
   detail: string;
   // Minimum top ups: the hours paid for, and whether the minimum is for the
   // whole day rather than one shift. For the roster's plain notices.
   minimumHours?: number;
   perDay?: boolean;
+  // Meal break extra: the minutes it was paid for, or would have been if the
+  // person had not declined the break
+  minutes?: number;
 }
 
 type DayType = "mondayToSaturday" | "saturday" | "sunday" | "publicHoliday";
@@ -1651,6 +1710,7 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
       shiftworkKind: kind,
       minimumEngagementHours: 0,
       higherDutiesCents: 0,
+      mealBreakPenalty: null,
     });
   }
 
@@ -2032,6 +2092,9 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
   // Higher duties (Retail 17.5). Runs after every other rule so the extra is
   // worked out on each piece's final percent.
   const higherRules = award.higherDuties;
+  // The higher hourly rate each shift was paid, and for which part of it (null
+  // window means the whole shift). Read by the meal break extra below.
+  const higherRates = new Map<number, { hourly: number; window: MsWindow | null }>();
   if (higherRules != null && sorted.some(s => s.higherDuties != null)) {
     const isOvertimePiece = (seg: ShiftSegment) => seg.bandId != null
       && (seg.bandId.startsWith("overtime-") || seg.bandId === "minimum-engagement-overtime");
@@ -2096,6 +2159,7 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
       const diff = higherHourly(classId, date) - target.base.permanentHourlyCents;
       if (diff <= 0) continue;
       const window = wholeDay ? null : dutyWindow(target.shift);
+      higherRates.set(i, { hourly: higherHourly(classId, date), window });
       let ordinaryExtra = 0;
       let overtimeExtra = 0;
       for (const seg of target.segments) {
@@ -2139,6 +2203,164 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
         detail: wholeDay
           ? `More than ${higherRules.wholeShiftAfterHours}h of higher duties on ${date}, whole shift paid at ${classId} (clause ${higherRules.ref.clause})`
           : `Higher duties at ${classId} paid for the time spent on ${date} (clause ${higherRules.ref.clause})`,
+      });
+    }
+  }
+
+  // Late or missed meal break (Restaurant and Hospitality 16.5, 16.6). Runs
+  // after everything else and only adds, so no other pay is ever changed.
+  // Topped up time is never inside a shift's own start and finish, so it never
+  // earns the extra.
+  const lateBreakRules = award.breaks.lateMealBreakPenalty;
+  if (lateBreakRules != null) {
+    const j = input.jurisdiction;
+    // Blocks of work with a gap no longer than the longest meal break are one
+    // shift, and the gap is a break in it. A longer gap starts a new shift.
+    // A block whose breaks are not known stands apart and is not costed.
+    const chains: number[][] = [];
+    let lastEndMs = -Infinity;
+    for (let i = 0; i < sorted.length; i++) {
+      const startMs = shiftStartUtc(sorted[i]!).getTime();
+      const endMs = shiftEndUtc(sorted[i]!).getTime();
+      if (sorted[i]!.mealBreaks == null) {
+        lastEndMs = -Infinity;
+        continue;
+      }
+      const sameShift = lastEndMs !== -Infinity
+        && realHoursBetween(lastEndMs, startMs, j) * 60 <= award.breaks.mealBreakMaxMinutes + 1e-6;
+      if (sameShift) chains[chains.length - 1]!.push(i);
+      else chains.push([i]);
+      lastEndMs = Math.max(lastEndMs, endMs);
+    }
+    for (const chain of chains) addMealBreakPenalty(chain, lateBreakRules);
+  }
+
+  function addMealBreakPenalty(chain: number[], rules: LateMealBreakPenalty): void {
+    const j = input.jurisdiction;
+    const workStartMs = shiftStartUtc(sorted[chain[0]!]!).getTime();
+    const workEndMs = Math.max(...chain.map(i => shiftEndUtc(sorted[i]!).getTime()));
+
+    // Hospitality: nothing is owed unless more than 6 hours were worked
+    const hoursWorked = chain.reduce((sum, i) => sum + shiftResults[i]!.paidHours, 0);
+    if (rules.onlyShiftsOverHours != null && hoursWorked <= rules.onlyShiftsOverHours + 1e-9) return;
+
+    // The moment a clock time on a shift stands for, or null when it falls
+    // outside the shift
+    const momentOn = (shift: WeekShiftInput, time: ClockTime): number | null => {
+      let ms = utcFromDateTime(shift.shiftDate, time).getTime();
+      if (Number.isNaN(ms)) throw new Error(`"${time}" is not a break time (shift on ${shift.shiftDate})`);
+      if (ms < shiftStartUtc(shift).getTime()) ms += 24 * MS_PER_HOUR;
+      return ms < shiftEndUtc(shift).getTime() ? ms : null;
+    };
+
+    // Breaks inside each block, and the gaps between blocks
+    const breaks: { startMs: number; minutes: number }[] = [];
+    let blockEndMs = workStartMs;
+    for (const i of chain) {
+      const shift = sorted[i]!;
+      const startMs = shiftStartUtc(shift).getTime();
+      if (startMs > blockEndMs) breaks.push({ startMs: blockEndMs, minutes: realHoursBetween(blockEndMs, startMs, j) * 60 });
+      blockEndMs = Math.max(blockEndMs, shiftEndUtc(shift).getTime());
+      for (const taken of shift.mealBreaks!.taken) {
+        if (!(taken.minutes >= 0)) throw new Error(`Break minutes must be 0 or more, got ${taken.minutes} on ${shift.shiftDate}`);
+        const ms = momentOn(shift, taken.startTime);
+        if (ms != null) breaks.push({ startMs: ms, minutes: taken.minutes });
+      }
+    }
+    breaks.sort((a, b) => a.startMs - b.startMs);
+
+    // The first proper meal break: long enough, and not before the award's
+    // window opens (Hospitality 16.6 asks for a break "in accordance with
+    // clause 16.2"). See sources.md.
+    const windowOpensMs = addRealHours(workStartMs, rules.notBeforeHours, j);
+    const longEnough = breaks.filter(b => b.minutes >= award.breaks.mealBreakMinMinutes - 1e-6);
+    const mealBreak = longEnough.find(b => b.startMs >= windowOpensMs);
+
+    // When the break was due: the rostered time where the award counts from it,
+    // and never later than the award's own limit
+    const agreedLater = chain.some(i => sorted[i]!.mealBreaks!.agreedLaterBreak === true);
+    const limitHours = agreedLater && rules.afterHoursByAgreement != null ? rules.afterHoursByAgreement : rules.afterHours;
+    let dueMs = addRealHours(workStartMs, limitHours, j);
+    if (rules.fromRosteredTime) {
+      for (const i of chain) {
+        const time = sorted[i]!.mealBreaks!.rosteredStartTime;
+        const rosteredMs = time == null ? null : momentOn(sorted[i]!, time);
+        if (rosteredMs != null && rosteredMs >= windowOpensMs) dueMs = Math.min(dueMs, rosteredMs);
+      }
+    }
+    const untilMs = mealBreak == null ? workEndMs : mealBreak.startMs;
+    if (untilMs <= dueMs) return;
+
+    const reason: MealBreakPenaltyReason = mealBreak != null ? "late"
+      : longEnough.length > 0 ? "tooEarly"
+      : breaks.length > 0 ? "tooShort"
+      : "notTaken";
+    const reasonText = { late: "Meal break given late", tooEarly: "The only meal break was too early in the shift to count",
+      tooShort: `No meal break of ${award.breaks.mealBreakMinMinutes} minutes or more`, notTaken: "No meal break" }[reason];
+    const declined = chain.some(i => sorted[i]!.mealBreaks!.offeredAndDeclined === true);
+
+    // Each block pays its own part. A short gap between blocks is not a meal
+    // break, so the extra runs through it and sits on the block after it.
+    let fromMs = dueMs;
+    for (const i of chain) {
+      const target = results[i]!;
+      const toMs = Math.min(untilMs, shiftEndUtc(target.shift).getTime());
+      if (toMs <= fromMs) continue;
+      payMealBreakExtra(i, fromMs, toMs);
+      fromMs = toMs;
+    }
+
+    function payMealBreakExtra(i: number, startMs: number, endMs: number): void {
+      const target = results[i]!;
+      const date = target.shift.shiftDate;
+      const minutes = Math.round(realHoursBetween(startMs, endMs, j) * 60);
+      if (minutes <= 0) return;
+      if (declined) {
+        flags.push({
+          kind: "mealBreakDeclined",
+          date,
+          minutes,
+          detail: `The meal break was offered and declined on ${date}, so no extra is paid for the ${minutes}m after it was due`,
+        });
+        return;
+      }
+
+      // Percent of the plain rate. Time on higher duties uses that rate.
+      const baseHourly = target.base.permanentHourlyCents;
+      const higher = higherRates.get(i) ?? { hourly: baseHourly, window: null };
+      const extraFor = (a: number, b: number): number => {
+        const w = higher.window ?? { from: a, to: b };
+        const higherHours = realHoursBetween(Math.max(a, w.from), Math.min(b, w.to), j);
+        return (baseHourly * realHoursBetween(a, b, j) + (higher.hourly - baseHourly) * higherHours) * rules.extraPercent / 100;
+      };
+      const overtimeParts: MsWindow[] = target.ordinaryHours <= 1e-9
+        ? [{ from: startMs, to: endMs }]
+        : target.segments
+          .filter(seg => (seg.bandId ?? "").startsWith("overtime-"))
+          .map(seg => ({ from: Math.max(startMs, segmentStartMs(seg)), to: Math.min(endMs, segmentEndMs(seg, j)) }))
+          .filter(w => w.to > w.from);
+      const cents = roundCents(extraFor(startMs, endMs));
+      const overtimeCents = roundCents(overtimeParts.reduce((sum, w) => sum + extraFor(w.from, w.to), 0));
+      const toDate = new Date(endMs - 1).toISOString().slice(0, 10);
+      const penalty: MealBreakPenalty = {
+        reason,
+        fromDate: new Date(startMs).toISOString().slice(0, 10),
+        fromTime: new Date(startMs).toISOString().slice(11, 16),
+        toDate,
+        toTime: clockOf(endMs, utcFromDateTime(toDate, "00:00").getTime()),
+        minutes,
+        overtimeMinutes: Math.round(windowsHours(overtimeParts, j) * 60),
+        percent: rules.extraPercent,
+        cents,
+        ordinaryCents: cents - overtimeCents,
+        overtimeCents,
+      };
+      results[i] = { ...target, totalCents: target.totalCents + cents, mealBreakPenalty: penalty };
+      flags.push({
+        kind: "mealBreakPenalty",
+        date,
+        minutes,
+        detail: `${reasonText} on ${date}: ${rules.extraPercent}% extra for ${minutes}m from ${penalty.fromTime} to ${penalty.toTime} (clause ${rules.ref.clause})`,
       });
     }
   }
@@ -2206,7 +2428,11 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
     const def = datedAllowanceTable == null ? null : findAllowance(datedAllowanceTable.value, line.id);
     return def?.countsForSuper === true ? sum + line.cents : sum;
   }, 0);
-  const superBaseCents = ordinaryCentsTotal - recallTopUpOrdinaryCents + superAllowanceCents;
+  // No award text settles super on the meal break extra. It is counted on
+  // ordinary hours, like a penalty rate, which never underpays. See sources.md.
+  const mealBreakPenaltyCentsTotal = results.reduce((sum, r) => sum + (r.mealBreakPenalty?.cents ?? 0), 0);
+  const mealBreakOrdinaryCents = results.reduce((sum, r) => sum + (r.mealBreakPenalty?.ordinaryCents ?? 0), 0);
+  const superBaseCents = ordinaryCentsTotal - recallTopUpOrdinaryCents + superAllowanceCents + mealBreakOrdinaryCents;
   const superCents = roundCents(superBaseCents * SUPER_PERCENT / 100);
 
   let guaranteedHoursShortfall: WeekCostResult["guaranteedHoursShortfall"] = null;
@@ -2252,6 +2478,7 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
     overtimeCentsTotal,
     allowanceCentsTotal,
     allowances,
+    mealBreakPenaltyCentsTotal,
     grandTotalCents,
     superCents,
     guaranteedHoursShortfall,
