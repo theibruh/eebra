@@ -731,10 +731,10 @@ staffRouter.delete("/:staffId", async (req, res) => {
   }
 });
 
-// A manager who must leave their own requests and clock times to the owner can't cut the link that says which
-// ones are theirs, since that would let them decide those as if they were someone else's
+// No manager can cut the link that says which requests and clock times are theirs, admin access or not: without it
+// they could decide those as if they were someone else's, off the record and even after the access is taken away
 function cutsOwnLink(caller: AuthenticatedContext, storeId: string, staffId: string): boolean {
-  return caller.role !== "owner" && !caller.adminAccess && isOwnEntry(caller, storeId, staffId);
+  return caller.role !== "owner" && isOwnEntry(caller, storeId, staffId);
 }
 
 const INVITE_EMAIL_LIMIT_MESSAGE = `Eebra has sent as many invite emails as it can for now. Try again tomorrow, or contact Eebra support at ${SUPPORT_EMAIL}`;
@@ -848,7 +848,7 @@ staffRouter.post("/:staffId/access", async (req, res) => {
       // An email went out and nothing in the table changed, so there is no write to join. The email can't be
       // taken back, so a failure to save the record is logged, not shown as a failed invite.
       await saveTogether([
-        activityPut(caller, readGatedStore(res), activityOf.signInGiven({ staffId, name: record.fullName }, email, "resent"), new Date().toISOString()),
+        activityPut(caller, readGatedStore(res), activityOf.signInGiven({ staffId, name: record.fullName }, "resent"), new Date().toISOString()),
       ]).catch((err: unknown) => {
         console.error("Could not record a resent invite on the activity history:", describeError(err));
       });
@@ -877,7 +877,7 @@ staffRouter.post("/:staffId/access", async (req, res) => {
             },
           },
           { Update: staffLinkUpdate(link, record.userId ?? null, login.userId, contactEmailChange(record, email)) },
-          activityPut(caller, readGatedStore(res), activityOf.signInGiven({ staffId, name: record.fullName }, email, "linked"), new Date().toISOString()),
+          activityPut(caller, readGatedStore(res), activityOf.signInGiven({ staffId, name: record.fullName }, "linked"), new Date().toISOString()),
         ]);
       } catch (caught) {
         if (isTransactionRefusal(caught)) {
@@ -947,7 +947,7 @@ staffRouter.post("/:staffId/access", async (req, res) => {
               ExpressionAttributeValues: { ":one": 1, ":ceiling": STAFF_ACCOUNT_CEILING },
             },
           },
-          activityPut(caller, readGatedStore(res), activityOf.signInGiven({ staffId, name: record.fullName }, email, "invited"), stamp),
+          activityPut(caller, readGatedStore(res), activityOf.signInGiven({ staffId, name: record.fullName }, "invited"), stamp),
         ]);
       } catch (caught) {
         // Undo the Cognito login so the email can be invited again

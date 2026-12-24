@@ -904,7 +904,12 @@ rostersRouter.post("/:weekStart/fill", async (req, res) => {
   // Some boxes were taken or the week was locked meanwhile, so say how many really went in
   if (added.length < plan.add.length) {
     const doneAt = new Date().toISOString();
-    await saveTogether([activityPut(req.auth!, store, activityOf.weekFillShort(weekStart, added.length, plan.add.length, doneAt), doneAt)]);
+    try {
+      await saveTogether([activityPut(req.auth!, store, activityOf.weekFillShort(weekStart, added.length, plan.add.length, doneAt), doneAt)]);
+    } catch (caught) {
+      // The shifts are saved and the fill itself is on the history, so the answer must not turn into an error
+      console.error("Could not record a short fill", caught instanceof Error ? caught.name : "unknown");
+    }
   }
 
   if (lockedPartWay) {
@@ -1290,7 +1295,7 @@ rostersRouter.post("/:weekStart/unlock", async (req, res) => {
       return;
     }
     // Someone else unlocked it at the same moment
-    if (caught instanceof TransactionCanceledException) {
+    if (conditionFailedAt(caught, 0)) {
       const again = await rosterDocClient.send(new GetCommand({ TableName: rosterTableName, Key: headerKey, ConsistentRead: true }));
       res.json(toWeekStatusView(again.Item as RosterRecord | undefined));
       return;

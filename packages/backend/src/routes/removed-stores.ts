@@ -1,6 +1,6 @@
 import { Router, type Request, type Response } from "express";
-import { DynamoDBClient, ConditionalCheckFailedException } from "@aws-sdk/client-dynamodb";
-import { DynamoDBDocumentClient, QueryCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
+import { DynamoDBDocumentClient, QueryCommand } from "@aws-sdk/lib-dynamodb";
 import {
   CLOCK_RECORD_WAIT_DAYS,
   daysToWait,
@@ -9,7 +9,7 @@ import {
   settleSecondsLeft,
   storeNameMatches,
 } from "@eebra/core/store-removal";
-import type { StoreRecord } from "@eebra/core/types";
+import type { AuthenticatedContext, StoreRecord } from "@eebra/core/types";
 import { activityOf } from "@eebra/core/activity";
 import { activityPut, saveTogether } from "../activity-log";
 import { listStoresEvenRemoved, readStoreEvenRemoved } from "../live-stores";
@@ -83,7 +83,8 @@ async function toRemovedView(store: StoreRecord, now: number) {
 
 // Switches off every kiosk of the store for good. The kiosk guard already refuses them while the store is
 // removed; this makes sure a restore never brings a forgotten tablet back to life.
-async function switchOffKiosks(storeId: string, by: { userId: string; email: string }): Promise<void> {
+async function switchOffKiosks(store: StoreRecord, by: AuthenticatedContext): Promise<void> {
+  const { storeId } = store;
   const kiosks = await queryAllPages<KioskDeviceRecord>(removalDocClient, {
     TableName: removalTableName,
     KeyConditionExpression: "PK = :storePartition AND begins_with(SK, :kioskPrefix)",
@@ -92,18 +93,22 @@ async function switchOffKiosks(storeId: string, by: { userId: string; email: str
   });
   for (const kiosk of kiosks.filter((record) => !record.revokedAt)) {
     try {
-      await removalDocClient.send(
-        new UpdateCommand({
-          TableName: removalTableName,
-          Key: { PK: kiosk.PK, SK: kiosk.SK },
-          UpdateExpression: "SET revokedAt = :now, revokedByUserId = :who, revokedByEmail = :email",
-          ConditionExpression: "attribute_exists(PK) AND revokedAt = :never",
-          ExpressionAttributeValues: { ":now": new Date().toISOString(), ":who": by.userId, ":email": by.email, ":never": null },
-        }),
-      );
+      const now = new Date().toISOString();
+      await saveTogether([
+        {
+          Update: {
+            TableName: removalTableName,
+            Key: { PK: kiosk.PK, SK: kiosk.SK },
+            UpdateExpression: "SET revokedAt = :now, revokedByUserId = :who, revokedByEmail = :email",
+            ConditionExpression: "attribute_exists(PK) AND revokedAt = :never",
+            ExpressionAttributeValues: { ":now": now, ":who": by.userId, ":email": by.email, ":never": null },
+          },
+        },
+        activityPut(by, store, activityOf.kioskOff(kiosk.label), now),
+      ]);
     } catch (caught) {
       // Switched off by someone else a moment ago
-      if (!(caught instanceof ConditionalCheckFailedException)) throw caught;
+      if (!refusedAt(caught, 0)) throw caught;
     }
   }
 }
@@ -153,7 +158,7 @@ removedStoresRouter.post("/:storeId/remove", ownersOnly, async (req, res) => {
     }
   }
   // Also on a repeat, so a removal cut off half way still switches the last kiosk off
-  await switchOffKiosks(store.storeId, { userId, email });
+  await switchOffKiosks(store, req.auth!);
   res.json({ store: await toRemovedView(removed, Date.now()) });
 });
 
@@ -174,7 +179,7 @@ removedStoresRouter.post("/:storeId/restore", ownersOnly, async (req, res) => {
     return;
   }
   // Before it comes back, so there is never a moment where an old tablet works again
-  await switchOffKiosks(store.storeId, { userId, email });
+  await switchOffKiosks(store, req.auth!);
   try {
     await saveTogether([
       {

@@ -51,7 +51,7 @@ export async function readStorePins(storeId: string): Promise<KioskPinRecord[]> 
 // Whose PIN it is, for the activity history
 async function readFullName(storeId: string, staffId: string): Promise<string | null> {
   const found = await pinDocClient.send(
-    new GetCommand({ TableName: pinTableName, Key: { PK: `STORE#${storeId}`, SK: `STAFF#${staffId}` }, ProjectionExpression: "fullName" }),
+    new GetCommand({ TableName: pinTableName, Key: { PK: `STORE#${storeId}`, SK: `STAFF#${staffId}` }, ProjectionExpression: "fullName", ConsistentRead: true }),
   );
   return typeof found.Item?.fullName === "string" ? found.Item.fullName : null;
 }

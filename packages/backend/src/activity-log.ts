@@ -45,7 +45,7 @@ export function activityPut(
   return { Put: { TableName: activityTableName, Item: record, ConditionExpression: "attribute_not_exists(PK)" } };
 }
 
-function isClashOnly(caught: unknown): boolean {
+export function isClashOnly(caught: unknown): boolean {
   if (!(caught instanceof TransactionCanceledException)) return false;
   const codes = (caught.CancellationReasons ?? []).map((reason) => reason.Code);
   return codes.includes("TransactionConflict") && codes.every((code) => code === "TransactionConflict" || code === "None" || code === undefined);

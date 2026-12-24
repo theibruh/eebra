@@ -111,6 +111,8 @@ describe("removed stores", () => {
       const kiosk = dynamo.get(`STORE#${world.storeA1}`, `KIOSK#${deviceId}`)!;
       assert.ok(kiosk.revokedAt);
       assert.equal(kiosk.revokedByEmail, world.a.owner.email);
+      const history = dynamo.partition(`ORG#${world.a.orgId}`).filter((item) => String(item.SK).startsWith("ACTIVITY#"));
+      assert.equal(history.filter((item) => item.action === "kiosk.off" && item.storeId === world.storeA1).length, 1);
       assert.deepEqual((await removedList()).map((store) => store.storeId), [world.storeA1]);
     });
 

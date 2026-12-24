@@ -520,11 +520,14 @@ describe("admin access: deciding your own", () => {
     assert.equal(history().filter((entry) => entry.action === "manager.adminOn").length, 1);
   });
 
-  it("won't let a manager without it cut the link that says which items are theirs", async () => {
+  it("won't let any manager cut the link that says which items are theirs, admin access or not", async () => {
     const path = `/stores/${world.storeA1}/staff/${mine}`;
-    for (const target of [path, `${path}/access`]) {
-      const reply = await call("DELETE", target, { token: world.managerA1.token });
-      assert.equal(reply.status, 403, reply.text);
+    for (const adminAccess of [false, true]) {
+      await setAdmin(world.managerA1, adminAccess);
+      for (const target of [path, `${path}/access`]) {
+        const reply = await call("DELETE", target, { token: world.managerA1.token });
+        assert.equal(reply.status, 403, reply.text);
+      }
     }
     assert.ok(dynamo.get(`STORE#${world.storeA1}`, `STAFF#${mine}`)!.userId);
     assert.equal((await call("DELETE", `${path}/access`, { token: world.a.owner.token })).status, 204);
