@@ -87,6 +87,8 @@ export function allRoutes(w: World): Route[] {
     store("POST kiosk", "POST", `${a1}/kiosks`, { label: "Front counter" }),
     store("POST kiosk revoke", "POST", `${a1}/kiosks/${SPARE_REQUEST_ID}/revoke`, {}),
     store("POST clock decision", "POST", `${a1}/times/${today}/${ids.staff}/${SPARE_REQUEST_ID}/decision`, { kind: "unrostered", choice: "approve" }),
+    store("POST clock correction", "POST", `${a1}/times/${today}/${ids.staff}/${SPARE_REQUEST_ID}/corrections`, { version: 1, reason: "Forgot", notWorked: true }),
+    store("POST missing clock times", "POST", `${a1}/times`, { staffId: ids.staff, reason: "Forgot", startDate: ids.week, startTime: "00:00", finishDate: ids.week, finishTime: "00:01", breaks: [] }),
     store("GET clock times week", "GET", `${a1}/times?weekStart=${ids.week}`),
     store("GET wage cost report", "GET", `${a1}/reports/costs?from=${ids.week}&weeks=6`),
     store("GET pins", "GET", `${a1}/pins`),

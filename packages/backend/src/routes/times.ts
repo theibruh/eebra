@@ -2,7 +2,8 @@ import { Router } from "express";
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient, GetCommand } from "@aws-sdk/lib-dynamodb";
 import { overstayNow } from "@eebra/core/clock-inbox";
-import { recordPay, type PayDecision } from "@eebra/core/clock-pay";
+import { answerNumber } from "@eebra/core/clock-corrections";
+import { recordPay } from "@eebra/core/clock-pay";
 import { isStaleOpen, workedMinutes } from "@eebra/core/clock-times";
 import { storeTimeZone } from "@eebra/core/kiosk";
 import { WEEKDAY_NAMES, addDays, isCalendarDate, isWithinWeek, isoWeekday, weekStartFor } from "@eebra/core/roster-week";
@@ -10,10 +11,8 @@ import { measureShift } from "@eebra/core/shift-math";
 import type { AuthenticatedContext, PublishedShift, RosterRecord, StaffLink } from "@eebra/core/types";
 import { readBrowserToday } from "../browser-today";
 import { readGatedStore, readGatedStoreId, requireStoreAccess } from "../middleware/store-gate";
-import { queryAllPages } from "../query-pages";
+import { readClockEntries, type ClockCorrectionRecord, type ClockDecisionRecord } from "../clock-records";
 import { readRosteredWeeks } from "../rostered-weeks";
-import type { ClockDecisionRecord } from "./inbox";
-import type { ClockRecord } from "./kiosk";
 import { readPlace } from "./my-roster";
 
 const timesDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
@@ -23,29 +22,6 @@ const timesTableName = process.env.EEBRA_TABLE_NAME!;
 const DEFAULT_WEEK_START_DAY = 1;
 // How many weeks back staff see their clocked hours, as well as this week
 export const MY_TIMES_WEEKS_BACK = 2;
-
-// Clock records and decisions whose record date is from `from` to `to`. A record's date is the rostered day (or the
-// store date at clock in), and its shift can start the day before (clocked in just before midnight) or the day after
-// (clocked in late, past midnight), so a week reads one day either side.
-function readClockRange(storeId: string, from: string, to: string, staffId: string | null) {
-  const filter = staffId
-    ? { FilterExpression: "staffId = :me", ExpressionAttributeValues: { ":store": `STORE#${storeId}`, ":me": staffId } }
-    : { ExpressionAttributeValues: { ":store": `STORE#${storeId}` } };
-  const query = (prefix: string) => ({
-    TableName: timesTableName,
-    KeyConditionExpression: "PK = :store AND SK BETWEEN :fromKey AND :toKey",
-    ...filter,
-    ExpressionAttributeValues: { ...filter.ExpressionAttributeValues, ":fromKey": `${prefix}#${from}#`, ":toKey": `${prefix}#${to}#~` },
-  });
-  return Promise.all([
-    queryAllPages<ClockRecord>(timesDocClient, query("TIME")),
-    queryAllPages<ClockDecisionRecord>(timesDocClient, query("DECISION")),
-  ]);
-}
-
-function payDecisionsOf(decisions: ClockDecisionRecord[]): PayDecision[] {
-  return decisions.map((decision) => ({ timeId: decision.timeId, kind: decision.kind, choice: decision.choice, finishAt: decision.finishAt }));
-}
 
 // Store scoped: GET /stores/:storeId/times?weekStart=. The week's clock records and decisions, and the roster to
 // compare them with: the published copy once the week is published, the draft until then (readRosteredWeeks). Mounted next to the decision route, with the store gate on
@@ -71,8 +47,8 @@ storeTimesRouter.get("/", requireStoreAccess, async (req, res) => {
   }
   const storeId = readGatedStoreId(res);
   const { orgId } = req.auth!;
-  const [[records, decisions], rostered] = await Promise.all([
-    readClockRange(storeId, addDays(weekStart, -1), addDays(weekStart, 7), null),
+  const [entries, rostered] = await Promise.all([
+    readClockEntries({ storeId, orgId, from: addDays(weekStart, -1), to: addDays(weekStart, 7) }),
     readRosteredWeeks(timesDocClient, timesTableName, storeId, orgId, [weekStart]),
   ]);
   const now = Date.now();
@@ -86,12 +62,13 @@ storeTimesRouter.get("/", requireStoreAccess, async (req, res) => {
     // Which roster this week's rostered shifts come from. The shifts also cover 3 weeks before and the week after,
     // which the wage estimate needs. No sick call notes, no who recorded them, no who published.
     rosterWeek: rostered.weeks[0],
+    // A locked roster stays as it is, but the times worked against it can still be corrected
+    rosterLocked: rostered.lockedWeeks.includes(weekStart),
     shifts: rostered.shifts,
     notPublished: rostered.notPublished,
+    // The times in force, with what the kiosk saved and every correction beside them.
     // Never the kiosk ids on each punch: managers see times, not devices
-    records: records
-      .filter((record) => record.orgId === orgId)
-      .map((record) => ({
+    records: entries.map(({ record, saved, corrections }) => ({
         date: record.date,
         staffId: record.staffId,
         timeId: record.timeId,
@@ -119,26 +96,44 @@ storeTimesRouter.get("/", requireStoreAccess, async (req, res) => {
         overstayMinutesNow: overstayNow(record, now),
         // Null with no clock out (forgotten or closed without one): the time so far would only keep growing
         workedMinutes: record.status === "noClockOut" || (record.status === "open" && isStaleOpen(record, now)) ? null : workedMinutes(record, nowIso),
+        // Sent back with a correction, so one made from an old page is refused
+        version: saved.version,
+        notWorked: record.notWorked,
+        added: record.added,
+        addedBy: saved.addedBy ? { at: saved.addedBy.at, byEmail: saved.addedBy.byEmail, reason: saved.addedBy.reason } : null,
+        original: { inAt: saved.inAt, outAt: saved.outAt, breaks: saved.breaks },
+        corrections: corrections.map(correctionView),
       })),
-    decisions: decisions
-      .filter((decision) => decision.orgId === orgId)
-      .map((decision) => ({
-        date: decision.date,
-        staffId: decision.staffId,
-        timeId: decision.timeId,
-        kind: decision.kind,
-        choice: decision.choice,
-        reason: decision.reason,
-        finishAt: decision.finishAt,
-        decidedAt: decision.decidedAt,
-        decidedByEmail: decision.decidedByEmail,
-      })),
+    // The answers that count now, and the ones before them that were changed or were about times since corrected
+    decisions: entries.flatMap((entry) => entry.decisions).map(answerView),
+    pastDecisions: entries.flatMap((entry) => entry.answers.filter((made) => !entry.decisions.includes(made))).map(answerView),
   });
 });
 
+export function correctionView(correction: ClockCorrectionRecord) {
+  const { number, at, byEmail, reason, before, beforeNotWorked, after } = correction;
+  return { number, at, byEmail, reason, before, beforeNotWorked, after };
+}
+
+function answerView(decision: ClockDecisionRecord) {
+  return {
+    date: decision.date,
+    staffId: decision.staffId,
+    timeId: decision.timeId,
+    kind: decision.kind,
+    number: answerNumber(decision),
+    choice: decision.choice,
+    reason: decision.reason,
+    finishAt: decision.finishAt,
+    decidedAt: decision.decidedAt,
+    decidedByEmail: decision.decidedByEmail,
+  };
+}
+
 // Staff: GET /my/times?today=. For each store the caller works at, their own clock records for this week and the
 // two before, the published copy of their shifts to compare with (never the draft), and what each record pays in
-// hours once a manager's decisions are applied. No money, no manager's reasons, no names of who decided.
+// hours once a manager's decisions are applied. When a manager corrected or added a time, that it happened and the times
+// before, since it changes their pay. No money, no manager's reasons, no names of who decided or corrected.
 export const myTimesRouter = Router();
 
 myTimesRouter.get("/", async (req, res) => {
@@ -180,8 +175,8 @@ async function readMyTimes(auth: AuthenticatedContext, link: StaffLink, today: s
   for (let back = MY_TIMES_WEEKS_BACK; back >= 0; back -= 1) weekStarts.push(addDays(current, -7 * back));
   const firstWeek = weekStarts[0]!;
 
-  const [[records, decisions], headers] = await Promise.all([
-    readClockRange(store.storeId, firstWeek, addDays(current, 6), person.staffId),
+  const [mine, headers] = await Promise.all([
+    readClockEntries({ storeId: store.storeId, orgId: auth.orgId, from: firstWeek, to: addDays(current, 6), staffId: person.staffId }),
     Promise.all(
       weekStarts.map((weekStart) =>
         timesDocClient
@@ -190,8 +185,6 @@ async function readMyTimes(auth: AuthenticatedContext, link: StaffLink, today: s
       ),
     ),
   ]);
-  const mine = records.filter((record) => record.orgId === auth.orgId && record.staffId === person.staffId);
-  const myDecisions = payDecisionsOf(decisions.filter((decision) => decision.orgId === auth.orgId && decision.staffId === person.staffId));
   const now = Date.now();
   const nowIso = new Date(now).toISOString();
 
@@ -204,10 +197,10 @@ async function readMyTimes(auth: AuthenticatedContext, link: StaffLink, today: s
       published,
       shifts: published ? header!.published!.shifts.filter((shift) => shift.staffId === person.staffId).map(toComparedShift) : [],
       times: mine
-        .filter((record) => isWithinWeek(record.date, weekStart))
-        .sort((left, right) => left.inAt.localeCompare(right.inAt))
-        .map((record) => {
-          const pay = recordPay(record, myDecisions, now);
+        .filter((entry) => isWithinWeek(entry.record.date, weekStart))
+        .sort((left, right) => left.record.inAt.localeCompare(right.record.inAt))
+        .map(({ record, decisions, corrections }) => {
+          const pay = recordPay(record, decisions, now);
           return {
             date: record.date,
             timeId: record.timeId,
@@ -226,6 +219,9 @@ async function readMyTimes(auth: AuthenticatedContext, link: StaffLink, today: s
               endFrom: pay.endFrom,
               waitingOnManager: pay.undecided.length > 0,
             },
+            added: record.added,
+            // Oldest first: when, and what the times were before. after is null when it was marked as not worked.
+            changes: corrections.map((one) => ({ at: one.at, before: one.before, beforeNotWorked: one.beforeNotWorked, after: one.after })),
           };
         }),
     };

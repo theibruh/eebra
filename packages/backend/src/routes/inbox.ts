@@ -14,12 +14,26 @@ import {
   readClockDecision,
   readTimeKey,
   type ClockNoteRecord,
-  type DecisionChoice,
 } from "@eebra/core/clock-inbox";
-import { isStaleOpen, type DecisionKind } from "@eebra/core/clock-times";
+import { ANSWER_CEILING, answerNumber } from "@eebra/core/clock-corrections";
+import { isStaleOpen } from "@eebra/core/clock-times";
 import type { AuthenticatedContext, StoreRecord } from "@eebra/core/types";
 import { activityOf } from "@eebra/core/activity";
 import { ADMIN_GONE_REFUSAL, OWN_ITEM_REFUSAL, activityPut, adminAccessCheck, adminAccessGone, ownItemRuling, saveTogether, type TransactItem } from "../activity-log";
+import {
+  answerKey,
+  editCountPut,
+  findClash,
+  questionsNow,
+  readClockEntry,
+  readEditCount,
+  readIsShiftworker,
+  settleItems,
+  timesOf,
+  type ClockDecisionRecord,
+  type ClockEntry,
+} from "../clock-records";
+import { addMealBreak } from "./clock-corrections";
 import { readGatedStore, readGatedStoreId, requireStoreAccess } from "../middleware/store-gate";
 import { listLiveStores } from "../live-stores";
 import { queryAllPages } from "../query-pages";
@@ -33,27 +47,6 @@ const inboxTableName = process.env.EEBRA_TABLE_NAME!;
 const ISO_MOMENT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 // Waiting notes shown from each store beyond its newest notes. The count is always the full number.
 const WAITING_NOTES_PER_STORE = 200;
-
-// PK STORE#<storeId>, SK DECISION#<date>#<staffId>#<timeId>#<kind>: one manager decision on a clock record,
-// never edited or deleted. The clock record keeps its real times untouched; pay reads both.
-export interface ClockDecisionRecord {
-  PK: string;
-  SK: string;
-  orgId: string;
-  storeId: string;
-  staffId: string;
-  timeId: string;
-  timeSK: string;
-  date: string;
-  kind: DecisionKind;
-  choice: DecisionChoice;
-  reason: string | null;
-  // Only for a missing clock out: the finish the manager set
-  finishAt: string | null;
-  decidedAt: string;
-  decidedByUserId: string;
-  decidedByEmail: string;
-}
 
 function refuseStaff(req: Request, res: Response): boolean {
   const role = req.auth!.role;
@@ -154,6 +147,13 @@ function timeKeyParts(timeSK: string | null): { date: string; staffId: string; t
   return date && staffId && timeId ? { date, staffId, timeId } : null;
 }
 
+// What a closed note says: the answer, whether it was changed, and whether the times were corrected since
+function resolvedWords(note: ClockNoteRecord): string {
+  if (!note.resolvedChoice) return note.correctedAt ? "Times corrected" : note.closedUnasked ? "No longer needs an answer" : "Decided";
+  const words = decidedWords(note, note.resolvedChoice, note.resolvedFinishAt ?? null);
+  return `${words}${note.resolvedChanged ? " (changed)" : ""}${note.correctedAt ? ". The times were corrected since" : ""}`;
+}
+
 function noteView(note: ClockNoteRecord, storeName: string, caller: AuthenticatedContext) {
   const waiting = note.needsDecision && !note.resolvedAt;
   return {
@@ -176,7 +176,7 @@ function noteView(note: ClockNoteRecord, storeName: string, caller: Authenticate
     waiting,
     words: noteWords(note),
     resolved: note.resolvedAt
-      ? { at: note.resolvedAt, byEmail: note.resolvedByEmail ?? null, words: note.resolvedChoice ? decidedWords(note, note.resolvedChoice, note.resolvedFinishAt ?? null) : "Decided" }
+      ? { at: note.resolvedAt, byEmail: note.resolvedByEmail ?? null, words: resolvedWords(note) }
       : null,
   };
 }
@@ -284,11 +284,20 @@ export const clockTimesRouter = Router({ mergeParams: true });
 clockTimesRouter.use(requireStoreAccess);
 
 clockTimesRouter.post("/:date/:staffId/:timeId/decision", async (req, res) => {
-  const body = readBody(req, res, ["kind", "choice", "reason", "finishDate", "finishTime"]);
+  const body = readBody(req, res, ["kind", "choice", "reason", "finishDate", "finishTime", "replaces", "breakStart", "breakEnd"]);
   if (!body) return;
   const timeSK = readTimeKey(readParam(req, "date"), readParam(req, "staffId"), readParam(req, "timeId"), ID_PATTERN);
   if (!timeSK) {
     res.status(400).json({ error: "Invalid clock record" });
+    return;
+  }
+  // "They had one" is a correction, not an answer: the break is added to the times (clock-corrections.ts)
+  if (body.kind === "noMealBreak" && body.choice === "hadBreak") {
+    await addMealBreak(req, res, timeSK, body);
+    return;
+  }
+  if (body.breakStart !== undefined || body.breakEnd !== undefined) {
+    res.status(400).json({ error: "Break times are only for a meal break they had" });
     return;
   }
   const reading = readClockDecision(body);
@@ -298,52 +307,91 @@ clockTimesRouter.post("/:date/:staffId/:timeId/decision", async (req, res) => {
   }
   const { kind, choice, reason, finishDate, finishTime } = reading.input;
   const storeId = readGatedStoreId(res);
+  const store = readGatedStore(res);
   const { orgId, userId, email } = req.auth!;
   const partition = `STORE#${storeId}`;
+  const replaces = readReplaces(body.replaces);
+  if (replaces === undefined) {
+    res.status(400).json({ error: "replaces must be the number of the answer it changes" });
+    return;
+  }
 
-  const found = await inboxDocClient.send(new GetCommand({ TableName: inboxTableName, Key: { PK: partition, SK: timeSK }, ConsistentRead: true }));
-  const record = found.Item as ClockRecord | undefined;
-  if (!record || record.orgId !== orgId) {
+  const entry = await readClockEntry(storeId, orgId, timeSK);
+  if (!entry) {
     res.status(404).json({ error: "Clock record not found" });
     return;
   }
+  const { saved } = entry;
   // A manager who also works shifts doesn't decide their own pay, unless the owner gave them admin access.
   // The owner, who answers to nobody in Eebra, can.
   const caller = req.auth!;
-  const ruling = ownItemRuling(caller, { storeId, staffId: record.staffId });
+  const ruling = ownItemRuling(caller, { storeId, staffId: saved.staffId });
   if (!ruling.allowed) {
     res.status(403).json(OWN_ITEM_REFUSAL);
     return;
   }
-  if (!record.needsDecision.includes(kind)) {
-    res.status(409).json({ error: "This clock time doesn't need that decision" });
+  const now = Date.now();
+  const decidedAt = new Date(now).toISOString();
+  const isShiftworker = await readIsShiftworker(storeId, saved.staffId);
+  const asked = new Set([...(entry.corrections.length === 0 ? saved.needsDecision : []), ...questionsNow(entry, store, isShiftworker, decidedAt)]);
+  if (entry.record.notWorked || !asked.has(kind)) {
+    res.status(409).json({ error: entry.record.notWorked ? "This clock time is marked as not worked" : "This clock time doesn't need that decision" });
+    return;
+  }
+  // The answer that counts now, if any. Changing it has to name it, so two managers never answer over each other.
+  const standing = entry.decisions.find((made) => made.kind === kind);
+  if (standing && replaces === null) {
+    res.status(409).json({ error: `${standing.decidedByEmail} already decided this`, decision: decisionView(standing) });
+    return;
+  }
+  if (replaces !== null && (!standing || answerNumber(standing) !== replaces)) {
+    res.status(409).json({ error: "That answer changed since you opened this. Reload to see the latest", decision: standing ? decisionView(standing) : null });
     return;
   }
 
   let finishAt: string | null = null;
   if (choice === "setFinish") {
-    if (record.status !== "noClockOut") {
-      res.status(409).json({ error: "A finish time is only set for a clock in with no clock out" });
-      return;
-    }
-    const finish = planFinish(record, record.timeZone, finishDate!, finishTime!, Date.now());
+    const finish = planFinish(entry.record, saved.timeZone, finishDate!, finishTime!, now);
     if (!finish.ok) {
       res.status(400).json({ error: finish.message });
       return;
     }
     finishAt = finish.finishAt;
   }
+  if (standing) {
+    if (standing.choice === choice && standing.finishAt === finishAt) {
+      res.status(400).json({ error: "That's already the answer" });
+      return;
+    }
+    if (reason === null) {
+      res.status(400).json({ error: "Say why the answer changed" });
+      return;
+    }
+  }
+  const number = Math.max(0, ...entry.answers.filter((made) => made.kind === kind).map(answerNumber)) + 1;
+  if (number > ANSWER_CEILING) {
+    res.status(409).json({ error: `This has been answered ${ANSWER_CEILING} times, the most Eebra keeps. Edit the times instead` });
+    return;
+  }
+  // A finish time must not run into the person's next shift
+  const edits = finishAt ? await readEditCount(storeId, saved.staffId) : 0;
+  if (finishAt) {
+    const clash = await findClash(saved, { inAt: entry.record.inAt, outAt: finishAt });
+    if (clash) {
+      res.status(409).json({ error: clash });
+      return;
+    }
+  }
 
-  const decidedAt = new Date().toISOString();
   const decision: ClockDecisionRecord = {
     PK: partition,
-    SK: `DECISION#${record.date}#${record.staffId}#${record.timeId}#${kind}`,
+    SK: answerKey(saved, kind, number),
     orgId,
     storeId,
-    staffId: record.staffId,
-    timeId: record.timeId,
+    staffId: saved.staffId,
+    timeId: saved.timeId,
     timeSK,
-    date: record.date,
+    date: saved.date,
     kind,
     choice,
     reason,
@@ -351,34 +399,17 @@ clockTimesRouter.post("/:date/:staffId/:timeId/decision", async (req, res) => {
     decidedAt,
     decidedByUserId: userId,
     decidedByEmail: email,
+    ...(number > 1 ? { number } : {}),
+    about: timesOf(entry),
   };
-  const noteSK = record.noteKeys?.[kind];
-  const person = { staffId: record.staffId, name: record.fullName };
+  const was = standing ? decidedWords({ ...noteTimes(entry), kind }, standing.choice, standing.finishAt) : null;
   const items: TransactItem[] = [
-    // One decision per kind per record, never replaced: a second manager deciding at the same moment is refused
+    // Every answer is its own item, never replaced: a second manager answering at the same moment is refused
     { Put: { TableName: inboxTableName, Item: decision, ConditionExpression: "attribute_not_exists(PK)" } },
-    {
-      ConditionCheck: {
-        TableName: inboxTableName,
-        Key: { PK: partition, SK: timeSK },
-        ConditionExpression: "attribute_exists(PK) AND contains(needsDecision, :kind)",
-        ExpressionAttributeValues: { ":kind": kind },
-      },
-    },
-    ...(noteSK
-      ? [
-          {
-            Update: {
-              TableName: inboxTableName,
-              Key: { PK: partition, SK: noteSK },
-              UpdateExpression: "SET resolvedAt = :at, resolvedByEmail = :by, resolvedChoice = :choice, resolvedFinishAt = :finish REMOVE GSI1PK, GSI1SK",
-              ConditionExpression: "attribute_exists(PK)",
-              ExpressionAttributeValues: { ":at": decidedAt, ":by": email, ":choice": choice, ":finish": finishAt },
-            },
-          },
-        ]
-      : []),
-    activityPut(caller, readGatedStore(res), activityOf.clockDecided(person, record, kind, choice, finishAt, decidedAt), decidedAt, ruling),
+    // What is asked now, and the notes that ask it
+    ...settleItems({ before: entry, answer: decision, store, isShiftworker, at: decidedAt, byEmail: email }).items,
+    ...(finishAt ? [editCountPut(storeId, orgId, saved.staffId, edits)] : []),
+    activityPut(caller, store, activityOf.clockDecided({ staffId: saved.staffId, name: saved.fullName }, entry.record, kind, choice, finishAt, decidedAt, was), decidedAt, ruling),
     ...(ruling.usesAdminAccess ? [adminAccessCheck(caller)] : []),
   ];
   try {
@@ -400,9 +431,21 @@ clockTimesRouter.post("/:date/:staffId/:timeId/decision", async (req, res) => {
   res.status(201).json({ decision: decisionView(decision) });
 });
 
+// The number of the answer being changed, null when none is, undefined when it isn't one
+function readReplaces(raw: unknown): number | null | undefined {
+  if (raw === undefined || raw === null) return null;
+  return typeof raw === "number" && Number.isInteger(raw) && raw >= 1 && raw <= ANSWER_CEILING ? raw : undefined;
+}
+
+function noteTimes(entry: ClockEntry) {
+  const { record } = entry;
+  return { timeZone: record.timeZone, inAt: record.inAt, outAt: record.outAt, rosteredStartAt: record.rostered?.startAt ?? null, rosteredEndAt: record.rostered?.endAt ?? null };
+}
+
 function decisionView(decision: ClockDecisionRecord) {
   return {
     kind: decision.kind,
+    number: answerNumber(decision),
     choice: decision.choice,
     reason: decision.reason,
     finishAt: decision.finishAt,

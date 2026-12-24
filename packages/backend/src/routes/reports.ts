@@ -5,10 +5,8 @@ import { storeTimeZone } from "@eebra/core/kiosk";
 import { WEEKDAY_NAMES, addDays, isCalendarDate, isoWeekday } from "@eebra/core/roster-week";
 import { REPORT_MAX_WEEKS } from "@eebra/core/wage-report";
 import { readGatedStore, readGatedStoreId, requireStoreAccess } from "../middleware/store-gate";
-import { queryAllPages } from "../query-pages";
+import { readClockEntries } from "../clock-records";
 import { readRosteredWeeks } from "../rostered-weeks";
-import type { ClockDecisionRecord } from "./inbox";
-import type { ClockRecord } from "./kiosk";
 
 const reportsDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 const reportsTableName = process.env.EEBRA_TABLE_NAME!;
@@ -17,8 +15,8 @@ const reportsTableName = process.env.EEBRA_TABLE_NAME!;
 const DEFAULT_WEEK_START_DAY = 1;
 
 // Store scoped: GET /stores/:storeId/reports/costs?from=&weeks=. Everything the browser needs to cost whole roster
-// weeks rostered and clocked, in three Queries: roster shifts from 3 weeks before to the week after, clock records
-// and decisions from the day before to the day after. A published or locked week's roster is its published copy, never
+// weeks rostered and clocked, in four Queries: roster shifts from 3 weeks before to the week after, clock records,
+// their corrections and decisions from the day before to the day after. A published or locked week's roster is its published copy, never
 // an unpublished edit (readRosteredWeeks); a draft week is its draft, and rosterWeeks says which. Raw data only: the browser costs it with the engine, so no
 // amount of money is ever worked out or stored here. Owners reach every store, managers only theirs (store gate).
 export const reportsRouter = Router({ mergeParams: true });
@@ -52,18 +50,10 @@ reportsRouter.get("/costs", async (req, res) => {
   const weekStarts = Array.from({ length: weekCount }, (_unused, index) => addDays(from, 7 * index));
   const lastWeek = weekStarts[weekStarts.length - 1]!;
   const lastDay = addDays(lastWeek, 6);
-  const partition = { ":store": `STORE#${storeId}` };
-  const between = (fromKey: string, toKey: string) => ({
-    TableName: reportsTableName,
-    KeyConditionExpression: "PK = :store AND SK BETWEEN :fromKey AND :toKey",
-    ExpressionAttributeValues: { ...partition, ":fromKey": fromKey, ":toKey": toKey },
-  });
-
-  const [rostered, records, decisions] = await Promise.all([
+  const [rostered, entries] = await Promise.all([
     readRosteredWeeks(reportsDocClient, reportsTableName, storeId, orgId, weekStarts),
     // A record's shift can start the day before its date or end the day after, so one day either side
-    queryAllPages<ClockRecord>(reportsDocClient, between(`TIME#${addDays(from, -1)}#`, `TIME#${addDays(lastDay, 1)}#~`)),
-    queryAllPages<ClockDecisionRecord>(reportsDocClient, between(`DECISION#${addDays(from, -1)}#`, `DECISION#${addDays(lastDay, 1)}#~`)),
+    readClockEntries({ storeId, orgId, from: addDays(from, -1), to: addDays(lastDay, 1) }),
   ]);
   const now = Date.now();
 
@@ -78,10 +68,9 @@ reportsRouter.get("/costs", async (req, res) => {
     rosterWeeks: rostered.weeks,
     shifts: rostered.shifts,
     notPublished: rostered.notPublished,
-    // Never the kiosk ids or punch list: the times and what a manager has to decide
-    records: records
-      .filter((record) => record.orgId === orgId)
-      .map((record) => ({
+    // Never the kiosk ids or punch list: the times in force (corrected ones once corrected) and what a manager has to
+    // decide. Who corrected what, and why, stays on the Clock times page.
+    records: entries.map(({ record }) => ({
         date: record.date,
         staffId: record.staffId,
         timeId: record.timeId,
@@ -102,10 +91,12 @@ reportsRouter.get("/costs", async (req, res) => {
             }
           : null,
         needsDecision: record.needsDecision,
+        notWorked: record.notWorked,
+        added: record.added,
       })),
     // What was decided only: no reasons, no who decided
-    decisions: decisions
-      .filter((decision) => decision.orgId === orgId)
+    decisions: entries
+      .flatMap((entry) => entry.decisions)
       .map((decision) => ({ timeId: decision.timeId, kind: decision.kind, choice: decision.choice, finishAt: decision.finishAt })),
   });
 });

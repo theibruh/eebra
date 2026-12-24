@@ -355,7 +355,7 @@ describe("admin access: deciding your own", () => {
     dynamo.put({
       PK: `STORE#${world.storeA1}`, SK: `TIME#${today()}#${staffId}#${timeId}`, orgId: world.a.orgId, storeId: world.storeA1, staffId, timeId,
       fullName: "Test Person", date: today(), timeZone: "Australia/Sydney", inAt, breaks: [], outAt, status: "closed", rostered: null, needsDecision: ["unrostered"], noteKeys: {},
-      createdAt: inAt, updatedAt: outAt,
+      earlyLateWindowMinutes: 10, overstayMinutes: 10, version: 1, createdAt: inAt, updatedAt: outAt,
     });
     return `/stores/${world.storeA1}/times/${today()}/${staffId}/${timeId}/decision`;
   }
