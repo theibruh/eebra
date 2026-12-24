@@ -27,7 +27,13 @@ import "./augmentations";
 
 export const eebraApp = express();
 
+eebraApp.disable("x-powered-by");
 eebraApp.use(cors());
+// Replies hold rosters, pay and birthdays, so no browser or proxy may keep a copy, on a shared tablet above all
+eebraApp.use((_req, res, next) => {
+  res.set({ "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+  next();
+});
 eebraApp.use(express.json());
 
 eebraApp.use("/health", healthRouter);

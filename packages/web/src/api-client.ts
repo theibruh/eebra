@@ -141,6 +141,7 @@ export class ApiRejection extends Error {
 
 const apiRoot = import.meta.env.VITE_API_URL.replace(/\/+$/, "");
 
+const READ_RETRY_MS = 800;
 const UNREACHABLE_MESSAGE = "Couldn't reach Eebra. Check your connection and try again.";
 
 // What the person sees. Refusals such as 400 or 409 carry a message written for them, so those pass through.
@@ -176,11 +177,20 @@ async function callApi<ReplyShape>(
     if (jsonPayload !== undefined) {
       outgoingHeaders["Content-Type"] = "application/json";
     }
-    reply = await fetch(`${apiRoot}${route}`, {
-      method: verb,
-      headers: outgoingHeaders,
-      body: jsonPayload !== undefined ? JSON.stringify(jsonPayload) : undefined,
-    });
+    const send = () =>
+      fetch(`${apiRoot}${route}`, {
+        method: verb,
+        headers: outgoingHeaders,
+        body: jsonPayload !== undefined ? JSON.stringify(jsonPayload) : undefined,
+      });
+    // A dropped connection is tried once more, for reads only: a save might have landed before its reply was lost
+    reply =
+      verb === "GET"
+        ? await send().catch(async () => {
+            await new Promise((resume) => setTimeout(resume, READ_RETRY_MS));
+            return send();
+          })
+        : await send();
   } catch (cause) {
     console.error(`[api] ${callName} got no reply`, cause);
     if (cause instanceof ApiRejection) throw cause;
