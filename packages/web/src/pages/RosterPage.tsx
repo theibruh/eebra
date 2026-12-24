@@ -1912,7 +1912,7 @@ export function RosterPage() {
 
           {ready && hasTeam && (
             <RosterStatusBar
-              key={weekKey}
+              key={`status|${weekKey}`}
               storeId={selectedStoreId}
               weekStart={weekStart}
               today={today}
@@ -1985,7 +1985,7 @@ export function RosterPage() {
 
           {ready && hasTeam && !weekLocked && (
             <RosterSuggest
-              key={weekKey}
+              key={`suggest|${weekKey}`}
               shiftsSignature={shiftsSignature}
               buildInput={optimiserInputFor}
               published={week.lifecycle.status === "published"}
