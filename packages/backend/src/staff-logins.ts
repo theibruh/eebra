@@ -1,5 +1,5 @@
 import { describeError } from "./safe-log";
-import { DynamoDBClient, TransactionCanceledException } from "@aws-sdk/client-dynamodb";
+import { ConditionalCheckFailedException, DynamoDBClient, TransactionCanceledException } from "@aws-sdk/client-dynamodb";
 import {
   BatchGetCommand,
   DynamoDBDocumentClient,
@@ -210,6 +210,15 @@ export function staffLinkUpdate(
   };
 }
 
+// Longer than any request can run, so an older mark was left by a removal that died half way
+const LOGIN_DELETION_HOLD_MS = 60_000;
+
+// For writes that give an existing login something new (a store, the manager role): refused while it is being deleted
+export const LOGIN_NOT_DELETING = "(attribute_not_exists(loginDeletingAt) OR loginDeletingAt < :holdOver)";
+export function loginHoldOver(): string {
+  return new Date(Date.now() - LOGIN_DELETION_HOLD_MS).toISOString();
+}
+
 export type RemovalOutcome = "removed" | "changedMeanwhile";
 
 // Takes one Staff list entry's access away. When it was a staff login's last link, the login goes
@@ -236,6 +245,27 @@ export async function removeStaffAccess(orgId: string, link: StaffLink, userId: 
 
   try {
     if (plan.kind === "deleteLogin") {
+      // Marked first, and only if it is still a staff login with the links just read. The Cognito delete can't be
+      // undone, so a login that gained a store or became a manager a moment ago must never get that far.
+      try {
+        await loginDocClient.send(
+          new UpdateCommand({
+            TableName: loginTableName,
+            Key: loginKey,
+            UpdateExpression: "SET loginDeletingAt = :now",
+            ConditionExpression: `#role = :staff AND ${login.staffLinks ? "staffLinks = :seen" : "attribute_not_exists(staffLinks)"}`,
+            ExpressionAttributeNames: { "#role": "role" },
+            ExpressionAttributeValues: {
+              ":now": new Date().toISOString(),
+              ":staff": "staff",
+              ...(login.staffLinks ? { ":seen": login.staffLinks } : {}),
+            },
+          }),
+        );
+      } catch (caught) {
+        if (caught instanceof ConditionalCheckFailedException) return "changedMeanwhile";
+        throw caught;
+      }
       await deleteCognitoLogin(login.email, login.cognitoSub);
       await loginDocClient.send(
         new TransactWriteCommand({

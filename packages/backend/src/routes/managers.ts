@@ -24,7 +24,14 @@ import type { UserRecord } from "@eebra/core/types";
 import { MANAGER_CEILING, SUPPORT_EMAIL } from "@eebra/core/constants";
 import { listStoresEvenRemoved } from "../live-stores";
 import { queryAllPages } from "../query-pages";
-import { clearLinksOfDeletedLogin, findLoginByEmail, isTransactionRefusal } from "../staff-logins";
+import {
+  clearLinksOfDeletedLogin,
+  deleteCognitoLogin,
+  findLoginByEmail,
+  isTransactionRefusal,
+  LOGIN_NOT_DELETING,
+  loginHoldOver,
+} from "../staff-logins";
 
 const managerDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 const managerTableName = process.env.EEBRA_TABLE_NAME!;
@@ -108,7 +115,7 @@ async function readStatusesInBatches(managers: UserRecord[]): Promise<ManagerSta
   const statuses: ManagerStatus[] = [];
   for (let start = 0; start < managers.length; start += STATUS_BATCH) {
     const batch = managers.slice(start, start + STATUS_BATCH);
-    statuses.push(...(await Promise.all(batch.map((record) => readCognitoStatus(record.email)))));
+    statuses.push(...(await Promise.all(batch.map((record) => readCognitoStatus(record)))));
   }
   return statuses;
 }
@@ -119,6 +126,7 @@ async function readOrgManager(orgId: string, userId: string): Promise<UserRecord
     new GetCommand({
       TableName: managerTableName,
       Key: { PK: `ORG#${orgId}`, SK: `USER#${userId}` },
+      ConsistentRead: true,
     }),
   );
   const record = found.Item as UserRecord | undefined;
@@ -126,9 +134,11 @@ async function readOrgManager(orgId: string, userId: string): Promise<UserRecord
 }
 
 // Invited until they choose their own password on first sign in
-async function readCognitoStatus(email: string): Promise<ManagerStatus> {
+async function readCognitoStatus(manager: Pick<UserRecord, "email" | "cognitoSub">): Promise<ManagerStatus> {
   try {
-    const found = await cognito.send(new AdminGetUserCommand({ UserPoolId: userPoolId, Username: email }));
+    const found = await cognito.send(new AdminGetUserCommand({ UserPoolId: userPoolId, Username: manager.email }));
+    // The email now belongs to a newer account, maybe another business's, so this manager's own sign in is gone
+    if (found.UserAttributes?.find((attribute) => attribute.Name === "sub")?.Value !== manager.cognitoSub) return "missing";
     return found.UserStatus === "FORCE_CHANGE_PASSWORD" ? "invited" : "active";
   } catch (err) {
     if (err instanceof UserNotFoundException) {
@@ -213,11 +223,12 @@ managersRouter.post("/", async (req, res) => {
                 TableName: managerTableName,
                 Key: { PK: `ORG#${caller.orgId}`, SK: `USER#${existingLogin.userId}` },
                 UpdateExpression: "SET #role = :manager, storeIds = :storeIds, updatedAt = :now",
-                ConditionExpression: "#role = :staff",
+                ConditionExpression: `#role = :staff AND ${LOGIN_NOT_DELETING}`,
                 ExpressionAttributeNames: { "#role": "role" },
                 ExpressionAttributeValues: {
                   ":manager": "manager",
                   ":staff": "staff",
+                  ":holdOver": loginHoldOver(),
                   ":storeIds": storeOutcome.storeIds,
                   ":now": new Date().toISOString(),
                 },
@@ -243,7 +254,7 @@ managersRouter.post("/", async (req, res) => {
       throw caught;
     }
     const promoted: UserRecord = { ...existingLogin, role: "manager", storeIds: storeOutcome.storeIds };
-    res.status(200).json({ manager: toManagerView(promoted, await readCognitoStatus(email), storeOutcome.removedStoreIds), promoted: true });
+    res.status(200).json({ manager: toManagerView(promoted, await readCognitoStatus(promoted), storeOutcome.removedStoreIds), promoted: true });
     return;
   }
 
@@ -344,21 +355,27 @@ managersRouter.patch("/:userId", async (req, res) => {
         TableName: managerTableName,
         Key: { PK: `ORG#${caller.orgId}`, SK: `USER#${userId}` },
         UpdateExpression: "SET storeIds = :storeIds, updatedAt = :now",
-        ConditionExpression: "attribute_exists(PK) AND #role = :manager",
+        // Only over the list that was read, so a store being deleted for good meanwhile can't come back on it
+        ConditionExpression: "attribute_exists(PK) AND #role = :manager AND storeIds = :seen",
         ExpressionAttributeNames: { "#role": "role" },
         ExpressionAttributeValues: {
           ":storeIds": [...storeOutcome.storeIds, ...heldRemoved],
           ":now": new Date().toISOString(),
           ":manager": "manager",
+          ":seen": current.storeIds,
         },
         ReturnValues: "ALL_NEW",
       }),
     );
     const record = updated.Attributes as UserRecord;
-    const status = await readCognitoStatus(record.email);
+    const status = await readCognitoStatus(record);
     res.json({ manager: toManagerView(record, status, storeOutcome.removedStoreIds) });
   } catch (err) {
     if (err instanceof ConditionalCheckFailedException) {
+      if (await readOrgManager(caller.orgId, userId)) {
+        res.status(409).json({ error: "This manager's stores were just changed somewhere else. Reload and try again" });
+        return;
+      }
       res.status(404).json({ error: "Manager not found" });
       return;
     }
@@ -381,13 +398,9 @@ managersRouter.delete("/:userId", async (req, res) => {
     return;
   }
 
-  try {
-    await cognito.send(new AdminDeleteUserCommand({ UserPoolId: userPoolId, Username: record.email }));
-  } catch (err) {
-    if (!(err instanceof UserNotFoundException)) {
-      throw err;
-    }
-  }
+  // Only this manager's own login. If a removal was cut off half way, the same email may since have signed up as
+  // the owner of another business, and that login must be left alone.
+  await deleteCognitoLogin(record.email, record.cognitoSub);
 
   await managerDocClient.send(
     new DeleteCommand({

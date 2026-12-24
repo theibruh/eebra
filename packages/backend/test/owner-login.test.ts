@@ -41,6 +41,20 @@ describe("an owner's login can't be deleted", () => {
     assert.equal(cognito.log.filter((entry) => entry.command === "AdminDeleteUserCommand").length, 0);
   });
 
+  it("survives when an old manager record elsewhere still carries the same email", async () => {
+    // Business A removed this manager, but the table write failed. They then signed up as business B's owner.
+    const bOwner = world.b.owner;
+    const leftover = dynamo.get(`ORG#${world.a.orgId}`, `USER#${world.managerA1.userId}`)!;
+    dynamo.put({ ...leftover, email: bOwner.email });
+    const listing = await call("GET", "/managers", { token: owner.token });
+    const shown = listing.body.managers.find((row: { userId: string }) => row.userId === world.managerA1.userId);
+    assert.equal(shown.status, "missing");
+    const reply = await call("DELETE", `/managers/${world.managerA1.userId}`, { token: owner.token });
+    assert.equal(reply.status, 204);
+    assert.equal(cognito.find(bOwner.email)?.sub, bOwner.sub);
+    assert.equal(dynamo.get(`ORG#${world.a.orgId}`, `USER#${world.managerA1.userId}`), undefined);
+  });
+
   it("only loses its shift link when the owner works shifts and that person or store goes", async () => {
     const removals = [
       (staffId: string) => call("DELETE", `/stores/${world.storeA1}/staff/${staffId}/access`, { token: owner.token }),
@@ -64,6 +78,50 @@ describe("an owner's login can't be deleted", () => {
       assertOwnerIsStillThere(`removal ${index}`);
       assert.deepEqual(dynamo.get(`ORG#${world.a.orgId}`, `USER#${owner.userId}`)!.staffLinks, []);
     }
+  });
+});
+
+describe("a staff login that changes while its access is removed", () => {
+  let world: World;
+  before(startServer);
+  after(stopServer);
+  beforeEach(() => {
+    resetWorld();
+    world = buildWorld();
+  });
+
+  // The Cognito delete can't be undone, so it must not happen once the login gained something
+  for (const [what, change] of [
+    ["was linked at another store", (item: Record<string, unknown>) => ({ staffLinks: [...(item.staffLinks as unknown[]), { storeId: world.storeA2, staffId: "01ARZ3NDEKTSV4RRFFQ69G5FAV" }] })],
+    ["became a manager", () => ({ role: "manager", storeIds: [world.storeA2] })],
+  ] as const) {
+    it(`keeps its sign in when it ${what} a moment before`, async () => {
+      const login = world.staffLoginA;
+      const key = [`ORG#${world.a.orgId}`, `USER#${login.userId}`] as const;
+      const link = (dynamo.get(...key)!.staffLinks as { storeId: string; staffId: string }[])[0]!;
+      let changed = false;
+      dynamo.onCommand((command, input) => {
+        if (changed || command !== "UpdateCommand" || !String(input.UpdateExpression).includes("loginDeletingAt")) return;
+        changed = true;
+        const item = dynamo.get(...key)!;
+        dynamo.put({ ...item, ...change(item) } as typeof item);
+      });
+      await call("DELETE", `/stores/${link.storeId}/staff/${link.staffId}/access`, { token: world.a.owner.token });
+      takeErrors();
+      assert.equal(changed, true);
+      assert.equal(cognito.find(login.email)?.sub, login.sub);
+      assert.ok(dynamo.get(...key));
+    });
+  }
+
+  it("can't be promoted while it is being deleted, but can once that removal is long dead", async () => {
+    const login = world.staffLoginA;
+    const key = [`ORG#${world.a.orgId}`, `USER#${login.userId}`] as const;
+    const promote = () => call("POST", "/managers", { token: world.a.owner.token, body: { email: login.email, storeIds: [world.storeA1] } });
+    dynamo.put({ ...dynamo.get(...key)!, loginDeletingAt: new Date().toISOString() });
+    assert.equal((await promote()).status, 409);
+    dynamo.put({ ...dynamo.get(...key)!, loginDeletingAt: new Date(Date.now() - 120_000).toISOString() });
+    assert.equal((await promote()).status, 200);
   });
 });
 
