@@ -5,7 +5,6 @@ import {
   DynamoDBDocumentClient,
   GetCommand,
   QueryCommand,
-  TransactWriteCommand,
   UpdateCommand,
 } from "@aws-sdk/lib-dynamodb";
 import {
@@ -15,6 +14,7 @@ import {
   CognitoIdentityProviderClient,
   UserNotFoundException,
 } from "@aws-sdk/client-cognito-identity-provider";
+import { saveTogether, type TransactItem } from "./activity-log";
 import type { StaffLink, StaffRecord, UserRecord } from "@eebra/core/types";
 import {
   planAccessRemoval,
@@ -208,12 +208,13 @@ export type RemovalOutcome = "removed" | "changedMeanwhile";
 
 // Takes one Staff list entry's access away. When it was a staff login's last link, the login goes
 // too: Cognito first, then the table, so a retry after any failure still finishes the job.
-export async function removeStaffAccess(orgId: string, link: StaffLink, userId: string): Promise<RemovalOutcome> {
+// `historyItem` is the activity record, saved in the same write as the change.
+export async function removeStaffAccess(orgId: string, link: StaffLink, userId: string, historyItem: TransactItem): Promise<RemovalOutcome> {
   const login = await readLogin(orgId, userId);
   if (!login) {
     // The login is already gone, so only the entry's pointer is left to clear
     try {
-      await loginDocClient.send(new TransactWriteCommand({ TransactItems: [{ Update: staffLinkUpdate(link, userId, null) }] }));
+      await saveTogether([{ Update: staffLinkUpdate(link, userId, null) }, historyItem]);
     } catch (caught) {
       if (!isTransactionRefusal(caught)) throw caught;
     }
@@ -227,57 +228,51 @@ export async function removeStaffAccess(orgId: string, link: StaffLink, userId: 
   try {
     if (plan.kind === "deleteLogin") {
       await deleteCognitoLogin(login.email);
-      await loginDocClient.send(
-        new TransactWriteCommand({
-          TransactItems: [
-            {
-              Delete: {
-                TableName: loginTableName,
-                Key: loginKey,
-                ConditionExpression: "#role = :staff",
-                ExpressionAttributeNames: { "#role": "role" },
-                ExpressionAttributeValues: { ":staff": "staff" },
-              },
-            },
-            { Update: staffLinkUpdate(link, userId, null) },
-            {
-              Update: {
-                TableName: loginTableName,
-                Key: { PK: `ORG#${orgId}`, SK: "META" },
-                UpdateExpression: "ADD staffAccountCount :minusOne",
-                ConditionExpression: "attribute_exists(PK)",
-                ExpressionAttributeValues: { ":minusOne": -1 },
-              },
-            },
-          ],
-        }),
-      );
+      await saveTogether([
+        {
+          Delete: {
+            TableName: loginTableName,
+            Key: loginKey,
+            ConditionExpression: "#role = :staff",
+            ExpressionAttributeNames: { "#role": "role" },
+            ExpressionAttributeValues: { ":staff": "staff" },
+          },
+        },
+        { Update: staffLinkUpdate(link, userId, null) },
+        {
+          Update: {
+            TableName: loginTableName,
+            Key: { PK: `ORG#${orgId}`, SK: "META" },
+            UpdateExpression: "ADD staffAccountCount :minusOne",
+            ConditionExpression: "attribute_exists(PK)",
+            ExpressionAttributeValues: { ":minusOne": -1 },
+          },
+        },
+        historyItem,
+      ]);
       return "removed";
     }
 
-    await loginDocClient.send(
-      new TransactWriteCommand({
-        TransactItems: [
-          {
-            Update: {
-              TableName: loginTableName,
-              Key: loginKey,
-              UpdateExpression: "SET staffLinks = :remaining",
-              // Locked on the number of links read, so a link added meanwhile is never lost
-              ConditionExpression:
-                summary.staffLinks.length === 0
-                  ? "attribute_not_exists(staffLinks) OR size(staffLinks) = :zero"
-                  : "size(staffLinks) = :readCount",
-              ExpressionAttributeValues: {
-                ":remaining": plan.remainingLinks,
-                ...(summary.staffLinks.length === 0 ? { ":zero": 0 } : { ":readCount": summary.staffLinks.length }),
-              },
-            },
+    await saveTogether([
+      {
+        Update: {
+          TableName: loginTableName,
+          Key: loginKey,
+          UpdateExpression: "SET staffLinks = :remaining",
+          // Locked on the number of links read, so a link added meanwhile is never lost
+          ConditionExpression:
+            summary.staffLinks.length === 0
+              ? "attribute_not_exists(staffLinks) OR size(staffLinks) = :zero"
+              : "size(staffLinks) = :readCount",
+          ExpressionAttributeValues: {
+            ":remaining": plan.remainingLinks,
+            ...(summary.staffLinks.length === 0 ? { ":zero": 0 } : { ":readCount": summary.staffLinks.length }),
           },
-          { Update: staffLinkUpdate(link, userId, null) },
-        ],
-      }),
-    );
+        },
+      },
+      { Update: staffLinkUpdate(link, userId, null) },
+      historyItem,
+    ]);
     return "removed";
   } catch (caught) {
     if (isTransactionRefusal(caught)) return "changedMeanwhile";

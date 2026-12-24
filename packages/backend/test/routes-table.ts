@@ -51,6 +51,8 @@ export function allRoutes(w: World): Route[] {
     { label: "POST /stores", method: "POST", path: "/stores", body: { name: "New", awardCode: null }, kind: "ownerOnly" },
     { label: "PATCH /stores/:id", method: "PATCH", path: a1, body: { name: "Hacked" }, kind: "ownerOnly" },
     { label: "DELETE /stores/:id", method: "DELETE", path: a1, kind: "ownerOnly" },
+    // Records outside the caller's stores are filtered out, not refused (activity.test.ts covers it)
+    { label: "GET /activity", method: "GET", path: "/activity", kind: "team" },
     { label: "GET /managers", method: "GET", path: "/managers", kind: "ownerOnly" },
     { label: "POST /managers", method: "POST", path: "/managers", body: { email: "new@example.com", storeIds: [w.storeA1] }, kind: "ownerOnly" },
     { label: "PATCH /managers/:id", method: "PATCH", path: `/managers/${w.managerA1.userId}`, body: { storeIds: [w.storeA1, w.storeA2] }, kind: "ownerOnly" },

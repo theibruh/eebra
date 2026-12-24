@@ -109,7 +109,7 @@ describe("managers", () => {
     });
 
     it("undoes the pool sign in when the record cannot be saved, so the invite can be retried", async () => {
-      dynamo.failNext("PutCommand", new Error("table unavailable"));
+      dynamo.failNext("TransactWriteCommand", new Error("table unavailable"));
       const failed = await call("POST", "/managers", { token, body: { email: "retry@example.com", storeIds: [storeId] } });
       assert.equal(failed.status, 500);
       assert.equal(cognito.find("retry@example.com"), undefined, "the pool user was removed again");

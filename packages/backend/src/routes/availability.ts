@@ -1,5 +1,5 @@
 import { Router, type Request, type Response } from "express";
-import { DynamoDBClient, ConditionalCheckFailedException } from "@aws-sdk/client-dynamodb";
+import { DynamoDBClient, ConditionalCheckFailedException, TransactionCanceledException } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient, GetCommand, PutCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { ulid } from "ulid";
 import type { StaffRecord, StoreRecord } from "@eebra/core/types";
@@ -12,6 +12,8 @@ import {
   type AvailabilityRecord,
 } from "@eebra/core/staff-availability";
 import { planDecision, planStaffCancel, readReason, isActiveStatus, type DecisionAction } from "@eebra/core/staff-requests";
+import { activityOf } from "@eebra/core/activity";
+import { ADMIN_GONE_REFUSAL, OWN_ITEM_REFUSAL, activityPut, adminAccessCheck, adminAccessGone, ownItemRuling, saveTogether, type TransactItem } from "../activity-log";
 import { requireStoreAccess, readGatedStore, readGatedStoreId } from "../middleware/store-gate";
 import { readBrowserToday } from "../browser-today";
 import { queryAllPages } from "../query-pages";
@@ -66,6 +68,7 @@ async function loadAvailability(storeId: string, staffId: string, effectiveFrom:
     new GetCommand({
       TableName: availabilityTableName,
       Key: { PK: `STORE#${storeId}`, SK: `AVAIL#${staffId}#${effectiveFrom}#${availabilityId}` },
+      ConsistentRead: true,
     }),
   );
   return found.Item as AvailabilityRecord | undefined;
@@ -328,6 +331,12 @@ storeAvailabilityRouter.post("/", async (req, res) => {
     res.status(404).json({ error: "Person not found" });
     return;
   }
+  // Setting availability approves it, so a manager can't set their own without admin access
+  const ruling = ownItemRuling(req.auth!, { storeId, staffId });
+  if (!ruling.allowed) {
+    res.status(403).json(OWN_ITEM_REFUSAL);
+    return;
+  }
   const problem = await findProblem(storeId, staffId, draftReading.draft.effectiveFrom);
   if (problem) {
     res.status(409).json({ error: problem });
@@ -357,9 +366,24 @@ storeAvailabilityRouter.post("/", async (req, res) => {
   record.decidedByEmail = email;
   if (plan.decisionNote !== null) record.decisionNote = plan.decisionNote;
   if (plan.override) record.override = plan.override;
-  if (!(await saveNew(record))) {
-    res.status(409).json({ error: "Try again" });
-    return;
+  const person = { staffId, name: (staffLookup.Item as StaffRecord).fullName };
+  const items: TransactItem[] = [
+    { Put: { TableName: availabilityTableName, Item: record, ConditionExpression: "attribute_not_exists(PK)" } },
+    activityPut(req.auth!, store, activityOf.availabilitySet(person, record.effectiveFrom, record.shortNotice, at), at, ruling),
+    ...(ruling.usesAdminAccess ? [adminAccessCheck(req.auth!)] : []),
+  ];
+  try {
+    await saveTogether(items);
+  } catch (caught) {
+    if (adminAccessGone(caught, items)) {
+      res.status(403).json(ADMIN_GONE_REFUSAL);
+      return;
+    }
+    if (caught instanceof TransactionCanceledException) {
+      res.status(409).json({ error: "Try again" });
+      return;
+    }
+    throw caught;
   }
   res.status(201).json(toAvailabilityView(record));
 });
@@ -391,6 +415,12 @@ storeAvailabilityRouter.post("/:staffId/:effectiveFrom/:availabilityId/decision"
     res.status(404).json({ error: "Availability change not found" });
     return;
   }
+  // A change they sent themselves is theirs even if their Staff entry was unlinked since
+  const ruling = ownItemRuling(req.auth!, { storeId, staffId: record.staffId, askedByUserId: record.createdByManager ? null : record.createdByUserId });
+  if (!ruling.allowed) {
+    res.status(403).json(OWN_ITEM_REFUSAL);
+    return;
+  }
   const at = new Date().toISOString();
   const plan = planDecision(record, action as DecisionAction, reasonReading.reason, { userId, email, at });
   if (!plan.ok) {
@@ -413,21 +443,34 @@ storeAvailabilityRouter.post("/:staffId/:effectiveFrom/:availabilityId/decision"
     setParts.push("#ov = :override");
     values[":override"] = plan.override;
   }
-  try {
-    const changed = await availabilityDocClient.send(
-      new UpdateCommand({
+  const found = await availabilityDocClient.send(
+    new GetCommand({ TableName: availabilityTableName, Key: { PK: `STORE#${storeId}`, SK: `STAFF#${staffId}` }, ProjectionExpression: "fullName" }),
+  );
+  const person = { staffId, name: typeof found.Item?.fullName === "string" ? found.Item.fullName : "a removed person" };
+  const items: TransactItem[] = [
+    {
+      Update: {
         TableName: availabilityTableName,
         Key: { PK: record.PK, SK: record.SK },
         UpdateExpression: `SET ${setParts.join(", ")}`,
         ConditionExpression: "attribute_exists(PK) AND #st = :readStatus",
         ExpressionAttributeNames: plan.override ? { "#st": "status", "#ov": "override" } : { "#st": "status" },
         ExpressionAttributeValues: values,
-        ReturnValues: "ALL_NEW",
-      }),
-    );
-    res.json(toAvailabilityView(changed.Attributes as AvailabilityRecord));
+      },
+    },
+    activityPut(req.auth!, readGatedStore(res), activityOf.availabilityDecided(person, action, record.effectiveFrom, record.shortNotice, at), at, ruling),
+    ...(ruling.usesAdminAccess ? [adminAccessCheck(req.auth!)] : []),
+  ];
+  try {
+    await saveTogether(items);
+    const saved = await loadAvailability(storeId, staffId, keyParts.effectiveFrom, keyParts.availabilityId);
+    res.json(toAvailabilityView(saved ?? record));
   } catch (caught) {
-    if (caught instanceof ConditionalCheckFailedException) {
+    if (adminAccessGone(caught, items)) {
+      res.status(403).json(ADMIN_GONE_REFUSAL);
+      return;
+    }
+    if (caught instanceof TransactionCanceledException) {
       res.status(409).json({ error: "Someone just changed this. Reload to see it." });
       return;
     }

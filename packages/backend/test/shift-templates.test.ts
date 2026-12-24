@@ -105,7 +105,8 @@ describe("shift templates", () => {
       // One edit shortens the shift while another lengthens the break; each is valid against the saved record,
       // but together they are not. The second to land must be refused.
       dynamo.onCommand((command, input) => {
-        if (command === "UpdateCommand" && String((input.ExpressionAttributeValues as Record<string, unknown>)[":value0"]) === "100") {
+        const update = (input.TransactItems as { Update?: { ExpressionAttributeValues?: Record<string, unknown> } }[] | undefined)?.[0]?.Update;
+        if (command === "TransactWriteCommand" && String(update?.ExpressionAttributeValues?.[":value0"]) === "100") {
           const saved = dynamo.get(`STORE#${storeId}`, `TEMPLATE#${templateId}`)!;
           dynamo.put({ ...saved, endTime: "10:00", updatedAt: "2099-01-01T00:00:00.000Z" });
         }

@@ -1,14 +1,7 @@
 import { describeError } from "../safe-log";
 import { Router, type Request, type Response, type NextFunction } from "express";
-import { DynamoDBClient, ConditionalCheckFailedException } from "@aws-sdk/client-dynamodb";
-import {
-  DynamoDBDocumentClient,
-  GetCommand,
-  PutCommand,
-  UpdateCommand,
-  DeleteCommand,
-  TransactWriteCommand,
-} from "@aws-sdk/lib-dynamodb";
+import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
+import { DynamoDBDocumentClient, GetCommand } from "@aws-sdk/lib-dynamodb";
 import {
   CognitoIdentityProviderClient,
   AdminCreateUserCommand,
@@ -22,7 +15,9 @@ import {
 import type { UserRecord } from "@eebra/core/types";
 import { MANAGER_CEILING, SUPPORT_EMAIL } from "@eebra/core/constants";
 import { queryAllPages } from "../query-pages";
-import { clearLinksOfDeletedLogin, findLoginByEmail, isTransactionRefusal } from "../staff-logins";
+import { activityOf } from "@eebra/core/activity";
+import { activityPut, saveTogether, type TransactItem } from "../activity-log";
+import { clearLinksOfDeletedLogin, findLoginByEmail, isTransactionRefusal, refusedAt } from "../staff-logins";
 
 const managerDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 const managerTableName = process.env.EEBRA_TABLE_NAME!;
@@ -45,9 +40,12 @@ interface ManagerView {
   storeIds: string[];
   status: ManagerStatus;
   invitedAt: string;
+  // May decide their own time off, availability and clock times and unlock a week, at their own stores
+  adminAccess: boolean;
+  adminAccessSince: string | null;
 }
 
-type StoreIdsOutcome = { ok: true; storeIds: string[] } | { ok: false; message: string };
+type StoreIdsOutcome = { ok: true; storeIds: string[]; names: Map<string, string> } | { ok: false; message: string };
 
 function ownersOnly(req: Request, res: Response, next: NextFunction): void {
   if (req.auth?.role !== "owner") {
@@ -65,6 +63,22 @@ function readUserIdParam(req: Request): string | undefined {
   return rawUserId;
 }
 
+// Every store in the org by id, with its name for the activity history
+async function readStoreNames(orgId: string): Promise<Map<string, string>> {
+  const orgStores = await queryAllPages<{ storeId: string; name?: string }>(managerDocClient, {
+    TableName: managerTableName,
+    KeyConditionExpression: "PK = :orgPartition AND begins_with(SK, :storePrefix)",
+    ExpressionAttributeValues: { ":orgPartition": `ORG#${orgId}`, ":storePrefix": "STORE#" },
+    ProjectionExpression: "storeId, #storeName",
+    ExpressionAttributeNames: { "#storeName": "name" },
+  });
+  return new Map(orgStores.map((item) => [item.storeId, item.name ?? "A store"]));
+}
+
+function namesOf(storeIds: readonly string[], names: Map<string, string>): string[] {
+  return storeIds.map((storeId) => names.get(storeId) ?? "a removed store");
+}
+
 // The list must name at least one store, each a store in the caller's org, with no repeats
 async function readStoreIds(orgId: string, raw: unknown): Promise<StoreIdsOutcome> {
   if (!Array.isArray(raw) || raw.length === 0) {
@@ -75,17 +89,11 @@ async function readStoreIds(orgId: string, raw: unknown): Promise<StoreIdsOutcom
   }
   const wanted = [...new Set(raw as string[])];
 
-  const orgStores = await queryAllPages<{ storeId: string }>(managerDocClient, {
-    TableName: managerTableName,
-    KeyConditionExpression: "PK = :orgPartition AND begins_with(SK, :storePrefix)",
-    ExpressionAttributeValues: { ":orgPartition": `ORG#${orgId}`, ":storePrefix": "STORE#" },
-    ProjectionExpression: "storeId",
-  });
-  const orgStoreIds = new Set(orgStores.map((item) => item.storeId));
+  const orgStoreIds = await readStoreNames(orgId);
   if (!wanted.every((storeId) => orgStoreIds.has(storeId))) {
     return { ok: false, message: "One of those stores is not in your organisation" };
   }
-  return { ok: true, storeIds: wanted };
+  return { ok: true, storeIds: wanted, names: orgStoreIds };
 }
 
 // Pages through every user in the org, so the count stays right as orgs grow
@@ -113,6 +121,7 @@ async function readOrgManager(orgId: string, userId: string): Promise<UserRecord
     new GetCommand({
       TableName: managerTableName,
       Key: { PK: `ORG#${orgId}`, SK: `USER#${userId}` },
+      ConsistentRead: true,
     }),
   );
   const record = found.Item as UserRecord | undefined;
@@ -139,7 +148,16 @@ function toManagerView(record: UserRecord, status: ManagerStatus): ManagerView {
     storeIds: record.storeIds,
     status,
     invitedAt: record.createdAt,
+    adminAccess: record.adminAccess === true,
+    adminAccessSince: record.adminAccess === true ? (record.adminAccessSince ?? null) : null,
   };
+}
+
+const PATCH_ATTEMPTS = 3;
+
+function sameStores(left: readonly string[], right: readonly string[]): boolean {
+  const wanted = new Set(right);
+  return left.length === wanted.size && left.every((storeId) => wanted.has(storeId));
 }
 
 export const managersRouter = Router();
@@ -197,37 +215,36 @@ managersRouter.post("/", async (req, res) => {
       res.status(409).json({ error: `That email is already ${existingLogin.role === "owner" ? "the owner" : "a manager"} here` });
       return;
     }
+    const promotedAt = new Date().toISOString();
     try {
-      await managerDocClient.send(
-        new TransactWriteCommand({
-          TransactItems: [
-            {
-              Update: {
-                TableName: managerTableName,
-                Key: { PK: `ORG#${caller.orgId}`, SK: `USER#${existingLogin.userId}` },
-                UpdateExpression: "SET #role = :manager, storeIds = :storeIds, updatedAt = :now",
-                ConditionExpression: "#role = :staff",
-                ExpressionAttributeNames: { "#role": "role" },
-                ExpressionAttributeValues: {
-                  ":manager": "manager",
-                  ":staff": "staff",
-                  ":storeIds": storeOutcome.storeIds,
-                  ":now": new Date().toISOString(),
-                },
-              },
+      await saveTogether([
+        {
+          Update: {
+            TableName: managerTableName,
+            Key: { PK: `ORG#${caller.orgId}`, SK: `USER#${existingLogin.userId}` },
+            // Admin access is only ever given on purpose, never carried in
+            UpdateExpression: "SET #role = :manager, storeIds = :storeIds, updatedAt = :now REMOVE adminAccess, adminAccessSince",
+            ConditionExpression: "#role = :staff",
+            ExpressionAttributeNames: { "#role": "role" },
+            ExpressionAttributeValues: {
+              ":manager": "manager",
+              ":staff": "staff",
+              ":storeIds": storeOutcome.storeIds,
+              ":now": promotedAt,
             },
-            {
-              Update: {
-                TableName: managerTableName,
-                Key: { PK: `ORG#${caller.orgId}`, SK: "META" },
-                UpdateExpression: "ADD staffAccountCount :minusOne",
-                ConditionExpression: "attribute_exists(PK)",
-                ExpressionAttributeValues: { ":minusOne": -1 },
-              },
-            },
-          ],
-        }),
-      );
+          },
+        },
+        {
+          Update: {
+            TableName: managerTableName,
+            Key: { PK: `ORG#${caller.orgId}`, SK: "META" },
+            UpdateExpression: "ADD staffAccountCount :minusOne",
+            ConditionExpression: "attribute_exists(PK)",
+            ExpressionAttributeValues: { ":minusOne": -1 },
+          },
+        },
+        activityPut(caller, null, activityOf.managerInvited(existingLogin, namesOf(storeOutcome.storeIds, storeOutcome.names), true), promotedAt),
+      ]);
     } catch (caught) {
       if (isTransactionRefusal(caught)) {
         res.status(409).json({ error: "That person's sign in was just changed somewhere else. Try again" });
@@ -235,7 +252,7 @@ managersRouter.post("/", async (req, res) => {
       }
       throw caught;
     }
-    const promoted: UserRecord = { ...existingLogin, role: "manager", storeIds: storeOutcome.storeIds };
+    const promoted: UserRecord = { ...existingLogin, role: "manager", storeIds: storeOutcome.storeIds, adminAccess: false };
     res.status(200).json({ manager: toManagerView(promoted, await readCognitoStatus(email)), promoted: true });
     return;
   }
@@ -290,13 +307,10 @@ managersRouter.post("/", async (req, res) => {
   };
 
   try {
-    await managerDocClient.send(
-      new PutCommand({
-        TableName: managerTableName,
-        Item: record,
-        ConditionExpression: "attribute_not_exists(PK)",
-      }),
-    );
+    await saveTogether([
+      { Put: { TableName: managerTableName, Item: record, ConditionExpression: "attribute_not_exists(PK)" } },
+      activityPut(caller, null, activityOf.managerInvited(record, namesOf(storeOutcome.storeIds, storeOutcome.names), false), timestamp),
+    ]);
   } catch (err) {
     // Undo the Cognito account so the email can be invited again
     await cognito.send(new AdminDeleteUserCommand({ UserPoolId: userPoolId, Username: email })).catch((undoErr) => {
@@ -316,39 +330,87 @@ managersRouter.patch("/:userId", async (req, res) => {
     return;
   }
   const body: unknown = req.body;
-  const rawStoreIds = typeof body === "object" && body !== null ? (body as Record<string, unknown>).storeIds : undefined;
-  const storeOutcome = await readStoreIds(caller.orgId, rawStoreIds);
-  if (!storeOutcome.ok) {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) {
+    res.status(400).json({ error: "Send a JSON object" });
+    return;
+  }
+  const fields = body as Record<string, unknown>;
+  if (Object.keys(fields).some((key) => key !== "storeIds" && key !== "adminAccess")) {
+    res.status(400).json({ error: "Only the stores and admin access can be changed" });
+    return;
+  }
+  if (fields.adminAccess !== undefined && typeof fields.adminAccess !== "boolean") {
+    res.status(400).json({ error: "Admin access must be true or false" });
+    return;
+  }
+  const wantedAccess = fields.adminAccess as boolean | undefined;
+  const storeOutcome = wantedAccess !== undefined && fields.storeIds === undefined ? null : await readStoreIds(caller.orgId, fields.storeIds);
+  if (storeOutcome && !storeOutcome.ok) {
     res.status(400).json({ error: storeOutcome.message });
     return;
   }
 
-  try {
-    const updated = await managerDocClient.send(
-      new UpdateCommand({
-        TableName: managerTableName,
-        Key: { PK: `ORG#${caller.orgId}`, SK: `USER#${userId}` },
-        UpdateExpression: "SET storeIds = :storeIds, updatedAt = :now",
-        ConditionExpression: "attribute_exists(PK) AND #role = :manager",
-        ExpressionAttributeNames: { "#role": "role" },
-        ExpressionAttributeValues: {
-          ":storeIds": storeOutcome.storeIds,
-          ":now": new Date().toISOString(),
-          ":manager": "manager",
-        },
-        ReturnValues: "ALL_NEW",
-      }),
-    );
-    const record = updated.Attributes as UserRecord;
-    const status = await readCognitoStatus(record.email);
-    res.json({ manager: toManagerView(record, status) });
-  } catch (err) {
-    if (err instanceof ConditionalCheckFailedException) {
+  // Locked on the version read, so what the history says changed is what changed. Two saves at once: the second
+  // reads again and finds only what is still different, so a double tap never leaves two records.
+  for (let attempt = 1; attempt <= PATCH_ATTEMPTS; attempt += 1) {
+    const current = await readOrgManager(caller.orgId, userId);
+    if (!current) {
       res.status(404).json({ error: "Manager not found" });
       return;
     }
-    throw err;
+    const stamp = new Date().toISOString();
+    const next: UserRecord = { ...current };
+    const setParts = ["updatedAt = :now"];
+    const values: Record<string, unknown> = { ":now": stamp, ":manager": "manager" };
+    const history: TransactItem[] = [];
+
+    if (storeOutcome && !sameStores(current.storeIds, storeOutcome.storeIds)) {
+      next.storeIds = storeOutcome.storeIds;
+      setParts.push("storeIds = :storeIds");
+      values[":storeIds"] = storeOutcome.storeIds;
+      history.push(
+        activityPut(
+          caller,
+          null,
+          activityOf.managerStoresChanged(current, namesOf(current.storeIds, storeOutcome.names), namesOf(storeOutcome.storeIds, storeOutcome.names)),
+          stamp,
+        ),
+      );
+    }
+    if (wantedAccess !== undefined && wantedAccess !== (current.adminAccess === true)) {
+      next.adminAccess = wantedAccess;
+      next.adminAccessSince = wantedAccess ? stamp : null;
+      setParts.push("adminAccess = :adminAccess", "adminAccessSince = :adminAccessSince");
+      values[":adminAccess"] = wantedAccess;
+      values[":adminAccessSince"] = next.adminAccessSince;
+      history.push(activityPut(caller, null, activityOf.adminAccessChanged(current, wantedAccess), stamp));
+    }
+
+    if (history.length > 0) {
+      if (current.updatedAt) values[":seen"] = current.updatedAt;
+      try {
+        await saveTogether([
+          {
+            Update: {
+              TableName: managerTableName,
+              Key: { PK: `ORG#${caller.orgId}`, SK: `USER#${userId}` },
+              UpdateExpression: `SET ${setParts.join(", ")}`,
+              ConditionExpression: `#role = :manager AND ${current.updatedAt ? "updatedAt = :seen" : "attribute_not_exists(updatedAt)"}`,
+              ExpressionAttributeNames: { "#role": "role" },
+              ExpressionAttributeValues: values,
+            },
+          },
+          ...history,
+        ]);
+      } catch (caught) {
+        if (isTransactionRefusal(caught)) continue;
+        throw caught;
+      }
+    }
+    res.json({ manager: toManagerView(next, await readCognitoStatus(next.email)) });
+    return;
   }
+  res.status(409).json({ error: "This manager was just changed somewhere else. Reload and try again" });
 });
 
 // Cognito first, then the table, so a retry after any failure still finishes the job
@@ -374,19 +436,23 @@ managersRouter.delete("/:userId", async (req, res) => {
     }
   }
 
-  await managerDocClient.send(
-    new DeleteCommand({
-      TableName: managerTableName,
-      Key: { PK: `ORG#${caller.orgId}`, SK: `USER#${userId}` },
-      ConditionExpression: "#role = :manager",
-      ExpressionAttributeNames: { "#role": "role" },
-      ExpressionAttributeValues: { ":manager": "manager" },
-    }),
-  ).catch((err) => {
-    if (!(err instanceof ConditionalCheckFailedException)) {
-      throw err;
-    }
-  });
+  try {
+    await saveTogether([
+      {
+        Delete: {
+          TableName: managerTableName,
+          Key: { PK: `ORG#${caller.orgId}`, SK: `USER#${userId}` },
+          ConditionExpression: "#role = :manager",
+          ExpressionAttributeNames: { "#role": "role" },
+          ExpressionAttributeValues: { ":manager": "manager" },
+        },
+      },
+      activityPut(caller, null, activityOf.managerRemoved(record), new Date().toISOString()),
+    ]);
+  } catch (caught) {
+    // Already removed by a tap at the same moment
+    if (!refusedAt(caught, 0)) throw caught;
+  }
 
   // A manager who also worked shifts leaves pointers on their Staff list entries, which go too
   await clearLinksOfDeletedLogin(record);

@@ -384,7 +384,7 @@ describe("staff requests", () => {
       const made = await submit();
       let raced = false;
       dynamo.onCommand((command) => {
-        if (command === "UpdateCommand" && !raced) {
+        if (command === "TransactWriteCommand" && !raced) {
           raced = true;
           const saved = dynamo.get(`STORE#${storeId}`, `REQUEST#${made.body.startDate}#${made.body.requestId}`)!;
           dynamo.put({ ...saved, status: "rejected" });

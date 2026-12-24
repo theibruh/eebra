@@ -1,17 +1,18 @@
 import { describeError } from "../safe-log";
 import { WEEKDAY_NAMES } from "@eebra/core/roster-week";
 import { Router, type Request, type Response, type NextFunction } from "express";
-import { DynamoDBClient, ConditionalCheckFailedException } from "@aws-sdk/client-dynamodb";
+import { DynamoDBClient, TransactionCanceledException } from "@aws-sdk/client-dynamodb";
 import {
   DynamoDBDocumentClient,
   GetCommand,
   QueryCommand,
-  PutCommand,
   UpdateCommand,
   DeleteCommand,
 } from "@aws-sdk/lib-dynamodb";
 import { ulid } from "ulid";
 import { queryAllPages } from "../query-pages";
+import { activityOf } from "@eebra/core/activity";
+import { activityPut, saveTogether } from "../activity-log";
 import { WEEKDAY_KEYS, type DayOpeningHours, type OpeningHours, type StoreRecord, type UserRecord } from "@eebra/core/types";
 import { isClockTime, minuteOfDay } from "@eebra/core/shift-math";
 import {
@@ -346,13 +347,10 @@ storesRouter.post("/", ownersOnly, async (req, res) => {
     freshRecord.kioskSettings = mergeKioskSettings({}, outcome.fields.kioskSettings);
   }
 
-  await storeDocClient.send(
-    new PutCommand({
-      TableName: storeTableName,
-      Item: freshRecord,
-      ConditionExpression: "attribute_not_exists(PK)",
-    }),
-  );
+  await saveTogether([
+    { Put: { TableName: storeTableName, Item: freshRecord, ConditionExpression: "attribute_not_exists(PK)" } },
+    activityPut(req.auth!, freshRecord, activityOf.storeAdded(freshRecord.name), stamp),
+  ]);
   res.status(201).json(toStoreView(freshRecord));
 });
 
@@ -391,7 +389,7 @@ storesRouter.patch("/:id", ownersOnly, async (req, res) => {
   let savedRecord: StoreRecord | undefined;
   async function loadSaved(): Promise<StoreRecord | undefined> {
     if (!savedRecord) {
-      const current = await storeDocClient.send(new GetCommand({ TableName: storeTableName, Key: storeKey }));
+      const current = await storeDocClient.send(new GetCommand({ TableName: storeTableName, Key: storeKey, ConsistentRead: true }));
       savedRecord = current.Item as StoreRecord | undefined;
     }
     return savedRecord;
@@ -424,7 +422,10 @@ storesRouter.patch("/:id", ownersOnly, async (req, res) => {
 
   const setClauses = ["updatedAt = :editStamp"];
   const aliasMap: Record<string, string> = {};
-  const valueMap: Record<string, unknown> = { ":editStamp": new Date().toISOString() };
+  const editStamp = new Date().toISOString();
+  const valueMap: Record<string, unknown> = { ":editStamp": editStamp };
+  // What was sent, as it will read once saved, so the history names only the settings that really changed
+  const sent: Record<string, unknown> & { name?: string } = { name, address, weekStartDay, openingHours };
   let lockedOnVersion = false;
 
   if (wageSent) {
@@ -467,6 +468,7 @@ storesRouter.patch("/:id", ownersOnly, async (req, res) => {
       "inBrokenHill = :inBrokenHill",
       "hospitalityBusiness = :hospitalityBusiness",
     );
+    Object.assign(sent, settings);
     valueMap[":awardCode"] = settings.awardCode;
     valueMap[":jurisdiction"] = settings.jurisdiction;
     valueMap[":holidayRegion"] = settings.holidayRegion;
@@ -486,7 +488,9 @@ storesRouter.patch("/:id", ownersOnly, async (req, res) => {
       return;
     }
     setClauses.push("policies = :storePolicies");
-    valueMap[":storePolicies"] = mergeStorePolicies(current, policies);
+    const mergedPolicies = mergeStorePolicies(current, policies);
+    sent.policies = storePoliciesOf({ policies: mergedPolicies });
+    valueMap[":storePolicies"] = mergedPolicies;
     valueMap[":readVersion"] = current.updatedAt;
     lockedOnVersion = true;
   }
@@ -499,7 +503,9 @@ storesRouter.patch("/:id", ownersOnly, async (req, res) => {
       return;
     }
     setClauses.push("kioskSettings = :kioskSettings");
-    valueMap[":kioskSettings"] = mergeKioskSettings(current, kioskSettings);
+    const mergedKiosk = mergeKioskSettings(current, kioskSettings);
+    sent.kioskSettings = kioskSettingsOf({ kioskSettings: mergedKiosk });
+    valueMap[":kioskSettings"] = mergedKiosk;
     valueMap[":readVersion"] = current.updatedAt;
     lockedOnVersion = true;
   }
@@ -528,22 +534,45 @@ storesRouter.patch("/:id", ownersOnly, async (req, res) => {
   }
   const removePart = removeClauses.length > 0 ? ` REMOVE ${removeClauses.join(", ")}` : "";
 
+  const before = await loadSaved();
+  if (!before) {
+    res.status(404).json({ error: "Store not found" });
+    return;
+  }
+  const event = activityOf.storeEdited(
+    {
+      ...before,
+      ...storeWageSettingsOf(before),
+      weekStartDay: before.weekStartDay ?? DEFAULT_WEEK_START_DAY,
+      openingHours: before.openingHours ?? null,
+      policies: storePoliciesOf(before),
+      kioskSettings: kioskSettingsOf(before),
+    },
+    sent,
+  );
   try {
-    const changed = await storeDocClient.send(
-      new UpdateCommand({
-        TableName: storeTableName,
-        Key: storeKey,
-        UpdateExpression: `SET ${setClauses.join(", ")}${removePart}`,
-        ExpressionAttributeNames: Object.keys(aliasMap).length > 0 ? aliasMap : undefined,
-        ExpressionAttributeValues: valueMap,
-        ConditionExpression: lockedOnVersion ? "attribute_exists(PK) AND updatedAt = :readVersion" : "attribute_exists(PK)",
-        ReturnValues: "ALL_NEW",
-      }),
-    );
-    res.json(toStoreView(changed.Attributes as StoreRecord));
+    await saveTogether([
+      {
+        Update: {
+          TableName: storeTableName,
+          Key: storeKey,
+          UpdateExpression: `SET ${setClauses.join(", ")}${removePart}`,
+          ExpressionAttributeNames: Object.keys(aliasMap).length > 0 ? aliasMap : undefined,
+          ExpressionAttributeValues: valueMap,
+          ConditionExpression: lockedOnVersion ? "attribute_exists(PK) AND updatedAt = :readVersion" : "attribute_exists(PK)",
+        },
+      },
+      ...(event ? [activityPut(req.auth!, before, event, editStamp)] : []),
+    ]);
+    const saved = await storeDocClient.send(new GetCommand({ TableName: storeTableName, Key: storeKey, ConsistentRead: true }));
+    if (!saved.Item) {
+      res.status(404).json({ error: "Store not found" });
+      return;
+    }
+    res.json(toStoreView(saved.Item as StoreRecord));
   } catch (caught) {
-    if (caught instanceof ConditionalCheckFailedException) {
-      if (lockedOnVersion) {
+    if (caught instanceof TransactionCanceledException) {
+      if (lockedOnVersion || caught.CancellationReasons?.[0]?.Code !== "ConditionalCheckFailed") {
         res.status(409).json({ error: "This store was changed by someone else just now. Reload and try again." });
         return;
       }
@@ -568,7 +597,6 @@ storesRouter.delete("/:id", ownersOnly, async (req, res) => {
     new GetCommand({
       TableName: storeTableName,
       Key: { PK: `ORG#${req.auth!.orgId}`, SK: `STORE#${storeId}` },
-      ProjectionExpression: "storeId",
     }),
   );
   if (!ownStore.Item) {
@@ -631,18 +659,23 @@ storesRouter.delete("/:id", ownersOnly, async (req, res) => {
 
 
   try {
-    await storeDocClient.send(
-      new DeleteCommand({
-        TableName: storeTableName,
-        Key: { PK: `ORG#${req.auth!.orgId}`, SK: `STORE#${storeId}` },
-        ConditionExpression: "attribute_exists(PK)",
-      }),
-    );
+    const deleted = ownStore.Item as StoreRecord;
+    await saveTogether([
+      {
+        Delete: {
+          TableName: storeTableName,
+          Key: { PK: `ORG#${req.auth!.orgId}`, SK: `STORE#${storeId}` },
+          ConditionExpression: "attribute_exists(PK)",
+        },
+      },
+      // The history sits with the business, not in the store, so it outlives the store
+      activityPut(req.auth!, deleted, activityOf.storeDeleted(deleted.name), new Date().toISOString()),
+    ]);
     await dropStoreFromManagers(req.auth!.orgId, storeId);
     await dropStoreNotes(storeId);
     res.status(204).end();
   } catch (caught) {
-    if (caught instanceof ConditionalCheckFailedException) {
+    if (caught instanceof TransactionCanceledException && caught.CancellationReasons?.[0]?.Code === "ConditionalCheckFailed") {
       res.status(404).json({ error: "Store not found" });
       return;
     }

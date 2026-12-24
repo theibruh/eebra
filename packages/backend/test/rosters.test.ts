@@ -735,7 +735,7 @@ describe("rosters", () => {
       await assign(pastWeek, addDaysTo(pastWeek, 2));
       await publish(pastWeek, header(pastWeek)!.updatedAt as string);
       dynamo.onCommand((command) => {
-        if (command === "UpdateCommand") dynamo.put({ ...header(pastWeek)!, updatedAt: "2099-01-01T00:00:00.000Z" });
+        if (command === "TransactWriteCommand") dynamo.put({ ...header(pastWeek)!, updatedAt: "2099-01-01T00:00:00.000Z" });
       });
       const reply = await lock(pastWeek);
       assert.equal(reply.status, 409, reply.text);
