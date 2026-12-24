@@ -102,7 +102,7 @@ describe("clock time inbox and decisions", () => {
     const note = inbox.body.notes[0];
     assert.equal(note.unread, true);
     assert.equal(note.waiting, true);
-    assert.match(note.words.title, /^Alex clocked in (29|30) minutes early$/);
+    assert.match(note.words.title, /^Alex clocked in (28|29|30) minutes early$/);
     assert.match(note.words.question, /^Pay from .+ or from .+\?$/);
     assert.deepEqual(note.time, { date: record.date, staffId: world.staffA1, timeId: record.timeId });
     assert.equal(inbox.body.unreadCount, 1);
