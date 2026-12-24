@@ -1,0 +1,47 @@
+.removedStores {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 16px;
+}
+.removedStoreRow {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 0 2px;
+  border-top: 1px solid var(--border);
+}
+.removedStoreRow p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.removedStoreName {
+  font-weight: 600;
+}
+.removedStoreConfirm {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 560px;
+}
+.removedStoreActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.removeStoreConfirmText {
+  display: block;
+  max-width: 320px;
+  white-space: normal;
+}
+
+@media (max-width: 1024px), (pointer: coarse) and (max-width: 1400px) {
+  .removedStoreActions button {
+    min-height: 44px;
+  }
+  .removedStores .textField {
+    min-height: 44px;
+    font-size: 16px;
+  }
+}
