@@ -295,13 +295,18 @@ export function TimesPage() {
     setAttempt((count) => count + 1);
   }
 
+  // Closes the form that saved, never one opened for someone else while the save was on its way
+  function closeForm(form: OpenForm) {
+    setOpen((current) => (current === form ? null : current));
+  }
+
   function saved() {
-    setOpen(null);
+    closeForm(open);
     reload();
   }
 
   function answeredMeanwhile(message: string) {
-    setOpen(null);
+    closeForm(open);
     setStaleWords(message);
     reload();
   }
@@ -586,8 +591,8 @@ export function TimesPage() {
                       </div>
                       {flags.length > 0 && (
                         <p className="timesFlags">
-                          {flags.map((flag) => (
-                            <span key={flag.text} className={`timesFlag timesFlag-${flag.tone}`}>
+                          {flags.map((flag, index) => (
+                            <span key={`${index}|${flag.text}`} className={`timesFlag timesFlag-${flag.tone}`}>
                               {flag.text}
                             </span>
                           ))}
