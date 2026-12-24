@@ -809,6 +809,32 @@
 .rosterFillDone {
   border-left-color: var(--success);
 }
+.rosterFillDone p {
+  margin: 0;
+}
+
+/* Who the fill leaves out and why, folded away until asked for */
+.rosterFillSkips {
+  flex: 1 1 100%;
+  color: var(--text-primary);
+}
+.rosterFillSkips summary {
+  /* With the line height this makes a 44px tap target */
+  padding: 10px 0;
+  width: fit-content;
+  cursor: pointer;
+  font-weight: 600;
+}
+.rosterFillSkips ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.rosterFillSkips li {
+  padding: 6px 0;
+  border-top: 1px solid var(--border-cool);
+  overflow-wrap: anywhere;
+}
 
 /* Suggest cheapest roster: the preview card, cream like the other boxes that need a decision */
 .rosterSuggestCard {
