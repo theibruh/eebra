@@ -15,6 +15,7 @@ import { ManagersPage } from "./pages/ManagersPage";
 import { InboxPage } from "./pages/InboxPage";
 import { TimesPage } from "./pages/TimesPage";
 import { ReportsPage } from "./pages/ReportsPage";
+import { ActivityPage } from "./pages/ActivityPage";
 import { MyShiftsPage } from "./pages/MyShiftsPage";
 import { MyRequestsPage } from "./pages/MyRequestsPage";
 import { AvailabilityPage } from "./pages/AvailabilityPage";
@@ -78,6 +79,7 @@ export function App() {
       <Route path="/availability" element={<MembersOnly><TeamOnly><AvailabilityPage /></TeamOnly></MembersOnly>} />
       <Route path="/inbox" element={<MembersOnly><TeamOnly><InboxPage /></TeamOnly></MembersOnly>} />
       <Route path="/times" element={<MembersOnly><TeamOnly><TimesPage /></TeamOnly></MembersOnly>} />
+      <Route path="/activity" element={<MembersOnly><TeamOnly><ActivityPage /></TeamOnly></MembersOnly>} />
       <Route path="/reports" element={<MembersOnly><TeamOnly><ReportsPage /></TeamOnly></MembersOnly>} />
       <Route path="/managers" element={<MembersOnly><TeamOnly><ManagersPage /></TeamOnly></MembersOnly>} />
       <Route path="/my" element={<MembersOnly><MyShiftsPage /></MembersOnly>} />

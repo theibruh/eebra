@@ -144,6 +144,8 @@
   border-bottom: 2px solid transparent;
 }
 .navLinkActive { color: #ffffff; font-weight: 500; border-bottom-color: var(--cream-period); }
+/* Twelve or more links only fit on one line from about here. Narrower windows have it in the account menu. */
+@media (max-width: 1439px) { .navLinkWide { display: none; } }
 .navLinkDisabled { cursor: default; opacity: 0.6; }
 .appNavTail {
   flex: 0 0 auto;
@@ -231,6 +233,7 @@
   color: var(--text-primary);
   font-size: 14px;
   text-align: left;
+  text-decoration: none;
   cursor: pointer;
 }
 .accountPanelItem:hover,

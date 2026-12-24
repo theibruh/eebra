@@ -38,7 +38,8 @@ interface RosterStatusBarProps {
   noticeRuleFor: (staffId: string) => ChangeNoticeRule | null;
   // "full time", "part time" or "casual", or null when not set, so the notice box can say why someone is listed
   typeLabelFor: (staffId: string) => string | null;
-  isOwner: boolean;
+  // Owners, and managers with admin access
+  canUnlock: boolean;
   onLifecycle: (next: RosterWeekStatusView) => void;
   // The week was loaded again before publishing, so the grid shows exactly what goes out
   onReloaded: (week: RosterWeekView) => void;
@@ -270,7 +271,7 @@ export function RosterStatusBar({
   staffNames,
   noticeRuleFor,
   typeLabelFor,
-  isOwner,
+  canUnlock,
   onLifecycle,
   onReloaded,
 }: RosterStatusBarProps) {
@@ -426,8 +427,8 @@ export function RosterStatusBar({
     tone = "rosterStatusLocked";
     line = `Locked${lifecycle.lockedAt ? ` ${formatMoment(lifecycle.lockedAt)}` : ""}${
       lifecycle.lockedByEmail ? ` by ${lifecycle.lockedByEmail}` : ""
-    }. Nothing in this week can change${isOwner ? " until you unlock it" : ". Ask the owner to unlock it"}.`;
-    action = isOwner ? { label: "Unlock week", run: () => void runLockChange("unlock") } : null;
+    }. Nothing in this week can change${canUnlock ? " until you unlock it" : ". Ask the owner to unlock it"}.`;
+    action = canUnlock ? { label: "Unlock week", run: () => void runLockChange("unlock") } : null;
   }
 
   return (
@@ -454,7 +455,7 @@ export function RosterStatusBar({
 
       {confirmLock && (
         <div className="rosterStatusConfirm">
-          <p>Lock this week? Nothing in it can change until the owner unlocks it.</p>
+          <p>Lock this week? Nothing in it can change until {canUnlock ? "you unlock it" : "the owner unlocks it"}.</p>
           <div className="rosterStatusButtons">
             <button type="button" className="primaryButton" disabled={busy} onClick={() => void runLockChange("lock")}>
               {busy ? "Locking" : "Yes, lock"}
