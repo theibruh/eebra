@@ -23,3 +23,4 @@
   .myHoursRow { flex-wrap: wrap; }
   .myHoursRow > span:last-child { text-align: left; }
 }
+.myHoursChange { margin: 2px 0; font-size: 14px; color: var(--text-secondary); overflow-wrap: anywhere; }

@@ -297,6 +297,9 @@ export function ReportsPage() {
                 {clockedShown && period.weeksWithClockTimes < period.weekCount && " Clocked figures and the difference cover only the weeks with clock times."}
                 {mode === "month" && " A week that runs into the next month is costed as a whole week, then cut to this month's days."}
               </p>
+              {period.clocked && period.clocked.mealBreakCents > 0 && (
+                <p className="reportsQuiet">Clocked cost includes {formatCents(period.clocked.mealBreakCents)} extra for meal breaks that were missed or came late.</p>
+              )}
               {period.clockedUsesRoster && <p className="reportsQuiet">Days not clocked yet use the roster in the clocked estimate.</p>}
               {period.waitingRecords > 0 && (
                 <p className="bannerNotice">

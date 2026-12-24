@@ -1,4 +1,5 @@
 import type { ActivityKind } from "@eebra/core/activity";
+import type { AddedBy, ClockTimes, TimeCorrection, TypedTimes } from "@eebra/core/clock-corrections";
 import type { StorePolicies } from "@eebra/core/store-policies";
 import type { KioskSettings } from "@eebra/core/clock-times";
 import type { RecordPayStatus } from "@eebra/core/clock-pay";
@@ -1083,9 +1084,11 @@ export function sendKioskClock(key: string, staffId: string, pin: string, action
 
 // The clock time inbox (owners and managers)
 
-export type InboxNoteKind = "earlyStart" | "lateFinish" | "unrostered" | "missingClockOut" | "personHeld";
+export type InboxNoteKind = "earlyStart" | "lateFinish" | "unrostered" | "missingClockOut" | "noMealBreak" | "personHeld";
 export type ClockDecisionKind = Exclude<InboxNoteKind, "personHeld">;
-export type ClockDecisionChoice = "clockIn" | "clockOut" | "rostered" | "approve" | "reject" | "setFinish";
+export type ClockDecisionChoice = "clockIn" | "clockOut" | "rostered" | "approve" | "reject" | "setFinish" | "notGiven" | "declined";
+// hadBreak is not a saved answer: it adds the break to the clock times as a correction
+export type ClockAnswerChoice = ClockDecisionChoice | "hadBreak";
 
 export interface InboxNote {
   storeId: string;
@@ -1095,7 +1098,7 @@ export interface InboxNote {
   kind: InboxNoteKind;
   staffId: string;
   fullName: string;
-  timeZone: string;
+  timeZone: StoreTimeZone;
   // The clock record it is about, null for a kiosk lockout
   time: { date: string; staffId: string; timeId: string } | null;
   inAt: string | null;
@@ -1111,7 +1114,7 @@ export interface InboxNote {
     detail: string;
     question: string | null;
     hint: string | null;
-    choices: { choice: ClockDecisionChoice; label: string }[];
+    choices: { choice: ClockAnswerChoice; label: string }[];
   };
   resolved: { at: string; byEmail: string | null; words: string } | null;
 }
@@ -1187,6 +1190,8 @@ export function markNotesRead(notes: Pick<InboxNote, "storeId" | "createdAt" | "
 
 export interface ClockDecisionView {
   kind: ClockDecisionKind;
+  // 1 for the first answer, counting up each time it is changed
+  number: number;
   choice: ClockDecisionChoice;
   reason: string | null;
   finishAt: string | null;
@@ -1194,16 +1199,42 @@ export interface ClockDecisionView {
   decidedByEmail: string;
 }
 
-export function decideClockTime(
-  note: InboxNote,
-  body: { kind: ClockDecisionKind; choice: ClockDecisionChoice; reason?: string; finishDate?: string; finishTime?: string },
-): Promise<{ decision: ClockDecisionView }> {
-  const time = note.time!;
-  return callApi<{ decision: ClockDecisionView }>(
-    `/stores/${encodeURIComponent(note.storeId)}/times/${time.date}/${time.staffId}/${time.timeId}/decision`,
-    "POST",
-    body,
-  );
+export interface ClockAnswerBody {
+  kind: ClockDecisionKind;
+  choice: ClockAnswerChoice;
+  reason?: string;
+  finishDate?: string;
+  finishTime?: string;
+  breakStart?: string;
+  breakEnd?: string;
+  // The number of the answer being changed
+  replaces?: number;
+}
+
+// Which clock record of which store
+export interface ClockRecordPlace {
+  storeId: string;
+  date: string;
+  staffId: string;
+  timeId: string;
+}
+
+function clockRecordPath(place: ClockRecordPlace): string {
+  return `/stores/${encodeURIComponent(place.storeId)}/times/${encodeURIComponent(place.date)}/${encodeURIComponent(place.staffId)}/${encodeURIComponent(place.timeId)}`;
+}
+
+export function answerClockQuestion(place: ClockRecordPlace, body: ClockAnswerBody): Promise<unknown> {
+  return callApi<unknown>(`${clockRecordPath(place)}/decision`, "POST", body);
+}
+
+// Corrects a record beside what the kiosk saved: new times, or that it wasn't worked at all
+export function correctClockTime(place: ClockRecordPlace, version: number, reason: string, change: TypedTimes | { notWorked: true }): Promise<unknown> {
+  return callApi<unknown>(`${clockRecordPath(place)}/corrections`, "POST", { version, reason, ...change });
+}
+
+// Adds the times of someone who forgot to clock in
+export function addClockTimes(storeId: string, staffId: string, reason: string, times: TypedTimes): Promise<unknown> {
+  return callApi<unknown>(`/stores/${encodeURIComponent(storeId)}/times`, "POST", { staffId, reason, ...times });
 }
 
 // Clock times for a store's week (owners and managers): the records and the decisions made on them
@@ -1234,6 +1265,15 @@ export interface ClockTimeRecordView {
   overstayMinutesNow: number | null;
   // Null with no clock out
   workedMinutes: number | null;
+  version: number;
+  // A manager marked it as not worked: kept, never paid
+  notWorked: boolean;
+  // Added by a manager, never clocked on a kiosk
+  added: boolean;
+  addedBy: AddedBy | null;
+  // What the kiosk saved (or was first added), never changed. The times above are the ones in force.
+  original: ClockTimes;
+  corrections: Omit<TimeCorrection, "timeId">[];
 }
 
 export interface ClockTimeDecisionView extends ClockDecisionView {
@@ -1252,8 +1292,12 @@ export interface ClockTimesWeekView {
   shifts: RosteredShift[];
   // Added since their week was published, not published yet
   notPublished: RosteredShift[];
+  // The week's roster is locked. Clock times can still be corrected
+  rosterLocked: boolean;
   records: ClockTimeRecordView[];
   decisions: ClockTimeDecisionView[];
+  // Answers since changed, or about times since corrected
+  pastDecisions: ClockTimeDecisionView[];
 }
 
 export function fetchClockTimes(storeId: string, weekStart: string): Promise<ClockTimesWeekView> {
@@ -1270,7 +1314,7 @@ export interface CostReportView {
   rosterWeeks: RosteredWeekInfo[];
   shifts: RosteredShift[];
   notPublished: RosteredShift[];
-  records: (Omit<ClockTimeRecordView, "forgotten" | "earlyStartMinutes" | "lateFinishMinutes" | "overstayMinutesNow" | "workedMinutes" | "rostered"> & {
+  records: (Omit<ClockTimeRecordView, "forgotten" | "earlyStartMinutes" | "lateFinishMinutes" | "overstayMinutesNow" | "workedMinutes" | "rostered" | "version" | "addedBy" | "original" | "corrections"> & {
     rostered: Omit<NonNullable<ClockTimeRecordView["rostered"]>, "templateName"> | null;
   })[];
   decisions: { timeId: string; kind: ClockDecisionKind; choice: ClockDecisionChoice; finishAt: string | null }[];
@@ -1289,6 +1333,10 @@ export interface MyClockedTime {
   breaks: { startAt: string; endAt: string | null; kind?: BreakKind }[];
   outAt: string | null;
   stillIn: boolean;
+  // A manager added it: the person never clocked in
+  added: boolean;
+  // Each time a manager corrected it and the times before, oldest first. Not who or why.
+  changes: { at: string; before: ClockTimes; beforeNotWorked: boolean; after: ClockTimes | null }[];
   // Null with no clock out
   workedMinutes: number | null;
   pay: {

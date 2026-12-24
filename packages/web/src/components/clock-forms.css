@@ -1,0 +1,41 @@
+/* The inline forms on the Clock times page and in the inbox: times, breaks, answers and a record's history */
+.clockForm:focus { outline: none; }
+.clockFormTitle { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.clockFormTimes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--gap-sm);
+}
+.clockFormTimes > *, .clockFormBreak > * { min-width: 0; }
+/* iOS Safari date and time fields shrink when empty and can push past their box */
+.clockForm input[type="date"], .clockForm input[type="time"] { min-width: 0; -webkit-appearance: none; appearance: none; }
+.clockFormBreaks { display: grid; gap: var(--gap-sm); margin: 0; padding: 0; list-style: none; }
+.clockFormBreak {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1fr) auto;
+  align-items: end;
+  gap: var(--gap-sm);
+}
+.clockFormSummary { margin: 0; font-weight: 500; overflow-wrap: anywhere; }
+
+.clockHistory {
+  margin: var(--gap-sm) 0 0;
+  padding: 12px 12px 12px 30px;
+  background: var(--cream-pale);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  overflow-wrap: anywhere;
+}
+.clockHistory li + li { margin-top: 10px; }
+.clockHistory p { margin: 0; }
+.clockHistoryWho { font-size: 12px; color: var(--text-secondary); }
+
+/* Inside a cream card the form is white, inside a white one (the inbox) it stays cream */
+.readCard .clockForm, .readCard .clockHistory { background: #ffffff; }
+
+@media (max-width: 1024px), (pointer: coarse) and (max-width: 1400px) {
+  .clockFormBreak { grid-template-columns: repeat(2, minmax(0, 1fr)); padding-bottom: var(--gap-sm); border-bottom: 1px solid var(--border-hairline); }
+  .clockFormTimes { grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr)); }
+  .clockFormBreak .linkButton { justify-self: start; padding: 0; }
+  .clockFormBreakKind { grid-column: 1 / -1; }
+}

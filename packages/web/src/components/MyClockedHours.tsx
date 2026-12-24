@@ -1,10 +1,11 @@
 import { breakWords, type BreakKind } from "@eebra/core/clock-times";
 import { useEffect, useState } from "react";
+import { clockTimesWords } from "@eebra/core/clock-corrections";
 import { timeWords } from "@eebra/core/clock-inbox";
 import { addDays } from "@eebra/core/roster-week";
 import { formatClockTime, formatDuration } from "@eebra/core/shift-math";
 import { fetchMyTimes, type MyClockedTime, type MyTimesPlace, type MyTimesWeek } from "../api-client";
-import { dayLabel, formatDay, localToday } from "../dates";
+import { dayLabel, formatDay, localToday, stampLabel } from "../dates";
 import "./my-clocked-hours.css";
 
 // A staff member's own clocked hours against their published shifts, this week and the two before. Hours only,
@@ -26,6 +27,7 @@ const WAITING_WORDS: Record<Exclude<MyClockedTime["pay"]["status"], "paid">, str
   waitingApproval: "No shift that day: waiting for your manager to approve",
   notApproved: "Not approved by your manager",
   waitingFinish: "No clock out: waiting for your manager to set the finish",
+  notWorked: "Your manager marked this as not worked",
 };
 
 function weekTitle(weekStart: string, index: number, count: number): string {
@@ -97,6 +99,12 @@ function WeekHours({ place, week, title, today }: { place: MyTimesPlace; week: M
                           <span className="myHoursLabel">Paid</span>
                           <span className={time.pay.status === "paid" ? "myHoursPaid" : "myHoursQuiet"}>{paidWords(time)}</span>
                         </div>
+                        {time.added && <p className="myHoursChange">Added by your manager because you hadn't clocked in</p>}
+                        {time.changes.map((change) => (
+                          <p key={change.at} className="myHoursChange">
+                            {change.after === null ? "Marked as not worked" : "Times changed"} by your manager on {stampLabel(change.at)}. Before: {change.beforeNotWorked ? "not worked" : clockTimesWords(zone, change.before)}
+                          </p>
+                        ))}
                       </div>
                     ))}
                 </li>
@@ -144,7 +152,7 @@ export function MyClockedHours() {
       )}
       {state.phase === "ready" && (
         <>
-          <p className="myHoursQuiet">The times you clocked on the store's kiosk, against your published shifts. Paid hours follow your manager's checks.</p>
+          <p className="myHoursQuiet">The times you clocked on the store's kiosk, against your published shifts. Paid hours follow your manager's checks. If a time looks wrong, tell your manager.</p>
           {state.places.map((place) => (
             <div key={`${place.storeId}|${place.staffId}`} className="myHoursPlace">
               {manyStores && <h3 className="myHoursStore">{place.storeName}</h3>}
