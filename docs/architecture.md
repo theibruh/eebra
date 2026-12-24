@@ -653,6 +653,66 @@ BROWSER (Stores page, owner)                 AWS
 - Each call works for about 5 seconds on whatever is left, with no saved position, so a closed tab, a failed call or two tabs at once only mean the next call carries on. The `STORE` item goes last, so an unfinished delete is always still listed under Removed stores.
 - Staff sign ins used only at that store are deleted and the staff count goes down; people with another store keep theirs; owners and managers always keep their login. No route deletes an owner's login (`owner-login.test.ts`).
 
+## Admin access for managers and the activity history (24 Dec 2026)
+
+Two linked things. The owner can let a manager decide their own time off, availability and clock times and unlock a locked week. And every change an owner or manager makes leaves a permanent record. No new AWS resources: both live in the existing table.
+
+```
+BROWSER                                       AWS
+                                              EebraApi Lambda                  EebraTable
+1 Managers page, owner                                                                          [changing]
+  PATCH /managers/:id { adminAccess }   -->   owner only                  --> USER# item: adminAccess, adminAccessSince
+                                                                              ACTIVITY# record, same transaction
+2 Manager decides a request,                                                                    [changing]
+  availability or clock time            -->   authGuard reads USER# fresh
+                                              rulingOn(): is it their own?
+                                                not theirs, or an owner   --> change + ACTIVITY# record
+                                                own, no admin access      --> 403 "The owner decides your own"
+                                                own, with admin access    --> change + ACTIVITY# record marked as
+                                                                              their own + check access is still on
+3 Any other owner or manager change     -->   saveTogether([...])         --> change + ACTIVITY# record             [new]
+4 Activity page
+  GET /activity?store=&by=&kind=&before= -->  staff 403                   --> owner: ORG#<org> ACTIVITY#...         [new]
+                                              managers: own stores only   --> manager: gsi1 ACT#<store>, merged
+```
+
+### Admin access
+
+- The rule is one function, `rulingOn` in `@eebra/core/manager-access`, used by the API and by the pages. A person is matched by the Staff entries linked to their login (and by who asked, for requests and availability).
+- Access is read from the `USER#` item on every request, never from the token. That read goes through an index that can run a moment behind, so a change allowed only because of admin access also checks the item itself inside its transaction: taking it away stops the very next change.
+- It never lets a manager add, remove or delete stores, invite, change or remove managers, or give admin access. It only works at the manager's own stores.
+- A manager without it can't enter approved time off or availability for themselves either. No manager, with or without it, can cut their own link to the Staff list (delete their own entry or sign in), since that would get around the rule.
+- Known gap: Eebra only knows an entry is a manager's own when it is linked to their login. A manager with an unlinked entry (or a second one in their name) is treated as deciding for someone else. Every step still shows on the Activity page. Owners should link managers who work shifts.
+- Marking your own shift on the roster (away, paid leave, extra hours agreed) is not limited, only recorded as their own.
+- Own items a manager can't decide are left out of their bell and Dashboard counts. The inbox marks them `ownerDecides`.
+
+### Activity history
+
+- Item: `ORG#<orgId>` / `ACTIVITY#<at>#<id>`, gsi1 `ACT#<storeId>` / `<at>#<id>`. It sits under the org, not the store, so it outlives a store deleted for good, and it keeps the store's name. Records about managers have no store and no gsi1 key, so managers can never read them.
+- Nothing edits or deletes a record. Text is plain words with capped lengths. Notes, absence reasons, PINs, dates of birth, contact details and pay are never in it.
+- Pages of 50, newest first. `nextBefore` can come with a short or empty page when a filter skipped a lot of records; ask again from there.
+
+**Logging a new action** (for example clock time corrections):
+
+```ts
+// core/activity.ts: add the words once
+clockCorrected: (staffId: string, name: string, date: string, before: string, after: string): ActivityEvent =>
+  ({ kind: "clockTimes", action: "clock.correct", what: `corrected ...`, about: { staffId, name }, before, after }),
+
+// the route: the record goes in the same transaction as the change
+const ruling = ownItemRuling(caller, storeId, staffId);
+if (!ruling.allowed) { res.status(403).json(OWN_ITEM_REFUSAL); return; }
+await saveTogether([
+  { Update: { ... } },
+  ...(ruling.usesAdminAccess ? [adminAccessCheck(caller)] : []),
+  activityPut(caller, store, activityOf.clockCorrected(...), at, ruling),
+]);
+```
+
+**Cost:** each action writes one more small item (under 1 KB as a rule) and its index entry, and a transaction counts writes twice, so about 4 to 5 extra write units per action. Reading a page is one Query for an owner and one per store for a manager. A fraction of a cent a day for a busy store. Records are kept forever for now (see the record expiry item in the security backlog).
+
+**Where one transaction isn't possible:** filling a week from standing shifts writes many shifts, so its record goes in first with the planned number, and a second record follows if fewer went in. Resending an invite changes nothing in the table, so its record is written after the email goes out. Deleting a store for good takes many calls, so it leaves two records, started and finished. Staff asking for their own time off or availability isn't logged here, since the request keeps its own trail.
+
 ## Data model
 
 One DynamoDB table, keys `PK` and `SK`, plus index `gsi1` on `GSI1PK` and `GSI1SK`. IDs are ULIDs.
@@ -661,6 +721,7 @@ One DynamoDB table, keys `PK` and `SK`, plus index `gsi1` on `GSI1PK` and `GSI1S
 | --- | --- | --- | --- |
 | Org | `ORG#<orgId>` | `META` | post confirmation Lambda. Holds `ownerEmail` and `staffAccountCount` |
 | User | `ORG#<orgId>` | `USER#<userId>` (gsi1 `SUB#<sub>` / `USER`) | post confirmation Lambda (owners), `/managers` (managers), the staff access route (staff). Optional `staffLinks` and `firstSignedInAt` |
+| Activity record | `ORG#<orgId>` | `ACTIVITY#<at>#<id>` (gsi1 `ACT#<storeId>` / `<at>#<id>`, none for managers' records) | every owner and manager change, in the same transaction. Never changed or deleted |
 | Store | `ORG#<orgId>` | `STORE#<storeId>` | `/stores`, includes optional `openingHours` Optional `removedAt`, `removedByUserId`, `removedByEmail` while removed, and `deletingSince`, `deletingByUserId`, `deletingByEmail` once a delete for good has started |
 | Staff | `STORE#<storeId>` | `STAFF#<staffId>` | `/stores/:storeId/staff`, includes optional `standingShifts` and `userId` (the linked login) |
 | Shift template | `STORE#<storeId>` | `TEMPLATE#<templateId>` | `/stores/:storeId/shift-templates` |

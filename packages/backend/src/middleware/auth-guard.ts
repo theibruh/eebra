@@ -62,6 +62,8 @@ export async function authGuard(req: Request, res: Response, next: NextFunction)
       storeIds: userRecord.storeIds,
       // Older records have no links, which means none
       staffLinks: userRecord.staffLinks ?? [],
+      // Given by the owner, and read from the login record on every request
+      adminAccess: userRecord.role === "manager" && userRecord.adminAccess === true,
       firstSignedInAt: userRecord.firstSignedInAt ?? null,
       seenTips: readSeenTips(userRecord.seenTips),
     };

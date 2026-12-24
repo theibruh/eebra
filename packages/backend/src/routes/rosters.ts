@@ -1,13 +1,12 @@
 import type { AvailabilityRecord } from "@eebra/core/staff-availability";
 import { isActiveStatus, type StaffRequestRecord } from "@eebra/core/staff-requests";
 import { Router, type Response } from "express";
-import { ConditionalCheckFailedException, DynamoDBClient, TransactionCanceledException } from "@aws-sdk/client-dynamodb";
+import { DynamoDBClient, TransactionCanceledException } from "@aws-sdk/client-dynamodb";
 import {
   DynamoDBDocumentClient,
   GetCommand,
   QueryCommand,
   TransactWriteCommand,
-  UpdateCommand,
   type QueryCommandInput,
 } from "@aws-sdk/lib-dynamodb";
 import type {
@@ -30,6 +29,9 @@ import {
 } from "@eebra/core/roster-lifecycle";
 import { readAbsenceDraft, type AbsenceDraft, type ShiftAbsence } from "@eebra/core/shift-absence";
 import type { ChangeAgreementRecord } from "@eebra/core/my-roster";
+import { activityOf, shiftWords } from "@eebra/core/activity";
+import { UNLOCK_MESSAGE, mayUnlockWeek } from "@eebra/core/manager-access";
+import { ADMIN_GONE_REFUSAL, activityPut, adminAccessCheck, adminAccessGone, saveTogether, type TransactItem } from "../activity-log";
 import { requireStoreAccess, readGatedStore } from "../middleware/store-gate";
 import { readBrowserToday } from "../browser-today";
 
@@ -231,6 +233,21 @@ function coveredShiftCheck(storePartition: string, weekStart: string, date: stri
 }
 
 const NOT_ABSENT_MESSAGE = "The person being covered isn't marked as away that day. Reload and try again";
+
+// The shift a cell holds, in the words the activity history keeps, or null for an empty cell
+function cellWords(shift: RosterShiftRecord | undefined): string | null {
+  return shift ? shiftWords({ name: shift.templateName, startTime: shift.startTime, endTime: shift.endTime }) : null;
+}
+
+// The cell and the person's name, for the activity history
+async function readCell(storePartition: string, weekStart: string, date: string, staffId: string) {
+  const [shiftLookup, staffLookup] = await Promise.all([
+    rosterDocClient.send(new GetCommand({ TableName: rosterTableName, Key: { PK: storePartition, SK: rosterShiftKey(weekStart, date, staffId) }, ConsistentRead: true })),
+    rosterDocClient.send(new GetCommand({ TableName: rosterTableName, Key: { PK: storePartition, SK: `STAFF#${staffId}` } })),
+  ]);
+  const staffMember = staffLookup.Item as StaffRecord | undefined;
+  return { shift: shiftLookup.Item as RosterShiftRecord | undefined, staffMember, person: { staffId, name: staffMember?.fullName ?? "a removed person" } };
+}
 
 // Plain Request types a param as string or string[], so keep only a real string
 function textParam(raw: unknown): string | undefined {
@@ -445,15 +462,13 @@ rostersRouter.put("/:weekStart/shifts/:date/:staffId", async (req, res) => {
 
   const store = readGatedStore(res);
   const storePartition = `STORE#${store.storeId}`;
-  const [staffLookup, templateLookup] = await Promise.all([
-    rosterDocClient.send(
-      new GetCommand({ TableName: rosterTableName, Key: { PK: storePartition, SK: `STAFF#${shiftPath.staffId}` } }),
-    ),
+  const [cell, templateLookup] = await Promise.all([
+    readCell(storePartition, weekStart, shiftPath.date, shiftPath.staffId),
     rosterDocClient.send(
       new GetCommand({ TableName: rosterTableName, Key: { PK: storePartition, SK: `TEMPLATE#${templateId}` } }),
     ),
   ]);
-  const staffMember = staffLookup.Item as StaffRecord | undefined;
+  const { staffMember } = cell;
   if (!staffMember) {
     res.status(404).json({ error: "Staff member not found in this store" });
     return;
@@ -502,6 +517,12 @@ rostersRouter.put("/:weekStart/shifts/:date/:staffId", async (req, res) => {
             },
           },
           ...(coversStaffId !== null ? [coveredShiftCheck(storePartition, weekStart, shiftPath.date, coversStaffId)] : []),
+          activityPut(
+            req.auth!,
+            store,
+            activityOf.shiftAssigned(cell.person, shiftPath.date, cellWords(cell.shift), cellWords(shiftRecord)!, coversStaffId !== null, stamp),
+            stamp,
+          ),
         ],
       }),
     );
@@ -519,7 +540,7 @@ rostersRouter.put("/:weekStart/shifts/:date/:staffId", async (req, res) => {
       });
       return;
     }
-    if (conditionFailedAt(caught, 2)) {
+    if (coversStaffId !== null && conditionFailedAt(caught, 2)) {
       res.status(409).json({ error: NOT_ABSENT_MESSAGE });
       return;
     }
@@ -573,6 +594,17 @@ rostersRouter.patch("/:weekStart/shifts/:date/:staffId", async (req, res) => {
 
   const storePartition = `STORE#${readGatedStore(res).storeId}`;
   const shiftKey = { PK: storePartition, SK: rosterShiftKey(weekStart, shiftPath.date, shiftPath.staffId) };
+  const { person } = await readCell(storePartition, weekStart, shiftPath.date, shiftPath.staffId);
+  const event = activityOf.shiftMarked(
+    person,
+    shiftPath.date,
+    {
+      ticks: change.ticks,
+      ...(change.absence !== undefined ? { absence: change.absence } : {}),
+      ...(change.coversStaffId !== undefined ? { covering: change.coversStaffId !== null } : {}),
+    },
+    editStamp,
+  );
   // Ticks change the wage estimate, not what staff see, so they do not move the week's updatedAt.
   // They are still refused in a locked week.
   try {
@@ -602,6 +634,7 @@ rostersRouter.patch("/:weekStart/shifts/:date/:staffId", async (req, res) => {
           ...(typeof change.coversStaffId === "string"
             ? [coveredShiftCheck(storePartition, weekStart, shiftPath.date, change.coversStaffId)]
             : []),
+          activityPut(req.auth!, readGatedStore(res), event, editStamp),
         ],
       }),
     );
@@ -610,7 +643,7 @@ rostersRouter.patch("/:weekStart/shifts/:date/:staffId", async (req, res) => {
       res.status(409).json({ error: LOCKED_MESSAGE });
       return;
     }
-    if (conditionFailedAt(caught, 2)) {
+    if (typeof change.coversStaffId === "string" && conditionFailedAt(caught, 2)) {
       res.status(409).json({ error: NOT_ABSENT_MESSAGE });
       return;
     }
@@ -656,6 +689,8 @@ rostersRouter.delete("/:weekStart/shifts/:date/:staffId", async (req, res) => {
   const expectedStamp = expected.stamp;
 
   const storePartition = `STORE#${readGatedStore(res).storeId}`;
+  const clearStamp = new Date().toISOString();
+  const cell = await readCell(storePartition, weekStart, shiftPath.date, shiftPath.staffId);
   // Clearing a shift moves the week's updatedAt, so a publish can tell the week changed. Clearing an
   // empty cell is not an error, so the grid can retry safely, and it leaves the week untouched.
   try {
@@ -669,7 +704,7 @@ rostersRouter.delete("/:weekStart/shifts/:date/:staffId", async (req, res) => {
               UpdateExpression: "SET updatedAt = :stamp",
               ConditionExpression: "attribute_exists(PK) AND #rosterStatus <> :locked",
               ExpressionAttributeNames: STATUS_NAME,
-              ExpressionAttributeValues: { ":stamp": new Date().toISOString(), ":locked": "locked" },
+              ExpressionAttributeValues: { ":stamp": clearStamp, ":locked": "locked" },
               // Tells a locked week apart from a week with no header (and so no shifts)
               ReturnValuesOnConditionCheckFailure: "ALL_OLD",
             },
@@ -683,6 +718,7 @@ rostersRouter.delete("/:weekStart/shifts/:date/:staffId", async (req, res) => {
                 : { ConditionExpression: "updatedAt = :expected", ExpressionAttributeValues: { ":expected": expectedStamp } }),
             },
           },
+          activityPut(req.auth!, readGatedStore(res), activityOf.shiftCleared(cell.person, shiftPath.date, cellWords(cell.shift), clearStamp), clearStamp),
         ],
       }),
     );
@@ -815,12 +851,19 @@ rostersRouter.post("/:weekStart/fill", async (req, res) => {
   if (plan.add.length > 0) {
     const stamp = new Date().toISOString();
     try {
-      await rosterDocClient.send(
-        new UpdateCommand(headerTouch(storePartition, weekStart, req.auth!.orgId, store.storeId, stamp)),
-      );
+      // The history gets the fill as it starts, in the write every filled shift waits for, so shifts are never
+      // added without it. The shifts themselves are separate writes (a big week is past one transaction's limit).
+      await saveTogether([
+        { Update: headerTouch(storePartition, weekStart, req.auth!.orgId, store.storeId, stamp) },
+        activityPut(req.auth!, store, activityOf.weekFilled(weekStart, plan.add.length, stamp), stamp),
+      ]);
     } catch (caught) {
-      if (caught instanceof ConditionalCheckFailedException) {
+      if (conditionFailedAt(caught, 0)) {
         res.status(409).json({ error: LOCKED_MESSAGE });
+        return;
+      }
+      if (isTransactionClash(caught)) {
+        res.status(409).json({ error: CLASH_MESSAGE });
         return;
       }
       throw caught;
@@ -855,6 +898,17 @@ rostersRouter.post("/:weekStart/fill", async (req, res) => {
           else skipped.push({ ...planned, reason: "filled" });
         }),
       );
+    }
+  }
+
+  // Some boxes were taken or the week was locked meanwhile, so say how many really went in
+  if (added.length < plan.add.length) {
+    const doneAt = new Date().toISOString();
+    try {
+      await saveTogether([activityPut(req.auth!, store, activityOf.weekFillShort(weekStart, added.length, plan.add.length, doneAt), doneAt)]);
+    } catch (caught) {
+      // The shifts are saved and the fill itself is on the history, so the answer must not turn into an error
+      console.error("Could not record a short fill", caught instanceof Error ? caught.name : "unknown");
     }
   }
 
@@ -1006,6 +1060,7 @@ rostersRouter.post("/:weekStart/publish", async (req, res) => {
               ConditionExpression: "attribute_not_exists(PK)",
             },
           },
+          activityPut(req.auth!, store, activityOf.weekPublished(weekStart, history, stamp), stamp),
         ],
       }),
     );
@@ -1161,27 +1216,30 @@ rostersRouter.post("/:weekStart/lock", async (req, res) => {
 
   const stamp = new Date().toISOString();
   try {
-    const saved = await rosterDocClient.send(
-      new UpdateCommand({
-        TableName: rosterTableName,
-        Key: { PK: storePartition, SK: rosterHeaderKey(weekStart) },
-        UpdateExpression: "SET #rosterStatus = :locked, lockedAt = :stamp, lockedByEmail = :email, updatedAt = :stamp",
-        // Only if nothing changed since the read above
-        ConditionExpression: "updatedAt = :seen AND #rosterStatus = :published",
-        ExpressionAttributeNames: STATUS_NAME,
-        ExpressionAttributeValues: {
-          ":locked": "locked",
-          ":published": "published",
-          ":stamp": stamp,
-          ":email": req.auth!.email,
-          ":seen": header.updatedAt,
+    await saveTogether([
+      {
+        Update: {
+          TableName: rosterTableName,
+          Key: { PK: storePartition, SK: rosterHeaderKey(weekStart) },
+          UpdateExpression: "SET #rosterStatus = :locked, lockedAt = :stamp, lockedByEmail = :email, updatedAt = :stamp",
+          // Only if nothing changed since the read above
+          ConditionExpression: "updatedAt = :seen AND #rosterStatus = :published",
+          ExpressionAttributeNames: STATUS_NAME,
+          ExpressionAttributeValues: {
+            ":locked": "locked",
+            ":published": "published",
+            ":stamp": stamp,
+            ":email": req.auth!.email,
+            ":seen": header.updatedAt,
+          },
         },
-        ReturnValues: "ALL_NEW",
-      }),
-    );
-    res.json(toWeekStatusView(saved.Attributes as RosterRecord));
+      },
+      activityPut(req.auth!, readGatedStore(res), activityOf.weekLocked(weekStart, stamp), stamp),
+    ]);
+    // The condition means nothing else changed, so this is what was saved
+    res.json(toWeekStatusView({ ...header, status: "locked", lockedAt: stamp, lockedByEmail: req.auth!.email, updatedAt: stamp }));
   } catch (caught) {
-    if (caught instanceof ConditionalCheckFailedException) {
+    if (caught instanceof TransactionCanceledException) {
       res.status(409).json({ error: "This week changed while locking. Reload and try again" });
       return;
     }
@@ -1189,14 +1247,15 @@ rostersRouter.post("/:weekStart/lock", async (req, res) => {
   }
 });
 
-// Unlocks a locked week, which puts it back to published. Owners only. Unlocking a published week is fine.
+// Unlocks a locked week, which puts it back to published. Owners, and managers the owner gave admin access. Unlocking a published week is fine.
 rostersRouter.post("/:weekStart/unlock", async (req, res) => {
   const weekStart = checkWeekStart(req.params.weekStart, res);
   if (!weekStart) return;
-  if (req.auth!.role !== "owner") {
-    res.status(403).json({ error: "Only the owner can unlock a week" });
+  if (!mayUnlockWeek(req.auth!)) {
+    res.status(403).json({ error: UNLOCK_MESSAGE });
     return;
   }
+  const usesAdminAccess = req.auth!.role !== "owner";
 
   const storePartition = `STORE#${readGatedStore(res).storeId}`;
   const headerKey = { PK: storePartition, SK: rosterHeaderKey(weekStart) };
@@ -1211,22 +1270,32 @@ rostersRouter.post("/:weekStart/unlock", async (req, res) => {
     return;
   }
 
-  try {
-    const saved = await rosterDocClient.send(
-      new UpdateCommand({
+  const stamp = new Date().toISOString();
+  const items: TransactItem[] = [
+    {
+      Update: {
         TableName: rosterTableName,
         Key: headerKey,
         UpdateExpression: "SET #rosterStatus = :published, updatedAt = :stamp REMOVE lockedAt, lockedByEmail",
         ConditionExpression: "#rosterStatus = :locked",
         ExpressionAttributeNames: STATUS_NAME,
-        ExpressionAttributeValues: { ":published": "published", ":locked": "locked", ":stamp": new Date().toISOString() },
-        ReturnValues: "ALL_NEW",
-      }),
-    );
-    res.json(toWeekStatusView(saved.Attributes as RosterRecord));
+        ExpressionAttributeValues: { ":published": "published", ":locked": "locked", ":stamp": stamp },
+      },
+    },
+    activityPut(req.auth!, readGatedStore(res), activityOf.weekUnlocked(weekStart, stamp), stamp, { own: false, usesAdminAccess }),
+    ...(usesAdminAccess ? [adminAccessCheck(req.auth!)] : []),
+  ];
+  try {
+    await saveTogether(items);
+    const saved = await rosterDocClient.send(new GetCommand({ TableName: rosterTableName, Key: headerKey, ConsistentRead: true }));
+    res.json(toWeekStatusView(saved.Item as RosterRecord | undefined));
   } catch (caught) {
+    if (adminAccessGone(caught, items)) {
+      res.status(403).json(ADMIN_GONE_REFUSAL);
+      return;
+    }
     // Someone else unlocked it at the same moment
-    if (caught instanceof ConditionalCheckFailedException) {
+    if (conditionFailedAt(caught, 0)) {
       const again = await rosterDocClient.send(new GetCommand({ TableName: rosterTableName, Key: headerKey, ConsistentRead: true }));
       res.json(toWeekStatusView(again.Item as RosterRecord | undefined));
       return;

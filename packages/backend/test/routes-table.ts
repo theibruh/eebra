@@ -50,6 +50,8 @@ export function allRoutes(w: World): Route[] {
     { label: "GET /stores", method: "GET", path: "/stores", kind: "team" },
     { label: "POST /stores", method: "POST", path: "/stores", body: { name: "New", awardCode: null }, kind: "ownerOnly" },
     { label: "PATCH /stores/:id", method: "PATCH", path: a1, body: { name: "Hacked" }, kind: "ownerOnly" },
+    // Records outside the caller's stores are filtered out, not refused (activity.test.ts covers it)
+    { label: "GET /activity", method: "GET", path: "/activity", kind: "team" },
     // Removing, restoring and deleting for good (removed-stores.test.ts covers what they do)
     { label: "GET /stores/removed", method: "GET", path: "/stores/removed", kind: "ownerOnly" },
     { label: "POST /stores/:id/remove", method: "POST", path: `${a1}/remove`, body: {}, kind: "ownerOnly" },

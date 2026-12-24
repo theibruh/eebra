@@ -1,8 +1,10 @@
 import { Router } from "express";
 import { DynamoDBClient, TransactionCanceledException } from "@aws-sdk/client-dynamodb";
-import { DynamoDBDocumentClient, DeleteCommand, TransactWriteCommand } from "@aws-sdk/lib-dynamodb";
+import { DynamoDBDocumentClient, GetCommand } from "@aws-sdk/lib-dynamodb";
 import { EMPTY_LOCKOUT, pinProblem, type LockoutState } from "@eebra/core/kiosk";
-import { requireStoreAccess, readGatedStoreId } from "../middleware/store-gate";
+import { activityOf } from "@eebra/core/activity";
+import { activityPut, saveTogether } from "../activity-log";
+import { requireStoreAccess, readGatedStore, readGatedStoreId } from "../middleware/store-gate";
 import { generatePin, hashPin } from "../kiosk-secrets";
 import { queryAllPages } from "../query-pages";
 import { ID_PATTERN, readBody, readParam } from "../route-helpers";
@@ -46,6 +48,14 @@ export async function readStorePins(storeId: string): Promise<KioskPinRecord[]> 
   });
 }
 
+// Whose PIN it is, for the activity history
+async function readFullName(storeId: string, staffId: string): Promise<string | null> {
+  const found = await pinDocClient.send(
+    new GetCommand({ TableName: pinTableName, Key: { PK: `STORE#${storeId}`, SK: `STAFF#${staffId}` }, ProjectionExpression: "fullName", ConsistentRead: true }),
+  );
+  return typeof found.Item?.fullName === "string" ? found.Item.fullName : null;
+}
+
 // Who has a PIN, never the PIN or its hash
 kioskPinsRouter.get("/", async (_req, res) => {
   const records = await readStorePins(readGatedStoreId(res));
@@ -82,6 +92,11 @@ kioskPinsRouter.put("/:staffId", async (req, res) => {
   }
 
   const storeId = readGatedStoreId(res);
+  const name = await readFullName(storeId, staffId);
+  if (name === null) {
+    res.status(404).json({ error: "Staff member not found" });
+    return;
+  }
 
   const caller = req.auth!;
   const record: KioskPinRecord = {
@@ -101,22 +116,24 @@ kioskPinsRouter.put("/:staffId", async (req, res) => {
   };
   try {
     // Saved only while the person is still on the Staff list, so a PIN is never left for someone deleted
-    await pinDocClient.send(
-      new TransactWriteCommand({
-        TransactItems: [
-          {
-            ConditionCheck: {
-              TableName: pinTableName,
-              Key: { PK: `STORE#${storeId}`, SK: `STAFF#${staffId}` },
-              ConditionExpression: "attribute_exists(PK)",
-            },
-          },
-          { Put: { TableName: pinTableName, Item: record } },
-        ],
-      }),
-    );
+    await saveTogether([
+      {
+        ConditionCheck: {
+          TableName: pinTableName,
+          Key: { PK: `STORE#${storeId}`, SK: `STAFF#${staffId}` },
+          ConditionExpression: "attribute_exists(PK)",
+        },
+      },
+      { Put: { TableName: pinTableName, Item: record } },
+      // Says a PIN was set, never the PIN
+      activityPut(caller, readGatedStore(res), activityOf.pinSet({ staffId, name }), record.setAt),
+    ]);
   } catch (caught) {
     if (caught instanceof TransactionCanceledException) {
+      if (caught.CancellationReasons?.[0]?.Code !== "ConditionalCheckFailed") {
+        res.status(409).json({ error: "Something else changed at the same moment. Try again" });
+        return;
+      }
       res.status(404).json({ error: "Staff member not found" });
       return;
     }
@@ -134,8 +151,16 @@ kioskPinsRouter.delete("/:staffId", async (req, res) => {
     res.status(400).json({ error: "Invalid staff id" });
     return;
   }
-  await pinDocClient.send(
-    new DeleteCommand({ TableName: pinTableName, Key: { PK: `STORE#${readGatedStoreId(res)}`, SK: `PIN#${staffId}` } }),
-  );
+  const storeId = readGatedStoreId(res);
+  const name = (await readFullName(storeId, staffId)) ?? "a removed person";
+  try {
+    await saveTogether([
+      { Delete: { TableName: pinTableName, Key: { PK: `STORE#${storeId}`, SK: `PIN#${staffId}` }, ConditionExpression: "attribute_exists(PK)" } },
+      activityPut(req.auth!, readGatedStore(res), activityOf.pinRemoved({ staffId, name }), new Date().toISOString()),
+    ]);
+  } catch (caught) {
+    // They had no PIN: nothing changed, so nothing goes on the history
+    if (!(caught instanceof TransactionCanceledException) || caught.CancellationReasons?.[0]?.Code !== "ConditionalCheckFailed") throw caught;
+  }
   res.status(204).end();
 });

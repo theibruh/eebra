@@ -122,3 +122,34 @@
   font-weight: 500;
   color: var(--danger-text);
 }
+
+
+/* Admin access: what it is, whether it is on, and the question before it changes */
+.managerAccess {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap-sm) 16px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-hairline);
+}
+.managerAccessText { flex: 1 1 300px; min-width: 0; }
+.managerAccessText p { margin: 0; }
+.managerAccessTitle { font-weight: 500; }
+.managerAccessState {
+  margin-left: 6px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: #eeece6;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.managerAccessOn { background: #fdf0d2; color: #6b4e00; }
+.managerAccessAsk {
+  padding: 12px;
+  background: var(--cream-pale);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.managerAccessAsk p { margin: 0 0 10px; max-width: 65ch; }

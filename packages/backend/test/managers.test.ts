@@ -109,7 +109,7 @@ describe("managers", () => {
     });
 
     it("undoes the pool sign in when the record cannot be saved, so the invite can be retried", async () => {
-      dynamo.failNext("PutCommand", new Error("table unavailable"));
+      dynamo.failNext("TransactWriteCommand", new Error("table unavailable"));
       const failed = await call("POST", "/managers", { token, body: { email: "retry@example.com", storeIds: [storeId] } });
       assert.equal(failed.status, 500);
       assert.equal(cognito.find("retry@example.com"), undefined, "the pool user was removed again");
@@ -164,10 +164,10 @@ describe("managers", () => {
 
   describe("list, change stores, remove", () => {
     it("refuses a change of stores when they changed between the read and the write", async () => {
-      const manager = seedManager(org, [storeId], "race");
+      const manager = seedManager(org, ["01ARZ3NDEKTSV4RRFFQ69G5FAV"], "race");
       const key = [`ORG#${org.orgId}`, `USER#${manager.userId}`] as const;
       dynamo.onCommand((command) => {
-        if (command === "UpdateCommand") dynamo.put({ ...dynamo.get(...key)!, storeIds: [] });
+        if (command === "TransactWriteCommand") dynamo.put({ ...dynamo.get(...key)!, storeIds: [] });
       });
       const reply = await call("PATCH", `/managers/${manager.userId}`, { token, body: { storeIds: [storeId] } });
       assert.equal(reply.status, 409, reply.text);

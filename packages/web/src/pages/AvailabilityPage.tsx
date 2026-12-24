@@ -21,7 +21,9 @@ import {
   type StaffView,
 } from "../api-client";
 import { availabilityFor, planAvailabilityNotice, readAvailabilityDraft } from "@eebra/core/staff-availability";
+import { OWNER_DECIDES_WORDS } from "@eebra/core/manager-access";
 import { dayLabel, localToday } from "../dates";
+import { ownerDecidesFor } from "../own-items";
 import "./stores-page.css";
 import "../components/request-parts.css";
 
@@ -98,6 +100,10 @@ export function AvailabilityPage() {
 
   const approved = changes.filter((change) => change.status === "approved").map((change) => ({ staffId: change.staffId, effectiveFrom: change.effectiveFrom, days: change.days }));
   const waiting = changes.filter((change) => change.status === "pending");
+  const isOwnersCall = (staffId: string) => ownerDecidesFor(profile, selectedStoreId, staffId);
+  const waitingForMe = waiting.filter((change) => !isOwnersCall(change.staffId));
+  // Setting your own is approving it yourself
+  const pickable = staffRows.filter((person) => !isOwnersCall(person.staffId));
 
   function replaceChange(changed: AvailabilityView) {
     setChanges((current) => current.map((item) => (item.availabilityId === changed.availabilityId ? { ...changed, staffName: item.staffName } : item)));
@@ -144,8 +150,8 @@ export function AvailabilityPage() {
   function openForm() {
     setFormOpen(true);
     setFormProblem("");
-    const first = staffRows.find((person) => !waiting.some((change) => change.staffId === person.staffId));
-    const chosen = staffRows.some((person) => person.staffId === formStaffId) ? formStaffId : (first?.staffId ?? staffRows[0]?.staffId ?? "");
+    const first = pickable.find((person) => !waiting.some((change) => change.staffId === person.staffId));
+    const chosen = pickable.some((person) => person.staffId === formStaffId) ? formStaffId : (first?.staffId ?? pickable[0]?.staffId ?? "");
     pickPerson(chosen);
   }
 
@@ -191,7 +197,7 @@ export function AvailabilityPage() {
     }
   }
 
-  const subtitle = phase === "ready" && listPhase === "ready" ? (waiting.length === 0 ? "Nothing waiting" : `${waiting.length} waiting`) : "";
+  const subtitle = phase === "ready" && listPhase === "ready" ? (waitingForMe.length === 0 ? "Nothing waiting" : `${waitingForMe.length} waiting`) : "";
 
   return (
     <AppFrame activeLabel="Availability" title="Availability" subtitle={subtitle} profile={profile}>
@@ -243,7 +249,7 @@ export function AvailabilityPage() {
             <>
               <div className="storeToolbar">
                 {!formOpen && (
-                  <button type="button" className="secondaryButton" onClick={openForm} disabled={staffRows.length === 0}>
+                  <button type="button" className="secondaryButton" onClick={openForm} disabled={pickable.length === 0}>
                     Set availability for someone
                   </button>
                 )}
@@ -258,12 +264,13 @@ export function AvailabilityPage() {
                       Person
                     </label>
                     <select id="set-person" className="textField pickerSelect" value={formStaffId} disabled={saving} onChange={(event) => pickPerson(event.target.value)}>
-                      {staffRows.map((person) => (
+                      {pickable.map((person) => (
                         <option key={person.staffId} value={person.staffId}>
                           {person.fullName}
                         </option>
                       ))}
                     </select>
+                    {pickable.length < staffRows.length && <p className="fieldHint">You aren't in this list. {OWNER_DECIDES_WORDS}. Ask for a change from My shifts.</p>}
                   </div>
                   <div>
                     <label className="fieldLabel" htmlFor="set-start">
@@ -327,7 +334,8 @@ export function AvailabilityPage() {
                   return (
                     <li key={change.availabilityId} className="requestCard">
                       <AvailabilityDetails change={change} heading={change.staffName} />
-                      {active === null && (
+                      {isOwnersCall(change.staffId) && <p className="requestHint">{OWNER_DECIDES_WORDS}</p>}
+                      {active === null && !isOwnersCall(change.staffId) && (
                         <div className="requestActions">
                           <button type="button" className="primaryButton" disabled={working} onClick={() => startAction(change, "approve")}>
                             {change.shortNotice ? "Approve with a reason" : "Approve"}

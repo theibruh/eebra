@@ -25,6 +25,8 @@ import {
 } from "../api-client";
 import "./stores-page.css";
 import "./roster-page.css";
+import { OWNER_DECIDES_WORDS } from "@eebra/core/manager-access";
+import { ownerDecidesFor } from "../own-items";
 import "./times-page.css";
 
 // Clock times for a store's week: each person's rostered shift (as published, or the draft until then) against what they clocked, the flags and decisions
@@ -208,7 +210,7 @@ export function TimesPage() {
   const rosterWords = rosterWeek ? rosterUsedWords([{ ...rosterWeek, hasShifts: rosterShifts.length > 0 }]) : "";
   const missing = ready && zone && estimates ? shiftsWithNoClockIn(zone, rosterShifts, records.map(toPayRecord), estimates.nowMillis) : [];
   // Only this week's days: the records either side are read for the estimate
-  const waitingCount = records.filter((record) => days.includes(record.date)).reduce(
+  const waitingCount = records.filter((record) => days.includes(record.date) && !ownerDecidesFor(profile, selectedStoreId, record.staffId)).reduce(
     (sum, record) => sum + record.needsDecision.filter((kind) => !decisions.some((decision) => decision.timeId === record.timeId && decision.kind === kind)).length,
     0,
   );
@@ -268,6 +270,9 @@ export function TimesPage() {
                             </span>
                           ))}
                         </p>
+                      )}
+                      {made.length < record.needsDecision.length && ownerDecidesFor(profile, selectedStoreId, record.staffId) && (
+                        <p className="timesDecision">{OWNER_DECIDES_WORDS}</p>
                       )}
                       {made.map((decision) => (
                         <p key={decision.kind} className="timesDecision">

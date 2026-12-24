@@ -1,6 +1,6 @@
 import { Router, type Request, type Response } from "express";
 import { DynamoDBClient, ConditionalCheckFailedException, TransactionCanceledException } from "@aws-sdk/client-dynamodb";
-import { BatchGetCommand, DynamoDBDocumentClient, GetCommand, QueryCommand, TransactWriteCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import { BatchGetCommand, DynamoDBDocumentClient, GetCommand, QueryCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import {
   INBOX_NOTES_PER_STORE,
   MARK_READ_CEILING,
@@ -17,8 +17,10 @@ import {
   type DecisionChoice,
 } from "@eebra/core/clock-inbox";
 import { isStaleOpen, type DecisionKind } from "@eebra/core/clock-times";
-import type { StoreRecord } from "@eebra/core/types";
-import { readGatedStoreId, requireStoreAccess } from "../middleware/store-gate";
+import type { AuthenticatedContext, StoreRecord } from "@eebra/core/types";
+import { activityOf } from "@eebra/core/activity";
+import { ADMIN_GONE_REFUSAL, OWN_ITEM_REFUSAL, activityPut, adminAccessCheck, adminAccessGone, ownItemRuling, saveTogether, type TransactItem } from "../activity-log";
+import { readGatedStore, readGatedStoreId, requireStoreAccess } from "../middleware/store-gate";
 import { listLiveStores } from "../live-stores";
 import { queryAllPages } from "../query-pages";
 import { ID_PATTERN, readBody, readParam } from "../route-helpers";
@@ -106,7 +108,8 @@ async function readOpenRecords(storeId: string, nowIso: string): Promise<ClockRe
   return open;
 }
 
-async function readStoreNotes(storeId: string): Promise<{ notes: ClockNoteRecord[]; waitingCount: number }> {
+// Notes about the caller's own clock times that only the owner can decide never count as waiting for them
+async function readStoreNotes(storeId: string, caller: AuthenticatedContext): Promise<{ notes: ClockNoteRecord[]; waitingCount: number }> {
   const [newest, waiting, waitingKeys] = await Promise.all([
     inboxDocClient.send(
       new QueryCommand({
@@ -128,13 +131,13 @@ async function readStoreNotes(storeId: string): Promise<{ notes: ClockNoteRecord
         Limit: WAITING_NOTES_PER_STORE,
       }),
     ),
-    // And how many there are, keys only
-    queryAllPages<{ PK: string }>(inboxDocClient, {
+    // And how many there are, who they are about only
+    queryAllPages<{ staffId: string }>(inboxDocClient, {
       TableName: inboxTableName,
       IndexName: "gsi1",
       KeyConditionExpression: "GSI1PK = :waiting",
       ExpressionAttributeValues: { ":waiting": decisionGsiKey(storeId) },
-      ProjectionExpression: "PK",
+      ProjectionExpression: "staffId",
     }),
   ]);
   const byId = new Map<string, ClockNoteRecord>();
@@ -142,7 +145,7 @@ async function readStoreNotes(storeId: string): Promise<{ notes: ClockNoteRecord
   // (the index can lag a moment behind a decision; deciding again then answers "already decided")
   for (const note of (waiting.Items ?? []) as ClockNoteRecord[]) byId.set(note.noteId, note);
   for (const note of (newest.Items ?? []) as ClockNoteRecord[]) byId.set(note.noteId, note);
-  return { notes: [...byId.values()], waitingCount: waitingKeys.length };
+  return { notes: [...byId.values()], waitingCount: waitingKeys.filter((note) => ownItemRuling(caller, { storeId, staffId: note.staffId }).allowed).length };
 }
 
 function timeKeyParts(timeSK: string | null): { date: string; staffId: string; timeId: string } | null {
@@ -151,9 +154,11 @@ function timeKeyParts(timeSK: string | null): { date: string; staffId: string; t
   return date && staffId && timeId ? { date, staffId, timeId } : null;
 }
 
-function noteView(note: ClockNoteRecord, storeName: string, userId: string) {
+function noteView(note: ClockNoteRecord, storeName: string, caller: AuthenticatedContext) {
   const waiting = note.needsDecision && !note.resolvedAt;
   return {
+    // True when this is about the caller's own clock time and only the owner can decide it
+    ownerDecides: note.needsDecision && !ownItemRuling(caller, { storeId: note.storeId, staffId: note.staffId }).allowed,
     storeId: note.storeId,
     storeName,
     noteId: note.noteId,
@@ -167,7 +172,7 @@ function noteView(note: ClockNoteRecord, storeName: string, userId: string) {
     outAt: note.outAt,
     rosteredStartAt: note.rosteredStartAt,
     rosteredEndAt: note.rosteredEndAt,
-    unread: !(note.readBy ?? []).includes(userId),
+    unread: !(note.readBy ?? []).includes(caller.userId),
     waiting,
     words: noteWords(note),
     resolved: note.resolvedAt
@@ -187,14 +192,14 @@ inboxRouter.get("/", async (req, res) => {
     res.status(400).json({ error: "The inbox takes no query" });
     return;
   }
-  const { userId } = req.auth!;
+  const caller = req.auth!;
   const stores = await visibleStores(req);
   const now = Date.now();
   const nowIso = new Date(now).toISOString();
   const perStore = await Promise.all(
     stores.map(async (store) => {
       const open = await readOpenRecords(store.storeId, nowIso);
-      const { notes, waitingCount } = await readStoreNotes(store.storeId);
+      const { notes, waitingCount } = await readStoreNotes(store.storeId, caller);
       const live = open.flatMap((record) => {
         const past = overstayNow(record, now);
         if (past === null || !record.rostered) return [];
@@ -211,7 +216,7 @@ inboxRouter.get("/", async (req, res) => {
           },
         ];
       });
-      return { notes: notes.map((note) => noteView(note, store.name, userId)), live, waitingCount };
+      return { notes: notes.map((note) => noteView(note, store.name, caller)), live, waitingCount };
     }),
   );
   const notes = perStore.flatMap((part) => part.notes).sort((left, right) => right.createdAt.localeCompare(left.createdAt) || right.noteId.localeCompare(left.noteId));
@@ -220,7 +225,7 @@ inboxRouter.get("/", async (req, res) => {
   res.json({
     notes,
     live,
-    unreadCount: notes.filter((note) => note.unread).length,
+    unreadCount: notes.filter((note) => note.unread && !(note.waiting && note.ownerDecides)).length,
     waitingCount: perStore.reduce((sum, part) => sum + part.waitingCount, 0),
     serverTime: nowIso,
   });
@@ -302,10 +307,12 @@ clockTimesRouter.post("/:date/:staffId/:timeId/decision", async (req, res) => {
     res.status(404).json({ error: "Clock record not found" });
     return;
   }
-  // A manager who also works shifts never decides their own pay. The owner, who answers to nobody in Eebra, can.
+  // A manager who also works shifts doesn't decide their own pay, unless the owner gave them admin access.
+  // The owner, who answers to nobody in Eebra, can.
   const caller = req.auth!;
-  if (caller.role !== "owner" && caller.staffLinks.some((link) => link.storeId === storeId && link.staffId === record.staffId)) {
-    res.status(403).json({ error: "Someone else has to decide your own clock times. Ask the owner or another manager" });
+  const ruling = ownItemRuling(caller, { storeId, staffId: record.staffId });
+  if (!ruling.allowed) {
+    res.status(403).json(OWN_ITEM_REFUSAL);
     return;
   }
   if (!record.needsDecision.includes(kind)) {
@@ -346,37 +353,41 @@ clockTimesRouter.post("/:date/:staffId/:timeId/decision", async (req, res) => {
     decidedByEmail: email,
   };
   const noteSK = record.noteKeys?.[kind];
-  try {
-    await inboxDocClient.send(
-      new TransactWriteCommand({
-        TransactItems: [
-          // One decision per kind per record, never replaced: a second manager deciding at the same moment is refused
-          { Put: { TableName: inboxTableName, Item: decision, ConditionExpression: "attribute_not_exists(PK)" } },
+  const person = { staffId: record.staffId, name: record.fullName };
+  const items: TransactItem[] = [
+    // One decision per kind per record, never replaced: a second manager deciding at the same moment is refused
+    { Put: { TableName: inboxTableName, Item: decision, ConditionExpression: "attribute_not_exists(PK)" } },
+    {
+      ConditionCheck: {
+        TableName: inboxTableName,
+        Key: { PK: partition, SK: timeSK },
+        ConditionExpression: "attribute_exists(PK) AND contains(needsDecision, :kind)",
+        ExpressionAttributeValues: { ":kind": kind },
+      },
+    },
+    ...(noteSK
+      ? [
           {
-            ConditionCheck: {
+            Update: {
               TableName: inboxTableName,
-              Key: { PK: partition, SK: timeSK },
-              ConditionExpression: "attribute_exists(PK) AND contains(needsDecision, :kind)",
-              ExpressionAttributeValues: { ":kind": kind },
+              Key: { PK: partition, SK: noteSK },
+              UpdateExpression: "SET resolvedAt = :at, resolvedByEmail = :by, resolvedChoice = :choice, resolvedFinishAt = :finish REMOVE GSI1PK, GSI1SK",
+              ConditionExpression: "attribute_exists(PK)",
+              ExpressionAttributeValues: { ":at": decidedAt, ":by": email, ":choice": choice, ":finish": finishAt },
             },
           },
-          ...(noteSK
-            ? [
-                {
-                  Update: {
-                    TableName: inboxTableName,
-                    Key: { PK: partition, SK: noteSK },
-                    UpdateExpression: "SET resolvedAt = :at, resolvedByEmail = :by, resolvedChoice = :choice, resolvedFinishAt = :finish REMOVE GSI1PK, GSI1SK",
-                    ConditionExpression: "attribute_exists(PK)",
-                    ExpressionAttributeValues: { ":at": decidedAt, ":by": email, ":choice": choice, ":finish": finishAt },
-                  },
-                },
-              ]
-            : []),
-        ],
-      }),
-    );
+        ]
+      : []),
+    activityPut(caller, readGatedStore(res), activityOf.clockDecided(person, record, kind, choice, finishAt, decidedAt), decidedAt, ruling),
+    ...(ruling.usesAdminAccess ? [adminAccessCheck(caller)] : []),
+  ];
+  try {
+    await saveTogether(items);
   } catch (caught) {
+    if (adminAccessGone(caught, items)) {
+      res.status(403).json(ADMIN_GONE_REFUSAL);
+      return;
+    }
     if (!(caught instanceof TransactionCanceledException)) throw caught;
     const earlier = await inboxDocClient.send(new GetCommand({ TableName: inboxTableName, Key: { PK: partition, SK: decision.SK }, ConsistentRead: true }));
     const made = earlier.Item as ClockDecisionRecord | undefined;

@@ -1,14 +1,10 @@
 import { describeError } from "../safe-log";
 import { Router, type Request, type Response } from "express";
-import { DynamoDBClient, ConditionalCheckFailedException, TransactionCanceledException } from "@aws-sdk/client-dynamodb";
+import { DynamoDBClient, TransactionCanceledException } from "@aws-sdk/client-dynamodb";
 import {
   DynamoDBDocumentClient,
   GetCommand,
   QueryCommand,
-  PutCommand,
-  UpdateCommand,
-  DeleteCommand,
-  TransactWriteCommand,
 } from "@aws-sdk/lib-dynamodb";
 import {
   LimitExceededException,
@@ -28,6 +24,9 @@ import { normalizeStandingShifts } from "@eebra/core/standing-shifts";
 import { addDays } from "@eebra/core/roster-week";
 import { queryAllPages } from "../query-pages";
 import { closeWithoutClockOutItems, type ClockRecord } from "./kiosk";
+import { activityOf } from "@eebra/core/activity";
+import { OWN_ACCESS_MESSAGE, isOwnEntry } from "@eebra/core/manager-access";
+import { activityPut, saveTogether } from "../activity-log";
 import { requireStoreAccess, readGatedStore, readGatedStoreId } from "../middleware/store-gate";
 import { AWARD_LABELS } from "@eebra/core/store-wage-settings";
 import {
@@ -47,7 +46,7 @@ import {
 import type { AwardCode } from "@eebra/core/awards/award-types";
 import { normalizeInviteEmail, planStaffInvite } from "@eebra/core/staff-access";
 import { STAFF_ACCOUNT_CEILING, SUPPORT_EMAIL } from "@eebra/core/constants";
-import type { StaffLink, UserRecord } from "@eebra/core/types";
+import type { AuthenticatedContext, StaffLink, UserRecord } from "@eebra/core/types";
 import {
   NO_ACCESS,
   accessViewOf,
@@ -475,13 +474,10 @@ staffRouter.post("/", async (req, res) => {
     updatedAt: stamp,
   };
 
-  await staffDocClient.send(
-    new PutCommand({
-      TableName: staffTableName,
-      Item: freshRecord,
-      ConditionExpression: "attribute_not_exists(PK)",
-    }),
-  );
+  await saveTogether([
+    { Put: { TableName: staffTableName, Item: freshRecord, ConditionExpression: "attribute_not_exists(PK)" } },
+    activityPut(req.auth!, readGatedStore(res), activityOf.staffAdded({ staffId, name: fullName }), stamp),
+  ]);
   res.status(201).json(toStaffView(freshRecord, storeAwardFrom(res), NO_ACCESS));
 });
 
@@ -509,9 +505,15 @@ staffRouter.patch("/:staffId", async (req, res) => {
     return;
   }
 
+  const saved = await readStaffRecord(storeIdFrom(res), staffId);
+  if (!saved) {
+    res.status(404).json({ error: "Staff member not found" });
+    return;
+  }
+
   // The wage extras depend on the type, the start date and date of birth on each other,
-  // and standing shifts merge into the saved week, so these changes read the saved record first
-  // and only write if nobody changed it in between
+  // and standing shifts merge into the saved week, so these changes
+  // only write if nobody changed the saved record since it was read
   let savedStamp: string | null = null;
   if (
     "employmentType" in changes ||
@@ -520,17 +522,6 @@ staffRouter.patch("/:staffId", async (req, res) => {
     "dateOfBirth" in changes ||
     WAGE_EXTRA_KEYS.some((key) => key in changes)
   ) {
-    const savedLookup = await staffDocClient.send(
-      new GetCommand({
-        TableName: staffTableName,
-        Key: { PK: `STORE#${storeIdFrom(res)}`, SK: `STAFF#${staffId}` },
-      }),
-    );
-    const saved = savedLookup.Item as StaffRecord | undefined;
-    if (!saved) {
-      res.status(404).json({ error: "Staff member not found" });
-      return;
-    }
     const startProblem = checkStartAfterBirth(
       "startDate" in changes ? (changes.startDate ?? null) : (saved.startDate ?? null),
       changes.dateOfBirth ?? saved.dateOfBirth,
@@ -570,7 +561,8 @@ staffRouter.patch("/:staffId", async (req, res) => {
 
   const setClauses = ["updatedAt = :editStamp"];
   const aliasMap: Record<string, string> = {};
-  const valueMap: Record<string, unknown> = { ":editStamp": new Date().toISOString() };
+  const editStamp = new Date().toISOString();
+  const valueMap: Record<string, unknown> = { ":editStamp": editStamp };
   if (savedStamp !== null) valueMap[":savedStamp"] = savedStamp;
 
   Object.entries(outcome.fields).forEach(([fieldName, fieldValue], position) => {
@@ -580,26 +572,35 @@ staffRouter.patch("/:staffId", async (req, res) => {
     valueMap[`:value${position}`] = fieldValue;
   });
 
+  // The history names the fields that really changed, never their values. Settings filled in with their defaults
+  // are compared as they read, so saving the form with nothing different leaves no record.
+  const event = activityOf.staffEdited(
+    { ...saved, ...staffWageExtrasOf(saved), standingShifts: normalizeStandingShifts(saved.standingShifts) },
+    { ...changes },
+  );
   try {
-    const changed = await staffDocClient.send(
-      new UpdateCommand({
-        TableName: staffTableName,
-        Key: { PK: `STORE#${storeIdFrom(res)}`, SK: `STAFF#${staffId}` },
-        // Older records may still hold typed contract hours, which nothing reads now, so any edit tidies them away
-        UpdateExpression: `SET ${setClauses.join(", ")} REMOVE contractedWeeklyHours`,
-        ExpressionAttributeNames: aliasMap,
-        ExpressionAttributeValues: valueMap,
-        ConditionExpression:
-          savedStamp === null ? "attribute_exists(PK)" : "attribute_exists(PK) AND updatedAt = :savedStamp",
-        ReturnValues: "ALL_NEW",
-      }),
-    );
-    const changedRecord = changed.Attributes as StaffRecord;
+    await saveTogether([
+      {
+        Update: {
+          TableName: staffTableName,
+          Key: { PK: `STORE#${storeIdFrom(res)}`, SK: `STAFF#${staffId}` },
+          // Older records may still hold typed contract hours, which nothing reads now, so any edit tidies them away
+          UpdateExpression: `SET ${setClauses.join(", ")} REMOVE contractedWeeklyHours`,
+          ExpressionAttributeNames: aliasMap,
+          ExpressionAttributeValues: valueMap,
+          ConditionExpression:
+            savedStamp === null ? "attribute_exists(PK)" : "attribute_exists(PK) AND updatedAt = :savedStamp",
+        },
+      },
+      ...(event ? [activityPut(req.auth!, readGatedStore(res), event, editStamp)] : []),
+    ]);
+    const changedRecord =
+      (await readStaffRecord(storeIdFrom(res), staffId)) ?? ({ ...saved, ...changes, updatedAt: editStamp } as StaffRecord);
     res.json(toStaffView(changedRecord, storeAwardFrom(res), await accessOfRecord(req.auth!.orgId, changedRecord)));
   } catch (caught) {
-    if (caught instanceof ConditionalCheckFailedException) {
+    if (caught instanceof TransactionCanceledException) {
       // Having just read the record, a failed check means someone changed or deleted it meanwhile
-      if (savedStamp !== null) {
+      if (savedStamp !== null || !refusedAt(caught, 0)) {
         res.status(409).json({ error: "This person was just changed somewhere else. Reload and try again" });
         return;
       }
@@ -614,6 +615,11 @@ staffRouter.delete("/:staffId", async (req, res) => {
   const staffId = req.params.staffId;
   if (!staffId || !ULID_SHAPE.test(staffId)) {
     res.status(400).json({ error: "Invalid staff id" });
+    return;
+  }
+
+  if (cutsOwnLink(req.auth!, storeIdFrom(res), staffId)) {
+    res.status(403).json({ error: OWN_ACCESS_MESSAGE, ownerDecides: true });
     return;
   }
 
@@ -636,8 +642,19 @@ staffRouter.delete("/:staffId", async (req, res) => {
     }),
   );
   const saved = savedLookup.Item as StaffRecord | undefined;
-  if (saved?.userId) {
-    const removal = await removeStaffAccess(req.auth!.orgId, { storeId: storeIdFrom(res), staffId }, saved.userId);
+  if (!saved) {
+    res.status(404).json({ error: "Staff member not found" });
+    return;
+  }
+  const person = { staffId, name: saved.fullName };
+  if (saved.userId) {
+    const removedAt = new Date().toISOString();
+    const removal = await removeStaffAccess(
+      req.auth!.orgId,
+      { storeId: storeIdFrom(res), staffId },
+      saved.userId,
+      { historyItem: activityPut(req.auth!, readGatedStore(res), activityOf.signInRemoved(person), removedAt) },
+    );
     if (removal === "changedMeanwhile") {
       res.status(409).json({ error: "This person's sign in was just changed somewhere else. Reload and try again" });
       return;
@@ -663,48 +680,45 @@ staffRouter.delete("/:staffId", async (req, res) => {
   try {
     // Their kiosk PIN goes in the same write. A PIN left behind would do nothing (the kiosk needs the
     // Staff list entry), but there is no reason to keep it.
-    await staffDocClient.send(
-      new TransactWriteCommand({
-        TransactItems: [
-          {
-            Delete: {
-              TableName: staffTableName,
-              Key: { PK: `STORE#${storeIdFrom(res)}`, SK: `STAFF#${staffId}` },
-              // Refused if someone gave them a sign in after the read above, so no login is left pointing nowhere
-              ConditionExpression: "attribute_exists(PK) AND attribute_not_exists(userId)",
-            },
-          },
-          { Delete: { TableName: staffTableName, Key: { PK: `STORE#${storeIdFrom(res)}`, SK: `PIN#${staffId}` } } },
-          // No open record was seen. A pointer left behind with no open record goes (only that same one), and with
-          // none the write is refused if they clock in at this moment, so a new record is never left with nothing
-          // pointing at it
-          ...(openClockItems ??
-            (stalePointerSK
-              ? [
-                  {
-                    Delete: {
-                      TableName: staffTableName,
-                      Key: { PK: `STORE#${storeIdFrom(res)}`, SK: `OPENTIME#${staffId}` },
-                      ConditionExpression: "timeSK = :seenTimeSK",
-                      ExpressionAttributeValues: { ":seenTimeSK": stalePointerSK },
-                    },
-                  },
-                ]
-              : [
-                  {
-                    ConditionCheck: {
-                      TableName: staffTableName,
-                      Key: { PK: `STORE#${storeIdFrom(res)}`, SK: `OPENTIME#${staffId}` },
-                      ConditionExpression: "attribute_not_exists(PK)",
-                    },
-                  },
-                ])),
-        ],
-      }),
-    );
+    await saveTogether([
+      {
+        Delete: {
+          TableName: staffTableName,
+          Key: { PK: `STORE#${storeIdFrom(res)}`, SK: `STAFF#${staffId}` },
+          // Refused if someone gave them a sign in after the read above, so no login is left pointing nowhere
+          ConditionExpression: "attribute_exists(PK) AND attribute_not_exists(userId)",
+        },
+      },
+      { Delete: { TableName: staffTableName, Key: { PK: `STORE#${storeIdFrom(res)}`, SK: `PIN#${staffId}` } } },
+      // No open record was seen. A pointer left behind with no open record goes (only that same one), and with
+      // none the write is refused if they clock in at this moment, so a new record is never left with nothing
+      // pointing at it
+      ...(openClockItems ??
+        (stalePointerSK
+          ? [
+              {
+                Delete: {
+                  TableName: staffTableName,
+                  Key: { PK: `STORE#${storeIdFrom(res)}`, SK: `OPENTIME#${staffId}` },
+                  ConditionExpression: "timeSK = :seenTimeSK",
+                  ExpressionAttributeValues: { ":seenTimeSK": stalePointerSK },
+                },
+              },
+            ]
+          : [
+              {
+                ConditionCheck: {
+                  TableName: staffTableName,
+                  Key: { PK: `STORE#${storeIdFrom(res)}`, SK: `OPENTIME#${staffId}` },
+                  ConditionExpression: "attribute_not_exists(PK)",
+                },
+              },
+            ])),
+      activityPut(req.auth!, readGatedStore(res), activityOf.staffDeleted(person), new Date().toISOString()),
+    ]);
     res.status(204).end();
   } catch (caught) {
-    if (caught instanceof ConditionalCheckFailedException || caught instanceof TransactionCanceledException) {
+    if (caught instanceof TransactionCanceledException) {
       const stillThere = await readStaffRecord(storeIdFrom(res), staffId);
       if (stillThere) {
         res.status(409).json({ error: stillThere.userId ? "This person was just given a sign in. Reload and try again" : "This person clocked in or out at that moment. Reload and try again" });
@@ -716,6 +730,13 @@ staffRouter.delete("/:staffId", async (req, res) => {
     throw caught;
   }
 });
+
+// No manager can cut the link that says which requests and clock times are theirs, admin access or not: without it
+// they could decide those as if they were someone else's, off the record and even after the access is taken away
+function cutsOwnLink(caller: AuthenticatedContext, storeId: string, staffId: string): boolean {
+  return caller.role !== "owner" && isOwnEntry(caller, storeId, staffId);
+}
+
 const INVITE_EMAIL_LIMIT_MESSAGE = `Eebra has sent as many invite emails as it can for now. Try again tomorrow, or contact Eebra support at ${SUPPORT_EMAIL}`;
 
 function readStaffIdParam(req: Request): string | undefined {
@@ -824,36 +845,40 @@ staffRouter.post("/:staffId/access", async (req, res) => {
         }
         throw err;
       }
+      // An email went out and nothing in the table changed, so there is no write to join. The email can't be
+      // taken back, so a failure to save the record is logged, not shown as a failed invite.
+      await saveTogether([
+        activityPut(caller, readGatedStore(res), activityOf.signInGiven({ staffId, name: record.fullName }, "resent"), new Date().toISOString()),
+      ]).catch((err: unknown) => {
+        console.error("Could not record a resent invite on the activity history:", describeError(err));
+      });
       await respond(200, "resent");
       return;
 
     case "link": {
       const login = plan.login;
       try {
-        await staffDocClient.send(
-          new TransactWriteCommand({
-            TransactItems: [
-              {
-                Update: {
-                  TableName: staffTableName,
-                  Key: { PK: `ORG#${caller.orgId}`, SK: `USER#${login.userId}` },
-                  UpdateExpression: "SET staffLinks = :links",
-                  // Locked on the number of links read, so a link added meanwhile is never lost
-                  ConditionExpression:
-                    (login.staffLinks.length === 0
-                      ? "attribute_exists(PK) AND (attribute_not_exists(staffLinks) OR size(staffLinks) = :zero)"
-                      : "size(staffLinks) = :readCount") + ` AND ${LOGIN_NOT_DELETING}`,
-                  ExpressionAttributeValues: {
-                    ":links": [...login.staffLinks, link],
-                    ":holdOver": loginHoldOver(),
-                    ...(login.staffLinks.length === 0 ? { ":zero": 0 } : { ":readCount": login.staffLinks.length }),
-                  },
-                },
+        await saveTogether([
+          {
+            Update: {
+              TableName: staffTableName,
+              Key: { PK: `ORG#${caller.orgId}`, SK: `USER#${login.userId}` },
+              UpdateExpression: "SET staffLinks = :links",
+              // Locked on the number of links read, so a link added meanwhile is never lost
+              ConditionExpression:
+                (login.staffLinks.length === 0
+                  ? "attribute_exists(PK) AND (attribute_not_exists(staffLinks) OR size(staffLinks) = :zero)"
+                  : "size(staffLinks) = :readCount") + ` AND ${LOGIN_NOT_DELETING}`,
+              ExpressionAttributeValues: {
+                ":links": [...login.staffLinks, link],
+                ":holdOver": loginHoldOver(),
+                ...(login.staffLinks.length === 0 ? { ":zero": 0 } : { ":readCount": login.staffLinks.length }),
               },
-              { Update: staffLinkUpdate(link, record.userId ?? null, login.userId, contactEmailChange(record, email)) },
-            ],
-          }),
-        );
+            },
+          },
+          { Update: staffLinkUpdate(link, record.userId ?? null, login.userId, contactEmailChange(record, email)) },
+          activityPut(caller, readGatedStore(res), activityOf.signInGiven({ staffId, name: record.fullName }, "linked"), new Date().toISOString()),
+        ]);
       } catch (caught) {
         if (isTransactionRefusal(caught)) {
           res.status(409).json({ error: "This person or their sign in was just changed somewhere else. Reload and try again" });
@@ -909,24 +934,21 @@ staffRouter.post("/:staffId/access", async (req, res) => {
         createdAt: stamp,
       };
       try {
-        await staffDocClient.send(
-          new TransactWriteCommand({
-            TransactItems: [
-              { Put: { TableName: staffTableName, Item: login, ConditionExpression: "attribute_not_exists(PK)" } },
-              { Update: staffLinkUpdate(link, record.userId ?? null, cognitoSub, contactEmailChange(record, email)) },
-              {
-                Update: {
-                  TableName: staffTableName,
-                  Key: { PK: `ORG#${caller.orgId}`, SK: "META" },
-                  UpdateExpression: "ADD staffAccountCount :one",
-                  ConditionExpression:
-                    "attribute_exists(PK) AND (attribute_not_exists(staffAccountCount) OR staffAccountCount < :ceiling)",
-                  ExpressionAttributeValues: { ":one": 1, ":ceiling": STAFF_ACCOUNT_CEILING },
-                },
-              },
-            ],
-          }),
-        );
+        await saveTogether([
+          { Put: { TableName: staffTableName, Item: login, ConditionExpression: "attribute_not_exists(PK)" } },
+          { Update: staffLinkUpdate(link, record.userId ?? null, cognitoSub, contactEmailChange(record, email)) },
+          {
+            Update: {
+              TableName: staffTableName,
+              Key: { PK: `ORG#${caller.orgId}`, SK: "META" },
+              UpdateExpression: "ADD staffAccountCount :one",
+              ConditionExpression:
+                "attribute_exists(PK) AND (attribute_not_exists(staffAccountCount) OR staffAccountCount < :ceiling)",
+              ExpressionAttributeValues: { ":one": 1, ":ceiling": STAFF_ACCOUNT_CEILING },
+            },
+          },
+          activityPut(caller, readGatedStore(res), activityOf.signInGiven({ staffId, name: record.fullName }, "invited"), stamp),
+        ]);
       } catch (caught) {
         // Undo the Cognito login so the email can be invited again
         await deleteCognitoLogin(email).catch((undoErr: unknown) => {
@@ -957,12 +979,21 @@ staffRouter.delete("/:staffId/access", async (req, res) => {
     res.status(400).json({ error: "Invalid staff id" });
     return;
   }
+  if (cutsOwnLink(req.auth!, storeId, staffId)) {
+    res.status(403).json({ error: OWN_ACCESS_MESSAGE, ownerDecides: true });
+    return;
+  }
   const record = await readStaffRecord(storeId, staffId);
   if (!record?.userId) {
     res.status(204).end();
     return;
   }
-  const removal = await removeStaffAccess(req.auth!.orgId, { storeId, staffId }, record.userId);
+  const removal = await removeStaffAccess(
+    req.auth!.orgId,
+    { storeId, staffId },
+    record.userId,
+    { historyItem: activityPut(req.auth!, readGatedStore(res), activityOf.signInRemoved({ staffId, name: record.fullName }), new Date().toISOString()) },
+  );
   if (removal === "changedMeanwhile") {
     res.status(409).json({ error: "This person's sign in was just changed somewhere else. Reload and try again" });
     return;

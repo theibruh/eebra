@@ -166,7 +166,7 @@ describe("stores", () => {
     it("refuses a wage change when someone else edited the store in between (409, nothing lost)", async () => {
       let raced = false;
       dynamo.onCommand((command, input) => {
-        if (command === "UpdateCommand" && !raced) {
+        if (command === "TransactWriteCommand" && !raced) {
           raced = true;
           const saved = dynamo.get(`ORG#${org.orgId}`, `STORE#${storeId}`)!;
           dynamo.put({ ...saved, updatedAt: "2099-01-01T00:00:00.000Z", name: "Changed by someone else" });
@@ -181,7 +181,7 @@ describe("stores", () => {
 
     it("refuses a store that is deleted between the read and the write", async () => {
       dynamo.onCommand((command) => {
-        if (command === "UpdateCommand") dynamo.remove(`ORG#${org.orgId}`, `STORE#${storeId}`);
+        if (command === "TransactWriteCommand") dynamo.remove(`ORG#${org.orgId}`, `STORE#${storeId}`);
       });
       const reply = await call("PATCH", `/stores/${storeId}`, { token, body: { name: "Ghost" } });
       assert.equal(reply.status, 404);
@@ -255,7 +255,7 @@ describe("stores", () => {
     it("refuses when someone else edited the store in between (409, their change kept)", async () => {
       let raced = false;
       dynamo.onCommand((command) => {
-        if (command === "UpdateCommand" && !raced) {
+        if (command === "TransactWriteCommand" && !raced) {
           raced = true;
           const saved = dynamo.get(`ORG#${org.orgId}`, `STORE#${storeId}`)!;
           dynamo.put({ ...saved, updatedAt: "2099-01-01T00:00:00.000Z", policies: { leaveNoticeDays: 60 } });

@@ -1,6 +1,6 @@
 import { Router, type Request, type Response } from "express";
-import { DynamoDBClient, ConditionalCheckFailedException } from "@aws-sdk/client-dynamodb";
-import { DynamoDBDocumentClient, QueryCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
+import { DynamoDBDocumentClient, QueryCommand } from "@aws-sdk/lib-dynamodb";
 import {
   CLOCK_RECORD_WAIT_DAYS,
   daysToWait,
@@ -9,11 +9,14 @@ import {
   settleSecondsLeft,
   storeNameMatches,
 } from "@eebra/core/store-removal";
-import type { StoreRecord } from "@eebra/core/types";
+import type { AuthenticatedContext, StoreRecord } from "@eebra/core/types";
+import { activityOf } from "@eebra/core/activity";
+import { activityPut, saveTogether } from "../activity-log";
 import { listStoresEvenRemoved, readStoreEvenRemoved } from "../live-stores";
 import type { KioskDeviceRecord } from "../middleware/kiosk-guard";
 import { queryAllPages } from "../query-pages";
 import { ID_PATTERN, readBody, readParam } from "../route-helpers";
+import { refusedAt } from "../staff-logins";
 import { deleteStoreStep } from "../store-deletion";
 import { ownersOnly, toStoreView } from "./stores";
 
@@ -80,7 +83,8 @@ async function toRemovedView(store: StoreRecord, now: number) {
 
 // Switches off every kiosk of the store for good. The kiosk guard already refuses them while the store is
 // removed; this makes sure a restore never brings a forgotten tablet back to life.
-async function switchOffKiosks(storeId: string, by: { userId: string; email: string }): Promise<void> {
+async function switchOffKiosks(store: StoreRecord, by: AuthenticatedContext): Promise<void> {
+  const { storeId } = store;
   const kiosks = await queryAllPages<KioskDeviceRecord>(removalDocClient, {
     TableName: removalTableName,
     KeyConditionExpression: "PK = :storePartition AND begins_with(SK, :kioskPrefix)",
@@ -89,18 +93,22 @@ async function switchOffKiosks(storeId: string, by: { userId: string; email: str
   });
   for (const kiosk of kiosks.filter((record) => !record.revokedAt)) {
     try {
-      await removalDocClient.send(
-        new UpdateCommand({
-          TableName: removalTableName,
-          Key: { PK: kiosk.PK, SK: kiosk.SK },
-          UpdateExpression: "SET revokedAt = :now, revokedByUserId = :who, revokedByEmail = :email",
-          ConditionExpression: "attribute_exists(PK) AND revokedAt = :never",
-          ExpressionAttributeValues: { ":now": new Date().toISOString(), ":who": by.userId, ":email": by.email, ":never": null },
-        }),
-      );
+      const now = new Date().toISOString();
+      await saveTogether([
+        {
+          Update: {
+            TableName: removalTableName,
+            Key: { PK: kiosk.PK, SK: kiosk.SK },
+            UpdateExpression: "SET revokedAt = :now, revokedByUserId = :who, revokedByEmail = :email",
+            ConditionExpression: "attribute_exists(PK) AND revokedAt = :never",
+            ExpressionAttributeValues: { ":now": now, ":who": by.userId, ":email": by.email, ":never": null },
+          },
+        },
+        activityPut(by, store, activityOf.kioskOff(kiosk.label), now),
+      ]);
     } catch (caught) {
       // Switched off by someone else a moment ago
-      if (!(caught instanceof ConditionalCheckFailedException)) throw caught;
+      if (!refusedAt(caught, 0)) throw caught;
     }
   }
 }
@@ -124,19 +132,22 @@ removedStoresRouter.post("/:storeId/remove", ownersOnly, async (req, res) => {
   let removed = store;
   if (!isRemovedStore(store)) {
     try {
-      const changed = await removalDocClient.send(
-        new UpdateCommand({
-          TableName: removalTableName,
-          Key: storeKeyOf(orgId, store.storeId),
-          UpdateExpression: "SET removedAt = :now, removedByUserId = :who, removedByEmail = :email",
-          ConditionExpression: "attribute_exists(PK) AND attribute_not_exists(removedAt)",
-          ExpressionAttributeValues: { ":now": new Date().toISOString(), ":who": userId, ":email": email },
-          ReturnValues: "ALL_NEW",
-        }),
-      );
-      removed = changed.Attributes as StoreRecord;
+      const now = new Date().toISOString();
+      await saveTogether([
+        {
+          Update: {
+            TableName: removalTableName,
+            Key: storeKeyOf(orgId, store.storeId),
+            UpdateExpression: "SET removedAt = :now, removedByUserId = :who, removedByEmail = :email",
+            ConditionExpression: "attribute_exists(PK) AND attribute_not_exists(removedAt)",
+            ExpressionAttributeValues: { ":now": now, ":who": userId, ":email": email },
+          },
+        },
+        activityPut(req.auth!, store, activityOf.storeRemoved(store.name), now),
+      ]);
+      removed = { ...store, removedAt: now, removedByUserId: userId, removedByEmail: email };
     } catch (caught) {
-      if (!(caught instanceof ConditionalCheckFailedException)) throw caught;
+      if (!refusedAt(caught, 0)) throw caught;
       // A second tap landed at the same moment. The first removal stands.
       const saved = await readStoreEvenRemoved(orgId, store.storeId);
       if (!saved || !isRemovedStore(saved)) {
@@ -147,7 +158,7 @@ removedStoresRouter.post("/:storeId/remove", ownersOnly, async (req, res) => {
     }
   }
   // Also on a repeat, so a removal cut off half way still switches the last kiosk off
-  await switchOffKiosks(store.storeId, { userId, email });
+  await switchOffKiosks(store, req.auth!);
   res.json({ store: await toRemovedView(removed, Date.now()) });
 });
 
@@ -168,20 +179,23 @@ removedStoresRouter.post("/:storeId/restore", ownersOnly, async (req, res) => {
     return;
   }
   // Before it comes back, so there is never a moment where an old tablet works again
-  await switchOffKiosks(store.storeId, { userId, email });
+  await switchOffKiosks(store, req.auth!);
   try {
-    const changed = await removalDocClient.send(
-      new UpdateCommand({
-        TableName: removalTableName,
-        Key: storeKeyOf(orgId, store.storeId),
-        UpdateExpression: "REMOVE removedAt, removedByUserId, removedByEmail",
-        ConditionExpression: "attribute_exists(removedAt) AND attribute_not_exists(deletingSince)",
-        ReturnValues: "ALL_NEW",
-      }),
-    );
-    res.json({ store: toStoreView(changed.Attributes as StoreRecord) });
+    await saveTogether([
+      {
+        Update: {
+          TableName: removalTableName,
+          Key: storeKeyOf(orgId, store.storeId),
+          UpdateExpression: "REMOVE removedAt, removedByUserId, removedByEmail",
+          ConditionExpression: "attribute_exists(removedAt) AND attribute_not_exists(deletingSince)",
+        },
+      },
+      activityPut(req.auth!, store, activityOf.storeRestored(store.name), new Date().toISOString()),
+    ]);
+    // Nothing else about a removed store can change, so the rest is as it was read
+    res.json({ store: toStoreView(store) });
   } catch (caught) {
-    if (!(caught instanceof ConditionalCheckFailedException)) throw caught;
+    if (!refusedAt(caught, 0)) throw caught;
     const saved = await readStoreEvenRemoved(orgId, store.storeId);
     if (saved && !isRemovedStore(saved)) res.json({ store: toStoreView(saved) });
     else if (saved) beingDeleted();
@@ -226,18 +240,22 @@ removedStoresRouter.post("/:storeId/delete", ownersOnly, async (req, res) => {
       return;
     }
     try {
-      await removalDocClient.send(
-        new UpdateCommand({
-          TableName: removalTableName,
-          Key: storeKeyOf(orgId, storeId),
-          UpdateExpression: "SET deletingSince = :now, deletingByUserId = :who, deletingByEmail = :email",
-          // Refused when it was restored since the read, even if it was then removed again (a new 30 days)
-          ConditionExpression: "removedAt = :seen AND attribute_not_exists(deletingSince)",
-          ExpressionAttributeValues: { ":now": new Date(now).toISOString(), ":who": userId, ":email": email, ":seen": removedAt },
-        }),
-      );
+      const startedAt = new Date(now).toISOString();
+      await saveTogether([
+        {
+          Update: {
+            TableName: removalTableName,
+            Key: storeKeyOf(orgId, storeId),
+            UpdateExpression: "SET deletingSince = :now, deletingByUserId = :who, deletingByEmail = :email",
+            // Refused when it was restored since the read, even if it was then removed again (a new 30 days)
+            ConditionExpression: "removedAt = :seen AND attribute_not_exists(deletingSince)",
+            ExpressionAttributeValues: { ":now": startedAt, ":who": userId, ":email": email, ":seen": removedAt },
+          },
+        },
+        activityPut(req.auth!, store, activityOf.storeDeleteStarted(store.name), startedAt),
+      ]);
     } catch (caught) {
-      if (!(caught instanceof ConditionalCheckFailedException)) throw caught;
+      if (!refusedAt(caught, 0)) throw caught;
       const saved = await readStoreEvenRemoved(orgId, storeId);
       if (!saved) {
         res.status(404).json({ error: "Store not found" });
@@ -250,5 +268,5 @@ removedStoresRouter.post("/:storeId/delete", ownersOnly, async (req, res) => {
       }
     }
   }
-  res.json(await deleteStoreStep(orgId, storeId));
+  res.json(await deleteStoreStep(req.auth!, store));
 });
