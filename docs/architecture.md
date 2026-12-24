@@ -548,6 +548,11 @@ flowchart LR
 - Turning on signs the manager out and replaces the page. If the sign out or saving the key fails, the new kiosk is switched off again. A kiosk the tablet was before is switched off.
 - Keeping going: the service worker keeps the page and its own files (never the API, names or times) so it opens after a power cut; no connection shows a notice and retries every 15 seconds; it looks for a newer Eebra twice an hour while resting and reloads into it (each version at most once in 6 hours); a crash restarts after 10 seconds; Back stays on the kiosk; the sign in page sends a kiosk tablet back to `/kiosk`. A web page can't lock the tablet, so the page explains Guided Access and app pinning.
 
+### Time left on the kiosk (25 Dec 2026)
+
+- Every kiosk answer about an open record adds `breakMinutes` `{ meal, rest }`: the roster's break length for the first meal break, else the award's (`breakLengths` in `@eebra/core/clock-corrections`). The API works it out so the tablet's page never has to load the award data.
+- The page counts down with `@eebra/core/kiosk-countdown` on the server's time: time left in the shift (red from 30 minutes) and on a break (red for the last 5 minutes, then "over"). It is guidance only. Nothing is ended or paid from it.
+
 ## Kiosk clock in: the inbox, the bell and clock time decisions (Ticket 8 part C, 24 Dec 2026)
 
 Owners and managers get a bell in the header and an Inbox page. Notes are written in the same transaction as the kiosk tap they are about, so a saved punch always has its note and a note never points at a punch that wasn't saved. Overstays are worked out when the inbox is read and never stored. Decisions are their own records, never edited or deleted (changing one adds another, see "Correcting clock times"); the clock record keeps its real times. No new AWS resources: one inbox load is about 4 queries per store plus a BatchGet of open records.
@@ -668,6 +673,7 @@ flowchart LR
 - Worked hours export (`payrollExport`, `payrollCsv`): clock times after decisions only, never roster hours. A week goes in only once it is over in the store's own time, nobody is still clocked in for it and it has clock records; the others are listed as left out with the reason (no clock times, not over yet, store has no state). Each costed shift is split by pay type exactly as the engine paid it (ordinary, each penalty, each overtime rate, public holiday, rostered day off, rest breach, minimum engagement top ups as extra hours), the unpaid break taken off the lowest rate first like the engine, so hours equal paid hours and the estimates add up to the shift's pay. Where the engine takes a break longer than the shift's cheapest part off at that cheapest rate (or higher duties pay sits outside the pieces), the hours rows are each priced at their own rate and the difference goes as an "Adjustment to Eebra's estimate" amount, so every row is hours times its own rate and nothing is lost. A week is held back while anyone is still clocked in on a record of the week or of the day after it. Guaranteed hours not worked is flagged "Check" with no amount when the person missed a rostered shift with no sick call. Allowances go as amounts, paid personal leave and guaranteed hours not worked as hours at the base rate, people Eebra can't cost as plain "Hours worked (not costed)" with the reason. Records waiting on a manager are left out and counted. Columns: store, week starting, date, staff ID, person, pay type, percent of base rate, base rate per hour, hours (4 decimals), allowance amount, Eebra estimate, note. This is the shape a later Xero export sends.
 - CSV safety (`csvCell`): text starting with = + - @ (or a tab or return) gets a leading quote so a spreadsheet can't run it; commas, quotes and line breaks are quoted; a byte order mark and Windows line endings for Excel.
 - Excel files (`costXlsx`, `payrollXlsx`, written by `writeXlsx` in `@eebra/core/xlsx`, no packages): the main download, for reading and printing; the CSVs are for loading into other software and keep their shape. Real dates and numbers, columns wide enough to read, a bold header that stays put, the person first and the staff ID last, and an "About" sheet with the store, period, roster used and weeks left out. Text is always an inline string, never a formula, and characters XML can't hold are dropped.
+- Why a person costs what they do: pressing a name lists each shift with its rates in words, clock ins that cost nothing with the reason, and one line for allowances, leave and guaranteed hours (`personLines`). The lines add up to exactly the person's total. Worked out in the browser from what is already loaded, no extra call.
 
 ## Suggest cheapest roster, the optimiser (Ticket 9, 24 Dec 2026)
 
@@ -721,6 +727,10 @@ BROWSER (Stores page, owner)                 AWS
 - The first 30 seconds after a removal only answer "wait", which is longer than a request can run, so a clock in or sign in already being saved lands before the clock record check and the delete.
 - Each call works for about 5 seconds on whatever is left, with no saved position, so a closed tab, a failed call or two tabs at once only mean the next call carries on. The `STORE` item goes last, so an unfinished delete is always still listed under Removed stores.
 - Staff sign ins used only at that store are deleted and the staff count goes down; people with another store keep theirs; owners and managers always keep their login. No route deletes an owner's login (`owner-login.test.ts`).
+
+## Help (25 Dec 2026)
+
+`/help` is for every role and has no route of its own. The answers live in `packages/web/src/help-topics.ts` as plain data (question, short steps, a link to the page, other words people search with, which roles see it). Rename a button on a screen and its words must change there too. Support goes to `SUPPORT_EMAIL` in `@eebra/core/constants`, the only place the address is written.
 
 ## Admin access for managers and the activity history (24 Dec 2026)
 

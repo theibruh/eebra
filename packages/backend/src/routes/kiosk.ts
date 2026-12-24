@@ -55,7 +55,9 @@ import { pinMatches } from "../kiosk-secrets";
 import { queryAllPages } from "../query-pages";
 import { ID_PATTERN, readBody } from "../route-helpers";
 import { readStorePins, type KioskPinRecord } from "./kiosk-pins";
-import { inForce, mealBreakExtraFrom, questionsFor, shiftStartAt } from "@eebra/core/clock-corrections";
+import type { AwardCode } from "@eebra/core/awards/award-types";
+import { measureShift } from "@eebra/core/shift-math";
+import { breakLengths, inForce, mealBreakExtraFrom, questionsFor, shiftStartAt } from "@eebra/core/clock-corrections";
 import type { TransactItem } from "../activity-log";
 import { readAnswers, readShiftSiblings, settleSiblings } from "../clock-records";
 import { buildNote, noteKeysOf, notePuts, notesForRecord } from "../clock-notes";
@@ -488,8 +490,14 @@ export async function readNearbyShifts(kiosk: Pick<KioskContext, "store" | "stor
 }
 
 // What the kiosk shows about a record: never the device ids or anything about other people
-function recordSummary(record: ClockRecord, nowIso: string) {
+function recordSummary(record: ClockRecord, nowIso: string, awardCode: AwardCode | null) {
+  // Meal breaks finished before the one they may be on now
+  const mealsBefore = record.breaks.filter((piece) => piece.kind === "meal" && piece.endAt !== null).length;
+  const shift = record.rostered;
+  const paidPlanned = shift ? measureShift(shift.startTime, shift.endTime, shift.unpaidBreakMinutes).paidMinutes : 0;
   return {
+    // What the kiosk counts a break down from
+    breakMinutes: breakLengths(awardCode, shift?.unpaidBreakMinutes ?? null, mealsBefore, paidPlanned),
     date: record.date,
     inAt: record.inAt,
     breaks: record.breaks,
@@ -529,7 +537,7 @@ kioskRouter.post("/status", async (req, res) => {
     displayName: check.displayName,
     state: clockStateOf(open),
     allowedActions: allowedActions(open),
-    open: open ? recordSummary(open, nowIso) : null,
+    open: open ? recordSummary(open, nowIso, kiosk.store.awardCode ?? null) : null,
     shift: matched
       ? {
           date: matched.date,
@@ -596,7 +604,7 @@ kioskRouter.post("/clock", async (req, res) => {
       reason,
       state: clockStateOf(open),
       allowedActions: allowedActions(open),
-      open: open ? recordSummary(open, nowIso) : null,
+      open: open ? recordSummary(open, nowIso, kiosk.store.awardCode ?? null) : null,
     });
     return;
   }
@@ -685,14 +693,14 @@ kioskRouter.post("/clock", async (req, res) => {
           reason: "alreadyIn",
           state: clockStateOf(now2),
           allowedActions: allowedActions(now2),
-          open: recordSummary(now2, nowIso),
+          open: recordSummary(now2, nowIso, kiosk.store.awardCode ?? null),
         });
         return;
       }
       res.status(409).json(CLASH);
       return;
     }
-    sendClockAnswer(res, action, record, zone, check.displayName, nowIso, staleClosed);
+    sendClockAnswer(res, action, record, zone, check.displayName, nowIso, staleClosed, kiosk.store.awardCode ?? null);
     return;
   }
 
@@ -773,11 +781,11 @@ kioskRouter.post("/clock", async (req, res) => {
       ...CLASH,
       state: clockStateOf(latest),
       allowedActions: allowedActions(latest),
-      open: latest ? recordSummary(latest, nowIso) : null,
+      open: latest ? recordSummary(latest, nowIso, kiosk.store.awardCode ?? null) : null,
     });
     return;
   }
-  sendClockAnswer(res, action, next, zone, check.displayName, nowIso, null);
+  sendClockAnswer(res, action, next, zone, check.displayName, nowIso, null, kiosk.store.awardCode ?? null);
 });
 
 function sendClockAnswer(
@@ -788,6 +796,7 @@ function sendClockAnswer(
   displayName: string,
   nowIso: string,
   staleClosed: ClockRecord | null,
+  awardCode: AwardCode | null,
 ): void {
   const stillOpen = record.status === "open" ? record : null;
   res.status(action === "clockIn" ? 201 : 200).json({
@@ -797,7 +806,7 @@ function sendClockAnswer(
     displayName,
     state: clockStateOf(stillOpen),
     allowedActions: allowedActions(stillOpen),
-    record: recordSummary(record, nowIso),
+    record: recordSummary(record, nowIso, awardCode),
     missedClockOut: staleClosed ? missedClockOutWords(zone, staleClosed, nowIso) : null,
   });
 }

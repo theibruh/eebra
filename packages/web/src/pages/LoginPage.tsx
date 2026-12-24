@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { SUPPORT_EMAIL } from "@eebra/core/constants";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { confirmSignIn, signIn } from "aws-amplify/auth";
 import { AuthShell } from "../components/AuthShell";
@@ -202,6 +203,9 @@ export function LoginPage() {
       </p>
       <p className="footerNote">
         New to eebra? <Link to="/signup">Create an account</Link>
+      </p>
+      <p className="footerNote">
+        Can't sign in? Email <a href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a>
       </p>
     </AuthShell>
   );

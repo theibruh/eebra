@@ -14,13 +14,13 @@
 // and people Eebra can't cost go as plain hours with the reason. The same rows are what a later Xero export sends.
 
 import type { WeekShiftCost } from "./awards/week-cost.ts";
-import { costClockedWeek, mealBreakExtraWords, recordPay, type ClockedShift, type ClockedWeekCost, type PayClockRecord, type PayDecision, type RosterTicks } from "./clock-pay.ts";
+import { costClockedWeek, mealBreakExtraWords, recordPay, type ClockedShift, type ClockedWeekCost, type PayClockRecord, type PayDecision, type RecordPayStatus, type RosterTicks } from "./clock-pay.ts";
 import { localMomentIn, type StoreTimeZone } from "./kiosk.ts";
 import { costRosterWeek, shiftKey, type PersonCost, type RosterCost, type RosterCostInput, type RosterCostShift } from "./roster-cost.ts";
 import { addDays, isCalendarDate, isWithinWeek, weekStartFor } from "./roster-week.ts";
 import { rosterUsedWords, type RosterSource, type RosteredWeekInfo } from "./rostered-side.ts";
 import { isWorkedShift } from "./shift-absence.ts";
-import { measureShift } from "./shift-math.ts";
+import { formatClockTime, formatDuration, measureShift } from "./shift-math.ts";
 import { writeXlsx, type XlsxCell, type XlsxColumn } from "./xlsx.ts";
 
 // The longest range one report reads: a calendar month touches at most 6 roster weeks
@@ -306,6 +306,133 @@ export function summarisePeriod(weeks: readonly ReportWeek[], range: ReportRange
   return summary;
 }
 
+// What one person's cost is made of
+
+export interface PersonLine {
+  // Unique within the person's list
+  key: string;
+  // Null for the part that belongs to the whole period, not a shift
+  date: string | null;
+  // "9am to 5pm", or what the line is when it isn't a shift
+  title: string;
+  // roster: nobody clocked it yet, so the roster stands in. notPaid: a clock in that costs nothing.
+  source: "clocked" | "roster" | "notPaid" | "other";
+  hours: number | null;
+  // Null for someone Eebra can't cost
+  cents: number | null;
+  // Why it costs what it does, in plain words
+  why: string[];
+}
+
+const NOT_PAID_WORDS: Partial<Record<RecordPayStatus, string>> = {
+  waitingApproval: "No shift on the roster, so it waits for approval",
+  notApproved: "A manager didn't approve it",
+  waitingFinish: "No clock out, so it waits for a finish time",
+  notWorked: "Marked as not worked",
+  stillIn: "Still clocked in, so nothing is counted for it yet",
+};
+
+// "2.5h" of 2.5, "2 minutes" of a moment
+function workedWords(hours: number): string {
+  const minutes = Math.round(hours * 60);
+  return minutes < 60 ? `${minutes} ${minutes === 1 ? "minute" : "minutes"}` : formatDuration(minutes);
+}
+
+const SUNDAY_MINIMUM_BAND = "overtime-sunday-minimum";
+
+const DAY_WORDS: Record<string, string> = { mondayToSaturday: "Monday to Saturday", mondayToFriday: "Monday to Friday", saturday: "Saturday", sunday: "Sunday", publicHoliday: "public holiday" };
+
+// The engine's name for a pay type in words a manager or payroll person can read: "Overtime, mondayToSaturday 3+" is
+// "Overtime after the first 3 hours", "Shiftwork, mondayToFriday" is "Shiftwork, Monday to Friday"
+export function payTypeWords(label: string): string {
+  return label
+    .replace(/^Baking, \S+/, "Baking shift")
+    .replace(/^(Overtime|Shiftwork), ([a-zA-Z]+)(?: ([\d.]+)\+)?/, (whole, kind: string, day: string, from: string | undefined) => {
+      const words = DAY_WORDS[day];
+      if (!words) return whole;
+      const on = kind === "Overtime" && day === "mondayToSaturday" ? kind : `${kind}, ${words}`;
+      return from && Number(from) > 0 ? `${on} after the first ${from} hours` : on;
+    });
+}
+
+function whyOf(shift: WeekShiftCost): string[] {
+  const why: string[] = [];
+  // Fast Food's Sunday overtime minimum is counted in the overtime hours, the shortest shift top up is not
+  const sundayTopUp = shift.segments.reduce((sum, segment) => (segment.bandId === SUNDAY_MINIMUM_BAND ? sum + segment.hours : sum), 0);
+  const worked = shift.ordinaryHours + shift.overtimeHours - sundayTopUp;
+  const topUp = shift.minimumEngagementHours + sundayTopUp;
+  if (topUp > 0) {
+    why.push(`Worked ${workedWords(worked)} but paid for ${formatDuration(Math.round((worked + topUp) * 60))}, the shortest the award lets you pay`);
+  }
+  const rates = new Set<string>();
+  for (const segment of shift.segments) {
+    // The top up is explained above in words, so it isn't listed as a rate as well
+    if (segment.hours > 0 && !segment.bandId?.startsWith("minimum-engagement") && segment.bandId !== SUNDAY_MINIMUM_BAND) rates.add(`${payTypeWords(segment.bandLabel)} ${segment.percent}%`);
+  }
+  if (rates.size > 0) why.push([...rates].join(", "));
+  if (shift.mealBreakPenalty && shift.mealBreakPenalty.cents > 0) why.push(mealBreakExtraWords(shift.mealBreakPenalty));
+  return why;
+}
+
+// One person's side of the report shift by shift: the clocked side where a week has clock times (left out when the
+// period has none anywhere) or the rostered one. Every line's cents add up to exactly the total in summarisePeriod.
+export function personLines(weeks: readonly ReportWeek[], input: Pick<ReportInput, "zone" | "records" | "decisions" | "nowMillis">, range: ReportRange, person: PersonPeriodCost): PersonLine[] {
+  const { staffId } = person;
+  const inRange = (date: string) => date >= range.from && date <= range.to;
+  const clockedWeeks = weeks.filter((week) => week.clocked !== null);
+  const useClocked =
+    person.clocked !== null || input.records.some((record) => record.staffId === staffId && inRange(record.date) && clockedWeeks.some((week) => record.date >= week.weekStart && record.date <= week.weekEnd));
+  const lines: PersonLine[] = [];
+  const spanOf = (shift: { startTime: string; endTime: string }) => `${formatClockTime(shift.startTime)} to ${formatClockTime(shift.endTime)}`;
+  for (const week of weeks) {
+    if (useClocked && !week.clocked) continue;
+    const cost = useClocked ? week.clocked!.cost : week.rostered;
+    const shifts = useClocked ? clockedSideShifts(week) : week.rosterShifts;
+    const clocked = new Map((useClocked ? week.clocked!.shifts : []).filter((shift) => shift.staffId === staffId).map((shift) => [`${shift.date}|${shift.startTime}`, shift]));
+    // Pay counts a part minute at the finish as a whole one. The words show the minute on the clock, as Clock times does.
+    const titleOf = (shift: { startTime: string; endTime: string }, date: string) => {
+      const outAt = input.records.find((record) => record.timeId === clocked.get(`${date}|${shift.startTime}`)?.timeIds.at(-1))?.outAt;
+      if (!outAt || !input.zone) return spanOf(shift);
+      const out = Date.parse(outAt);
+      const roundedUp = localMomentIn(input.zone, Math.ceil(out / 60000) * 60000).time;
+      return spanOf({ startTime: shift.startTime, endTime: roundedUp === shift.endTime ? localMomentIn(input.zone, out).time : shift.endTime });
+    };
+    const sourceOf = (date: string, startTime: string): PersonLine["source"] => (clocked.has(`${date}|${startTime}`) ? "clocked" : "roster");
+    const costed = cost.people.find((candidate) => candidate.staffId === staffId);
+    if (costed?.status === "costed") {
+      costed.result.shifts.forEach((shift, index) => {
+        const { shiftDate, startTime } = shift.shift;
+        if (!inRange(shiftDate)) return;
+        const source = sourceOf(shiftDate, startTime);
+        lines.push({ key: `${week.weekStart}|${index}`, date: shiftDate, title: titleOf(shift.shift, shiftDate), source, hours: shift.ordinaryHours + shift.overtimeHours, cents: shift.totalCents, why: whyOf(shift) });
+      });
+    } else {
+      shifts.forEach((shift, index) => {
+        if (shift.staffId !== staffId || !inRange(shift.date) || !isWorkedShift(shift)) return;
+        const hours = measureShift(shift.startTime, shift.endTime, shift.unpaidBreakMinutes).paidMinutes / 60;
+        lines.push({ key: `${week.weekStart}|${index}`, date: shift.date, title: titleOf(shift, shift.date), source: sourceOf(shift.date, shift.startTime), hours, cents: null, why: [] });
+      });
+    }
+  }
+  if (person.costed) {
+    // Allowances, sick leave and guaranteed hours sit beside the shifts, not in one
+    const total = (useClocked ? person.clocked?.cents : person.rostered.cents) ?? 0;
+    const rest = total - lines.reduce((sum, line) => sum + (line.cents ?? 0), 0);
+    if (rest !== 0) lines.push({ key: "other", date: null, title: "Allowances, leave and guaranteed hours", source: "other", hours: null, cents: rest, why: [] });
+  }
+  if (input.zone) {
+    for (const record of input.records) {
+      if (record.staffId !== staffId || !inRange(record.date)) continue;
+      const words = NOT_PAID_WORDS[recordPay(record, input.decisions, input.nowMillis).status];
+      if (!words) continue;
+      const from = localMomentIn(input.zone, Date.parse(record.inAt)).time;
+      const to = record.outAt ? formatClockTime(localMomentIn(input.zone, Date.parse(record.outAt)).time) : "no clock out";
+      lines.push({ key: record.timeId, date: record.date, title: `${formatClockTime(from)} to ${to}`, source: "notPaid", hours: null, cents: 0, why: [words] });
+    }
+  }
+  return lines.sort((left, right) => (left.date ?? "9999").localeCompare(right.date ?? "9999"));
+}
+
 // The shifts a clocked week was costed from: clock records turned into shifts, and roster shifts still used
 function clockedSideShifts(week: ReportWeek): RosterCostShift[] {
   const clocked = week.clocked;
@@ -372,7 +499,7 @@ export function payTypeRows(shift: WeekShiftCost): { rows: PayTypeRow[]; adjustm
   const groups = new Map<string, PayTypeRow>();
   for (const segment of shift.segments) {
     const key = `${segment.bandLabel}|${segment.percent}`;
-    const row = groups.get(key) ?? { payType: segment.bandLabel, percent: segment.percent, hours: 0, cents: 0 };
+    const row = groups.get(key) ?? { payType: payTypeWords(segment.bandLabel), percent: segment.percent, hours: 0, cents: 0 };
     row.hours += segment.hours;
     row.cents += segment.cents;
     groups.set(key, row);

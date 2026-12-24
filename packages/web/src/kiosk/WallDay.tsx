@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { BREAK_CEILINGS, longRestBreakMinutes, oddMealBreaks } from "@eebra/core/clock-times";
 import type { StoreTimeZone } from "@eebra/core/kiosk";
+import { breakCountdown, breakEndsAt, shiftEndCountdown, shiftStartCountdown, type Countdown } from "@eebra/core/kiosk-countdown";
 import { formatClockTime, formatDuration } from "@eebra/core/shift-math";
 import { KioskRejection, sendKioskClock, type KioskClockAction, type KioskClockDone, type KioskClockSummary, type KioskStatus } from "../api-client";
 import { useStillShowing } from "./kiosk-hooks";
@@ -36,16 +37,33 @@ function breaksSoFar(breaks: SavedBreak[], now: number): string {
     const mine = finished.filter((piece) => piece.kind === kind);
     if (mine.length > 0) parts.push(`${word} ${formatDuration(mine.reduce((sum, piece) => sum + breakMinutes(piece, now), 0))}`);
   }
-  return parts.length > 0 ? parts.join(", ") : "None yet";
+  if (parts.length > 0) return parts.join(", ");
+  return breaks.some((pause) => pause.endAt === null) ? "On your first now" : "None yet";
 }
 
 // "12:34", or "1:02:34" past an hour
-function timerWords(fromIso: string, now: number): string {
-  const total = Math.max(0, Math.floor((now - Date.parse(fromIso)) / 1000));
+function timerWords(seconds: number): string {
+  const total = Math.max(0, Math.floor(seconds));
   const two = (value: number) => String(value).padStart(2, "0");
   const hours = Math.floor(total / 3600);
   const minutes = Math.floor(total / 60) % 60;
   return hours > 0 ? `${hours}:${two(minutes)}:${two(total % 60)}` : `${minutes}:${two(total % 60)}`;
+}
+
+// How long the break they're on is, or null when the kiosk can't say (a break from before it asked which kind it was)
+function breakLengthOf(open: KioskClockSummary | null, piece: SavedBreak | null): number | null {
+  return (piece?.kind && open?.breakMinutes?.[piece.kind]) || null;
+}
+
+// What time is left, the most pressing first: the break they're on, then the shift
+function countdownsFor(status: KioskStatus, now: number): Countdown[] {
+  const { open, shift } = status;
+  const lines: Countdown[] = [];
+  const running = openBreakOf(open);
+  const length = breakLengthOf(open, running);
+  if (running?.kind && length !== null) lines.push(breakCountdown(running.kind, running.startAt, length, now));
+  if (shift) lines.push(open ? shiftEndCountdown(shift.endAt, now) : shiftStartCountdown(shift.startAt, now));
+  return lines;
 }
 
 // The shift, the time worked and the breaks, with one bar of the whole shift
@@ -99,8 +117,9 @@ interface SlotLook {
   note: string;
   // Null means it can't be tapped right now, and the note says why
   action: KioskClockAction | null;
-  // When the break it is timing began
+  // When the break it is timing began, and when it should end if the kiosk knows
   since?: string;
+  until?: string;
 }
 
 function slotLooks(zone: StoreTimeZone, status: KioskStatus): Record<SlotName, SlotLook> {
@@ -108,6 +127,7 @@ function slotLooks(zone: StoreTimeZone, status: KioskStatus): Record<SlotName, S
   const can = (action: KioskClockAction) => allowedActions.includes(action);
   const running = openBreakOf(open);
   // A break from before the kiosk asked which one it was shows in the meal slot
+  const length = breakLengthOf(open, running);
   const runningSlot: "meal" | "rest" | null = running ? (running.kind === "rest" ? "rest" : "meal") : null;
 
   const breakSlot = (kind: "meal" | "rest"): SlotLook => {
@@ -119,6 +139,7 @@ function slotLooks(zone: StoreTimeZone, status: KioskStatus): Record<SlotName, S
         note: running.kind ? `Started ${storeTime(zone, running.startAt)}, ${pay}` : `Started ${storeTime(zone, running.startAt)}`,
         action: can("breakEnd") ? "breakEnd" : null,
         since: running.startAt,
+        until: length === null ? undefined : breakEndsAt(running.startAt, length),
       };
     }
     if (!open) return { title, note: "Start your shift first", action: null };
@@ -215,6 +236,7 @@ export function WallDay({ kioskKey, zone, offset, pin, status: initialStatus, on
   const running = openBreakOf(status.open);
   const breakName = running?.kind ? `${running.kind} break` : "break";
   const looks = slotLooks(zone, status);
+  const countdowns = countdownsFor(status, now);
   const longRest = running?.kind === "rest" && longRestBreakMinutes([running], now).length > 0;
   // A meal break someone forgot to end: it is all unpaid, so they hear about it before anything is saved
   const longMeal = running && oddMealBreaks([running], now).some((odd) => odd.kind === "long") ? running : null;
@@ -240,6 +262,15 @@ export function WallDay({ kioskKey, zone, offset, pin, status: initialStatus, on
           Not you?
         </button>
       </div>
+      {countdowns.length > 0 && (
+        <div className="wallLeft">
+          {countdowns.map((line) => (
+            <p key={line.words} className={`wallLeftLine wallLeftLine-${line.tone}`}>
+              {line.words}
+            </p>
+          ))}
+        </div>
+      )}
       <DaySoFar zone={zone} status={status} now={now} />
       {status.missedClockOut && <p className="wallNotice wallNotice-amber">{status.missedClockOut}</p>}
       {!status.open && !status.shift && <p className="wallNotice">You're not on the roster right now. You can still start, and your manager will check it</p>}
@@ -278,7 +309,7 @@ export function WallDay({ kioskKey, zone, offset, pin, status: initialStatus, on
             if (saving) classes.push("wallSlot-saving");
             return (
               <button key={name} type="button" className={classes.join(" ")} disabled={!look.action || sending !== null} onClick={() => tapSlot(look)}>
-                {look.since ? <span className="wallSlotTimer">{timerWords(look.since, now)}</span> : <SlotIcon name={name} />}
+                {look.since ? <SlotTimer since={look.since} until={look.until} now={now} /> : <SlotIcon name={name} />}
                 <span className="wallSlotWords">
                   <span className="wallSlotName">{saving ? "Saving" : look.title}</span>
                   <span className="wallSlotNote">{look.note}</span>
@@ -289,6 +320,17 @@ export function WallDay({ kioskKey, zone, offset, pin, status: initialStatus, on
         </div>
       )}
     </>
+  );
+}
+
+// Counts the break down to zero, then up again as time over. With no known length it counts up from the start.
+function SlotTimer({ since, until, now }: { since: string; until?: string; now: number }) {
+  if (!until) return <span className="wallSlotTimer">{timerWords((now - Date.parse(since)) / 1000)}</span>;
+  const left = Math.ceil((Date.parse(until) - now) / 1000);
+  return (
+    <span className="wallSlotTimer">
+      {timerWords(Math.abs(left))} <small>{left > 0 ? "left" : "over"}</small>
+    </span>
   );
 }
 
@@ -330,7 +372,9 @@ export function WallDone({ zone, done, onClose }: { zone: StoreTimeZone; done: K
     farewell = `Welcome back, ${name}. That was ${minutes < 1 ? "under a minute" : formatDuration(minutes)}`;
     if (last?.kind === "rest" && longRestBreakMinutes([last], Date.parse(done.at)).length > 0) notes.push("If that was your meal break, tell your manager");
   } else {
-    farewell = `Enjoy your break, ${name}. Come back here to end it`;
+    const length = breakLengthOf(record, last ?? null);
+    farewell = last && length !== null ? `Enjoy your break, ${name}. Be back by ${storeTime(zone, breakEndsAt(last.startAt, length))}` : `Enjoy your break, ${name}`;
+    notes.push("Come back here to end it");
   }
 
   return (

@@ -281,6 +281,13 @@ li:nth-child(3n) .wallFace { background: var(--cream-warm); color: var(--charcoa
 }
 .wallNotice { padding: 14px 18px !important; border-radius: 14px; background: var(--cream-warm); color: var(--charcoal); font-size: 17px; line-height: 1.4; }
 
+/* Time left: the break first, then the shift. Red once it is close or over. */
+.wallLeft { display: flex; flex-direction: column; gap: 6px; }
+.wallLeftLine { font-family: var(--font-brand); font-weight: 500; font-size: clamp(20px, 2vw, 28px); line-height: 1.2; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.wallLeftLine + .wallLeftLine { font-size: clamp(17px, 1.5vw, 21px); }
+.wallLeftLine-near,
+.wallLeftLine-over { color: #b3152f; }
+
 /* The day so far: the shift, time worked, breaks, and one bar of the whole shift */
 .wallDay { display: flex; flex-direction: column; gap: clamp(12px, 1.8vh, 20px); }
 .wallFacts { margin: 0; display: grid; grid-template-columns: 1.35fr 1fr 1.2fr; gap: 8px 20px; }
@@ -342,6 +349,7 @@ li:nth-child(3n) .wallFace { background: var(--cream-warm); color: var(--charcoa
 .wallSlot-on { background: #f0b45c; border-color: #c97a16; color: #4a2500; }
 .wallSlot-rest.wallSlot-on { background: #a5d8d1; border-color: var(--teal); color: var(--teal-ink); }
 .wallSlotTimer { font-family: var(--font-brand); font-weight: 500; font-size: clamp(28px, 3.4vw, 46px); line-height: 1; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+.wallSlotTimer small { font-size: 0.5em; letter-spacing: 0; }
 .wallSlot-saving { opacity: 0.75; }
 .wallSlot:not(.wallSlot-off):active,
 .wallName:active,

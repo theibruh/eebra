@@ -17,6 +17,8 @@ import {
   payrollExport,
   payrollXlsx,
   payTypeRows,
+  payTypeWords,
+  personLines,
   summarisePeriod,
   toCsv,
   weeksCovering,
@@ -472,4 +474,64 @@ test("the Excel files carry the same figures, with real dates and a sheet saying
   assert.match(hours, /not a payslip/);
   const empty = read(payrollXlsx(payrollExport(costReportWeeks(input({ records: [] })), MONTH_WEEK), "Main st", names));
   assert.match(empty, /The week of Mon 8 Mar 2027 has no clock times/);
+});
+
+// What a person's cost is made of
+
+const RANGE = { from: WEEK, to: "2027-03-14" };
+function linesFor(overrides: Partial<ReportInput> = {}) {
+  const given = input(overrides);
+  const weeks = costReportWeeks(given);
+  const period = summarisePeriod(weeks, RANGE);
+  return { person: period.people[0]!, lines: personLines(weeks, given, RANGE, period.people[0]!) };
+}
+
+test("a two minute clock in is explained as the shortest paid shift, and one not approved shows at nothing", () => {
+  const unrostered = { rostered: null, needsDecision: ["unrostered" as const] };
+  const decided = (timeId: string, choice: "approve" | "reject"): PayDecision => ({ timeId, kind: "unrostered", choice, finishAt: null });
+  const { person: total, lines } = linesFor({
+    shifts: [],
+    records: [clock(TUESDAY, "09:00", "09:02", unrostered), clock(TUESDAY, "11:00", "11:01", unrostered)],
+    decisions: [decided(`T${TUESDAY}09:00`, "approve"), decided(`T${TUESDAY}11:00`, "reject")],
+  });
+  assert.equal(lines.length, 2);
+  assert.equal(lines[0]!.cents, total.clocked!.cents);
+  assert.ok(lines[0]!.cents! > 0);
+  assert.match(lines[0]!.why[0]!, /^Worked 2 minutes but paid for 3h, the shortest the award lets you pay$/);
+  assert.deepEqual({ source: lines[1]!.source, cents: lines[1]!.cents, why: lines[1]!.why }, { source: "notPaid", cents: 0, why: ["A manager didn't approve it"] });
+});
+
+test("a finish part way through a minute is paid as a whole minute but shown as the clock said", () => {
+  const late = { ...clock(TUESDAY, "09:00", "13:00"), outAt: new Date(Date.parse(at(TUESDAY, "13:00")) + 9000).toISOString() };
+  const { lines, person: total } = linesFor({ records: [late] });
+  assert.equal(lines[0]!.title, "9:00am to 1:00pm");
+  assert.equal(lines[0]!.hours, 241 / 60);
+  assert.equal(lines.reduce((sum, line) => sum + line.cents!, 0), total.clocked!.cents);
+});
+
+test("someone whose only clock in is marked not worked still has lines that add up to what the table shows", () => {
+  const { lines, person: total } = linesFor({ shifts: [shift(TUESDAY, "09:00", "13:00")], records: [{ ...clock(TUESDAY, "09:00", "13:00"), notWorked: true }] });
+  const shown = total.clocked?.cents ?? total.rostered.cents;
+  assert.ok(shown > 0 || total.clocked !== null);
+  assert.equal(lines.reduce((sum, line) => sum + (line.cents ?? 0), 0), shown);
+});
+
+test("pay types read as words, never the engine's own names", () => {
+  assert.equal(payTypeWords("Overtime, mondayToSaturday 0+"), "Overtime");
+  assert.equal(payTypeWords("Overtime, mondayToSaturday 3+ (rest breach)"), "Overtime after the first 3 hours (rest breach)");
+  assert.equal(payTypeWords("Overtime, publicHoliday 0+"), "Overtime, public holiday");
+  assert.equal(payTypeWords("Shiftwork, mondayToFriday"), "Shiftwork, Monday to Friday");
+  assert.equal(payTypeWords("Baking, before2am"), "Baking shift");
+  assert.equal(payTypeWords("Saturday"), "Saturday");
+});
+
+test("lines add up to the total for shifts, roster days still to come, and people with only a rejected clock in", () => {
+  const mixed = linesFor({
+    shifts: [shift(TUESDAY, "09:00", "13:00"), shift("2027-03-13", "09:00", "15:00", { unpaidBreakMinutes: 30 })],
+    nowMillis: Date.parse(at("2027-03-10", "12:00")),
+  });
+  assert.deepEqual(mixed.lines.map((line) => line.source), ["clocked", "roster"]);
+  assert.equal(mixed.lines.reduce((sum, line) => sum + line.cents!, 0), mixed.person.clocked!.cents);
+  const rosterOnly = linesFor({ records: [] });
+  assert.deepEqual(rosterOnly.lines.map((line) => [line.title, line.source, line.cents]), [["9:00am to 1:00pm", "roster", rosterOnly.person.rostered.cents]]);
 });

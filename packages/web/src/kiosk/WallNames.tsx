@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import type { KioskMe } from "../api-client";
 
-// Up to this many people get big tiles that fill the screen; past the second number they can search
+// Up to this many people get big tiles that fill the screen; past the second number the first letters show too
 const ROOMY_CEILING = 8;
-const FIND_PAST = 12;
+const LETTERS_PAST = 12;
 const CLEAR_FIND_MS = 20_000;
 
 type Person = KioskMe["staff"][number];
@@ -34,14 +34,13 @@ export function WallNames({ staff, offline, onPick }: { staff: Person[]; offline
     return () => window.clearTimeout(timer);
   }, [search, letter]);
 
-  const canFind = staff.length > FIND_PAST;
+  const showLetters = staff.length > LETTERS_PAST;
   const letters = useMemo(() => [...new Set(staff.map(letterOf))].sort((left, right) => left.localeCompare(right)), [staff]);
   const shown = useMemo(() => {
-    if (!canFind) return staff;
     const term = search.trim().toLowerCase();
     if (term) return staff.filter((person) => person.displayName.toLowerCase().includes(term));
-    return letter ? staff.filter((person) => letterOf(person) === letter) : staff;
-  }, [canFind, staff, search, letter]);
+    return letter && showLetters ? staff.filter((person) => letterOf(person) === letter) : staff;
+  }, [staff, search, letter, showLetters]);
   const roomy = staff.length <= ROOMY_CEILING;
 
   return (
@@ -55,7 +54,7 @@ export function WallNames({ staff, offline, onPick }: { staff: Person[]; offline
           No connection, so nothing can be saved right now. This tablet keeps trying. If you can't wait, tell your manager your time
         </p>
       )}
-      {canFind && (
+      {staff.length > 0 && (
         <div className="wallFind">
           <input
             className="wallSearch"
@@ -72,7 +71,7 @@ export function WallNames({ staff, offline, onPick }: { staff: Person[]; offline
               setLetter("");
             }}
           />
-          <div className="wallLetters" role="group" aria-label="Names starting with">
+          {showLetters && <div className="wallLetters" role="group" aria-label="Names starting with">
             {letters.map((each) => (
               <button
                 key={each}
@@ -87,7 +86,7 @@ export function WallNames({ staff, offline, onPick }: { staff: Person[]; offline
                 {each}
               </button>
             ))}
-          </div>
+          </div>}
         </div>
       )}
       {staff.length === 0 ? (

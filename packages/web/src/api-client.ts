@@ -12,6 +12,7 @@ import type { RosteredShift, RosteredWeekInfo } from "@eebra/core/rostered-side"
 import type { SkippedShift } from "@eebra/core/standing-shifts";
 import type { AttentionStoreInput } from "@eebra/core/attention";
 import type { BreakKind, ClockAction } from "@eebra/core/clock-times";
+import type { BreakLengths } from "@eebra/core/kiosk-countdown";
 import type { PublishedChange } from "@eebra/core/roster-lifecycle";
 import type { AbsenceDraft, AbsenceReason, ShiftAbsence } from "@eebra/core/shift-absence";
 import type { StoreWageSettings, StoreWageSettingsPatch } from "@eebra/core/store-wage-settings";
@@ -1007,6 +1008,8 @@ export type KioskClockAction = ClockAction;
 export type KioskClockState = "out" | "in" | "onBreak";
 
 export interface KioskClockSummary {
+  // How long a break of each kind is, for the time left the kiosk shows. Missing from an older API.
+  breakMinutes?: BreakLengths;
   date: string;
   inAt: string;
   // kind is missing on breaks taken before the kiosk asked which one it was

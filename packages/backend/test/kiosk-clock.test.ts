@@ -104,6 +104,9 @@ describe("kiosk clock in and out", () => {
     const onMeal = await clock(made.key, "mealStart");
     assert.equal(onMeal.status, 200, onMeal.text);
     assert.equal(onMeal.body.record.breaks[0].kind, "meal");
+    // The kiosk counts the break down from the 30 minutes on their roster
+    assert.equal(onMeal.body.record.breakMinutes.meal, 30);
+    assert.ok([10, 20].includes(onMeal.body.record.breakMinutes.rest));
     assert.deepEqual(onMeal.body.allowedActions, ["breakEnd", "clockOut"]);
     // A second tap, or the other kind of break, says which one is going
     for (const action of ["mealStart", "restStart"]) {
