@@ -672,6 +672,8 @@ export function fetchPublishHistory(storeId: string, weekStart: string, before: 
 
 export interface MyShiftView {
   date: string;
+  // The manager has recorded them as not working it, such as a sick call
+  away?: boolean;
   templateName: string;
   startTime: string;
   endTime: string;

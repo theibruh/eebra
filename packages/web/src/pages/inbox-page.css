@@ -63,3 +63,6 @@
 @media (max-width: 1024px), (pointer: coarse) and (max-width: 1400px) {
   .inboxStoreFilter { flex: 1 1 100%; }
 }
+
+.inboxTogether { max-width: 720px; }
+.inboxTogether .fieldHint a { color: var(--teal); font-weight: 500; }

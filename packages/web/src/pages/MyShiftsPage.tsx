@@ -98,12 +98,13 @@ function isWaiting(change: MyRosterChange): boolean {
 function ShiftCard({ shift, today }: { shift: MyShiftView; today: string }) {
   const tone = shift.period === "AM" ? "myShiftAm" : "myShiftPm";
   return (
-    <li className={`myShiftCard ${tone}${shift.date < today ? " myShiftPast" : ""}`}>
+    <li className={`myShiftCard ${shift.away ? "myShiftAway" : tone}${shift.date < today ? " myShiftPast" : ""}`}>
       <p className="myShiftDay">
         {dayLabel(shift.date)} · {shift.templateName}
         {shift.date === today && <span className="myShiftToday">Today</span>}
       </p>
       <p className="myShiftTimes">{shiftDetail(shift)}</p>
+      {shift.away && <p className="myShiftAwayWords">{shift.date < today ? "You were marked as not working" : "Your manager knows you can't work this shift"}</p>}
     </li>
   );
 }
@@ -121,7 +122,7 @@ function WeekBlock({
   currentWeek: string;
   today: string;
 }) {
-  const minutes = week ? week.shifts.reduce((total, shift) => total + shift.paidMinutes, 0) : 0;
+  const minutes = week ? week.shifts.reduce((total, shift) => total + (shift.away ? 0 : shift.paidMinutes), 0) : 0;
   let summary = "Not published yet";
   if (week) summary = week.shifts.length === 0 ? `${weekRange(weekStart)} · no shifts` : `${weekRange(weekStart)} · ${formatDuration(minutes)}`;
   const isCurrent = weekStart === currentWeek;

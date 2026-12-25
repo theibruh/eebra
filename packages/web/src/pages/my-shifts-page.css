@@ -142,6 +142,17 @@
   border-left-color: #2f5d8a;
 }
 
+/* Called in sick, or away for another reason */
+.myShiftAway {
+  background: #f1f0ec;
+  color: var(--text-primary);
+  border-left: var(--strip-width) solid #9a958a;
+}
+
+.myShiftAway .myShiftTimes { text-decoration: line-through; }
+
+.myShiftAwayWords { font-weight: 600; }
+
 .myShiftPast {
   opacity: 0.65;
 }
