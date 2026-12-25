@@ -449,6 +449,18 @@ describe("rosters", () => {
       assert.deepEqual([cover.body.added.length, cover.body.skipped[0].reason], [0, "wasCover"]);
     });
 
+    it("refuses a locked week, and works when the store's week starts on a Thursday", async () => {
+      await assign(futureWeek, addDaysTo(futureWeek, 1));
+      await assign(nextWeek(), nextWeek());
+      dynamo.put({ ...header(nextWeek())!, status: "locked" });
+      assert.equal((await copyWeek()).status, 409);
+      dynamo.put({ ...dynamo.get(`ORG#${org.orgId}`, `STORE#${storeId}`)!, weekStartDay: 4 });
+      const thursday = addDaysTo(futureWeek, 17);
+      await assign(thursday, addDaysTo(thursday, 5));
+      const reply = await call("POST", `${week(addDaysTo(thursday, 7))}/fill`, { token, body: { today: today(), from: "lastWeek" } });
+      assert.deepEqual(reply.body.added.map((shift: { date: string }) => shift.date), [addDaysTo(thursday, 12)]);
+    });
+
     it("refuses a source it doesn't know", async () => {
       for (const from of ["nextWeek", 5, {}, "constructor"]) assert.equal((await copyWeek(from)).status, 400);
     });

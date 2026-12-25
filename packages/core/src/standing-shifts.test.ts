@@ -228,6 +228,12 @@ test("last week goes onto the same weekdays, and standing shifts play no part", 
   assert.deepEqual(plan.skipped, []);
 });
 
+test("copying into the week already under way starts from tomorrow", () => {
+  const plan = copy([worked("2026-12-14"), worked("2026-12-16"), worked("2026-12-17")], { today: "2026-12-23" });
+  assert.deepEqual(plan.add.map((item) => item.date), ["2026-12-24"]);
+  assert.deepEqual(plan.skipped.map((skip) => skip.reason), ["past", "today"]);
+});
+
 test("a copy skips for the same reasons as a fill, and never touches a filled box", () => {
   const plan = copy([worked("2026-12-15"), worked("2026-12-16", { templateId: "GONE" }), worked("2026-12-17"), worked("2026-12-20")], {
     openingHours: closedSunday,
