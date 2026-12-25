@@ -40,16 +40,33 @@ function shiftTimes(shift: MyShiftView): string {
 }
 
 function shiftDetail(shift: MyShiftView): string {
+  // The hours never split over two lines on a small phone
   const breakPart = shift.unpaidBreakMinutes > 0 ? ` · ${shift.unpaidBreakMinutes}m break` : "";
-  return `${shiftTimes(shift)}${breakPart} · ${formatDuration(shift.paidMinutes)}`;
+  return `${shiftTimes(shift)}${breakPart} · ${formatDuration(shift.paidMinutes).replace(" ", "\u00a0")}`;
 }
 
 // "21 to 27 Dec", or "28 Dec to 3 Jan" across a month
 function weekRange(weekStart: string): string {
-  const last = addDays(weekStart, 6);
-  const sameMonth = weekStart.slice(0, 7) === last.slice(0, 7);
-  const first = formatDay(weekStart, sameMonth ? { day: "numeric" } : { day: "numeric", month: "short" });
+  return dayRange(weekStart, addDays(weekStart, 6));
+}
+
+function dayRange(from: string, last: string): string {
+  const sameMonth = from.slice(0, 7) === last.slice(0, 7);
+  const first = formatDay(from, sameMonth ? { day: "numeric" } : { day: "numeric", month: "short" });
   return `${first} to ${formatDay(last, { day: "numeric", month: "short" })}`;
+}
+
+// The weeks ahead, with later ones nobody has published yet joined into one line. This week and the next always have
+// their own place, so "is next week out yet?" is answered where people look for it.
+function foldUnpublished(weekStarts: string[], isPublished: (weekStart: string) => boolean): { from: string; to: string; folded: boolean }[] {
+  const rows: { from: string; to: string; folded: boolean }[] = [];
+  weekStarts.forEach((weekStart, index) => {
+    const folded = index > 1 && !isPublished(weekStart);
+    const last = rows[rows.length - 1];
+    if (folded && last?.folded) last.to = weekStart;
+    else rows.push({ from: weekStart, to: weekStart, folded });
+  });
+  return rows;
 }
 
 function weekHeading(weekStart: string, currentWeek: string): string {
@@ -300,12 +317,13 @@ export function MyShiftsPage() {
 
       {loadPhase === "ready" && places.length > 0 && (
         <div className="myShiftsPage">
+          <div className="myShiftsColumn">
           {tip.tipId === "myAgreeChange" && (
             <FirstTimeTip again={tip.again} onDismiss={tip.dismiss}>Your manager changed a shift? Tap I agree so they know you're fine with it</FirstTimeTip>
           )}
           {tip.tipId === "myTimeOff" && (
             <FirstTimeTip again={tip.again} onDismiss={tip.dismiss}>
-              Can't work a day or need leave? Use the Time off and Availability boxes further down this page
+              Can't work a day or need leave? Use the Time off and Availability boxes on this page
             </FirstTimeTip>
           )}
 
@@ -371,9 +389,15 @@ export function MyShiftsPage() {
             return (
               <section key={`${place.storeId}|${place.staffId}`} className="myPlace" aria-label={`Shifts at ${place.storeName}`}>
                 {manyStores && <h2 className="myPlaceName">{place.storeName}</h2>}
-                {ahead.map((weekStart) => (
-                  <WeekBlock key={weekStart} place={place} weekStart={weekStart} week={weekOf(weekStart)} currentWeek={currentWeek} today={today} />
-                ))}
+                {foldUnpublished(ahead, (weekStart) => weekOf(weekStart) !== undefined).map(({ from, to, folded }) =>
+                  folded ? (
+                    <p key={from} className="myWeeksLater">
+                      {dayRange(from, addDays(to, 6))} isn't published yet
+                    </p>
+                  ) : (
+                    <WeekBlock key={from} place={place} weekStart={from} week={weekOf(from)} currentWeek={currentWeek} today={today} />
+                  ),
+                )}
                 <button
                   type="button"
                   className="secondaryButton myToggleButton"
@@ -397,6 +421,8 @@ export function MyShiftsPage() {
             );
           })}
 
+          </div>
+          <div className="myShiftsColumn">
           <MyClockedHours />
 
           <section className="readCard">
@@ -414,6 +440,7 @@ export function MyShiftsPage() {
               Set your availability
             </Link>
           </section>
+          </div>
         </div>
       )}
     </AppFrame>
