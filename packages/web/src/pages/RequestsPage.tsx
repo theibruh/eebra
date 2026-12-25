@@ -223,7 +223,14 @@ export function RequestsPage() {
 
       {phase === "ready" && canManage && stores.length > 0 && (
         <>
-          <StorePicker fieldId="requestsStoreSelect" stores={stores} value={selectedStoreId} onChange={pickStore} />
+          <div className="pageToolbar">
+            <StorePicker fieldId="requestsStoreSelect" stores={stores} value={selectedStoreId} onChange={pickStore} />
+            {listPhase === "ready" && !formOpen && (
+              <button type="button" className="secondaryButton pageToolbarEnd" onClick={openForm} disabled={pickable.length === 0}>
+                Enter a request for someone
+              </button>
+            )}
+          </div>
 
           {listPhase === "loading" && <p>Loading requests</p>}
 
@@ -252,11 +259,6 @@ export function RequestsPage() {
                     {choice === "waiting" && waiting.length > 0 ? ` (${waiting.length})` : ""}
                   </button>
                 ))}
-                {!formOpen && (
-                  <button type="button" className="secondaryButton" onClick={openForm} disabled={pickable.length === 0}>
-                    Enter a request for someone
-                  </button>
-                )}
               </div>
 
               {formOpen && (

@@ -57,7 +57,18 @@ function formatCents(cents: number): string {
 }
 
 function formatHours(hours: number): string {
-  return `${Math.round(hours * 100) / 100}h`;
+  return formatDuration(Math.round(hours * 60));
+}
+
+// From this share of someone's cost, pay that isn't for a shift is named beside them, so "0h" and a big cost never
+// sit together unexplained. Small allowances stay inside the opened list.
+const NAMED_FROM_SHARE = 0.25;
+
+function besideShiftsWords(lines: readonly PersonLine[], person: { clocked: { cents: number } | null; rostered: { cents: number } }): string | null {
+  const cents = lines.find((line) => line.key === "other")?.cents ?? 0;
+  const total = person.clocked ? person.clocked.cents : person.rostered.cents;
+  if (cents <= 0 || cents < total * NAMED_FROM_SHARE) return null;
+  return `${person.clocked ? "Clocked" : "Rostered"} cost includes ${formatCents(cents)} for leave, allowances and guaranteed hours`;
 }
 
 const LINE_SOURCE_WORDS: Record<PersonLine["source"], string> = { clocked: "", roster: "From the roster", notPaid: "", other: "" };
@@ -213,11 +224,6 @@ export function ReportsPage() {
 
       {phase === "ready" && canManage && stores.length > 0 && (
         <>
-          {tip.tipId === "reportsPeriod" && (
-            <FirstTimeTip again={tip.again} onDismiss={tip.dismiss}>
-              Pick a week or a month. Rostered is what the roster costs, clocked is what people actually worked. The worked hours file is for your payroll provider
-            </FirstTimeTip>
-          )}
           <div className="pageToolbar">
             <StorePicker fieldId="reportsStoreSelect" stores={stores} value={selectedStoreId} onChange={pickStore} />
 
@@ -254,6 +260,11 @@ export function ReportsPage() {
               )}
             </div>
           </div>
+          {tip.tipId === "reportsPeriod" && (
+            <FirstTimeTip again={tip.again} onDismiss={tip.dismiss}>
+              Pick a week or a month. Rostered is what the roster costs, clocked is what people actually worked. The worked hours file is for your payroll provider
+            </FirstTimeTip>
+          )}
 
           {load.key === key && load.phase === "failed" && (
             <section className="readCard problemCard" role="alert">
@@ -314,6 +325,8 @@ export function ReportsPage() {
                         // Against the same weeks as rostered, so weeks with no clock times don't count as savings
                         const difference = person.clocked ? person.clocked.cents - person.rosteredClockedWeeks.cents : null;
                         const isOpen = openPeople.has(person.staffId);
+                        const lines = personLines(computed!.weeks, reportInput!, range, person);
+                        const beside = person.costed ? besideShiftsWords(lines, person) : null;
                         return (
                           <Fragment key={person.staffId}>
                           <tr>
@@ -335,15 +348,16 @@ export function ReportsPage() {
                                 </svg>
                                 {nameOf(person.staffId)}
                               </button>
+                              {beside && <span className="reportsReason">{beside}</span>}
                               {!person.costed && <span className="reportsReason">Not costed: {person.reason}</span>}
                             </td>
-                            <td>{formatHours(person.rostered.hours)}</td>
+                            <td data-label="Rostered">{formatHours(person.rostered.hours)}</td>
                             <td>{person.costed ? formatCents(person.rostered.cents) : "Hours only"}</td>
                             {clockedShown && (
                               <>
-                                <td>{person.clocked ? formatHours(person.clocked.hours) : "None"}</td>
+                                <td data-label="Clocked">{person.clocked ? formatHours(person.clocked.hours) : "None"}</td>
                                 <td>{!person.clocked ? "" : person.costed ? formatCents(person.clocked.cents) : "Hours only"}</td>
-                                <td className={difference !== null && difference > 0 ? "reportsOver" : undefined}>
+                                <td data-label="Difference" className={difference !== null && difference > 0 ? "reportsOver" : undefined}>
                                   {person.costed && difference !== null ? `${difference === 0 ? "" : difference > 0 ? "+" : "\u2212"}${formatCents(Math.abs(difference))}` : ""}
                                 </td>
                               </>
@@ -352,7 +366,7 @@ export function ReportsPage() {
                           {isOpen && (
                             <tr className="reportsLinesRow">
                               <td colSpan={clockedShown ? 6 : 3}>
-                                <PersonLines lines={personLines(computed!.weeks, reportInput!, range, person)} label={`What ${nameOf(person.staffId)}'s cost is made of, shift by shift`} />
+                                <PersonLines lines={lines} label={`What ${nameOf(person.staffId)}'s cost is made of, shift by shift`} />
                               </td>
                             </tr>
                           )}
@@ -363,13 +377,13 @@ export function ReportsPage() {
                     <tfoot>
                       <tr>
                         <td>Store total</td>
-                        <td>{formatHours(period.rostered.hours)}</td>
+                        <td data-label="Rostered">{formatHours(period.rostered.hours)}</td>
                         <td>{formatCents(period.rostered.cents)}</td>
                         {clockedShown && period.clocked && (
                           <>
-                            <td>{formatHours(period.clocked.hours)}</td>
+                            <td data-label="Clocked">{formatHours(period.clocked.hours)}</td>
                             <td>{formatCents(period.clocked.cents)}</td>
-                            <td>
+                            <td data-label="Difference">
                               {period.clocked.cents === period.rosteredClockedWeeks.cents ? "" : period.clocked.cents > period.rosteredClockedWeeks.cents ? "+" : "\u2212"}
                               {formatCents(Math.abs(period.clocked.cents - period.rosteredClockedWeeks.cents))}
                             </td>
@@ -378,13 +392,13 @@ export function ReportsPage() {
                       </tr>
                       <tr>
                         <td>Plus super</td>
-                        <td />
+                        <td data-label="Rostered" />
                         <td>{formatCents(period.rostered.superCents)}</td>
                         {clockedShown && period.clocked && (
                           <>
-                            <td />
+                            <td data-label="Clocked" />
                             <td>{formatCents(period.clocked.superCents)}</td>
-                            <td />
+                            <td className="reportsEmptyCell" />
                           </>
                         )}
                       </tr>
