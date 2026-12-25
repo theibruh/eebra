@@ -1651,6 +1651,10 @@ export function RosterPage() {
   if (dayOffShiftCount + weekTickCount > 0) weekPills.push({ id: "ticks", tone: "teal", words: "Boxes you can tick" });
   // A pill that has nothing left to say closes itself
   const shownPanel = weekPanel !== null && ((weekPanel === "fill" && !weekLocked) || weekPills.some((pill) => pill.id === weekPanel)) ? weekPanel : null;
+  // Closed for good, so it doesn't spring open again when the next gap appears
+  useEffect(() => {
+    if (ready && weekPanel !== null && shownPanel === null) setWeekPanel(null);
+  }, [ready, weekPanel, shownPanel]);
 
   const canEditWeek = ready && hasTeam && !weekLocked;
   const tip = usePageTip(canManage ? profile : null, [
@@ -1666,7 +1670,7 @@ export function RosterPage() {
     rosterTapShift: phoneLayout
       ? "Pick a shift beside each person to put them on, or pick another to change it"
       : "Click an empty box to add a shift, or click a shift to change it, clear it or record a sick call",
-    rosterFill: "Fill standing shifts puts everyone's usual shifts into the empty boxes in one tap, from tomorrow on. It leaves out anyone who is away or can't work, and nothing already on the roster is replaced",
+    rosterFill: "Fill standing shifts puts everyone's usual shifts into the empty boxes, from tomorrow on. It leaves out anyone who is away or can't work, and nothing already on the roster is replaced",
     rosterSuggest:
       "Gaps in cover? Suggest cheapest roster fills them with the cheapest people who are free. You see every change, and the cost, before anything is saved",
     rosterPublish: "Staff only see this roster once you press Publish. Changes after that wait for Publish changes",

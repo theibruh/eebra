@@ -1135,7 +1135,8 @@ export interface InboxNote {
     hint: string | null;
     choices: { choice: ClockAnswerChoice; label: string }[];
   };
-  resolved: { at: string; byEmail: string | null; words: string } | null;
+  // answered: someone picked an answer, rather than the times changing or the question going away
+  resolved: { at: string; byEmail: string | null; answered: boolean; words: string } | null;
 }
 
 export interface InboxOverstay {

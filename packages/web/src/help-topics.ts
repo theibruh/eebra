@@ -73,7 +73,7 @@ export const HELP_GROUPS: HelpGroup[] = [
         question: "Someone works the same shifts every week. Do I add them each time?",
         answer: [
           "No. Set their usual week once, on the Standing shifts tab of the Staff page.",
-          "Then press Fill standing shifts on the Roster page. It only fills empty boxes, and says who it skipped and why.",
+          "Then press Fill standing shifts on the Roster page, check what it will add, and press Fill. It only fills empty boxes, and says who it skipped and why.",
         ],
         link: { to: "/staff", label: "Open Staff" },
         also: "standing repeat copy recurring regular",

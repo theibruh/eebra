@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { StaffSignInCell } from "./StaffSignIn";
 import { EMPLOYMENT_TYPE_LABELS } from "../employment-labels";
 import { StaffPinCell } from "./StaffPinBox";
@@ -85,6 +85,9 @@ function DetailRow({ label, value, muted }: { label: string; value: string; mute
 export function StaffPerson(props: StaffPersonProps) {
   const { storeId, row, age, levelText, agreedText, deleting } = props;
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  // The list this came from is gone, so the keyboard and screen reader start at the name
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  useEffect(() => headingRef.current?.focus({ preventScroll: true }), []);
   const typeLabel = row.employmentType ? EMPLOYMENT_TYPE_LABELS[row.employmentType] : "Not set";
 
   return (
@@ -106,7 +109,7 @@ export function StaffPerson(props: StaffPersonProps) {
         All staff
       </button>
       <div className="staffPersonHead">
-        <h2 className="staffPersonName">{row.fullName}</h2>
+        <h2 ref={headingRef} tabIndex={-1} className="staffPersonName">{row.fullName}</h2>
         <button type="button" className="primaryButton" onClick={() => props.onEdit(row)}>
           Edit details
         </button>

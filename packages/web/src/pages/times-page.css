@@ -97,8 +97,8 @@ a.timesLineMain .timesLineEnd { color: var(--teal); font-weight: 500; }
   .timesLabel { flex-basis: 84px; }
 }
 
-/* Phones: the name with the paid hours beside it, then rostered and clocked under each other */
-@media (max-width: 700px) {
+/* Phones and narrow tablets: the name with the paid hours beside it, then rostered and clocked under each other */
+@media (max-width: 819px) {
   .timesDayHead { display: flex; flex-wrap: wrap; justify-content: space-between; }
   .timesColumn { display: none; }
   .timesLineMain { grid-template-columns: minmax(0, 1fr) auto 16px; row-gap: 2px; padding-block: 10px; }

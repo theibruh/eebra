@@ -201,7 +201,8 @@ export function TimesPage() {
   // Rows opened for their details, by clock record id
   const [openRows, setOpenRows] = useState<ReadonlySet<string>>(new Set());
   // Said after an answer, because the record leaves the list at the top and joins its day
-  const [savedWords, setSavedWords] = useState("");
+  // The record from "Needs an answer" that was just saved, and the week as it was before that
+  const [savedRecord, setSavedRecord] = useState<{ timeId: string; fullName: string; date: string; before: ClockTimesWeekView | null } | null>(null);
   const [historyOf, setHistoryOf] = useState<ReadonlySet<string>>(new Set());
   // Someone answered first: said beside the record, or at the top when the record isn't shown any more
   const [staleWords, setStaleWords] = useState("");
@@ -236,7 +237,7 @@ export function TimesPage() {
     setOpen(null);
     setHistoryOf(new Set());
     setOpenRows(new Set());
-    setSavedWords("");
+    setSavedRecord(null);
     setStaleWords("");
   }, [key]);
 
@@ -317,11 +318,28 @@ export function TimesPage() {
     .sort((left, right) => left.inAt.localeCompare(right.inAt));
   // Counted like the Dashboard and the Inbox: one clock in can ask two things
   const questionCount = toAnswer.reduce((sum, record) => sum + waitingKindsOf(record).length, 0);
-  const missingToAdd = missing.filter((gap) => !ownerDecidesFor(profile, selectedStoreId, gap.staffId)).length;
+  // Only the ones someone here can add times for: not a person since removed, nor one with a clock in that day
+  // (marked as not worked, or from before the shift was added)
+  const missingToAdd = missing.filter(
+    (gap) =>
+      nameOf.has(gap.staffId) &&
+      !ownerDecidesFor(profile, selectedStoreId, gap.staffId) &&
+      !records.some((record) => record.staffId === gap.staffId && record.date === gap.date),
+  ).length;
+
+  // What the green line says after a save. "Saved" until the week has been read again, then where that record is now
+  function savedWords(): string | null {
+    if (!savedRecord) return null;
+    if (load.times === savedRecord.before) return "Saved";
+    const left = toAnswer.find((record) => record.timeId === savedRecord.timeId);
+    if (!left) return `Saved. ${savedRecord.fullName} is under ${dayLabel(savedRecord.date)} if you need to change it.`;
+    const count = waitingKindsOf(left).length;
+    return `Saved. ${savedRecord.fullName} still has ${count === 1 ? "1 question" : `${count} questions`} to answer below.`;
+  }
 
   function openForm(form: OpenForm) {
     setStaleWords("");
-    setSavedWords("");
+    setSavedRecord(null);
     setOpen(form);
   }
 
@@ -337,7 +355,7 @@ export function TimesPage() {
 
   function saved() {
     const record = open?.kind === "add" ? undefined : toAnswer.find((one) => one.timeId === open?.key);
-    if (record) setSavedWords(`Saved. ${record.fullName} is under ${dayLabel(record.date)} if you need to change it.`);
+    if (record) setSavedRecord({ timeId: record.timeId, fullName: record.fullName, date: record.date, before: load.times });
     closeForm(open);
     reload();
   }
@@ -919,9 +937,9 @@ export function TimesPage() {
                   {staleWords}
                 </p>
               )}
-              {savedWords && (
+              {savedWords() && (
                 <p className="bannerNotice timesSaved" role="status">
-                  {savedWords}
+                  {savedWords()}
                 </p>
               )}
               <div className="weekStrip">
