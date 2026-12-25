@@ -410,3 +410,9 @@ test("a part timer whose standing shifts reach 38 hours is named, a full timer i
   ];
   assert.deepEqual(collectAttention(store({ staff }), TODAY).setup, [{ kind: "partTimeFullWeek", fullNames: ["Alex"] }]);
 });
+
+test("a store with no staff yet gets one line, not nobody on for every day", () => {
+  const result = collectAttention(store({ staff: [], shifts: [] }), TODAY);
+  assert.deepEqual(result.setup, [{ kind: "noStaff" }]);
+  assert.equal([...result.thisWeek, ...result.nextWeek].some((item) => item.kind === "cover"), false);
+});
