@@ -275,7 +275,7 @@ export const HELP_GROUPS: HelpGroup[] = [
       {
         id: "remove-store",
         question: "How do I remove a store?",
-        answer: ["On the Stores page, press Remove on the store. It disappears and its kiosks switch off.", "You can bring it back under Removed stores at the bottom of that page, or delete it for good there.", "A store people have clocked in at can only be deleted for good after 30 days."],
+        answer: ["On the Stores page, press Remove on the store (on a phone, tap the store first). It disappears and its kiosks switch off.", "You can bring it back under Removed stores at the bottom of that page, or delete it for good there.", "A store people have clocked in at can only be deleted for good after 30 days."],
         link: { to: "/stores", label: "Open Stores" },
         roles: ["owner"],
         also: "delete close restore",

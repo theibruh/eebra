@@ -16,6 +16,8 @@ import {
   type ShiftTemplateView,
 } from "../api-client";
 import { FormField } from "../components/FormField";
+import { TapList } from "../components/TapList";
+import { usePhoneLayout } from "../hooks/use-phone-layout";
 import "./stores-page.css";
 import "./shift-templates-page.css";
 
@@ -214,6 +216,7 @@ export function ShiftTemplatesPage() {
       await removeShiftTemplate(selectedStoreId, templateId);
       setTemplateRows((current) => current.filter((row) => row.templateId !== templateId));
       setPendingRemovalId(null);
+      if (formTarget.kind === "editing" && formTarget.templateId === templateId) closeForm();
     } catch (caught) {
       setRowProblem(describeFailure(caught));
     } finally {
@@ -235,6 +238,8 @@ export function ShiftTemplatesPage() {
   }
 
   const formIsOpen = formTarget.kind !== "closed";
+  const editingId = formTarget.kind === "editing" ? formTarget.templateId : null;
+  const phoneLayout = usePhoneLayout();
   const tip = usePageTip(canManage ? profile : null, [
     { id: "shiftsFirstShift", when: templatePhase === "ready" && templateRows.length > 0 && !formIsOpen },
   ]);
@@ -245,6 +250,37 @@ export function ShiftTemplatesPage() {
     draft.startTime !== "" && draft.endTime !== "" && draft.startTime !== draft.endTime && previewBreak !== null
       ? measureShift(draft.startTime, draft.endTime, previewBreak)
       : null;
+
+  // Delete, then Yes or Keep. In the table's last column, and under the form on a phone.
+  function renderDelete(templateId: string) {
+    const busy = removingId === templateId;
+    if (pendingRemovalId !== templateId) {
+      return (
+        <button
+          type="button"
+          className="dangerButton"
+          disabled={saving}
+          onClick={() => {
+            setRowProblem("");
+            setPendingRemovalId(templateId);
+          }}
+        >
+          {phoneLayout ? "Delete this shift" : "Delete"}
+        </button>
+      );
+    }
+    return (
+      <>
+        <span>Delete this shift? Shifts already on a roster stay.</span>
+        <button type="button" className="dangerButtonFilled" disabled={busy} onClick={() => void confirmRemoval(templateId)}>
+          {busy ? "Deleting" : "Yes, delete"}
+        </button>
+        <button type="button" className="secondaryButton" disabled={busy} onClick={() => setPendingRemovalId(null)}>
+          Keep
+        </button>
+      </>
+    );
+  }
 
   return (
     <AppFrame activeLabel="Shifts" title="Shift templates" subtitle={subtitle} profile={profile}>
@@ -291,10 +327,21 @@ export function ShiftTemplatesPage() {
 
       {phase === "ready" && canManage && stores.length > 0 && (
         <>
-          <p className="shiftIntro">
-            Reusable shifts like Open or Close. Pick them on the roster to fill your week.
-          </p>
-          <StorePicker fieldId="shiftStoreSelect" stores={stores} value={selectedStoreId} onChange={chooseStore} />
+          <div className="pageToolbar">
+            <StorePicker fieldId="shiftStoreSelect" stores={stores} value={selectedStoreId} onChange={chooseStore} />
+            {templatePhase === "ready" && !formIsOpen && (
+              <div className="pageToolbarActions">
+                {templateRows.length > 0 && (
+                  <Link className="secondaryButton" to="/roster">
+                    Go to roster
+                  </Link>
+                )}
+                <button type="button" className="primaryButton" onClick={openAddForm}>
+                  Add shift
+                </button>
+              </div>
+            )}
+          </div>
 
           {(templatePhase === "loading" || templatePhase === "idle") && <p>Loading your shifts</p>}
 
@@ -310,19 +357,6 @@ export function ShiftTemplatesPage() {
 
           {templatePhase === "ready" && (
             <>
-              {!formIsOpen && (
-                <div className="storeToolbar">
-                  <button type="button" className="primaryButton" onClick={openAddForm}>
-                    Add shift
-                  </button>
-                  {templateRows.length > 0 && (
-                    <Link className="secondaryButton" to="/roster">
-                      Go to roster
-                    </Link>
-                  )}
-                </div>
-              )}
-
               {formIsOpen && (
                 <form className="shiftFormCard" onSubmit={(event) => void handleSubmit(event)} noValidate>
                   <h2 className="cardTitle">{formTarget.kind === "editing" ? "Edit shift" : "Add a shift"}</h2>
@@ -382,10 +416,20 @@ export function ShiftTemplatesPage() {
                       Cancel
                     </button>
                   </div>
+                  {editingId !== null && phoneLayout && (
+                    <div className="shiftFormDelete">
+                      <div className="storeRowActions">{renderDelete(editingId)}</div>
+                      {rowProblem && (
+                        <p className="bannerProblem" role="alert">
+                          {rowProblem}
+                        </p>
+                      )}
+                    </div>
+                  )}
                 </form>
               )}
 
-              {rowProblem && (
+              {rowProblem && !(phoneLayout && formIsOpen) && (
                 <p className="bannerProblem" role="alert">
                   {rowProblem}
                 </p>
@@ -404,7 +448,26 @@ export function ShiftTemplatesPage() {
                 </FirstTimeTip>
               )}
 
-              {templateRows.length > 0 && (
+              {templateRows.length > 0 && phoneLayout && !formIsOpen && (
+                <TapList
+                  rows={templateRows.map((row) => ({
+                    key: row.templateId,
+                    lead: <span className={`shiftChip ${row.period === "AM" ? "shiftChipAm" : "shiftChipPm"}`}>{row.period}</span>,
+                    title: row.name,
+                    summary: (
+                      <>
+                        {formatClockTime(row.startTime)} to {formatClockTime(row.endTime)}
+                        {row.crossesMidnight ? " (next day)" : ""}
+                        <br />
+                        {formatDuration(row.paidMinutes)} paid, {row.unpaidBreakMinutes === 0 ? "no break" : `${row.unpaidBreakMinutes} min unpaid break`}
+                      </>
+                    ),
+                    onOpen: () => openEditForm(row),
+                  }))}
+                />
+              )}
+
+              {templateRows.length > 0 && !phoneLayout && (
                 <div className="storeTableScroller">
                   <table className="storeTable shiftTable">
                     <thead>
@@ -439,43 +502,12 @@ export function ShiftTemplatesPage() {
                           <td className="storeDateCell">{formatDuration(row.paidMinutes)}</td>
                           <td>
                             <div className="storeRowActions">
-                              {pendingRemovalId === row.templateId ? (
-                                <>
-                                  <span>Delete this shift?</span>
-                                  <button
-                                    type="button"
-                                    className="dangerButtonFilled"
-                                    disabled={removingId === row.templateId}
-                                    onClick={() => void confirmRemoval(row.templateId)}
-                                  >
-                                    {removingId === row.templateId ? "Deleting" : "Yes, delete"}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="secondaryButton"
-                                    disabled={removingId === row.templateId}
-                                    onClick={() => setPendingRemovalId(null)}
-                                  >
-                                    Keep
-                                  </button>
-                                </>
-                              ) : (
-                                <>
-                                  <button type="button" className="secondaryButton" onClick={() => openEditForm(row)}>
-                                    Edit
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="dangerButton"
-                                    onClick={() => {
-                                      setRowProblem("");
-                                      setPendingRemovalId(row.templateId);
-                                    }}
-                                  >
-                                    Delete
-                                  </button>
-                                </>
+                              {pendingRemovalId !== row.templateId && (
+                                <button type="button" className="secondaryButton" onClick={() => openEditForm(row)}>
+                                  Edit
+                                </button>
                               )}
+                              {renderDelete(row.templateId)}
                             </div>
                           </td>
                         </tr>

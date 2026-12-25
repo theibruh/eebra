@@ -1,10 +1,12 @@
-import { useEffect, useState, type FormEvent } from "react";
-import { Link } from "react-router-dom";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import { AppFrame } from "../components/AppFrame";
 import { FirstTimeTip } from "../components/FirstTimeTip";
 import { usePageTip } from "../hooks/use-first-tip";
 import { RemovedStores } from "../components/RemovedStores";
 import { OwnerContact } from "../components/OwnerContact";
+import { BackLink, DetailLine, TapList } from "../components/TapList";
+import { usePhoneLayout } from "../hooks/use-phone-layout";
 import {
   OpeningHoursFields,
   describeHours,
@@ -87,6 +89,32 @@ function formatAddedDate(isoStamp: string): string {
 }
 
 export function StoresPage() {
+  // On a phone each store opens on its own page. Kept in the address (?store=ID) so the back button returns to the list.
+  const phoneLayout = usePhoneLayout();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const openStoreId = searchParams.get("store");
+  // True when this page opened the store, so "All stores" can step back instead of adding history
+  const storePushedRef = useRef(false);
+
+  function openStore(storeId: string) {
+    setRowProblem("");
+    setRemovedNotice("");
+    setPendingRemovalId(null);
+    storePushedRef.current = true;
+    setSearchParams({ store: storeId });
+    window.scrollTo(0, 0);
+  }
+
+  function backToList() {
+    setPendingRemovalId(null);
+    if (storePushedRef.current) {
+      storePushedRef.current = false;
+      window.history.back();
+    } else {
+      setSearchParams({}, { replace: true });
+    }
+  }
+
   const [loadPhase, setLoadPhase] = useState<LoadPhase>("loading");
   const [loadFailure, setLoadFailure] = useState("");
   const [attemptCount, setAttemptCount] = useState(0);
@@ -287,10 +315,99 @@ export function StoresPage() {
   }
 
   const formIsOpen = formTarget.kind !== "closed";
+  const openRow = phoneLayout && loadPhase === "ready" ? storeRows.find((row) => row.storeId === openStoreId) : undefined;
+
+  // The open store was removed, or the address names one that isn't theirs: back to the list
+  useEffect(() => {
+    if (loadPhase === "ready" && openStoreId && !storeRows.some((row) => row.storeId === openStoreId)) {
+      storePushedRef.current = false;
+      setSearchParams({}, { replace: true });
+    }
+  }, [loadPhase, openStoreId, storeRows, setSearchParams]);
   const tip = usePageTip(loadPhase === "ready" && (isOwner || isManager) ? profile : null, [
     { id: "storesOpeningHours", when: isOwner && !formIsOpen && storeRows.some((row) => row.openingHours === null) },
     { id: "storesKiosk", when: !formIsOpen && storeRows.length > 0 },
   ]);
+
+  // The same pieces in the desktop table and on a store's own page on a phone
+  function renderHours(row: StoreView) {
+    return row.openingHours ? (
+      describeHours(row.openingHours).map((line) => <div key={line}>{line}</div>)
+    ) : (
+      <>
+        <span className="storeMutedCell">Not set</span>
+        {isOwner && (
+          <button
+            type="button"
+            className="storeSetHoursButton"
+            onClick={() => openEditForm(row, true)}
+          >
+            Set hours
+          </button>
+        )}
+      </>
+    );
+  }
+
+  function renderAward(row: StoreView) {
+    return (
+      describeWageSettings(row) ?? (
+      <>
+        <span className="storeMutedCell">Not set</span>
+        {isOwner && (
+          <button type="button" className="storeSetHoursButton" onClick={() => openEditForm(row)}>
+            Set award
+          </button>
+        )}
+      </>
+    )
+    );
+  }
+
+  function renderStoreActions(row: StoreView) {
+    return pendingRemovalId === row.storeId ? (
+      <>
+        <span className="removeStoreConfirmText">
+          Remove this store? It disappears from every page and its kiosks switch off, so anyone clocked
+          in there now can't clock out. Nothing is deleted and you can restore it.
+        </span>
+        <button
+          type="button"
+          className="primaryButton"
+          disabled={removingId === row.storeId}
+          onClick={() => void confirmRemoval(row)}
+        >
+          {removingId === row.storeId ? "Removing" : "Yes, remove"}
+        </button>
+        <button
+          type="button"
+          className="secondaryButton"
+          disabled={removingId === row.storeId}
+          onClick={() => setPendingRemovalId(null)}
+        >
+          Keep
+        </button>
+      </>
+    ) : (
+      <>
+        <button type="button" className="secondaryButton" onClick={() => openEditForm(row)}>
+          Edit
+        </button>
+        <button
+          type="button"
+          className="secondaryButton"
+          disabled={removingId !== null}
+          onClick={() => {
+            setRowProblem("");
+            setRemovedNotice("");
+            setPendingRemovalId(row.storeId);
+          }}
+        >
+          Remove
+        </button>
+      </>
+    );
+  }
 
   return (
     <AppFrame activeLabel="Stores" title="Stores" subtitle={subtitle} profile={profile}>
@@ -332,7 +449,7 @@ export function StoresPage() {
 
       {loadPhase === "ready" && isOwner && (
         <>
-          {!formIsOpen && (
+          {!formIsOpen && !openRow && (
             <div className="storeToolbar">
               <button type="button" className="primaryButton" onClick={openAddForm}>
                 Add store
@@ -443,7 +560,45 @@ export function StoresPage() {
         </FirstTimeTip>
       )}
 
-      {loadPhase === "ready" && (isOwner || isManager) && storeRows.length > 0 && (
+      {phoneLayout && loadPhase === "ready" && (isOwner || isManager) && storeRows.length > 0 && !formIsOpen && !openRow && (
+        <TapList
+          rows={storeRows.map((row) => ({
+            key: row.storeId,
+            title: row.name,
+            summary: (
+              <>
+                {describeWageSettings(row) ?? <span className="storeUnset">Award not set</span>}
+                <br />
+                {row.openingHours ? describeHours(row.openingHours).join(", ") : <span className="storeUnset">Opening hours not set</span>}
+              </>
+            ),
+            onOpen: () => openStore(row.storeId),
+          }))}
+        />
+      )}
+
+      {openRow && !formIsOpen && (
+        <div className="storeOwnPage">
+          <BackLink words="All stores" onBack={backToList} />
+          <h2 className="storeOwnName">{openRow.name}</h2>
+          <section className="readCard">
+            <DetailLine label="Opening hours">{renderHours(openRow)}</DetailLine>
+            <DetailLine label="Award">{renderAward(openRow)}</DetailLine>
+            <DetailLine label="Address">{openRow.address ?? <span className="storeMutedCell">No address</span>}</DetailLine>
+            <DetailLine label="Week starts">{weekDayLabel(openRow.weekStartDay)}</DetailLine>
+            <DetailLine label="Notice staff give">
+              {describePolicies(openRow.policies).map((line) => (
+                <div key={line}>{line}</div>
+              ))}
+            </DetailLine>
+            <DetailLine label="Early or late clock ins">Flagged past {(openRow.kioskSettings ?? DEFAULT_KIOSK_SETTINGS).earlyLateWindowMinutes} min</DetailLine>
+            <DetailLine label="Added">{formatAddedDate(openRow.createdAt)}</DetailLine>
+          </section>
+          {isOwner && <div className="storeRowActions storeOwnActions">{renderStoreActions(openRow)}</div>}
+        </div>
+      )}
+
+      {!phoneLayout && loadPhase === "ready" && (isOwner || isManager) && storeRows.length > 0 && (
         <div className="storeTableScroller">
           <table className="storeTable">
             <thead>
@@ -467,40 +622,16 @@ export function StoresPage() {
                 <tr key={row.storeId}>
                   <td className="storeNameCell">{row.name}</td>
                   <td className="storeHoursCell">
-                    {row.openingHours ? (
-                      describeHours(row.openingHours).map((line) => <div key={line}>{line}</div>)
-                    ) : (
-                      <>
-                        <span className="storeMutedCell">Not set</span>
-                        {isOwner && (
-                          <button
-                            type="button"
-                            className="storeSetHoursButton"
-                            onClick={() => openEditForm(row, true)}
-                          >
-                            Set hours
-                          </button>
-                        )}
-                      </>
-                    )}
+                    {renderHours(row)}
                   </td>
                   <td className="storeHoursCell">
-                    {describeWageSettings(row) ?? (
-                      <>
-                        <span className="storeMutedCell">Not set</span>
-                        {isOwner && (
-                          <button type="button" className="storeSetHoursButton" onClick={() => openEditForm(row)}>
-                            Set award
-                          </button>
-                        )}
-                      </>
-                    )}
+                    {renderAward(row)}
                   </td>
                   <td className="storeHoursCell">
                     {describePolicies(row.policies).map((line) => (
                       <div key={line}>{line}</div>
                     ))}
-                    <div>Kiosk window: {(row.kioskSettings ?? DEFAULT_KIOSK_SETTINGS).earlyLateWindowMinutes} min</div>
+                    <div>Early or late flagged past {(row.kioskSettings ?? DEFAULT_KIOSK_SETTINGS).earlyLateWindowMinutes} min</div>
                   </td>
                   <td className={row.address ? undefined : "storeMutedCell"}>
                     {row.address ?? "No address"}
@@ -510,48 +641,7 @@ export function StoresPage() {
                   {isOwner && (
                     <td>
                       <div className="storeRowActions">
-                        {pendingRemovalId === row.storeId ? (
-                          <>
-                            <span className="removeStoreConfirmText">
-                              Remove this store? It disappears from every page and its kiosks switch off, so anyone clocked
-                              in there now can't clock out. Nothing is deleted and you can restore it.
-                            </span>
-                            <button
-                              type="button"
-                              className="primaryButton"
-                              disabled={removingId === row.storeId}
-                              onClick={() => void confirmRemoval(row)}
-                            >
-                              {removingId === row.storeId ? "Removing" : "Yes, remove"}
-                            </button>
-                            <button
-                              type="button"
-                              className="secondaryButton"
-                              disabled={removingId === row.storeId}
-                              onClick={() => setPendingRemovalId(null)}
-                            >
-                              Keep
-                            </button>
-                          </>
-                        ) : (
-                          <>
-                            <button type="button" className="secondaryButton" onClick={() => openEditForm(row)}>
-                              Edit
-                            </button>
-                            <button
-                              type="button"
-                              className="secondaryButton"
-                              disabled={removingId !== null}
-                              onClick={() => {
-                                setRowProblem("");
-                                setRemovedNotice("");
-                                setPendingRemovalId(row.storeId);
-                              }}
-                            >
-                              Remove
-                            </button>
-                          </>
-                        )}
+                        {renderStoreActions(row)}
                       </div>
                     </td>
                   )}
@@ -562,7 +652,7 @@ export function StoresPage() {
         </div>
       )}
 
-      {loadPhase === "ready" && (isOwner || isManager) && storeRows.length > 0 && (
+      {loadPhase === "ready" && (isOwner || isManager) && storeRows.length > 0 && !openRow && !(phoneLayout && formIsOpen) && (
         <section className="readCard">
           <h2 className="cardTitle">Clock in tablets</h2>
           {tip.tipId === "storesKiosk" && (
@@ -575,7 +665,7 @@ export function StoresPage() {
         </section>
       )}
 
-      {loadPhase === "ready" && isOwner && (
+      {loadPhase === "ready" && isOwner && !openRow && !(phoneLayout && formIsOpen) && (
         <RemovedStores
           reloadCount={removedReloads}
           onRestored={(store) => {

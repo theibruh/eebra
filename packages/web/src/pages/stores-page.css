@@ -129,3 +129,11 @@
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
   gap: var(--gap-md);
 }
+
+/* A store's own page on a phone */
+.storeOwnPage { display: flex; flex-direction: column; gap: var(--gap-md); }
+.storeOwnName { font-size: 24px; overflow-wrap: anywhere; }
+.storeOwnActions { justify-content: flex-start; }
+.storeOwnPage .detailLine:first-child { border-top: none; }
+/* Something to set before the store works fully */
+.storeUnset { color: #8a5a00; font-weight: 500; }
