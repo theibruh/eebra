@@ -113,7 +113,7 @@ export function StaffPinCell({ brief = false, storeId, staffId, fullName, info, 
 
       {mode === "confirmingClear" && (
         <div className="staffPinActions">
-          <span>Clear {firstName}'s PIN?</span>
+          <span>Clear {firstName}'s PIN? They can't clock in until they have a new one. If they sign in to Eebra, they can choose one themselves.</span>
           <button type="button" className="dangerButtonFilled" disabled={busy} onClick={() => void clear()}>
             {busy ? "Clearing" : "Yes, clear"}
           </button>

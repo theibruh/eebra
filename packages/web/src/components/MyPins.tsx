@@ -14,7 +14,7 @@ function wordsOf(caught: unknown): string {
 }
 
 function setWords({ pin }: MyPinPlace): string {
-  if (!pin) return "No PIN yet, so you can't clock in there";
+  if (!pin) return "No PIN yet. You need one if this store uses the clock in tablet";
   const day = new Date(pin.setAt).toLocaleDateString("en-AU", { day: "numeric", month: "short", year: "numeric" });
   return `Last changed ${day} by ${pin.setByYou ? "you" : pin.setByEmail}`;
 }
@@ -26,7 +26,8 @@ export function MyPins() {
   const [draft, setDraft] = useState("");
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState("");
-  const [savedAt, setSavedAt] = useState<string | null>(null);
+  // The store just saved for, and whether it was the first PIN there
+  const [savedFor, setSavedFor] = useState<{ storeId: string; first: boolean } | null>(null);
 
   useEffect(() => {
     let abandoned = false;
@@ -50,10 +51,10 @@ export function MyPins() {
     setOpenId(storeId);
     setDraft("");
     setProblem("");
-    setSavedAt(null);
+    setSavedFor(null);
   }
 
-  async function save(event: FormEvent, storeId: string) {
+  async function save(event: FormEvent, { storeId, pin: had }: MyPinPlace) {
     event.preventDefault();
     if (!/^\d{4,6}$/.test(draft)) {
       setProblem("A PIN is 4 to 6 digits");
@@ -64,8 +65,10 @@ export function MyPins() {
     try {
       const changed = await saveMyPin(storeId, draft);
       setLoad((current) => ({ ...current, places: current.places.map((place) => (place.storeId === storeId ? changed : place)) }));
+      // Before the focus goes back: a button still switched off can't take it
+      setSaving(false);
       show(null);
-      setSavedAt(storeId);
+      setSavedFor({ storeId, first: had === null });
     } catch (caught) {
       setProblem(wordsOf(caught));
     } finally {
@@ -81,7 +84,7 @@ export function MyPins() {
       <h2 className="cardTitle" id="myPinsHeading">
         Your clock in PIN
       </h2>
-      <p>You type it on the clock in tablet at work. Keep it to yourself.</p>
+      <p>You type it on the clock in tablet, if your work has one. Keep it to yourself.</p>
       {load.phase === "loading" && <p>Loading your PIN</p>}
       {load.phase === "failed" && (
         <p className="bannerProblem" role="alert">
@@ -105,13 +108,14 @@ export function MyPins() {
               </button>
             )}
           </div>
-          {savedAt === place.storeId && (
+          {savedFor?.storeId === place.storeId && (
             <p className="bannerNotice" role="status">
-              Saved. Use your new PIN from now on. It won't be shown again, so if you forget it, choose another one here
+              Saved. {savedFor.first ? "Your name shows on the tablet within about 5 minutes." : "Use your new PIN from now on."} It won't be shown again, so if you forget it,
+              choose another one here
             </p>
           )}
           {openId === place.storeId && (
-            <form className="settingsForm" onSubmit={(event) => void save(event, place.storeId)} noValidate>
+            <form className="settingsForm" onSubmit={(event) => void save(event, place)} noValidate>
               <div>
                 <label className="fieldLabel" htmlFor={`myPin-${place.storeId}`}>
                   New PIN
