@@ -7,6 +7,8 @@ function describeFailure(caught: unknown): string {
 }
 
 interface StaffPinCellProps {
+  // In the desktop table: only Set PIN for someone without one. Reset and Clear are on the person's own page.
+  brief?: boolean;
   storeId: string;
   staffId: string;
   fullName: string;
@@ -19,8 +21,8 @@ interface StaffPinCellProps {
 type Mode = "idle" | "editing" | "madeFor" | "confirmingClear";
 
 // Kiosk PIN status and actions for one person, with the inline cream box for setting it.
-// Used in the desktop table cell and the phone person page.
-export function StaffPinCell({ storeId, staffId, fullName, info, onChange }: StaffPinCellProps) {
+// Used in the desktop table and on the person's own page.
+export function StaffPinCell({ brief = false, storeId, staffId, fullName, info, onChange }: StaffPinCellProps) {
   const [mode, setMode] = useState<Mode>("idle");
   const [pinDraft, setPinDraft] = useState("");
   const [madePin, setMadePin] = useState("");
@@ -89,16 +91,23 @@ export function StaffPinCell({ storeId, staffId, fullName, info, onChange }: Sta
           ) : (
             <span className="storeMutedCell">Not set</span>
           )}
-          <div className="staffPinActions">
-            <button type="button" className="secondaryButton" onClick={() => setMode("editing")}>
-              {info ? "Reset PIN" : "Set PIN"}
+          {brief && !info && (
+            <button type="button" className="linkButton staffSignInAction" onClick={() => setMode("editing")}>
+              Set PIN<span className="visuallyHidden"> for {fullName}</span>
             </button>
-            {info && (
-              <button type="button" className="dangerButton" onClick={() => setMode("confirmingClear")}>
-                Clear
+          )}
+          {!brief && (
+            <div className="staffPinActions">
+              <button type="button" className="secondaryButton" onClick={() => setMode("editing")}>
+                {info ? "Reset PIN" : "Set PIN"}
               </button>
-            )}
-          </div>
+              {info && (
+                <button type="button" className="dangerButton" onClick={() => setMode("confirmingClear")}>
+                  Clear
+                </button>
+              )}
+            </div>
+          )}
         </>
       )}
 

@@ -272,8 +272,7 @@ export function InboxPage() {
 
                   {note.resolved && (
                     <p className="inboxResolved">
-                      {note.resolved.words}
-                      {note.resolved.byEmail ? `, by ${note.resolved.byEmail}` : ""} on {whenWords(note.resolved.at, note.timeZone)}
+                      {note.resolved.words}. {note.resolved.byEmail ? `Answered by ${note.resolved.byEmail}` : "Closed"} on {whenWords(note.resolved.at, note.timeZone)}
                     </p>
                   )}
 
@@ -293,11 +292,12 @@ export function InboxPage() {
                       {note.words.question && <p className="inboxQuestion">{note.words.question}</p>}
                       {note.words.hint && <p className="fieldHint">{note.words.hint}</p>}
                       <div className="requestActions">
-                        {note.words.choices.map((option, index) => (
+                        {/* All alike: a stronger button would push one answer, and an answer decides someone's pay */}
+                        {note.words.choices.map((option) => (
                           <button
                             key={option.choice}
                             type="button"
-                            className={index === 0 ? "primaryButton" : "secondaryButton"}
+                            className="secondaryButton"
                             onClick={() => openChoice(note, option.choice, option.label)}
                           >
                             {option.label}

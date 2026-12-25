@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { addDays } from "@eebra/core/roster-week";
-import { formatClockTime, formatDuration } from "@eebra/core/shift-math";
-import type { CoverGap } from "@eebra/core/cover-check";
+import { formatDuration } from "@eebra/core/shift-math";
+import { dayListWords, describeGap } from "@eebra/core/cover-words";
 import { collectAttention, storesWithoutKiosk, type AttentionItem, type AttentionStoreInput, type StoreAttention } from "@eebra/core/attention";
 import { AppFrame } from "../components/AppFrame";
 import { OwnerContact } from "../components/OwnerContact";
@@ -35,19 +35,6 @@ function weekRange(weekStart: string): string {
   return `${first} to ${formatDay(weekEnd, { day: "numeric", month: "short" })}`;
 }
 
-// Turns minutes from midnight into 2:00pm, with 1440 read as midnight
-function minuteClock(minute: number): string {
-  if (minute >= 24 * 60) return "midnight";
-  const hourPart = String(Math.floor(minute / 60)).padStart(2, "0");
-  const minutePart = String(minute % 60).padStart(2, "0");
-  return formatClockTime(`${hourPart}:${minutePart}`);
-}
-
-function describeGap(gap: CoverGap, minStaff: number): string {
-  const span = `${minuteClock(gap.startMinute)} to ${minuteClock(gap.endMinute)}`;
-  return gap.level === "none" ? `Nobody on ${span}` : `Only ${gap.fewestOn} on ${span} (need ${minStaff})`;
-}
-
 // Up to three names in full, then a count, so a long list never fills the card
 function describeNames(fullNames: string[]): string {
   if (fullNames.length > 3) return `${fullNames.length} staff`;
@@ -73,11 +60,11 @@ function toLine(storeId: string, item: AttentionItem, isOwner: boolean): Attenti
   switch (item.kind) {
     case "cover":
       return {
-        key: `cover|${item.date}`,
+        key: `cover|${item.dates[0]}`,
         dot: item.level === "none" ? "attentionDotNone" : "attentionDotShort",
         text: item.gaps.map((gap) => describeGap(gap, item.minStaff)).join(", "),
-        detail: formatDay(item.date, { weekday: "short", day: "numeric", month: "short" }),
-        to: rosterLink(storeId, "day", item.date),
+        detail: dayListWords(item.dates),
+        to: rosterLink(storeId, "day", item.dates[0] ?? item.weekStart),
         goWords: "Open roster",
       };
     case "overHours":
@@ -211,8 +198,8 @@ function toLine(storeId: string, item: AttentionItem, isOwner: boolean): Attenti
       return {
         key: "clockDecisions",
         dot: "attentionDotShort",
-        text: `${item.count === 1 ? "1 clock time needs" : `${item.count} clock times need`} a decision`,
-        detail: "Early starts, late finishes, clock ins with no shift or a missing clock out",
+        text: `${item.count === 1 ? "1 clock in question" : `${item.count} clock in questions`} to answer`,
+        detail: "Early starts, late finishes, missed meal breaks, clock ins with no shift or a missing clock out",
         to: `/inbox?store=${encodeURIComponent(storeId)}`,
         goWords: "Open inbox",
       };

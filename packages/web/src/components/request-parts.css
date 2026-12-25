@@ -123,3 +123,8 @@
   padding: 12px;
   gap: var(--gap-sm);
 }
+
+/* Two cards across on a wide screen, so half the page isn't empty */
+@media (min-width: 1280px) and (pointer: fine) {
+  .requestList { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; max-width: 1360px; }
+}

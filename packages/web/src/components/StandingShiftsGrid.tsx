@@ -309,7 +309,7 @@ export function StandingShiftsGrid({
               </li>
             ))}
           </ul>
-          <p className="standingAvailabilityHint">Fill from standing shifts skips a usual shift on the days it falls outside their hours.</p>
+          <p className="standingAvailabilityHint">Fill standing shifts skips a usual shift on the days it falls outside their hours.</p>
         </div>
       )}
 

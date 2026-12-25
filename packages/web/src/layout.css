@@ -427,6 +427,24 @@
 .appBandTitle { font-size: 24px; line-height: 1.2; }
 .appBandSub { margin: 4px 0 0; color: var(--text-secondary); }
 .appMain { padding: var(--pad-page); display: flex; flex-direction: column; gap: var(--gap-lg); }
+/* Store picker and what goes with it (week, tabs, the main button) side by side where there is room */
+.pageToolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--gap-md) var(--gap-lg);
+}
+.pageToolbar .storePicker { flex: 0 1 280px; }
+.pageToolbar .rosterWeekBar { flex: 1 1 420px; }
+.pageToolbarEnd { margin-left: auto; }
+@media (max-width: 560px) {
+  .pageToolbarEnd { flex: 1 1 100%; }
+}
+/* Folded away: how a page's numbers come about */
+.howBlock { max-width: 1360px; }
+.howBlock summary { display: inline-flex; align-items: center; min-height: var(--touch-min); color: var(--teal); font-weight: 500; cursor: pointer; }
+.howBlock ul { margin: 0; padding-left: 20px; color: var(--text-secondary); }
+.howBlock li { margin: 4px 0; }
 .readCard {
   background: var(--cream-pale);
   border: 1px solid var(--border);
