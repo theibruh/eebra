@@ -14,6 +14,8 @@ export const MYOB_LIMITS = { payItem: 31, lastName: 30, firstName: 20, employeeN
 const PAY_ITEMS_CEILING = 200;
 const PEOPLE_CEILING = 500;
 const PAY_KEY_CEILING = 160;
+// MYOB's limit for the Notes and Start/Stop Time fields
+const TEXT_CEILING = 255;
 const STAFF_ID_PATTERN = /^[0-9A-HJKMNP-TV-Z]{26}$/;
 
 export interface MyobPerson {
@@ -112,6 +114,8 @@ export interface MyobFile {
   lineCount: number;
   // The hours in the file, to check against MYOB after the import
   hours: number;
+  // The part of them nobody worked: paid leave, and guaranteed hours still owed
+  notWorkedHours: number;
 }
 
 // Last names two people in the file share. MYOB's import matches people by last name, so these are worth a look there.
@@ -131,7 +135,7 @@ export function myobSharedLastNames(exported: PayrollExport, match: PayrollMatch
 export function myobByHand(exported: PayrollExport): MyobByHand[] {
   return exported.rows
     .filter((row) => row.amountCents !== null || needsDecision(row))
-    .map((row) => ({ staffId: row.staffId, date: row.date, words: row.payType, amountCents: row.amountCents, hours: row.hours }));
+    .map((row) => ({ staffId: row.staffId, date: row.date, words: row.kind === "adjustment" ? "Top up for how the unpaid break or higher duties are paid" : row.payType, amountCents: row.amountCents, hours: row.hours }));
 }
 
 function auDate(date: string): string {
@@ -139,18 +143,26 @@ function auDate(date: string): string {
   return `${day}/${month}/${year}`;
 }
 
+function freeText(parts: ReadonlySet<string>): string {
+  return [...parts].join(", ").replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, TEXT_CEILING);
+}
+
 // The file, or null while something still has to be matched
 export function myobTimesheets(exported: PayrollExport, match: PayrollMatch): MyobFile | null {
   const missing = myobMissing(exported, match);
   if (missing.payKeys.length > 0 || missing.staffIds.length > 0) return null;
   // Two shifts in a day, or two pay types that are one pay item in MYOB, are one line
-  const lines = new Map<string, { staffId: string; date: string; payItem: string; hours: number }>();
+  const lines = new Map<string, { staffId: string; date: string; payItem: string; hours: number; times: Set<string>; notes: Set<string> }>();
+  let notWorkedHours = 0;
   for (const row of exported.rows) {
     if (!goesInFile(row)) continue;
     const payItem = match.payItems[payKeyOf(row)]!;
     const key = `${row.date}|${row.staffId}|${payItem}`;
-    const line = lines.get(key) ?? { staffId: row.staffId, date: row.date, payItem, hours: 0 };
+    const line = lines.get(key) ?? { staffId: row.staffId, date: row.date, payItem, hours: 0, times: new Set(), notes: new Set() };
     line.hours += row.hours!;
+    if (row.kind === "leave" || row.kind === "guaranteedHours") notWorkedHours += row.hours!;
+    // The clocked times go in MYOB's own column for them; anything else worth knowing is a note
+    if (row.note) (row.kind === "hours" ? line.times : line.notes).add(row.note);
     lines.set(key, line);
   }
   const table: string[][] = [["{}"], [...MYOB_HEADINGS]];
@@ -161,9 +173,9 @@ export function myobTimesheets(exported: PayrollExport, match: PayrollMatch): My
     if (units === 0) continue;
     hundredths += units;
     const person = match.people[line.staffId]!;
-    table.push([person.lastName, person.firstName, line.payItem, "", "", auDate(line.date), (units / 100).toFixed(2), person.employeeNumber, ""]);
+    table.push([person.lastName, person.firstName, line.payItem, "", freeText(line.notes), auDate(line.date), (units / 100).toFixed(2), person.employeeNumber, freeText(line.times)]);
   }
-  return { text: `${table.map((cells) => cells.join("\t")).join("\r\n")}\r\n`, lineCount: table.length - 2, hours: hundredths / 100 };
+  return { text: `${table.map((cells) => cells.join("\t")).join("\r\n")}\r\n`, lineCount: table.length - 2, hours: hundredths / 100, notWorkedHours };
 }
 
 // ---------------------------------------------------------------- saving the match

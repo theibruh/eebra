@@ -879,7 +879,7 @@ export function payrollXlsx(exported: PayrollExport, storeName: string, nameOf: 
   const about: XlsxCell[][] = [
     ["Store", storeName],
     ["Period", `${longDay(exported.range.from)} to ${longDay(exported.range.to)}`],
-    ["What this is", "Worked hours for your payroll provider, not a payslip: clock times after a manager's decisions, never roster hours, split by day and pay type. To load it into payroll software, use the CSV."],
+    ["What this is", "Worked hours for your payroll provider, not a payslip: clock times after a manager's decisions, never roster hours, split by day and pay type. To load hours into MYOB, use the MYOB file on the Reports page; for other software, the CSV."],
     ["Weeks in this file", exported.weeksIncluded.map(longDay).join(", ") || "None"],
   ];
   for (const week of exported.weeksLeftOut) about.push(["Week left out", `The week of ${longDay(week.weekStart)} ${LEFT_OUT_WORDS[week.reason]}.`]);

@@ -63,6 +63,21 @@ test("guaranteed hours that are owed, leave and hours Eebra can't cost do go in"
   assert.equal(payKeyOf(exported.rows[2]!), "Hours worked (not costed)|");
 });
 
+test("each line carries the clocked times, and why hours nobody worked are there", () => {
+  const extra = { ...match, payItems: { ...match.payItems, "Guaranteed hours not worked|100": "Base Hourly" } };
+  const file = myobTimesheets(
+    exportOf(
+      row({ note: "09:00 to 12:00", hours: 3 }),
+      row({ note: "13:00 to 17:00", hours: 4 }),
+      row({ date: "2027-03-07", kind: "guaranteedHours", payType: "Guaranteed hours not worked", hours: 2, note: "For the whole week:\ttheir guaranteed hours" }),
+    ),
+    extra,
+  )!;
+  const lines = file.text.split("\r\n").slice(2, 4).map((line) => line.split("\t"));
+  assert.deepEqual(lines.map((cells) => [cells.length, cells[4], cells[8]]), [[9, "", "09:00 to 12:00, 13:00 to 17:00"], [9, "For the whole week: their guaranteed hours", ""]]);
+  assert.deepEqual([file.hours, file.notWorkedHours], [9, 2]);
+});
+
 test("shared last names are pointed out", () => {
   const twins = { ...match, people: { ...match.people, [BOB]: { lastName: "nguyen", firstName: "Bob", employeeNumber: "EMP002" } } };
   assert.equal(myobSharedLastNames(exportOf(row({}), row({ staffId: BOB })), twins).length, 1);
