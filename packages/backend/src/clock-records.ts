@@ -202,7 +202,29 @@ export function settleItems(input: {
   const after = entryOf(saved, correction ? [...before.corrections, correction] : before.corrections, answer ? [...before.answers, answer] : before.answers);
   const needs = questionsNow(after, store, isShiftworker, at, siblings);
   const items = settleRecord({ before, after, needs, correction, answer, shiftStart: shiftStartAt(after.record, after.decisions, siblings, Date.parse(at)), store, at, byEmail });
-  return { items: [...items, ...settleSiblings(after, siblings, store, isShiftworker, at, byEmail)], after, needs };
+  // A late meal break is told on the shift's last record, but any record of the shift can change what is owed
+  const siblingLateNotes = !correction && !(answer && paysLess(answer))
+    ? []
+    : siblings.flatMap(({ saved: other }) => (other.noteKeys?.lateMealBreak ? [closeLateNote(other.PK, other.noteKeys.lateMealBreak, at, byEmail, correction !== undefined)] : []));
+  return { items: [...items, ...settleSiblings(after, siblings, store, isShiftworker, at, byEmail), ...siblingLateNotes], after, needs };
+}
+
+// Paid from or to the roster, or not at all: the shift's hours are no longer the clocked ones a late break note was about
+function paysLess(answer: ClockDecisionRecord): boolean {
+  return answer.choice === "rostered" || answer.choice === "reject";
+}
+
+// A note about a late meal break stays as what was true then, and says the times or the pay changed since
+function closeLateNote(PK: string, SK: string, at: string, byEmail: string, corrected: boolean): TransactItem {
+  return {
+    Update: {
+      TableName: recordsTableName,
+      Key: { PK, SK },
+      UpdateExpression: `SET ${corrected ? "correctedAt = :at" : "closedUnasked = :yes"}, resolvedAt = if_not_exists(resolvedAt, :at), resolvedByEmail = if_not_exists(resolvedByEmail, :by)`,
+      ConditionExpression: "attribute_exists(PK)",
+      ExpressionAttributeValues: { ":at": at, ":by": byEmail, ...(corrected ? {} : { ":yes": true }) },
+    },
+  };
 }
 
 // The meal break question of the other records of a shift, once one of them has changed. changed is the record as it
@@ -261,7 +283,11 @@ function settleRecord(input: {
       },
     });
   };
-  for (const kind of Object.keys(noteKeys) as DecisionKind[]) {
+  if (noteKeys.lateMealBreak && (correction || (answer && paysLess(answer)))) {
+    items.push(closeLateNote(saved.PK, noteKeys.lateMealBreak, at, byEmail, correction !== undefined));
+  }
+  for (const kind of Object.keys(noteKeys) as (DecisionKind | "lateMealBreak")[]) {
+    if (kind === "lateMealBreak") continue;
     if (answer?.kind === kind) {
       updateNote(kind, "resolvedAt = :at, resolvedByEmail = :by, resolvedChoice = :choice, resolvedFinishAt = :finish, resolvedChanged = :changed", {
         ":at": at,

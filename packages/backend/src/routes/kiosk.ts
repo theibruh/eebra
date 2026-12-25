@@ -57,10 +57,10 @@ import { ID_PATTERN, readBody } from "../route-helpers";
 import { readStorePins, type KioskPinRecord } from "./kiosk-pins";
 import type { AwardCode } from "@eebra/core/awards/award-types";
 import { measureShift } from "@eebra/core/shift-math";
-import { breakLengths, inForce, mealBreakExtraFrom, questionsFor, shiftStartAt } from "@eebra/core/clock-corrections";
+import { breakLengths, inForce, lateMealBreakOf, mealBreakExtraFrom, questionsFor, shiftStartAt } from "@eebra/core/clock-corrections";
 import type { TransactItem } from "../activity-log";
 import { readAnswers, readShiftSiblings, settleSiblings } from "../clock-records";
-import { buildNote, noteKeysOf, notePuts, notesForRecord } from "../clock-notes";
+import { buildNote, lateMealBreakNote, noteKeysOf, notePuts, notesForRecord, type NoteKeys } from "../clock-notes";
 
 const kioskRouteDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 const kioskRouteTableName = process.env.EEBRA_TABLE_NAME!;
@@ -306,8 +306,8 @@ export interface ClockRecord {
   lateFinishMinutes: number | null;
   // What a manager has to decide (the inbox reads this)
   needsDecision: DecisionKind[];
-  // The inbox note each decision kind settles (missing on records made before the inbox)
-  noteKeys?: Partial<Record<DecisionKind, string>>;
+  // The inbox note each decision kind settles, and the one about a late meal break (missing on records made before the inbox)
+  noteKeys?: NoteKeys;
   // The store's settings at clock in, so a later change never moves an old record
   earlyLateWindowMinutes: number;
   overstayMinutes: number;
@@ -727,6 +727,11 @@ kioskRouter.post("/clock", async (req, res) => {
     // A late finish or a missing meal break is new at clock out; anything noted at clock in already has its note
     const gained = next.needsDecision.filter((kind) => !current.needsDecision.includes(kind));
     closeNotes = notesForRecord(next, gained, nowIso, mealBreakExtraFrom(awardCode, shiftStart, plan.outAt), shiftStart);
+    // A break that came late costs extra whatever anyone decides, so the manager is only told, once a shift. Within the
+    // store's own window it isn't worth a note: Clock times still shows it.
+    const late = lateMealBreakOf(next, answers, awardCode, now, siblings);
+    const told = siblings.some((entry) => entry.saved.noteKeys?.lateMealBreak);
+    if (late && late.minutes > current.earlyLateWindowMinutes && !told) closeNotes.push(lateMealBreakNote(next, late, nowIso));
     settled = settleSiblings(inForce(next, [], answers), siblings, kiosk.store, check.isShiftworker, nowIso, SETTLED_BY_KIOSK);
     next.noteKeys = { ...(current.noteKeys ?? {}), ...noteKeysOf(closeNotes) };
   }

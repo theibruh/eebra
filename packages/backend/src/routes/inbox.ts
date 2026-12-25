@@ -17,7 +17,11 @@ import {
 } from "@eebra/core/clock-inbox";
 import { ANSWER_CEILING, answerNumber } from "@eebra/core/clock-corrections";
 import { isStaleOpen } from "@eebra/core/clock-times";
-import type { AuthenticatedContext, StoreRecord } from "@eebra/core/types";
+import { localMomentIn } from "@eebra/core/kiosk";
+import { plainHourlyCents, type RosterCostPerson } from "@eebra/core/roster-cost";
+import { classificationForStore, staffWageExtrasOf } from "@eebra/core/staff-wage-settings";
+import { normalizeStandingShifts } from "@eebra/core/standing-shifts";
+import type { AuthenticatedContext, StaffRecord, StoreRecord } from "@eebra/core/types";
 import { activityOf } from "@eebra/core/activity";
 import { ADMIN_GONE_REFUSAL, OWN_ITEM_REFUSAL, activityPut, adminAccessCheck, adminAccessGone, ownItemRuling, saveTogether, type TransactItem } from "../activity-log";
 import {
@@ -58,7 +62,7 @@ function refuseStaff(req: Request, res: Response): boolean {
 
 // The stores the caller can see: every store for an owner, the given ones for a manager, never a removed one.
 // The org is the token's.
-async function visibleStores(req: Request): Promise<Pick<StoreRecord, "storeId" | "name">[]> {
+async function visibleStores(req: Request): Promise<StoreRecord[]> {
   const caller = req.auth!;
   const stores = await listLiveStores(caller.orgId);
   return caller.role === "owner" ? stores : stores.filter((store) => caller.storeIds.includes(store.storeId));
@@ -148,14 +152,48 @@ function timeKeyParts(timeSK: string | null): { date: string; staffId: string; t
   return date && staffId && timeId ? { date, staffId, timeId } : null;
 }
 
+// What each late meal break's extra comes to, by note id: the minutes at the award's percent of the person's plain rate,
+// the same sum as the wage engine. Worked out here on every read, never saved. A note is left out when its times or pay
+// changed since, or the person is gone or can't be costed; it then says the rest without an amount.
+async function lateBreakCents(store: StoreRecord, notes: readonly ClockNoteRecord[]): Promise<Map<string, number>> {
+  const cents = new Map<string, number>();
+  const late = notes.filter((note) => note.kind === "lateMealBreak" && !note.resolvedAt && note.inAt);
+  const ids = [...new Set(late.map((note) => note.staffId))];
+  const people = new Map<string, StaffRecord>();
+  for (let start = 0; start < ids.length; start += 100) {
+    const Keys = ids.slice(start, start + 100).map((staffId) => ({ PK: `STORE#${store.storeId}`, SK: `STAFF#${staffId}` }));
+    const batch = await inboxDocClient.send(new BatchGetCommand({ RequestItems: { [inboxTableName]: { Keys } } }));
+    // One the table was too busy to send only leaves the amount off
+    for (const found of (batch.Responses?.[inboxTableName] ?? []) as StaffRecord[]) people.set(found.staffId, found);
+  }
+  const awardCode = store.awardCode ?? null;
+  for (const note of late) {
+    const staff = people.get(note.staffId);
+    if (!staff) continue;
+    const person: RosterCostPerson = {
+      ...staffWageExtrasOf(staff),
+      staffId: staff.staffId,
+      dateOfBirth: staff.dateOfBirth,
+      employmentType: staff.employmentType ?? null,
+      classification: classificationForStore(staff.classification, awardCode),
+      startDate: staff.startDate ?? null,
+      standingShifts: normalizeStandingShifts(staff.standingShifts),
+    };
+    const rate = plainHourlyCents({ awardCode, weekStartDay: store.weekStartDay ?? 1 }, person, localMomentIn(note.timeZone, Date.parse(note.inAt!)).date);
+    if (rate !== null) cents.set(note.noteId, Math.round((rate * (note.minutes ?? 0) * (note.extraPercent ?? 0)) / 6000));
+  }
+  return cents;
+}
+
 // What a closed note says: the answer, whether it was changed, and whether the times were corrected since
 function resolvedWords(note: ClockNoteRecord): string {
+  if (note.kind === "lateMealBreak") return note.correctedAt ? "Times corrected" : "Paid hours changed";
   if (!note.resolvedChoice) return note.correctedAt ? "Times corrected" : note.closedUnasked ? "No longer needs an answer" : "Decided";
   const words = decidedWords(note, note.resolvedChoice, note.resolvedFinishAt ?? null);
   return `${words}${note.resolvedChanged ? " (changed)" : ""}${note.correctedAt ? ". The times were corrected since" : ""}`;
 }
 
-function noteView(note: ClockNoteRecord, storeName: string, caller: AuthenticatedContext) {
+function noteView(note: ClockNoteRecord, storeName: string, caller: AuthenticatedContext, extraCents: number | null) {
   const waiting = note.needsDecision && !note.resolvedAt;
   return {
     // True when this is about the caller's own clock time and only the owner can decide it
@@ -175,7 +213,7 @@ function noteView(note: ClockNoteRecord, storeName: string, caller: Authenticate
     rosteredEndAt: note.rosteredEndAt,
     unread: !(note.readBy ?? []).includes(caller.userId),
     waiting,
-    words: noteWords(note),
+    words: noteWords(note, extraCents),
     resolved: note.resolvedAt
       ? { at: note.resolvedAt, byEmail: note.resolvedByEmail ?? null, words: resolvedWords(note) }
       : null,
@@ -201,6 +239,7 @@ inboxRouter.get("/", async (req, res) => {
     stores.map(async (store) => {
       const open = await readOpenRecords(store.storeId, nowIso);
       const { notes, waitingCount } = await readStoreNotes(store.storeId, caller);
+      const extras = await lateBreakCents(store, notes);
       const live = open.flatMap((record) => {
         const past = overstayNow(record, now);
         if (past === null || !record.rostered) return [];
@@ -217,7 +256,7 @@ inboxRouter.get("/", async (req, res) => {
           },
         ];
       });
-      return { notes: notes.map((note) => noteView(note, store.name, caller)), live, waitingCount };
+      return { notes: notes.map((note) => noteView(note, store.name, caller, extras.get(note.noteId) ?? null)), live, waitingCount };
     }),
   );
   const notes = perStore.flatMap((part) => part.notes).sort((left, right) => right.createdAt.localeCompare(left.createdAt) || right.noteId.localeCompare(left.noteId));
