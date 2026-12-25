@@ -159,13 +159,22 @@ function toLine(storeId: string, item: AttentionItem, isOwner: boolean): Attenti
       const why = {
         birthday: `${past ? "turned" : "turns"} ${change.age} on ${day}`,
         sixMonths: `${past ? "passed" : "passes"} 6 months in the job on ${day}`,
+        apprenticeStart: `${past ? "started" : "starts"} their apprenticeship on ${day}`,
         apprentice: `${past ? "moved" : "moves"} to a new stage of the apprenticeship on ${day}`,
+        apprenticeEnd: `${past ? "finished" : "finishes"} their apprenticeship on ${day}`,
       }[change.reason];
+      const finished = change.reason === "apprenticeEnd";
+      const rate = finished
+        ? `${past ? "is" : "will be"} ${hourly(change.toCents)} an hour, the rate for their level`
+        : `${past ? "went" : "goes"} from ${hourly(change.fromCents)} to ${hourly(change.toCents)} an hour`;
+      const casual = change.casualCents === null ? "" : `, or ${hourly(change.casualCents)} with casual loading`;
       return {
         key: `pay|${change.staffId}|${change.date}`,
         dot: "attentionDotSetup",
-        text: `${change.fullName} ${why}, so their base rate ${past ? "went" : "goes"} from ${hourly(change.fromCents)} to ${hourly(change.toCents)} an hour`,
-        detail: "Eebra's costs change by themselves, but your payroll software may need updating",
+        text: `${change.fullName} ${why}, so their base rate ${rate}${casual}`,
+        detail: finished
+          ? "Check their level and pay details in Staff, then update your payroll software"
+          : "Eebra's costs change by themselves, but your payroll software may need updating",
         to: `/staff?store=${encodeURIComponent(storeId)}`,
         goWords: "Open staff",
       };
@@ -324,10 +333,10 @@ function StoreCard({ store, isOwner, ownerEmail }: StoreCardProps) {
             isOwner={isOwner}
             ownerEmail={ownerEmail}
           />
-          <AttentionGroup title="Pay rates" storeId={store.storeId} items={store.pay} isOwner={isOwner} ownerEmail={ownerEmail} />
           <AttentionGroup title="Setup" storeId={store.storeId} items={store.setup} isOwner={isOwner} ownerEmail={ownerEmail} />
         </>
       )}
+      <AttentionGroup title="Pay rates that change" storeId={store.storeId} items={store.pay} isOwner={isOwner} ownerEmail={ownerEmail} />
     </section>
   );
 }
