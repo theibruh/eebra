@@ -55,7 +55,7 @@ test("an empty open day next week shows as nobody on", () => {
   assert.deepEqual(result.nextWeek, [
     {
       kind: "cover",
-      date: "2026-12-23",
+      dates: ["2026-12-23"],
       weekStart: "2026-12-21",
       level: "none",
       minStaff: 1,
@@ -68,8 +68,18 @@ test("a day below the minimum is short", () => {
   const hours = weekdayHours();
   hours["4"] = { open: "09:00", close: "17:00", minStaff: 2 };
   const result = collectAttention(store({ openingHours: hours }), TODAY);
-  const thursday = result.thisWeek.find((item) => item.kind === "cover" && item.date === "2026-12-17");
+  const thursday = result.thisWeek.find((item) => item.kind === "cover" && item.dates.includes("2026-12-17"));
   assert.equal(thursday?.kind === "cover" && thursday.level, "short");
+});
+
+test("an empty week is one thing to fix, not one for every day", () => {
+  const result = collectAttention(store({ shifts: [] }), TODAY);
+  const cover = result.nextWeek.filter((item) => item.kind === "cover");
+  assert.equal(cover.length, 1);
+  assert.deepEqual(cover[0]?.kind === "cover" && cover[0].dates, [
+    "2026-12-21", "2026-12-22", "2026-12-23", "2026-12-24", "2026-12-25", "2026-12-26",
+  ]);
+  assert.equal(result.total, result.thisWeek.length + result.nextWeek.length + result.setup.length + result.requests.length);
 });
 
 test("weekly hours count past days, and only staff with a limit", () => {
@@ -106,7 +116,7 @@ test("shifts of removed staff from today on are counted, and never cover a day",
   const result = collectAttention(store({ shifts }), TODAY);
   assert.deepEqual(result.setup, [{ kind: "removedStaffShifts", weekStart: "2026-12-21", count: 1 }]);
   assert.equal(result.nextWeek.length, 1);
-  assert.equal(result.nextWeek[0]?.kind === "cover" && result.nextWeek[0].date, "2026-12-22");
+  assert.equal(result.nextWeek[0]?.kind === "cover" && result.nextWeek[0].dates.join(), "2026-12-22");
 });
 
 test("last week's overnight shift covers the first morning", () => {
@@ -312,7 +322,7 @@ test("a shift someone called in sick for doesn't cover the day, and their hours 
   const shifts = store().shifts.map((item) => (item.date === "2026-12-23" ? { ...item, absent: true } : item));
   const result = collectAttention(store({ shifts }), TODAY);
   assert.deepEqual(
-    result.nextWeek.map((item) => (item.kind === "cover" ? [item.date, item.level] : [item.kind])),
+    result.nextWeek.map((item) => (item.kind === "cover" ? [item.dates.join(), item.level] : [item.kind])),
     [["2026-12-23", "none"]],
   );
   // Next week has a shift every day, 56 hours. One of them sick leaves 48, under a 50 hour limit
