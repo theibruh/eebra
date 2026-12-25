@@ -381,6 +381,24 @@ describe("clock time inbox and decisions", () => {
     assert.equal(made.status, 201, made.text);
   });
 
+  it("counts a forgotten clock out on the dashboard before anyone opens the inbox, and once after", async () => {
+    const key = await makeKiosk();
+    await setPin(world.staffA1);
+    seedShift(world.staffA1, -5, 300);
+    assert.equal((await clock(key, "clockIn")).status, 201);
+    const count = async (token = world.a.owner.token) => {
+      const reply = await call("GET", `/attention?today=${new Date().toISOString().slice(0, 10)}`, { token });
+      assert.equal(reply.status, 200, reply.text);
+      return reply.body.stores.find((entry: { storeId: string }) => entry.storeId === world.storeA1).pendingClockDecisions;
+    };
+    assert.equal(await count(), 0, "clocked in just now");
+    dynamo.put({ ...timeRecord(), inAt: new Date(Date.now() - 17 * 60 * MINUTE).toISOString() });
+    assert.equal(await count(), 1, "nobody has opened the inbox");
+    assert.equal(timeRecord().status, "open", "looking at the dashboard writes nothing");
+    assert.equal((await call("GET", "/inbox", { token: world.a.owner.token })).body.waitingCount, 1);
+    assert.equal(await count(), 1, "still one once its note is written");
+  });
+
   it("closes a forgotten clock out when the inbox is read, and takes a finish time with a reason", async () => {
     const key = await makeKiosk();
     await setPin(world.staffA1);

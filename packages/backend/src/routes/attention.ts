@@ -12,9 +12,11 @@ import { measureShift } from "@eebra/core/shift-math";
 import { classificationForStore, staffWageExtrasOf } from "@eebra/core/staff-wage-settings";
 import { normalizeStandingShifts } from "@eebra/core/standing-shifts";
 import { decisionGsiKey } from "@eebra/core/clock-inbox";
+import { isStaleOpen } from "@eebra/core/clock-times";
 import { ownItemRuling } from "../activity-log";
 import { readBrowserToday } from "../browser-today";
 import { listLiveStores } from "../live-stores";
+import { readPointedRecords } from "./inbox";
 
 const attentionDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 const attentionTableName = process.env.EEBRA_TABLE_NAME!;
@@ -41,7 +43,7 @@ async function loadStore(store: StoreRecord, today: string, withSetup: boolean, 
   const thisWeekStart = weekStartFor(today, weekStartDay);
   const storePartition = `STORE#${store.storeId}`;
 
-  const [staffItems, rosterItems, requestItems, availabilityItems, setupFound, waitingClockNotes, kiosks, templates] = await Promise.all([
+  const [staffItems, rosterItems, requestItems, availabilityItems, setupFound, waitingClockNotes, kiosks, templates, openRecords] = await Promise.all([
     queryAll<StaffRecord>({
       TableName: attentionTableName,
       KeyConditionExpression: "PK = :storePartition AND begins_with(SK, :staffPrefix)",
@@ -77,12 +79,13 @@ async function loadStore(store: StoreRecord, today: string, withSetup: boolean, 
     // The Get started checklist only: is there any shift template, and was any roster ever published here
     withSetup ? readSetupFacts(storePartition) : Promise.resolve(null),
     // Kiosk clock times waiting for a decision: the small index only those notes carry, who they are about only
-    queryAll<{ staffId: string }>({
+    queryAll<{ staffId: string; timeSK: string; kind: string }>({
       TableName: attentionTableName,
       IndexName: "gsi1",
       KeyConditionExpression: "GSI1PK = :waiting",
       ExpressionAttributeValues: { ":waiting": decisionGsiKey(store.storeId) },
-      ProjectionExpression: "staffId",
+      ProjectionExpression: "staffId, timeSK, #kind",
+      ExpressionAttributeNames: { "#kind": "kind" },
     }),
     // Clock in tablets, at most 50 small records, for the offer to set one up
     queryAll<{ revokedAt?: string | null }>({
@@ -97,7 +100,14 @@ async function loadStore(store: StoreRecord, today: string, withSetup: boolean, 
       KeyConditionExpression: "PK = :storePartition AND begins_with(SK, :templatePrefix)",
       ExpressionAttributeValues: { ":storePartition": storePartition, ":templatePrefix": "TEMPLATE#" },
     }),
+    // Who is clocked in now, to spot a clock out forgotten for 16 hours
+    readPointedRecords(store.storeId),
   ]);
+  // A forgotten clock out gets its note when the inbox, or the person's next kiosk tap, closes it. Until then it is
+  // counted here, so the Dashboard says so the first time a manager looks. One with its note already isn't counted twice.
+  const forgotten = openRecords.filter(
+    (record) => isStaleOpen(record, Date.now()) && !waitingClockNotes.some((note) => note.timeSK === record.SK && note.kind === "missingClockOut"),
+  );
   // What a manager can't decide because it is their own is waiting for the owner, not for them
   const callerDecides = (item: { staffId: string; createdByUserId?: string; createdByManager?: boolean }) =>
     ownItemRuling(caller, { storeId: store.storeId, staffId: item.staffId, askedByUserId: item.createdByManager === false ? item.createdByUserId : null }).allowed;
@@ -204,7 +214,7 @@ async function loadStore(store: StoreRecord, today: string, withSetup: boolean, 
       count: waitingAvailability.length,
       shortNoticeCount: waitingAvailability.filter((item) => item.shortNotice).length,
     },
-    pendingClockDecisions: waitingClockNotes.filter(callerDecides).length,
+    pendingClockDecisions: [...waitingClockNotes, ...forgotten].filter((item) => callerDecides({ staffId: item.staffId })).length,
     hasKiosk: kiosks.some((kiosk) => !kiosk.revokedAt),
   };
 }

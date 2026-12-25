@@ -68,9 +68,8 @@ async function visibleStores(req: Request): Promise<StoreRecord[]> {
   return caller.role === "owner" ? stores : stores.filter((store) => caller.storeIds.includes(store.storeId));
 }
 
-// The store's open clock records. One left open 16 hours is closed here as missing a clock out, so the
-// manager hears about it even if the person never comes back to the kiosk.
-async function readOpenRecords(storeId: string, nowIso: string): Promise<ClockRecord[]> {
+// Every clock record the store's open pointers lead to, forgotten ones included. Reads only.
+export async function readPointedRecords(storeId: string): Promise<ClockRecord[]> {
   const pointers = await queryAllPages<{ timeSK: string }>(inboxDocClient, {
     TableName: inboxTableName,
     KeyConditionExpression: "PK = :storePartition AND begins_with(SK, :openPrefix)",
@@ -88,9 +87,14 @@ async function readOpenRecords(storeId: string, nowIso: string): Promise<ClockRe
       pending = batch.UnprocessedKeys?.[inboxTableName]?.Keys as Record<string, unknown>[] | undefined;
     }
   }
+  return records.filter((record) => record.status === "open");
+}
+
+// The store's open clock records. One left open 16 hours is closed here as missing a clock out, so the
+// manager hears about it even if the person never comes back to the kiosk.
+async function readOpenRecords(storeId: string, nowIso: string): Promise<ClockRecord[]> {
   const open: ClockRecord[] = [];
-  for (const record of records) {
-    if (record.status !== "open") continue;
+  for (const record of await readPointedRecords(storeId)) {
     if (isStaleOpen(record, Date.parse(nowIso))) {
       // Someone else may have closed it a moment ago; either way it is no longer open. A failed close is
       // tried again on the next read or kiosk tap, so it never stops the inbox loading.
