@@ -572,6 +572,9 @@ export const activityOf = {
       after: `Stores: ${listWords(storeNames)}`,
     };
   },
+  managerInviteResent(manager: { userId: string; email: string }): ActivityEvent {
+    return { kind: "managers", action: "manager.inviteResent", what: "sent {who} their manager invite again", about: { userId: manager.userId, name: manager.email } };
+  },
   managerStoresChanged(manager: { userId: string; email: string }, before: readonly string[], after: readonly string[]): ActivityEvent {
     return {
       kind: "managers",

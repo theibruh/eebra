@@ -133,6 +133,39 @@ describe("managers", () => {
     });
   });
 
+  describe("send the invite again", () => {
+    const again = (userId: string) => call("POST", `/managers/${userId}/invite`, { token });
+    const invite = async () => (await call("POST", "/managers", { token, body: { email: "sam@example.com", storeIds: [storeId] } })).body.manager.userId as string;
+
+    it("emails a new temporary password and puts it on the history", async () => {
+      const reply = await again(await invite());
+      assert.equal(reply.status, 200, reply.text);
+      assert.deepEqual(cognito.emailsSent, [{ email: "sam@example.com", resend: false }, { email: "sam@example.com", resend: true }]);
+      assert.ok(dynamo.all().some((item) => item.action === "manager.inviteResent"));
+    });
+
+    it("refuses someone who can already sign in, whose sign in is gone, or who isn't a manager here", async () => {
+      const active = seedManager(org, [storeId], "active");
+      assert.equal((await again(active.userId)).status, 409);
+      const gone = await invite();
+      // The same email, a newer account: it must not be emailed
+      cognito.add("sam@example.com", "FORCE_CHANGE_PASSWORD");
+      assert.equal((await again(gone)).status, 409);
+      assert.equal((await again(randomUUID())).status, 404);
+      assert.equal((await again(org.owner.userId)).status, 404);
+      assert.equal((await again(seedManager(seedOrg("other"), [], "x").userId)).status, 404);
+      assert.equal(cognito.emailsSent.filter((sent) => sent.resend).length, 0);
+    });
+
+    it("says when the daily email allowance is used up", async () => {
+      const userId = await invite();
+      cognito.failNext("AdminCreateUserCommand", emailLimitError());
+      const reply = await again(userId);
+      assert.equal(reply.status, 429);
+      assert.ok(reply.body.error.includes(SUPPORT_EMAIL));
+    });
+  });
+
   describe("promote a staff login", () => {
     it("keeps the password and links, sends no email, and counts one fewer staff login", async () => {
       const staffId = seedStaff(org, storeId);

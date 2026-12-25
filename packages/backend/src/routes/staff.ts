@@ -59,6 +59,7 @@ import {
   refusedAt,
   removeStaffAccess,
   resendCognitoInvite,
+  INVITE_EMAIL_LIMIT_MESSAGE,
   staffLinkUpdate,
   LOGIN_NOT_DELETING,
   loginHoldOver,
@@ -737,7 +738,6 @@ function cutsOwnLink(caller: AuthenticatedContext, storeId: string, staffId: str
   return caller.role !== "owner" && isOwnEntry(caller, storeId, staffId);
 }
 
-const INVITE_EMAIL_LIMIT_MESSAGE = `Eebra has sent as many invite emails as it can for now. Try again tomorrow, or contact Eebra support at ${SUPPORT_EMAIL}`;
 
 function readStaffIdParam(req: Request): string | undefined {
   const rawStaffId = req.params.staffId;

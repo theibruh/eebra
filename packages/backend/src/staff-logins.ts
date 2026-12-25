@@ -1,4 +1,5 @@
 import { describeError } from "./safe-log";
+import { SUPPORT_EMAIL } from "@eebra/core/constants";
 import { ConditionalCheckFailedException, DynamoDBClient, TransactionCanceledException } from "@aws-sdk/client-dynamodb";
 import {
   BatchGetCommand,
@@ -132,6 +133,9 @@ export async function createCognitoLogin(email: string): Promise<string> {
   if (!cognitoSub) throw new Error("Cognito created the user without a sub");
   return cognitoSub;
 }
+
+// The default Cognito sender allows about 50 emails a day until SES is set up
+export const INVITE_EMAIL_LIMIT_MESSAGE = `Eebra has sent as many invite emails as it can for now. Try again tomorrow, or contact Eebra support at ${SUPPORT_EMAIL}`;
 
 // A fresh temporary password, emailed again. Only works before they choose their own password.
 export async function resendCognitoInvite(email: string): Promise<void> {
