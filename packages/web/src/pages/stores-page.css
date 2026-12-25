@@ -130,6 +130,8 @@
   gap: var(--gap-md);
 }
 
+.storeHoursFields { scroll-margin-top: 72px; }
+
 /* A store's own page on a phone */
 .storeOwnPage { display: flex; flex-direction: column; gap: var(--gap-md); }
 .storeOwnName { font-size: 24px; overflow-wrap: anywhere; }

@@ -272,7 +272,7 @@ export function InboxPage() {
 
                   {note.resolved && (
                     <p className="inboxResolved">
-                      {note.resolved.words}. {note.resolved.byEmail ? `Answered by ${note.resolved.byEmail}` : "Closed"} on {whenWords(note.resolved.at, note.timeZone)}
+                      {note.resolved.words}. {note.resolved.byEmail ? `${note.resolved.answered ? "Answered" : "Changed"} by ${note.resolved.byEmail}` : "Closed"} on {whenWords(note.resolved.at, note.timeZone)}
                     </p>
                   )}
 

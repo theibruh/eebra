@@ -2,7 +2,7 @@ import { useState } from "react";
 import { StaffSignInCell } from "./StaffSignIn";
 import { EMPLOYMENT_TYPE_LABELS } from "../employment-labels";
 import { StaffPinCell } from "./StaffPinBox";
-import { BackLink, DetailLine, TapList } from "./TapList";
+import { BackLink, DetailLine, OpenedHeading, TapList } from "./TapList";
 import type { PinInfo, StaffView } from "../api-client";
 
 // The Staff page on phones (option B, agreed 20 Dec 2026): a short list of people. Opening one, here or from the
@@ -69,7 +69,7 @@ export function StaffPerson(props: StaffPersonProps) {
     <div className="staffPerson">
       <BackLink words="All staff" onBack={props.onBack} />
       <div className="staffPersonHead">
-        <h2 className="staffPersonName">{row.fullName}</h2>
+        <OpenedHeading className="staffPersonName">{row.fullName}</OpenedHeading>
         <button type="button" className="primaryButton" onClick={() => props.onEdit(row)}>
           Edit details
         </button>

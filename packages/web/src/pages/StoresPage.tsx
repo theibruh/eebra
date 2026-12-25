@@ -5,7 +5,7 @@ import { FirstTimeTip } from "../components/FirstTimeTip";
 import { usePageTip } from "../hooks/use-first-tip";
 import { RemovedStores } from "../components/RemovedStores";
 import { OwnerContact } from "../components/OwnerContact";
-import { BackLink, DetailLine, TapList } from "../components/TapList";
+import { BackLink, DetailLine, OpenedHeading, TapList, useBackToRow } from "../components/TapList";
 import { usePhoneLayout } from "../hooks/use-phone-layout";
 import {
   OpeningHoursFields,
@@ -200,6 +200,7 @@ export function StoresPage() {
     setAddressDraft(row.address ?? "");
     setWeekStartDraft(row.weekStartDay);
     setHoursDraft(draftFromSaved(row.openingHours, row.openingHours !== null || startWithHours));
+    openAtHours.current = startWithHours;
     setWageDraft(wageDraftFromSaved(row));
     setPolicyDraft(policyDraftFromSaved(row.policies));
     setKioskDraft(kioskDraftFromSaved(row.kioskSettings ?? DEFAULT_KIOSK_SETTINGS));
@@ -315,6 +316,16 @@ export function StoresPage() {
   }
 
   const formIsOpen = formTarget.kind !== "closed";
+
+  // The form is long: "Set hours" opens it at the hours, anything else at the top
+  const openAtHours = useRef(false);
+  const hoursFieldsRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!formIsOpen) return;
+    if (openAtHours.current) hoursFieldsRef.current?.scrollIntoView({ block: "start" });
+    else window.scrollTo(0, 0);
+    openAtHours.current = false;
+  }, [formIsOpen]);
   const openRow = phoneLayout && loadPhase === "ready" ? storeRows.find((row) => row.storeId === openStoreId) : undefined;
 
   // The open store was removed, or the address names one that isn't theirs: back to the list
@@ -324,6 +335,11 @@ export function StoresPage() {
       setSearchParams({}, { replace: true });
     }
   }, [loadPhase, openStoreId, storeRows, setSearchParams]);
+
+  // The browser's back button also closes the store's edit form
+  useBackToRow(openStoreId, () => {
+    if (formTarget.kind === "editing") closeForm();
+  });
   const tip = usePageTip(loadPhase === "ready" && (isOwner || isManager) ? profile : null, [
     { id: "storesOpeningHours", when: isOwner && !formIsOpen && storeRows.some((row) => row.openingHours === null) },
     { id: "storesKiosk", when: !formIsOpen && storeRows.length > 0 },
@@ -513,15 +529,17 @@ export function StoresPage() {
               <StoreWageFields draft={wageDraft} disabled={saving} onChange={setWageDraft} />
               <StorePolicyFields draft={policyDraft} disabled={saving} onChange={setPolicyDraft} />
               <KioskSettingsFields draft={kioskDraft} disabled={saving} onChange={setKioskDraft} />
-              <OpeningHoursFields
-                draft={hoursDraft}
-                problemGroup={hoursProblem?.group ?? null}
-                disabled={saving}
-                onChange={(next) => {
-                  setHoursDraft(next);
-                  setHoursProblem(null);
-                }}
-              />
+              <div ref={hoursFieldsRef} className="storeHoursFields">
+                <OpeningHoursFields
+                  draft={hoursDraft}
+                  problemGroup={hoursProblem?.group ?? null}
+                  disabled={saving}
+                  onChange={(next) => {
+                    setHoursDraft(next);
+                    setHoursProblem(null);
+                  }}
+                />
+              </div>
               <div className="storeFormActions">
                 <button type="submit" className="primaryButton" disabled={saving}>
                   {saving ? "Saving" : formTarget.kind === "editing" ? "Save changes" : "Add store"}
@@ -580,7 +598,7 @@ export function StoresPage() {
       {openRow && !formIsOpen && (
         <div className="storeOwnPage">
           <BackLink words="All stores" onBack={backToList} />
-          <h2 className="storeOwnName">{openRow.name}</h2>
+          <OpenedHeading className="storeOwnName">{openRow.name}</OpenedHeading>
           <section className="readCard">
             <DetailLine label="Opening hours">{renderHours(openRow)}</DetailLine>
             <DetailLine label="Award">{renderAward(openRow)}</DetailLine>

@@ -16,7 +16,7 @@ const STEP_WORDS: Record<GettingStartedStepId, { title: string; hint: string; go
   openingHours: { title: "Set opening hours", hint: "So the roster can warn you about times with nobody on", go: "Stores" },
   shifts: { title: "Make your shifts", hint: "Such as Open and Close, to pick on the roster", go: "Shifts" },
   staff: { title: "Add your staff", hint: "Name, date of birth and whether they're casual, part time or full time", go: "Staff" },
-  standingShifts: { title: "Set standing shifts (optional)", hint: "Each person's usual week, so rosters fill in one tap", go: "Staff" },
+  standingShifts: { title: "Set standing shifts (optional)", hint: "Each person's usual week, so you can fill a roster from it", go: "Staff" },
   publish: { title: "Publish your first roster", hint: "Staff see their shifts once it's published", go: "Roster" },
 };
 
@@ -24,11 +24,12 @@ function linkFor(step: GettingStartedStep): string {
   const store = step.storeId ? `?store=${encodeURIComponent(step.storeId)}` : "";
   switch (step.id) {
     case "addStore":
+      return "/stores";
     case "award":
     case "openingHours":
-      return "/stores";
+      return `/stores${store}`;
     case "shifts":
-      return "/shifts";
+      return `/shifts${store}`;
     case "staff":
       return `/staff${store}`;
     case "standingShifts":

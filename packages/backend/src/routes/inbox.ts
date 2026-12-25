@@ -215,7 +215,7 @@ function noteView(note: ClockNoteRecord, storeName: string, caller: Authenticate
     waiting,
     words: noteWords(note, extraCents),
     resolved: note.resolvedAt
-      ? { at: note.resolvedAt, byEmail: note.resolvedByEmail ?? null, words: resolvedWords(note) }
+      ? { at: note.resolvedAt, byEmail: note.resolvedByEmail ?? null, answered: Boolean(note.resolvedChoice), words: resolvedWords(note) }
       : null,
   };
 }

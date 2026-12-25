@@ -7,6 +7,7 @@ import { StandingShiftsGrid } from "../components/StandingShiftsGrid";
 import { StaffPinCell } from "../components/StaffPinBox";
 import { StaffInviteCard, StaffSignInCell, inviteNotice } from "../components/StaffSignIn";
 import { StaffPhoneList, StaffPerson } from "../components/StaffPhoneList";
+import { useBackToRow } from "../components/TapList";
 import {
   StaffPayFields,
   findPayProblem,
@@ -122,6 +123,14 @@ function levelLabel(row: StaffView): string | null {
   return found?.label ?? null;
 }
 
+// "Level 2, bar or waiting grade 2, cook grade 1, ..." is "Level 2" in the table. Kept whole when the start alone
+// says too little ("Casino, introductory level") or two levels differ only after it (Fast Food level 3)
+function shortLevel(label: string | null): string | null {
+  if (!label) return null;
+  const start = label.split(",")[0]!;
+  return /level/i.test(start) && !label.includes("in charge of") ? start : label;
+}
+
 // "Sam", "Sam and Mia", "Sam, Mia and Tom", then "Sam, Mia, Tom and 2 more"
 function listNames(fullNames: string[]): string {
   const shown = fullNames.slice(0, 3);
@@ -169,6 +178,7 @@ export function StaffPage() {
   // True when this page opened the person, so "All staff" can step back instead of adding history
   const personPushedRef = useRef(false);
   function openPerson(row: StaffView) {
+    closeInvite();
     setRowProblem("");
     setAccessNotice("");
     personPushedRef.current = true;
@@ -459,6 +469,11 @@ export function StaffPage() {
     }
   }, [staffPhase, openPersonId, staffRows, setSearchParams]);
 
+  // The browser's back button also closes the person's edit form
+  useBackToRow(openPersonId, () => {
+    if (formTarget.kind === "editing") closeForm();
+  });
+
   // A part timer's agreed or guaranteed shifts, in the words the Type column uses
   function agreedText(row: StaffView): string | null {
     if (row.employmentType !== "partTime") return null;
@@ -568,7 +583,7 @@ export function StaffPage() {
 
           {tip.tipId === "staffStandingTab" && (
             <FirstTimeTip again={tip.again} onDismiss={tip.dismiss}>
-              Set each person's usual week on the Standing shifts tab, then the roster can fill those shifts in one tap
+              Set each person's usual week on the Standing shifts tab, then the roster can fill those shifts for you
             </FirstTimeTip>
           )}
 
@@ -577,7 +592,7 @@ export function StaffPage() {
               <h2 className="cardTitle">Add shifts first</h2>
               <p>Standing shifts use this store's shift patterns, so add those first.</p>
               <p>
-                <Link className="primaryButton" to="/shifts">
+                <Link className="primaryButton" to={`/shifts?store=${selectedStoreId}`}>
                   Go to shifts
                 </Link>
               </p>
@@ -822,11 +837,13 @@ export function StaffPage() {
                           key={row.staffId}
                           className="staffRow"
                           onClick={(event) => {
+                            // Dragging over an email or phone number is copying it, not opening the person
+                            if (window.getSelection()?.toString()) return;
                             if (!(event.target as HTMLElement).closest("button, a, input, form, .staffPinBox")) openPerson(row);
                           }}
                         >
                           <td>
-                            <button type="button" className="linkButton staffRowName" onClick={() => openPerson(row)}>
+                            <button type="button" className="linkButton staffRowName" data-open={row.staffId} onClick={() => openPerson(row)}>
                               {row.fullName}
                             </button>
                             <span className="staffRowUnder">
@@ -839,7 +856,7 @@ export function StaffPage() {
                             </span>
                             <span aria-hidden="true"> · </span>
                             <span className={row.classification ? undefined : "storeMutedCell"} title={levelLabel(row) ?? undefined}>
-                              {levelLabel(row)?.split(",")[0] ?? "Level not set"}
+                              {shortLevel(levelLabel(row)) ?? "Level not set"}
                             </span>
                             {agreedText(row) !== null && (
                               <button type="button" className="linkButton staffAgreedLink" onClick={() => chooseTab("standing")}>

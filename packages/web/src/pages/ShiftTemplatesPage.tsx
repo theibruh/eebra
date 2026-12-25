@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { formatClockTime, formatDuration, measureShift } from "@eebra/core/shift-math";
 import { AppFrame } from "../components/AppFrame";
 import { OwnerContact } from "../components/OwnerContact";
@@ -78,6 +78,16 @@ function draftFromTemplate(row: ShiftTemplateView): TemplateFormDraft {
 export function ShiftTemplatesPage() {
   const { phase, failure, profile, isOwner, canManage, stores, selectedStoreId, pickStore, retry } =
     useOwnerStores();
+
+  // Links such as /shifts?store=ID open on that store. Then the address is cleared so the picker works as normal.
+  const [searchParams, setSearchParams] = useSearchParams();
+  useEffect(() => {
+    if (phase !== "ready") return;
+    const linkStoreId = searchParams.get("store");
+    if (!linkStoreId) return;
+    if (stores.some((option) => option.storeId === linkStoreId)) pickStore(linkStoreId);
+    setSearchParams({}, { replace: true });
+  }, [phase, stores, searchParams, pickStore, setSearchParams]);
 
   const [templatePhase, setTemplatePhase] = useState<TemplatePhase>("idle");
   const [templateFailure, setTemplateFailure] = useState("");

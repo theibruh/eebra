@@ -176,6 +176,7 @@ describe("clock time inbox and decisions", () => {
     const inbox = await call("GET", "/inbox", { token: world.a.owner.token });
     assert.equal(inbox.body.waitingCount, 0);
     assert.match(inbox.body.notes[0].resolved.words, /^Paid from /);
+    assert.equal(inbox.body.notes[0].resolved.answered, true);
     const today = new Date().toISOString().slice(0, 10);
     const attention = await call("GET", `/attention?today=${today}`, { token: world.a.owner.token });
     assert.equal(attention.body.stores.find((entry: { storeId: string }) => entry.storeId === world.storeA1).pendingClockDecisions, 0);
@@ -269,6 +270,7 @@ describe("clock time inbox and decisions", () => {
     assert.equal(corrected.status, 201, corrected.text);
     const shown = (await call("GET", "/inbox", { token: world.managerA1.token })).body.notes.find((note: { kind: string }) => note.kind === "lateMealBreak");
     assert.equal(shown.resolved.words, "Times corrected");
+    assert.equal(shown.resolved.answered, false);
     assert.doesNotMatch(shown.words.detail, /about \$/);
 
   });
