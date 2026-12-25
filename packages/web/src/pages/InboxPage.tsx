@@ -256,10 +256,10 @@ export function InboxPage() {
                 key={group.key}
                 group={group}
                 showStore={manyStores}
+                held={pending !== null}
                 onBusy={setApprovingAll}
                 onDone={(answeredIds, problem) => {
                   setDecidedIds((current) => new Set([...current, ...answeredIds]));
-                  setPending(null);
                   setRowProblem(problem);
                   reload();
                 }}

@@ -413,7 +413,6 @@ export function DashboardPage() {
         <section className="readCard problemCard" role="alert">
           <h2 className="cardTitle">Could not load what needs attention</h2>
           <p>{failureText}</p>
-          <p>If you just signed up, wait a few seconds for your organisation to be created, then try again.</p>
           <button type="button" className="secondaryButton" onClick={() => setAttemptCount((n) => n + 1)}>
             Try again
           </button>

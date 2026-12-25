@@ -199,6 +199,7 @@ export function StoresPage() {
   // Plain Edit on a store without hours leaves the box unticked, so a rename never saves hours by accident.
   // The "Set hours" link passes true to start with it ticked.
   function openEditForm(row: StoreView, startWithHours = false) {
+    setAddedStore(null);
     setPendingRemovalId(null);
     setRowProblem("");
     setNameDraft(row.name);

@@ -104,7 +104,7 @@ function ShiftCard({ shift, today }: { shift: MyShiftView; today: string }) {
         {shift.date === today && <span className="myShiftToday">Today</span>}
       </p>
       <p className="myShiftTimes">{shiftDetail(shift)}</p>
-      {shift.away && <p className="myShiftAwayWords">{shift.date < today ? "You were marked as not working" : "Your manager knows you can't work this shift"}</p>}
+      {shift.away && <p className="myShiftAwayWords">{shift.date < today ? "You were marked as not working" : "You're marked as not working this shift. If that's wrong, tell your manager"}</p>}
     </li>
   );
 }
@@ -389,7 +389,7 @@ export function MyShiftsPage() {
               roster?.weeks.find((week) => week.storeId === place.storeId && week.weekStart === weekStart);
             return (
               <section key={`${place.storeId}|${place.staffId}`} className="myPlace" aria-label={`Shifts at ${place.storeName}`}>
-                {manyStores && <h2 className="myPlaceName">{place.storeName}</h2>}
+                <h2 className={manyStores ? "myPlaceName" : "visuallyHidden"}>{place.storeName}</h2>
                 {foldUnpublished(ahead, (weekStart) => weekOf(weekStart) !== undefined).map(({ from, to, folded }) =>
                   folded ? (
                     <p key={from} className="myWeeksLater">

@@ -153,8 +153,9 @@
 
 .myShiftAwayWords { font-weight: 600; }
 
+/* Quieter, but still easy to read: 0.85 keeps every tint above 4.5 to 1 */
 .myShiftPast {
-  opacity: 0.65;
+  opacity: 0.85;
 }
 
 .myShiftCard p {

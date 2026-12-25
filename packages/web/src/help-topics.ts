@@ -225,6 +225,13 @@ export const HELP_GROUPS: HelpGroup[] = [
         also: "minimum engagement test tap mistake",
       },
       {
+        id: "no-roster-clock-in",
+        question: "Everyone clocked in with no rostered shift. Do I answer each one?",
+        answer: ["No. When there are three or more on one day, your Inbox shows one card. Press Approve all, check the names and times, then confirm.", "People who are on the roster that day clock in without this question."],
+        link: { to: "/inbox", label: "Open Inbox" },
+        also: "approve all together unrostered no roster",
+      },
+      {
         id: "no-meal-break",
         question: "What is the No meal break question?",
         answer: ["It shows when someone worked long enough to need a meal break and none was clocked.", "Under the Restaurant and Hospitality awards a missed break adds 50% extra. It is counted until you say they had one or chose not to take it.", "Pick They had one if they took it but forgot to clock it."],

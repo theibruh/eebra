@@ -159,6 +159,8 @@ function messageForUser(status: number, serverMessage: string | undefined): stri
   // A busy or switched off service answers 502, 503 or 504 before any of our code runs
   if (status === 502 || status === 503 || status === 504) return "Eebra is temporarily unavailable. Try again in a minute.";
   if (status >= 500) return "Something went wrong on our end. Try again.";
+  // Signed in before the sign up finished saving, which takes a few seconds
+  if (status === 403 && serverMessage === "User not provisioned in database") return "Your account is still being set up. Wait a few seconds, then try again.";
   return serverMessage ?? "That didn't work. Try again.";
 }
 

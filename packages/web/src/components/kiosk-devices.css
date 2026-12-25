@@ -75,3 +75,4 @@
 .kioskTurnOn .textField {
   max-width: 360px;
 }
+.kioskDevices > .secondaryButton { align-self: flex-start; }

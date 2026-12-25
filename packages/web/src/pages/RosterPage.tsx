@@ -8,7 +8,7 @@ import type { DayOpeningHours, OpeningHours, WeekdayKey } from "@eebra/core/type
 import { checkDayCover, type DayCover } from "@eebra/core/cover-check";
 import { dayListWords, describeGap, groupSameGaps, minuteClock } from "@eebra/core/cover-words";
 import { fillSkipCounts, planLastWeekCopy, planStandingFill, type FillSource, type SkippedShift } from "@eebra/core/standing-shifts";
-import { publishedChanges } from "@eebra/core/roster-lifecycle";
+import { changesNeedingNotice, publishedChanges } from "@eebra/core/roster-lifecycle";
 import { RosterFill, type FillPlan } from "../components/RosterFill";
 import { RosterPrint } from "../components/RosterPrint";
 import { formatDay } from "../format-day";
@@ -816,6 +816,21 @@ export function RosterPage() {
     return changeNoticeRule(chosenStore?.awardCode ?? null, team.staff.find((member) => member.staffId === staffId)?.employmentType ?? null);
   }
 
+  // Whether the person covering can see their new shift yet, and what the award asks before they're told.
+  // Null when there is nothing to say: the week was never published, or it is locked with the change left out.
+  function coverStandingOf(cover: RosterShiftView, coverName: string): { words: string; toPublish: boolean } | null {
+    const published = week.lifecycle.published;
+    if (!published) return null;
+    const changes = publishedChanges(published.shifts, week.shifts).filter((change) => change.staffId === cover.staffId && change.date === cover.date);
+    if (changes.length === 0) return { words: `${coverName} can see it.`, toPublish: false };
+    if (week.lifecycle.status === "locked") return null;
+    // The same rule as the publish box, so the two never disagree
+    const rule = changesNeedingNotice(changes, today, noticeRuleFor)[0]?.rule;
+    const ask =
+      rule === undefined ? "" : rule === "fastFoodPartTime" ? ` ${coverName} is part time, so get their agreement in writing first.` : ` It's short notice, so check that ${coverName} agrees.`;
+    return { words: `${coverName} sees it once you publish the changes.${ask}`, toPublish: true };
+  }
+
   // The Publish button sits at the top of the page, a long way up a phone from the sick call box
   function goToPublish() {
     const bar = document.querySelector<HTMLElement>(".rosterStatusBar");
@@ -927,6 +942,7 @@ export function RosterPage() {
     const cost = absenceCostOf(shift);
     const cover = coverFor(shift);
     const coverName = cover ? staffNames.get(cover.staffId) ?? "Someone" : null;
+    const coverStanding = cover && coverName ? coverStandingOf(cover, coverName) : null;
     const template = team.templates.find((option) => option.templateId === shift.templateId);
     const dayCover = coverByDate.get(shift.date)?.cover;
     const gapLine = dayCover && dayCover.gaps.length > 0 ? `${dayName}: ${coverLine(dayCover)}.` : null;
@@ -999,12 +1015,8 @@ export function RosterPage() {
           {cover && coverName ? (
             <p>
               {coverName} is covering {member.fullName}'s shift.
-              {week.lifecycle.published
-                ? ` ${coverName} sees it once you publish the changes.${
-                    shift.date >= today && noticeRuleFor(cover.staffId) !== null ? ` It's short notice, so check that ${coverName} agrees.` : ""
-                  }`
-                : ""}{" "}
-              {week.lifecycle.published && (
+              {coverStanding && ` ${coverStanding.words}`}{" "}
+              {coverStanding?.toPublish && (
                 <button type="button" className="linkButton" onClick={goToPublish}>
                   Go to publish
                 </button>
