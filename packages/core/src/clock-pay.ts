@@ -1,3 +1,4 @@
+import { AWARDS } from "./awards/base-rate.ts";
 import type { DecisionChoice } from "./clock-inbox.ts";
 import { PAID_BREAK_UNDER_MINUTES, isStaleOpen, isUnpaidBreak, type ClockBreak, type DecisionKind } from "./clock-times.ts";
 import { localMomentIn, type StoreTimeZone } from "./kiosk.ts";
@@ -238,6 +239,15 @@ function offWorkMillis(piece: PaidPiece): number {
   }, 0);
 }
 
+// When a paid piece really started and ended, to the second. Its paid times are rounded to the minute in the person's
+// favour, which would make the time between two pieces look up to two minutes shorter than it was. Where the paid time
+// is the roster's instead of the clock's, that is the edge.
+export function realEdges(record: PayClockRecord, start: number, end: number): { realStart: number; realEnd: number } {
+  const inAt = Date.parse(record.inAt);
+  const outAt = record.outAt === null ? end : Date.parse(record.outAt);
+  return { realStart: floorMinute(inAt) === start ? inAt : start, realEnd: ceilMinute(outAt) === end ? outAt : end };
+}
+
 interface PaidPiece {
   record: PayClockRecord;
   start: number;
@@ -294,13 +304,20 @@ export function clockedShifts(
     const start = first.start;
     let end = start;
     let unpaid = 0;
+    let realEnd = realEdges(first.record, first.start, first.end).realEnd;
+    let awayMillis = 0;
     const gaps: { startTime: string; minutes: number }[] = [];
     for (const piece of run) {
       // The time between two records is a break: unpaid from 30 minutes, like a clocked break. Records never overlap
       // (one open record a person), and the span only ever grows, so no time is counted twice.
+      // How long they were really away decides whether it counts, as for a clocked break; what comes off is whole minutes.
       const gap = (piece.start - end) / MINUTE;
-      if (gap >= PAID_BREAK_UNDER_MINUTES) unpaid += gap;
-      if (gap > 0) gaps.push({ startTime: localMomentIn(zone, end).time, minutes: gap });
+      const edges = realEdges(piece.record, piece.start, piece.end);
+      const away = Math.max(0, edges.realStart - realEnd);
+      if (gap > 0 && away >= PAID_BREAK_UNDER_MINUTES * MINUTE) unpaid += gap;
+      if (gap > 0) gaps.push({ startTime: localMomentIn(zone, end).time, minutes: Math.floor(away / MINUTE) });
+      awayMillis += away;
+      realEnd = Math.max(realEnd, edges.realEnd);
       unpaid += piece.unpaidBreakMinutes;
       end = Math.max(end, piece.end);
     }
@@ -348,10 +365,11 @@ export function clockedShifts(
         shift.agreedPaidMinutes = measureShift(rostered.startTime, rostered.endTime, rostered.unpaidBreakMinutes).paidMinutes;
       }
       const planned = rostered.unpaidBreakMinutes;
-      const offWork = run.reduce((sum, piece) => sum + offWorkMillis(piece), 0) / MINUTE + gaps.reduce((sum, gap) => sum + gap.minutes, 0);
+      const offWork = (run.reduce((sum, piece) => sum + offWorkMillis(piece), 0) + awayMillis) / MINUTE;
       const worked = planned - Math.ceil(offWork);
       if (worked > 0 && runsOf.get(rosteredKey(first.record)) === 1) {
-        shift.workedBreak = { minutes: worked, plannedMinutes: planned, rosteredPaidMinutes: measureShift(rostered.startTime, rostered.endTime, planned).paidMinutes };
+        const confirmed = run.some((piece) => decisions.some((made) => made.timeId === piece.record.timeId && made.kind === "noMealBreak"));
+        shift.workedBreak = { minutes: worked, plannedMinutes: planned, rosteredPaidMinutes: measureShift(rostered.startTime, rostered.endTime, planned).paidMinutes, confirmed };
       }
       if (ticks?.noSchoolToday) shift.noSchoolToday = true;
       if (ticks?.dayOffMoved) shift.dayOffMoved = true;
@@ -421,6 +439,8 @@ export function costClockedWeek(input: ClockedWeekInput): ClockedWeekCost {
       usesRosterForLaterDays = true;
     }
   }
+  const shiftworkBreaksPaid = AWARDS.find((award) => award.code === input.store.awardCode)?.shiftwork?.breaksArePaid === true;
+  const paidBreaks = new Set(input.people.filter((person) => shiftworkBreaksPaid && person.isShiftworker).map((person) => person.staffId));
   const weekClocked: ClockedShift[] = [];
   const problems = [...clocked.problems];
   for (const shift of clocked.shifts) {
@@ -430,6 +450,8 @@ export function costClockedWeek(input: ClockedWeekInput): ClockedWeekCost {
       if (inWeek(shift.recordDate)) problems.push({ staffId: shift.staffId, date: shift.recordDate, kind: "otherWeek" });
       continue;
     }
+    // A shiftworker whose award pays their breaks has no unpaid break to work through
+    if (shift.workedBreak && paidBreaks.has(shift.staffId)) delete shift.workedBreak;
     weekClocked.push(shift);
     shifts.push(shift);
   }
@@ -463,25 +485,31 @@ export interface WorkedBreak {
   minutes: number;
   plannedMinutes: number;
   overtimeMinutes: number;
+  // A manager answered that they had none. Otherwise it only wasn't clocked.
+  confirmed: boolean;
 }
 
-// The roster's unpaid break they worked through on that shift, or null when they took it (or can't be costed)
+// The roster's unpaid break they worked through on that shift. Null when they took it, can't be costed, or worked no
+// more than the rostered paid hours (gone home before the break was due, or their afternoon isn't in yet).
 export function workedBreakOf(week: ClockedWeekCost, timeId: string): WorkedBreak | null {
   const shift = week.shifts.find((candidate) => candidate.timeIds[candidate.timeIds.length - 1] === timeId);
   const cost = clockedShiftCostOf(week, timeId);
   if (!shift?.workedBreak || !cost) return null;
-  return { minutes: shift.workedBreak.minutes, plannedMinutes: shift.workedBreak.plannedMinutes, overtimeMinutes: Math.round(cost.workedBreakOvertimeHours * 60) };
+  const { minutes, plannedMinutes, rosteredPaidMinutes, confirmed } = shift.workedBreak;
+  const overtimeMinutes = Math.round(cost.workedBreakOvertimeHours * 60);
+  if (overtimeMinutes <= 0 && measureShift(shift.startTime, shift.endTime, shift.unpaidBreakMinutes).paidMinutes <= rosteredPaidMinutes) return null;
+  return { minutes, plannedMinutes, overtimeMinutes, confirmed };
 }
 
-// "Worked through their 30m unpaid break. Those minutes are paid as overtime". asking: nobody has said yet whether they
-// had a break, so it only says none was clocked
-export function workedBreakWords(broken: WorkedBreak, asking = false): string {
-  const { minutes, plannedMinutes, overtimeMinutes } = broken;
-  const what = asking && minutes >= plannedMinutes
-    ? `Their ${formatDuration(plannedMinutes)} unpaid break wasn't clocked`
-    : minutes >= plannedMinutes
+// "Worked through their 30m unpaid break. Those minutes are paid as overtime". Until a manager has said they had none,
+// it only says that none was clocked.
+export function workedBreakWords(broken: WorkedBreak): string {
+  const { minutes, plannedMinutes, overtimeMinutes, confirmed } = broken;
+  const what = minutes < plannedMinutes
+    ? `Took ${formatDuration(plannedMinutes - minutes)} of their ${formatDuration(plannedMinutes)} unpaid break and worked the other ${formatDuration(minutes)}`
+    : confirmed
     ? `Worked through their ${formatDuration(plannedMinutes)} unpaid break`
-    : `Took ${formatDuration(plannedMinutes - minutes)} of their ${formatDuration(plannedMinutes)} unpaid break and worked the other ${formatDuration(minutes)}`;
+    : `Their ${formatDuration(plannedMinutes)} unpaid break wasn't clocked`;
   if (overtimeMinutes <= 0) return `${what}. Those minutes are paid as normal hours`;
   if (overtimeMinutes >= minutes) return `${what}. Those minutes are paid as overtime`;
   return `${what}. ${formatDuration(overtimeMinutes)} of that is paid as overtime`;

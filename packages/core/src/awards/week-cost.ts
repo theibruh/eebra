@@ -1462,12 +1462,20 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
 
   // Hours worked past the shift's rostered paid hours because a planned unpaid
   // break was worked. Time outside the rostered times is left out where the
-  // award already pays that as overtime, so nothing is counted twice, and
-  // starting late or leaving early uses the extra up.
+  // award already pays that as overtime (for being outside them, outside the
+  // span or past the spread), so nothing is counted twice. Such time inside
+  // the rostered times stays: the rostered paid hours include it. Starting
+  // late or leaving early uses the extra up. Whole minutes, so anything under
+  // half of one is rounding, never overtime.
   function pastRosteredByBreak(shift: WeekShiftInput, kind: ShiftworkKind | null, paidHours: number): number {
     if (shift.workedBreak == null || breaksPaid) return 0;
-    const outside = Math.min(windowsHours(overtimeWindowsFor(shift, kind).rosterWindows, input.jurisdiction), paidHours);
-    return Math.max(0, Math.min(shift.workedBreak.hours, paidHours - outside - shift.workedBreak.rosteredPaidHours));
+    const alreadyOvertime = overtimeWindowsFor(shift, kind).merged;
+    const outsideRoster = outsideRosterWindows(shift).flatMap(out => alreadyOvertime
+      .map(w => ({ from: Math.max(w.from, out.from), to: Math.min(w.to, out.to) }))
+      .filter(w => w.to > w.from));
+    const outside = Math.min(windowsHours(outsideRoster, input.jurisdiction), paidHours);
+    const past = Math.min(shift.workedBreak.hours, paidHours - outside - shift.workedBreak.rosteredPaidHours);
+    return past < 0.5 / 60 ? 0 : past;
   }
   const breakTriggerApplies = typeTriggers.some(t => t.kind === "workedThroughBreak");
 

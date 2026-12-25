@@ -97,7 +97,8 @@ export interface RosterCostShift {
   mealBreaks?: MealBreaksInput | null;
   // Only when the times above are clocked times and part of the roster's unpaid break was worked: how much, and the
   // shift's paid and unpaid minutes on the roster
-  workedBreak?: { minutes: number; plannedMinutes: number; rosteredPaidMinutes: number };
+  // confirmed: a manager answered that they had no meal break. Otherwise all anyone knows is that none was clocked.
+  workedBreak?: { minutes: number; plannedMinutes: number; rosteredPaidMinutes: number; confirmed: boolean };
 }
 
 export interface RosterCostInput {
@@ -279,7 +280,7 @@ function toEngineShift(shift: RosterCostShift, person: RosterCostPerson): WeekSh
       : {}),
     ...(shift.mealBreaks ? { mealBreaks: shift.mealBreaks } : {}),
     ...(shift.workedBreak
-      ? { workedBreak: { rosteredPaidHours: hours(shift.workedBreak.rosteredPaidMinutes), hours: hours(shift.workedBreak.minutes) } }
+      ? { workedBreak: { rosteredPaidHours: shift.workedBreak.rosteredPaidMinutes / 60, hours: shift.workedBreak.minutes / 60 } }
       : {}),
   };
 }

@@ -1672,7 +1672,7 @@ Researched by two independent agents (`C:\Users\dr402\eebra-research\worked-thro
 | Casual, all four | Ordinary, unless past the daily or weekly limit | Retail Table 10; Fast Food 20.4; Restaurant 11.5; Hospitality 11.4 | High |
 
 How Eebra applies it (`workedBreak` on a shift in `week-cost.ts`, the `workedThroughBreak` trigger in the award data):
-- **How much.** Only the break time worked, and only what took the shift past its rostered paid hours. Starting late or leaving early uses it up. Time outside the rostered times that is already overtime is never counted twice.
+- **How much.** Only the break time worked, and only what took the shift past its rostered paid hours. Starting late or leaving early uses it up. Time outside the rostered times that is already overtime (outside the roster, the span or the 12 hour spread) is never counted twice.
 - **Retail full time past the finish** stays as it was: not overtime for that reason alone (the Federal Court declaration reported on [2026] FCA 1893). So a day with a worked break and a late finish has only the break as overtime.
 - **Retail and Fast Food part time** come from the agreed hours, as before. If the agreed day is longer than the roster, the time up to the agreed hours is ordinary.
 - **A few minutes.** No award gives a grace period, so every whole minute counts. Seconds do not: a break is rounded up to the minute here, so 29 minutes 40 seconds is a full 30. The store's early and late window only decides whether Clock times highlights it.
@@ -1684,5 +1684,6 @@ How Eebra applies it (`workedBreak` on a shift in `week-cost.ts`, the `workedThr
 - **Restaurant 23.2(c).** The overtime sits at the end of the shift, so a next start within 8 hours is all overtime. Read strictly, a break worked mid shift need not trigger that. Never underpays.
 - **Guaranteed hours.** Overtime never counts toward a full timer's 38 or a part timer's guaranteed hours, the same as other overtime.
 - Shiftworkers' breaks are paid already, so nothing changes for them.
+- **Known gap, the night the clocks go forward.** The rostered paid hours are read off the clock face, so a shift across the change has an hour less of real work than they say and a worked break that night is ordinary. Clock times warns that such a shift can be out by up to an hour.
 
 **Audit gate.** 25 scenarios (`oracle-worked-break-scenarios.ts`, WR, WF, WS and WH) each hand costed by two agents that never saw the code (`worked-through-break\audit\`). They agreed on all 25, and the engine is within 3 cents on wages, the extra and super, with hours exact. Without the new input nothing changes, and every earlier audit figure still holds.

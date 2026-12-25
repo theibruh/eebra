@@ -2,7 +2,7 @@ import { AWARDS } from "./awards/base-rate.ts";
 import type { AwardCode } from "./awards/award-types.ts";
 import type { DecisionChoice } from "./clock-inbox.ts";
 import { momentWords, timeWords } from "./clock-inbox.ts";
-import { SAME_SHIFT_GAP_MINUTES, recordPay, type PayClockRecord, type PayDecision } from "./clock-pay.ts";
+import { SAME_SHIFT_GAP_MINUTES, realEdges, recordPay, type PayClockRecord, type PayDecision } from "./clock-pay.ts";
 import { PAID_BREAK_UNDER_MINUTES, breakWords, decisionsNeeded, earlyStartMinutes, isStaleOpen, isUnpaidBreak, lateFinishMinutes, type BreakKind, type ClockBreak, type DecisionKind } from "./clock-times.ts";
 import { localMomentIn, utcFromLocal, type StoreTimeZone } from "./kiosk.ts";
 import { addDays, isCalendarDate } from "./roster-week.ts";
@@ -187,6 +187,9 @@ export interface ShiftSibling {
 interface RunPiece extends ShiftSibling {
   start: number;
   end: number;
+  // To the second, for how long they were away between two pieces (realEdges in clock-pay.ts)
+  realStart: number;
+  realEnd: number;
   paidMinutes: number;
 }
 
@@ -199,8 +202,14 @@ function shiftRun(record: PayClockRecord, decisions: readonly PayDecision[], sib
   );
   const pieces = [{ record, decisions }, ...same].flatMap((one): RunPiece[] => {
     const pay = recordPay(one.record, one.decisions, nowMillis);
-    if (pay.status === "paid" && pay.paidMinutes > 0) return [{ ...one, start: Date.parse(pay.paidStartAt!), end: Date.parse(pay.paidEndAt!), paidMinutes: pay.paidMinutes }];
-    if (pay.status === "stillIn" && one.record !== record && !isStaleOpen(one.record, nowMillis)) return [{ ...one, start: Date.parse(one.record.inAt), end: Infinity, paidMinutes: 0 }];
+    if (pay.status === "paid" && pay.paidMinutes > 0) {
+      const [start, end] = [Date.parse(pay.paidStartAt!), Date.parse(pay.paidEndAt!)];
+      return [{ ...one, start, end, ...realEdges(one.record, start, end), paidMinutes: pay.paidMinutes }];
+    }
+    if (pay.status === "stillIn" && one.record !== record && !isStaleOpen(one.record, nowMillis)) {
+      const start = Date.parse(one.record.inAt);
+      return [{ ...one, start, end: Infinity, realStart: start, realEnd: Infinity, paidMinutes: 0 }];
+    }
     return [];
   });
   pieces.sort((left, right) => left.start - right.start);
@@ -242,16 +251,18 @@ export function mealBreakMissing(
   const shiftStart = new Date(run[0]!.start).toISOString();
   let paid = 0;
   let end = run[0]!.start;
+  let realEnd = run[0]!.realStart;
   for (const piece of run) {
     const gap = (piece.start - end) / MINUTE;
     if (gap > 0) {
-      if (countsAsMealBreak(awardCode, shiftStart, { startAt: new Date(end).toISOString(), endAt: new Date(piece.start).toISOString() })) return false;
-      if (gap < PAID_BREAK_UNDER_MINUTES) paid += gap;
+      if (countsAsMealBreak(awardCode, shiftStart, { startAt: new Date(realEnd).toISOString(), endAt: new Date(piece.realStart).toISOString() })) return false;
+      if (piece.realStart - realEnd < PAID_BREAK_UNDER_MINUTES * MINUTE) paid += gap;
     }
     const finish = Number.isFinite(piece.end) ? piece.end : nowMillis;
     if (piece.record.breaks.some((one) => countsAsMealBreak(awardCode, shiftStart, { startAt: one.startAt, endAt: one.endAt ?? new Date(finish).toISOString() }))) return false;
     paid += piece.paidMinutes;
     end = Math.max(end, finish);
+    realEnd = Math.max(realEnd, piece.realEnd);
   }
   return mealBreakNeededFor(awardCode, isShiftworker, paid) !== null;
 }
