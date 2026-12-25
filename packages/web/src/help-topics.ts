@@ -314,6 +314,14 @@ export const HELP_GROUPS: HelpGroup[] = [
         roles: ["owner"],
         also: "delete close restore",
       },
+      {
+        id: "download-records",
+        question: "How do I download all my records?",
+        answer: ["On the Records page, pick the store and a period, then press Download. You get one Excel file with a sheet each for staff, shifts, rosters, clock times and every change to them, time off, availability and publish history.", "It works for a removed store too, so you can keep a copy before deleting it for good.", "Wage costs aren't in it. Download those from Reports. Nor are kiosk PINs, which nobody can read back.", "The file holds birthdays, contact details and sick calls, so keep it somewhere safe."],
+        link: { to: "/records", label: "Open Records" },
+        roles: ["owner"],
+        also: "export backup excel accountant fair work audit copy data",
+      },
     ],
   },
   {

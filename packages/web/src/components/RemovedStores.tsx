@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { Link } from "react-router-dom";
 import { CLOCK_RECORD_WAIT_DAYS, PAY_RECORD_YEARS, storeNameMatches } from "@eebra/core/store-removal";
 import {
   ApiRejection,
@@ -223,11 +224,14 @@ export function RemovedStores({ reloadCount, onRestored }: RemovedStoresProps) {
                 </p>
                 {row.hasClockRecords && (
                   <p>
-                    Australian employers must keep time and wages records for {PAY_RECORD_YEARS} years. To save the reports
-                    first, restore the store and download them from the Reports page. Removing it again starts a new{" "}
-                    {CLOCK_RECORD_WAIT_DAYS} day wait.
+                    Australian employers must keep time and wages records for {PAY_RECORD_YEARS} years. The Records file has
+                    everyone's hours but not their pay. For the wage reports, restore the store and download them from the
+                    Reports page. Removing it again starts a new {CLOCK_RECORD_WAIT_DAYS} day wait.
                   </p>
                 )}
+                <p>
+                  <Link to={`/records?store=${encodeURIComponent(row.storeId)}`}>Download its records first</Link>
+                </p>
                 <div>
                   <label className="fieldLabel" htmlFor={`deleteStoreName-${row.storeId}`}>
                     Type {row.name} to confirm

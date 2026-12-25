@@ -1,0 +1,33 @@
+/* Records page: what to download on the left, what the file holds on the right */
+.recordsLayout {
+  display: grid;
+  grid-template-columns: minmax(0, 460px) minmax(0, 620px);
+  gap: var(--gap-md);
+  align-items: start;
+}
+.recordsLayout > .readCard { margin: 0; max-width: none; }
+.recordsAsk { display: grid; gap: var(--gap-md); }
+.recordsAsk p { margin: 0; }
+.recordsAsk .fieldHint { margin-top: var(--gap-sm); }
+.recordsAsk select { width: 100%; max-width: none; }
+.recordsGo { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gap-sm) var(--gap-md); }
+.recordsProgress:empty { display: none; }
+.recordsSheets { margin: 0; }
+.recordsSheets > div {
+  display: grid;
+  grid-template-columns: 160px minmax(0, 1fr);
+  gap: var(--gap-md);
+  padding: 10px 0;
+  border-top: 1px solid var(--border-hairline);
+}
+.recordsSheets > div:first-child { border-top: none; }
+.recordsSheets dt { font-weight: 500; }
+.recordsSheets dd { margin: 0; color: var(--text-secondary); }
+
+@media (max-width: 1024px), (pointer: coarse) and (max-width: 1400px) {
+  .recordsLayout { grid-template-columns: minmax(0, 1fr); }
+  .recordsGo .primaryButton { width: 100%; }
+}
+@media (max-width: 480px) {
+  .recordsSheets > div { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+}

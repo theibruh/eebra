@@ -1,3 +1,4 @@
+import type { StoreRecordsDays, StoreRecordsStart } from "@eebra/core/store-records";
 import type { PayrollMatch } from "@eebra/core/myob-timesheets";
 import type { ActivityKind } from "@eebra/core/activity";
 import type { AddedBy, ClockTimes, TimeCorrection, TypedTimes } from "@eebra/core/clock-corrections";
@@ -1351,6 +1352,15 @@ export interface CostReportView {
 
 export function fetchCostReport(storeId: string, from: string, weeks: number): Promise<CostReportView> {
   return callApi<CostReportView>(`/stores/${encodeURIComponent(storeId)}/reports/costs?from=${encodeURIComponent(from)}&weeks=${weeks}`);
+}
+
+// The owner's download of a store's records: what the store is now, then the dated records a few weeks at a time
+export function fetchStoreRecords(storeId: string): Promise<StoreRecordsStart> {
+  return callApi<StoreRecordsStart>(`/stores/${encodeURIComponent(storeId)}/records`);
+}
+
+export function fetchStoreRecordsDays(storeId: string, from: string, to: string): Promise<StoreRecordsDays> {
+  return callApi<StoreRecordsDays>(`/stores/${encodeURIComponent(storeId)}/records/days?from=${from}&to=${to}`);
 }
 
 // The caller's own kiosk PIN at each store they work at. Never the PIN itself.
