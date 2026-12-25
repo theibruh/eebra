@@ -137,16 +137,58 @@ export async function createCognitoLogin(email: string): Promise<string> {
 // The default Cognito sender allows about 50 emails a day until SES is set up
 export const INVITE_EMAIL_LIMIT_MESSAGE = `Eebra has sent as many invite emails as it can for now. Try again tomorrow, or contact Eebra support at ${SUPPORT_EMAIL}`;
 
-// A fresh temporary password, emailed again. Only works before they choose their own password.
-export async function resendCognitoInvite(email: string): Promise<void> {
-  await cognito.send(
-    new AdminCreateUserCommand({
-      UserPoolId: userPoolId,
-      Username: email,
-      MessageAction: "RESEND",
-      DesiredDeliveryMediums: ["EMAIL"],
-    }),
-  );
+// Each email cancels the password in the one before and uses up the daily allowance, so one person gets at most one
+// every few minutes, however often the button is pressed
+export const INVITE_WAIT_MINUTES = 5;
+export const INVITE_JUST_SENT_MESSAGE = `An invite went to them in the last ${INVITE_WAIT_MINUTES} minutes. Ask them to check their junk mail, or wait a few minutes and send it again`;
+
+// A fresh temporary password, emailed again. Only works before they choose their own password. False when one was sent
+// moments ago, and nothing is sent.
+export async function resendInvite(login: Pick<UserRecord, "orgId" | "userId" | "email">): Promise<boolean> {
+  const now = Date.now();
+  const cutoff = new Date(now - INVITE_WAIT_MINUTES * 60_000).toISOString();
+  const key = { PK: `ORG#${login.orgId}`, SK: `USER#${login.userId}` };
+  const stamp = new Date(now).toISOString();
+  try {
+    await loginDocClient.send(
+      new UpdateCommand({
+        TableName: loginTableName,
+        Key: key,
+        UpdateExpression: "SET inviteSentAt = :now",
+        // The first invite went out when the login was made
+        ConditionExpression: "attribute_exists(PK) AND createdAt < :cutoff AND (attribute_not_exists(inviteSentAt) OR inviteSentAt < :cutoff)",
+        ExpressionAttributeValues: { ":now": stamp, ":cutoff": cutoff },
+      }),
+    );
+  } catch (err) {
+    if (err instanceof ConditionalCheckFailedException) return false;
+    throw err;
+  }
+  try {
+    await cognito.send(
+      new AdminCreateUserCommand({
+        UserPoolId: userPoolId,
+        Username: login.email,
+        MessageAction: "RESEND",
+        DesiredDeliveryMediums: ["EMAIL"],
+      }),
+    );
+  } catch (err) {
+    // Nothing was sent, so nobody has to wait. If this fails too, they wait a few minutes.
+    await loginDocClient
+      .send(
+        new UpdateCommand({
+          TableName: loginTableName,
+          Key: key,
+          UpdateExpression: "REMOVE inviteSentAt",
+          ConditionExpression: "inviteSentAt = :mine",
+          ExpressionAttributeValues: { ":mine": stamp },
+        }),
+      )
+      .catch(() => undefined);
+    throw err;
+  }
+  return true;
 }
 
 // With expectedSub, only that very login is deleted. A half finished removal can be picked up days later, and by

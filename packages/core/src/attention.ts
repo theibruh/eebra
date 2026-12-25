@@ -161,7 +161,7 @@ export interface StoreAttention {
   setup: AttentionItem[];
   // Things waiting for the person to answer, such as time off requests
   requests: AttentionItem[];
-  // Changes to what people are paid, to pass on to payroll
+  // Changes to what people are paid, to pass on to payroll. Not in the total: nothing in Eebra makes them go away
   pay: AttentionItem[];
   total: number;
 }
@@ -365,6 +365,6 @@ export function collectAttention(store: AttentionStoreInput, today: string): Sto
     setup,
     requests,
     pay,
-    total: thisWeek.length + nextWeek.length + setup.length + requests.length + pay.length,
+    total: thisWeek.length + nextWeek.length + setup.length + requests.length,
   };
 }

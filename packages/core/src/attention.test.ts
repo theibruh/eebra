@@ -394,11 +394,11 @@ test("a store with staff and no clock in tablet is offered one, without counting
   assert.equal(collectAttention(none, TODAY).total, collectAttention(store(), TODAY).total);
 });
 
-test("a pay change is listed on its own and counts as a thing to do", () => {
-  const change = { staffId: "A", fullName: "Alex", date: "2026-12-18", reason: "birthday", age: 19, fromCents: 1800, toCents: 2100 } as const;
+test("a pay change is listed on its own and never counts as a problem", () => {
+  const change = { staffId: "A", fullName: "Alex", date: "2026-12-18", reason: "birthday", age: 19, fromCents: 1800, toCents: 2100, casualCents: null } as const;
   const result = collectAttention(store({ payChanges: [change, { ...change, date: TODAY }] }), TODAY);
   assert.deepEqual(result.pay.map((item) => item.kind === "payChange" && item.past), [false, true]);
-  assert.equal(result.total, 2);
+  assert.equal(result.total, collectAttention(store(), TODAY).total);
 });
 
 test("a part timer whose standing shifts reach 38 hours is named, a full timer isn't", () => {

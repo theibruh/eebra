@@ -50,6 +50,8 @@ export interface UserRecord {
   // Set by /me the first time this login gets through, which is after the person chose their
   // own password. Missing means an invited person has not signed in yet.
   firstSignedInAt?: string;
+  // When their invite was last sent again. Missing means only the first one went out
+  inviteSentAt?: string;
   // Managers only, given and taken away by the owner: they may decide their own time off, availability and clock
   // times and unlock a week, at their own stores. Missing means no.
   adminAccess?: boolean;

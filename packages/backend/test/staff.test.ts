@@ -265,6 +265,9 @@ describe("staff", () => {
       staffId = seedStaff(org, storeId, { fullName: "Pat Invite" });
     });
     const access = () => `${base}/${staffId}/access`;
+    // An invite is sent again at most once in a few minutes
+    const invitedLongAgo = () =>
+      dynamo.put({ ...dynamo.get(`ORG#${org.orgId}`, `USER#${cognito.find("pat@example.com")!.sub}`)!, createdAt: "2026-01-01T00:00:00.000Z" });
 
     it("invites a new email: creates the login, links both ways, counts it, sends one email", async () => {
       const reply = await call("POST", access(), { token, body: { email: " Pat@Example.com " } });
@@ -289,6 +292,10 @@ describe("staff", () => {
 
     it("sends the invite again before they sign in, and refuses once they have a password", async () => {
       await call("POST", access(), { token, body: { email: "pat@example.com" } });
+      const tooSoon = await call("POST", access(), { token, body: { email: "pat@example.com" } });
+      assert.equal(tooSoon.status, 409);
+      assert.match(tooSoon.body.error, /junk mail/);
+      invitedLongAgo();
       const resent = await call("POST", access(), { token, body: { email: "pat@example.com" } });
       assert.equal(resent.status, 200, resent.text);
       assert.equal(resent.body.outcome, "resent");
@@ -308,6 +315,7 @@ describe("staff", () => {
 
     it("says the same when a resend hits the limit", async () => {
       await call("POST", access(), { token, body: { email: "pat@example.com" } });
+      invitedLongAgo();
       cognito.failNext("AdminCreateUserCommand", emailLimitError());
       const reply = await call("POST", access(), { token, body: { email: "pat@example.com" } });
       assert.equal(reply.status, 429);

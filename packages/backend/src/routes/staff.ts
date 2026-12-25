@@ -58,7 +58,8 @@ import {
   readLogin,
   refusedAt,
   removeStaffAccess,
-  resendCognitoInvite,
+  INVITE_JUST_SENT_MESSAGE,
+  resendInvite,
   INVITE_EMAIL_LIMIT_MESSAGE,
   staffLinkUpdate,
   LOGIN_NOT_DELETING,
@@ -832,7 +833,10 @@ staffRouter.post("/:staffId/access", async (req, res) => {
 
     case "resend":
       try {
-        await resendCognitoInvite(email);
+        if (!(await resendInvite(plan.login))) {
+          res.status(409).json({ error: INVITE_JUST_SENT_MESSAGE });
+          return;
+        }
       } catch (err) {
         // They chose their own password but haven't opened Eebra since, so they already have access
         if (err instanceof UnsupportedUserStateException) {

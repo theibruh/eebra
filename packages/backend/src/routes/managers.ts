@@ -29,7 +29,8 @@ import {
   loginHoldOver,
   INVITE_EMAIL_LIMIT_MESSAGE,
   refusedAt,
-  resendCognitoInvite,
+  INVITE_JUST_SENT_MESSAGE,
+  resendInvite,
 } from "../staff-logins";
 
 const managerDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
@@ -466,7 +467,10 @@ managersRouter.post("/:userId/invite", async (req, res) => {
     return;
   }
   try {
-    await resendCognitoInvite(record.email);
+    if (!(await resendInvite(record))) {
+      res.status(409).json({ error: INVITE_JUST_SENT_MESSAGE });
+      return;
+    }
   } catch (err) {
     // They chose their password in the last moment
     if (err instanceof UnsupportedUserStateException) {

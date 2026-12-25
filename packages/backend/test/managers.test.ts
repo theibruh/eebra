@@ -1,6 +1,7 @@
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { UnsupportedUserStateException } from "@aws-sdk/client-cognito-identity-provider";
 import { SUPPORT_EMAIL } from "@eebra/core/constants";
 import { MANAGER_CEILING } from "@eebra/core/constants";
 import {
@@ -136,9 +137,17 @@ describe("managers", () => {
   describe("send the invite again", () => {
     const again = (userId: string) => call("POST", `/managers/${userId}/invite`, { token });
     const invite = async () => (await call("POST", "/managers", { token, body: { email: "sam@example.com", storeIds: [storeId] } })).body.manager.userId as string;
+    // As if the first invite went out this many minutes ago
+    const age = (userId: string, minutes: number, field = "createdAt") =>
+      dynamo.put({ ...dynamo.get(`ORG#${org.orgId}`, `USER#${userId}`)!, [field]: new Date(Date.now() - minutes * 60_000).toISOString() });
+    const invitedEarlier = async () => {
+      const userId = await invite();
+      age(userId, 60);
+      return userId;
+    };
 
     it("emails a new temporary password and puts it on the history", async () => {
-      const reply = await again(await invite());
+      const reply = await again(await invitedEarlier());
       assert.equal(reply.status, 200, reply.text);
       assert.deepEqual(cognito.emailsSent, [{ email: "sam@example.com", resend: false }, { email: "sam@example.com", resend: true }]);
       assert.ok(dynamo.all().some((item) => item.action === "manager.inviteResent"));
@@ -158,11 +167,33 @@ describe("managers", () => {
     });
 
     it("says when the daily email allowance is used up", async () => {
-      const userId = await invite();
+      const userId = await invitedEarlier();
       cognito.failNext("AdminCreateUserCommand", emailLimitError());
       const reply = await again(userId);
       assert.equal(reply.status, 429);
       assert.ok(reply.body.error.includes(SUPPORT_EMAIL));
+      assert.equal((await again(userId)).status, 200, "nothing was sent, so nobody has to wait");
+    });
+
+    it("sends at most one every few minutes, however often it is pressed", async () => {
+      const userId = await invite();
+      const tooSoon = await again(userId);
+      assert.equal(tooSoon.status, 409);
+      assert.match(tooSoon.body.error, /junk mail/);
+      age(userId, 60);
+      const both = await Promise.all([again(userId), again(userId)]);
+      assert.deepEqual(both.map((reply) => reply.status).sort(), [200, 409]);
+      assert.equal(cognito.emailsSent.length, 2);
+      age(userId, 6, "inviteSentAt");
+      assert.equal((await again(userId)).status, 200);
+    });
+
+    it("says so when they set their password in the last moment", async () => {
+      const userId = await invitedEarlier();
+      cognito.failNext("AdminCreateUserCommand", new UnsupportedUserStateException({ message: "x", $metadata: {} }));
+      const reply = await again(userId);
+      assert.equal(reply.status, 409);
+      assert.match(reply.body.error, /already set their password/);
     });
   });
 
