@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { formatClockTime, formatDuration } from "@eebra/core/shift-math";
+import { FULL_TIME_WEEK_MINUTES } from "@eebra/core/constants";
 import { WEEKDAY_NAMES } from "@eebra/core/roster-week";
 import type { OpeningHours, WeekdayKey } from "@eebra/core/types";
 import type { AwardCode } from "@eebra/core/awards/award-types";
@@ -29,7 +30,6 @@ interface StandingShiftsGridProps {
 const REMOVED = "removed";
 
 // A full time week under both awards we cost
-const FULL_TIME_WEEK_MINUTES = 38 * 60;
 
 function cellKey(staffId: string, dayKey: WeekdayKey): string {
   return `${staffId}|${dayKey}`;

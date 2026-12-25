@@ -3,11 +3,13 @@ import { Link } from "react-router-dom";
 import { MANAGER_CEILING } from "@eebra/core/constants";
 import { AppFrame } from "../components/AppFrame";
 import {
+  ApiRejection,
   fetchManagers,
   fetchStores,
   fetchWhoAmI,
   inviteManager,
   removeManager,
+  resendManagerInvite,
   setManagerAdminAccess,
   updateManagerStores,
   type ManagerStatus,
@@ -105,6 +107,7 @@ export function ManagersPage() {
   const [pendingRemovalId, setPendingRemovalId] = useState<string | null>(null);
   const [pendingAccessId, setPendingAccessId] = useState<string | null>(null);
   const [savingAccess, setSavingAccess] = useState(false);
+  const [resendingId, setResendingId] = useState<string | null>(null);
   const [removingId, setRemovingId] = useState<string | null>(null);
   const [cardProblem, setCardProblem] = useState<{ userId: string; message: string } | null>(null);
 
@@ -242,6 +245,27 @@ export function ManagersPage() {
       setCardProblem({ userId: row.userId, message: describeFailure(caught) });
     } finally {
       setSavingAccess(false);
+    }
+  }
+
+  async function resend(row: ManagerView) {
+    setInviteOpen(false);
+    setNotice("");
+    clearCardState();
+    setResendingId(row.userId);
+    try {
+      await resendManagerInvite(row.userId);
+      setNotice(`Invite sent again to ${row.email}. The new temporary password lasts 7 days, and the old one no longer works.`);
+    } catch (caught) {
+      setCardProblem({ userId: row.userId, message: describeFailure(caught) });
+      // They may have signed in since the page loaded: show it
+      if (caught instanceof ApiRejection && caught.statusCode === 409) {
+        await fetchManagers()
+          .then((fresh) => setManagers(sortByEmail(fresh)))
+          .catch(() => undefined);
+      }
+    } finally {
+      setResendingId(null);
     }
   }
 
@@ -515,6 +539,11 @@ export function ManagersPage() {
                         </>
                       ) : (
                         <>
+                          {row.status === "invited" && (
+                            <button type="button" className="secondaryButton" disabled={resendingId !== null} onClick={() => void resend(row)}>
+                              {resendingId === row.userId ? "Sending" : "Resend invite"}
+                            </button>
+                          )}
                           {stores.length > 0 && (
                             <button type="button" className="secondaryButton" onClick={() => startEdit(row)}>
                               Change stores
