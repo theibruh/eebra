@@ -545,6 +545,9 @@ export const activityOf = {
       ...(renamed ? { before: before.name, after: sent.name } : {}),
     };
   },
+  payrollMatchSaved(): ActivityEvent {
+    return { kind: "store", action: "store.payrollMatch", what: "changed the MYOB pay items or employee numbers used for the payroll file" };
+  },
   storeRemoved(name: string): ActivityEvent {
     return { kind: "store", action: "store.remove", what: `removed the store ${name}` };
   },
