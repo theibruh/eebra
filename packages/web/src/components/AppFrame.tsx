@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
+import { asksNothing } from "@eebra/core/clock-inbox";
 import { Wordmark } from "./Wordmark";
 import { useSession } from "../session-keeper";
 import { fetchInbox, lastInboxCount, onInboxChange, rememberInboxCount, type InboxPayload, type WhoAmIPayload } from "../api-client";
@@ -146,7 +147,7 @@ let inboxAskSeq = 0;
 // Waiting decisions, new notes that need no decision, and overstays
 function inboxCountOf(inbox: InboxPayload): number {
   // The same rule as the inbox's Waiting list: a clock time already answered has nothing left to open
-  return inbox.waitingCount + inbox.notes.filter((note) => note.unread && !note.waiting && !note.time).length + inbox.live.length;
+  return inbox.waitingCount + inbox.notes.filter((note) => note.unread && !note.resolved && asksNothing(note.kind)).length + inbox.live.length;
 }
 
 function useInboxCount(enabled: boolean): number | null {

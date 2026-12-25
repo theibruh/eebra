@@ -14,6 +14,7 @@ import {
   type InboxNote,
   type InboxPayload,
 } from "../api-client";
+import { asksNothing } from "@eebra/core/clock-inbox";
 import { OWNER_DECIDES_WORDS } from "@eebra/core/manager-access";
 import "./stores-page.css";
 import "../components/request-parts.css";
@@ -42,7 +43,7 @@ function whenWords(iso: string, timeZone: string): string {
 }
 
 // Clock time questions from the kiosk: early starts, late finishes, clock ins with no shift, forgotten clock outs,
-// missing meal breaks, kiosk lockouts, and who is still clocked in past their finish. Each answer is saved with the person's name.
+// missing and late meal breaks, kiosk lockouts, and who is still clocked in past their finish. Each answer is saved with the person's name.
 export function InboxPage() {
   const { phase, failure, profile, stores, retry } = useOwnerStores();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -117,8 +118,8 @@ export function InboxPage() {
   const live = (inbox?.live ?? []).filter((item) => !storeFilter || item.storeId === storeFilter);
   // Their own clock times stay on the list, but only the owner can answer them
   const waiting = notes.filter((note) => note.waiting && !note.ownerDecides);
-  // The Waiting list also shows a new note that needs no decision (a kiosk lockout), so it is never missed
-  const toLookAt = notes.filter((note) => note.waiting || (!note.time && newIds.has(note.noteId)));
+  // The Waiting list also shows a new note that needs no decision (a kiosk lockout, a late meal break), so it is never missed
+  const toLookAt = notes.filter((note) => note.waiting || (asksNothing(note.kind) && !note.resolved && newIds.has(note.noteId)));
   const shown = filter === "waiting" ? toLookAt : notes;
   const manyStores = stores.length > 1;
   // Waiting notes beyond what the page shows (it lists at most 200 a store)
@@ -242,7 +243,7 @@ export function InboxPage() {
           {shown.length === 0 && (
             <section className="readCard">
               <h2 className="cardTitle">{filter === "waiting" ? "Nothing waiting" : "Nothing here yet"}</h2>
-              <p>Early clock ins, late finishes, clock ins with no shift, forgotten clock outs and missing meal breaks show here for you to decide.</p>
+              <p>Early clock ins, late finishes, clock ins with no shift, forgotten clock outs and missing meal breaks show here for you to decide. You are also told here when a meal break came late or someone is locked out of the kiosk.</p>
             </section>
           )}
 
@@ -283,6 +284,8 @@ export function InboxPage() {
                       </Link>
                     </div>
                   )}
+
+                  {note.kind === "lateMealBreak" && !note.resolved && note.words.hint && <p className="fieldHint">{note.words.hint}</p>}
 
                   {note.waiting && note.ownerDecides && <p className="requestHint">{OWNER_DECIDES_WORDS}</p>}
                   {note.waiting && note.time && active === null && !note.ownerDecides && (
@@ -330,7 +333,7 @@ export function InboxPage() {
 
                   {note.time && active === null && (
                     <Link className="inboxTimesLink" to={`/times?store=${encodeURIComponent(note.storeId)}&week=${note.time.date}`}>
-                      {note.waiting ? "Open clock times" : "Open clock times to change this"}
+                      {note.waiting || asksNothing(note.kind) ? "Open clock times" : "Open clock times to change this"}
                     </Link>
                   )}
                 </li>
