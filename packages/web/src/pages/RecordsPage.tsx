@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { addDays } from "@eebra/core/roster-week";
+import { readRecordsSpans } from "@eebra/core/records-reading";
 import { PAY_RECORD_YEARS } from "@eebra/core/store-removal";
-import { recordsPeriodChoices, recordsSpans, storeRecordsXlsx, type StoreRecordsDays, type StoreRecordsStart } from "@eebra/core/store-records";
+import { recordsPeriodChoices, recordsSpans, storeRecordsXlsx, type StoreRecordsStart } from "@eebra/core/store-records";
 import { AppFrame } from "../components/AppFrame";
 import { useOwnerStores } from "../hooks/use-owner-stores";
 import { formatDay, localToday } from "../dates";
 import { fileSafe, saveFile } from "../save-file";
-import { ApiRejection, fetchRemovedStores, fetchStoreRecords, fetchStoreRecordsDays } from "../api-client";
+import { fetchEarlierRequests, fetchRemovedStores, fetchStoreRecords, fetchStoreRecordsDays } from "../api-client";
 import "./stores-page.css";
 import "../components/store-picker.css";
 import "./records-page.css";
@@ -16,6 +16,7 @@ import "./records-page.css";
 // month at a time and puts the file together itself, so nothing is stored anywhere and a big store never times out.
 
 const SHEETS: readonly (readonly [string, string])[] = [
+  ["About", "The store and its settings, such as opening hours and notice rules"],
   ["Staff", "Contact details, birthdays, level, pay details and standing shifts"],
   ["Shifts", "The shifts you pick from on the roster"],
   ["Roster", "Every rostered shift, with sick calls, cover and notes"],
@@ -23,11 +24,8 @@ const SHEETS: readonly (readonly [string, string])[] = [
   ["Clock time changes", "Every correction and answer, with who, when and why"],
   ["Time off requests", "Each request and how it was answered"],
   ["Availability", "The hours people said they can work"],
-  ["Publish history", "Each time a roster went out, what changed and who agreed"],
+  ["Publish history", "Each time a roster went out, what changed, who agreed and when a week was locked"],
 ];
-
-// Shorter than this isn't split any further when an answer is too big or too slow
-const SMALLEST_SPAN_DAYS = 7;
 
 interface StoreOption {
   storeId: string;
@@ -37,16 +35,6 @@ interface StoreOption {
 
 function describeFailure(caught: unknown): string {
   return caught instanceof Error ? caught.message : "Something went wrong.";
-}
-
-function halves(from: string, to: string): { from: string; to: string }[] {
-  const length = Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000) + 1;
-  if (length <= SMALLEST_SPAN_DAYS) return [];
-  const middle = addDays(from, Math.floor(length / 2));
-  return [
-    { from, to: addDays(middle, -1) },
-    { from: middle, to },
-  ];
 }
 
 const fullDay = (date: string) => formatDay(date, { day: "numeric", month: "short", year: "numeric" });
@@ -92,10 +80,12 @@ export function RecordsPage() {
     return () => {
       abandoned = true;
     };
-  }, [isOwner]);
+  }, [isOwner, attempt]);
 
   const options: StoreOption[] = [...stores.map(({ storeId, name }) => ({ storeId, name, removed: false })), ...(removed ?? [])];
-  const store = options.find((option) => option.storeId === chosenId) ?? options.find((option) => option.storeId === selectedStoreId) ?? options[0];
+  // A link named a store that isn't here. Never quietly offer another one's records in its place.
+  const missing = phase === "ready" && isOwner && removed !== null && chosenId !== "" && !options.some((option) => option.storeId === chosenId);
+  const store = missing ? undefined : options.find((option) => option.storeId === chosenId) ?? options.find((option) => option.storeId === selectedStoreId) ?? options[0];
   const storeId = phase === "ready" && isOwner && removed !== null ? (store?.storeId ?? "") : "";
 
   useEffect(() => {
@@ -117,19 +107,6 @@ export function RecordsPage() {
   const choices = current?.start ? recordsPeriodChoices(current.start, localToday()) : [];
   const period = choices.find((choice) => choice.id === periodId) ?? choices[0] ?? null;
 
-  // One span, halved when the answer is too big or too slow for the API
-  async function readSpan(id: string, from: string, to: string): Promise<StoreRecordsDays[]> {
-    try {
-      return [await fetchStoreRecordsDays(id, from, to)];
-    } catch (caught) {
-      const parts = halves(from, to);
-      if (!(caught instanceof ApiRejection) || caught.statusCode < 500 || parts.length === 0) throw caught;
-      const found: StoreRecordsDays[] = [];
-      for (const part of parts) found.push(...(await readSpan(id, part.from, part.to)));
-      return found;
-    }
-  }
-
   async function handleDownload() {
     if (!store || progress !== null) return;
     const mine = (run.current += 1);
@@ -144,22 +121,25 @@ export function RecordsPage() {
       const fresh = recordsPeriodChoices(start, localToday());
       const wanted = fresh.find((choice) => choice.id === periodId) ?? fresh[0] ?? null;
       const spans = wanted ? recordsSpans(wanted) : [];
-      const days: StoreRecordsDays[] = [];
-      for (const [index, span] of spans.entries()) {
-        setProgress(`Getting ${formatDay(span.to, { month: "long", year: "numeric" })}, ${index + 1} of ${spans.length}`);
-        days.push(...(await readSpan(store.storeId, span.from, span.to)));
-        if (stopped()) return;
-      }
+      const days = await readRecordsSpans(spans, {
+        read: ({ from, to }) => fetchStoreRecordsDays(store.storeId, from, to),
+        onSpan: (span, index) => setProgress(`Getting ${formatDay(span.to, { month: "long", year: "numeric" })}, ${index + 1} of ${spans.length}`),
+        stopped,
+        offline: () => !navigator.onLine,
+      });
+      if (stopped()) return;
+      const earlier = spans[0] && wanted?.id !== "all" ? await fetchEarlierRequests(store.storeId, spans[0].from) : [];
+      if (stopped()) return;
       setProgress("Making the file");
       // Lets the words show before the browser gets busy
       await new Promise((resolve) => setTimeout(resolve, 30));
       if (stopped()) return;
-      const file = storeRecordsXlsx(start, days, wanted);
+      const file = storeRecordsXlsx(start, days, wanted, earlier);
       const span = wanted ? (wanted.id === "all" ? `everything-to-${localToday()}` : `${wanted.from}-to-${wanted.to}`) : localToday();
       saveFile(`eebra-records-${fileSafe(start.store.name)}-${span}`, "xlsx", file.bytes);
       const { counts } = file;
       setNotice(
-        `Downloaded. It holds ${countWords(counts.staff, "person", "people")}, ${countWords(counts.shifts, "rostered shift", "rostered shifts")}, ${countWords(counts.clockTimes, "clock time", "clock times")} and ${countWords(counts.requests, "time off request", "time off requests")}.`,
+        `Downloaded ${start.store.name}. It holds ${countWords(counts.staff, "person", "people")}, ${countWords(counts.shifts, "rostered shift", "rostered shifts")}, ${countWords(counts.clockTimes, "clock time", "clock times")} and ${countWords(counts.requests, "time off request", "time off requests")}.`,
       );
     } catch (caught) {
       if (!stopped()) setProblem(`Nothing was downloaded. ${describeFailure(caught)}`);
@@ -204,7 +184,33 @@ export function RecordsPage() {
         </section>
       )}
 
-      {ready && !store && (
+      {ready && missing && (
+        <section className="readCard problemCard" role="alert">
+          <h2 className="cardTitle">That store couldn't be found</h2>
+          <p>{removedProblem ? `Your removed stores didn't load, and it may be one of them. ${removedProblem}` : "It may have been deleted for good."}</p>
+          <div className="recordsGo">
+            <button
+              type="button"
+              className="secondaryButton"
+              onClick={() => {
+                setRemoved(null);
+                setRemovedProblem("");
+                setAttempt((count) => count + 1);
+                retry();
+              }}
+            >
+              Try again
+            </button>
+            {options.length > 0 && (
+              <button type="button" className="secondaryButton" onClick={() => setChosenId("")}>
+                Choose another store
+              </button>
+            )}
+          </div>
+        </section>
+      )}
+
+      {ready && !store && !missing && (
         <section className="readCard">
           <h2 className="cardTitle">No stores yet</h2>
           <p>

@@ -1,4 +1,4 @@
-import type { StoreRecordsDays, StoreRecordsStart } from "@eebra/core/store-records";
+import type { RecordsEarlierRequests, RecordsRequest, StoreRecordsDays, StoreRecordsStart } from "@eebra/core/store-records";
 import type { PayrollMatch } from "@eebra/core/myob-timesheets";
 import type { ActivityKind } from "@eebra/core/activity";
 import type { AddedBy, ClockTimes, TimeCorrection, TypedTimes } from "@eebra/core/clock-corrections";
@@ -1361,6 +1361,11 @@ export function fetchStoreRecords(storeId: string): Promise<StoreRecordsStart> {
 
 export function fetchStoreRecordsDays(storeId: string, from: string, to: string): Promise<StoreRecordsDays> {
   return callApi<StoreRecordsDays>(`/stores/${encodeURIComponent(storeId)}/records/days?from=${from}&to=${to}`);
+}
+
+// Time off that began before the day and runs into it
+export async function fetchEarlierRequests(storeId: string, from: string): Promise<RecordsRequest[]> {
+  return (await callApi<RecordsEarlierRequests>(`/stores/${encodeURIComponent(storeId)}/records/earlier-requests?from=${from}`)).requests;
 }
 
 // The caller's own kiosk PIN at each store they work at. Never the PIN itself.
