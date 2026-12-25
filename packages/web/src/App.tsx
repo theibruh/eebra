@@ -31,6 +31,7 @@ import {
   StaffPage,
   StoresPage,
   TimesPage,
+  loadOwnPages,
   loadTeamPages,
 } from "./lazy-pages";
 
@@ -62,6 +63,12 @@ function TeamOnly({ children }: { children: ReactElement }) {
   }, []);
   if (verdict === "checking") return <p className="bootNote">Loading</p>;
   if (verdict === "staff") return <Navigate to="/my" replace />;
+  return children;
+}
+
+// Someone's own pages, for staff and for managers who work shifts
+function OwnPages({ children }: { children: ReactElement }) {
+  useEffect(loadOwnPages, []);
   return children;
 }
 
@@ -100,9 +107,9 @@ export function App() {
       <Route path="/reports" element={<MembersOnly><TeamOnly><ReportsPage /></TeamOnly></MembersOnly>} />
       <Route path="/records" element={<MembersOnly><TeamOnly><RecordsPage /></TeamOnly></MembersOnly>} />
       <Route path="/managers" element={<MembersOnly><TeamOnly><ManagersPage /></TeamOnly></MembersOnly>} />
-      <Route path="/my" element={<MembersOnly><MyShiftsPage /></MembersOnly>} />
-      <Route path="/my/requests" element={<MembersOnly><MyRequestsPage /></MembersOnly>} />
-      <Route path="/my/availability" element={<MembersOnly><MyAvailabilityPage /></MembersOnly>} />
+      <Route path="/my" element={<MembersOnly><OwnPages><MyShiftsPage /></OwnPages></MembersOnly>} />
+      <Route path="/my/requests" element={<MembersOnly><OwnPages><MyRequestsPage /></OwnPages></MembersOnly>} />
+      <Route path="/my/availability" element={<MembersOnly><OwnPages><MyAvailabilityPage /></OwnPages></MembersOnly>} />
       <Route path="/help" element={<MembersOnly><HelpPage /></MembersOnly>} />
       <Route path="/settings" element={<MembersOnly><SettingsPage /></MembersOnly>} />
       <Route path="*" element={<Navigate to="/" replace />} />

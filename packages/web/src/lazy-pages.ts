@@ -1,4 +1,4 @@
-import { lazy, type ComponentType } from "react";
+import { createElement, lazy, type ComponentType } from "react";
 
 // Each page is a file of its own, loaded when it is first opened, so someone checking their shifts on a phone never
 // waits for the award data and the roster grid. A page that is loaded stays loaded.
@@ -30,30 +30,78 @@ const loadMyAvailabilityPage: Load = () => import("./pages/MyAvailabilityPage").
 const loadHelpPage: Load = () => import("./pages/HelpPage").then((file) => ({ default: file.HelpPage }));
 const loadSettingsPage: Load = () => import("./pages/SettingsPage").then((file) => ({ default: file.SettingsPage }));
 
-export const KioskPage = lazy(loadKioskPage);
-export const LoginPage = lazy(loadLoginPage);
-export const SignupPage = lazy(loadSignupPage);
-export const ForgotPasswordPage = lazy(loadForgotPasswordPage);
-export const ConfirmPage = lazy(loadConfirmPage);
-export const DashboardPage = lazy(loadDashboardPage);
-export const StoresPage = lazy(loadStoresPage);
-export const StaffPage = lazy(loadStaffPage);
-export const RosterPage = lazy(loadRosterPage);
-export const ShiftTemplatesPage = lazy(loadShiftTemplatesPage);
-export const RequestsPage = lazy(loadRequestsPage);
-export const AvailabilityPage = lazy(loadAvailabilityPage);
-export const InboxPage = lazy(loadInboxPage);
-export const TimesPage = lazy(loadTimesPage);
-export const KiosksPage = lazy(loadKiosksPage);
-export const ActivityPage = lazy(loadActivityPage);
-export const ReportsPage = lazy(loadReportsPage);
-export const RecordsPage = lazy(loadRecordsPage);
-export const ManagersPage = lazy(loadManagersPage);
-export const MyShiftsPage = lazy(loadMyShiftsPage);
-export const MyRequestsPage = lazy(loadMyRequestsPage);
-export const MyAvailabilityPage = lazy(loadMyAvailabilityPage);
-export const HelpPage = lazy(loadHelpPage);
-export const SettingsPage = lazy(loadSettingsPage);
+// A page's file couldn't be fetched, which is the connection or an update of Eebra, never a fault in the page
+export class PageFileProblem extends Error {
+  override name = "PageFileProblem";
+}
+
+// Pages someone is waiting for right now, for the "Opening" line (components/PageLoader.tsx)
+let opening = 0;
+const watchers = new Set<() => void>();
+const tellWatchers = () => watchers.forEach((watcher) => watcher());
+export const openingPages = {
+  watch(watcher: () => void): () => void {
+    watchers.add(watcher);
+    return () => watchers.delete(watcher);
+  },
+  count: () => opening,
+};
+
+const resets = new Set<() => void>();
+// React keeps a failed page failed for good. This gives those pages a fresh start, so opening one again asks again.
+export function retryFailedPages(): void {
+  resets.forEach((reset) => reset());
+  resets.clear();
+}
+
+function page(load: Load): ComponentType {
+  const fresh = () =>
+    lazy(async () => {
+      opening += 1;
+      // Not while React is still drawing
+      queueMicrotask(tellWatchers);
+      try {
+        return await load();
+      } catch (cause) {
+        resets.add(() => {
+          shown = fresh();
+        });
+        throw new PageFileProblem("A page's file didn't load", { cause });
+      } finally {
+        opening -= 1;
+        tellWatchers();
+      }
+    });
+  let shown = fresh();
+  return function Page() {
+    return createElement(shown);
+  };
+}
+
+export const KioskPage = page(loadKioskPage);
+export const LoginPage = page(loadLoginPage);
+export const SignupPage = page(loadSignupPage);
+export const ForgotPasswordPage = page(loadForgotPasswordPage);
+export const ConfirmPage = page(loadConfirmPage);
+export const DashboardPage = page(loadDashboardPage);
+export const StoresPage = page(loadStoresPage);
+export const StaffPage = page(loadStaffPage);
+export const RosterPage = page(loadRosterPage);
+export const ShiftTemplatesPage = page(loadShiftTemplatesPage);
+export const RequestsPage = page(loadRequestsPage);
+export const AvailabilityPage = page(loadAvailabilityPage);
+export const InboxPage = page(loadInboxPage);
+export const TimesPage = page(loadTimesPage);
+export const KiosksPage = page(loadKiosksPage);
+export const ActivityPage = page(loadActivityPage);
+export const ReportsPage = page(loadReportsPage);
+export const RecordsPage = page(loadRecordsPage);
+export const ManagersPage = page(loadManagersPage);
+export const MyShiftsPage = page(loadMyShiftsPage);
+export const MyRequestsPage = page(loadMyRequestsPage);
+export const MyAvailabilityPage = page(loadMyAvailabilityPage);
+export const HelpPage = page(loadHelpPage);
+export const SettingsPage = page(loadSettingsPage);
 
 const LOADERS: Record<string, Load> = {
   "/kiosk": loadKioskPage,
@@ -87,24 +135,44 @@ function quietly(load: Load): void {
   load().catch(() => undefined);
 }
 
-// Starts on the page in the address before anything else, so it loads beside the sign in check and not after it
+// Starts on the page in the address before anything else, so it loads beside the sign in check and not after it.
+// Someone who isn't signed in here is about to be sent to sign in, so that page is fetched instead.
 export function loadFirstPage(pathname: string): void {
-  const load = LOADERS[pathname];
+  const load = OPEN_TO_ALL.has(pathname) || signedInHere() ? LOADERS[pathname] : loadLoginPage;
   if (load) quietly(load);
+}
+
+const OPEN_TO_ALL: ReadonlySet<string> = new Set(["/kiosk", "/login", "/signup", "/forgot-password", "/confirm"]);
+
+// Only a guess for what to fetch first, from what the sign in library keeps in this browser. SessionKeeper decides.
+function signedInHere(): boolean {
+  try {
+    return Object.keys(localStorage).some((key) => key.endsWith(".LastAuthUser"));
+  } catch {
+    return false;
+  }
 }
 
 // How long after the first page is up the others are fetched, so they never compete with what someone is waiting for
 const LOAD_AHEAD_MS = 2500;
-let loadedAhead = false;
+const loadedAhead = new Set<Load>();
+
+function loadAhead(loads: readonly Load[]): void {
+  const connection = (navigator as { connection?: { saveData?: boolean } }).connection;
+  if (connection?.saveData) return;
+  const fresh = loads.filter((load) => !loadedAhead.has(load));
+  if (fresh.length === 0) return;
+  fresh.forEach((load) => loadedAhead.add(load));
+  window.setTimeout(() => fresh.forEach(quietly), LOAD_AHEAD_MS);
+}
 
 // The pages an owner or manager opens all day, fetched in the background once: every tap after that is instant, and an
 // update of Eebra can't take a page away from a tab that was already open. Skipped when the phone is saving data.
 export function loadTeamPages(): void {
-  if (loadedAhead) return;
-  loadedAhead = true;
-  const connection = (navigator as { connection?: { saveData?: boolean } }).connection;
-  if (connection?.saveData) return;
-  window.setTimeout(() => {
-    for (const load of [loadRosterPage, loadStaffPage, loadShiftTemplatesPage, loadTimesPage, loadInboxPage, loadRequestsPage, loadAvailabilityPage, loadReportsPage, loadStoresPage, loadDashboardPage]) quietly(load);
-  }, LOAD_AHEAD_MS);
+  loadAhead([loadRosterPage, loadStaffPage, loadShiftTemplatesPage, loadTimesPage, loadInboxPage, loadRequestsPage, loadAvailabilityPage, loadReportsPage, loadStoresPage, loadDashboardPage, loadHelpPage, loadSettingsPage]);
+}
+
+// The same for someone's own pages, all small and none with award data
+export function loadOwnPages(): void {
+  loadAhead([loadMyShiftsPage, loadMyRequestsPage, loadMyAvailabilityPage, loadHelpPage, loadSettingsPage]);
 }

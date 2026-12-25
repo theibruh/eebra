@@ -29,7 +29,8 @@ self.addEventListener("activate", (event) => {
 async function keepPage(reply) {
   const shelf = await caches.open(SHELF);
   const html = await reply.clone().text();
-  const wanted = [...html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)].map((match) => match[1]);
+  // What the page loads itself, and the kiosk's other files listed in its "kiosk-files" tag (see vite.config.ts)
+  const wanted = [...new Set(html.match(/\/assets\/[^"\s]+/g) ?? [])];
   if (wanted.length === 0) return;
   for (const path of wanted) if (!(await shelf.match(path, ANY))) await shelf.add(path);
   await shelf.put(PAGE, reply);
