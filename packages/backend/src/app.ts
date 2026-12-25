@@ -22,6 +22,7 @@ import { clockTimesRouter, inboxRouter } from "./routes/inbox";
 import { myTimesRouter, storeTimesRouter } from "./routes/times";
 import { clockCorrectionsRouter } from "./routes/clock-corrections";
 import { payrollMatchRouter } from "./routes/payroll-match";
+import { recordsRouter } from "./routes/records";
 import { reportsRouter } from "./routes/reports";
 import { isClashOnly } from "./activity-log";
 import { authGuard } from "./middleware/auth-guard";
@@ -64,6 +65,8 @@ eebraApp.use("/stores/:storeId/pins", authGuard, kioskPinsRouter);
 // The week view has the store gate on its own route and hands anything else on to the decision route
 eebraApp.use("/stores/:storeId/times", authGuard, storeTimesRouter, clockTimesRouter, clockCorrectionsRouter);
 eebraApp.use("/stores/:storeId/reports", authGuard, reportsRouter);
+// Owner only, with its own gate: it also works on a removed store
+eebraApp.use("/stores/:storeId/records", authGuard, recordsRouter);
 eebraApp.use("/stores/:storeId/payroll-match", authGuard, payrollMatchRouter);
 eebraApp.use("/stores", authGuard, removedStoresRouter, storesRouter);
 

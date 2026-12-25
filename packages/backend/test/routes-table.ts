@@ -54,6 +54,9 @@ export function allRoutes(w: World): Route[] {
     // Records outside the caller's stores are filtered out, not refused (activity.test.ts covers it)
     { label: "GET /activity", method: "GET", path: "/activity", kind: "team" },
     // Removing, restoring and deleting for good (removed-stores.test.ts covers what they do)
+    // The owner's download, on removed stores too (records.test.ts covers what it holds)
+    { label: "GET /stores/:id/records", method: "GET", path: `${a1}/records`, kind: "ownerOnly" },
+    { label: "GET /stores/:id/records/days", method: "GET", path: `${a1}/records/days?from=${ids.week}&to=${ids.week}`, kind: "ownerOnly" },
     { label: "GET /stores/removed", method: "GET", path: "/stores/removed", kind: "ownerOnly" },
     { label: "POST /stores/:id/remove", method: "POST", path: `${a1}/remove`, body: {}, kind: "ownerOnly" },
     { label: "POST /stores/:id/restore", method: "POST", path: `${a1}/restore`, body: {}, kind: "ownerOnly" },
