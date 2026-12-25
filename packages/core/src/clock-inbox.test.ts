@@ -148,3 +148,15 @@ test("day words and time keys", () => {
   assert.equal(readTimeKey("2026-13-22", id, id, ID), null);
   assert.equal(readTimeKey("2026-12-22", "x", id, ID), null);
 });
+
+test("a late meal break says when it was due, what it costs and how to avoid it, and asks nothing", () => {
+  const fields = { kind: "lateMealBreak" as const, needsDecision: false, inAt: at("2026-12-22", "09:00"), extraFromAt: at("2026-12-22", "15:00"), breakAt: at("2026-12-22", "15:40"), extraPercent: 50, minutes: 40 };
+  const words = noteWords(note(fields), 933);
+  assert.equal(words.title, "Sam's meal break came 40 minutes late");
+  assert.equal(words.detail, "Started work 9:00am Tue 22 Dec and went on break at 3:40pm. The award says by 3:00pm, so the time from 3:00pm until the break pays an extra 50%, about $9.33 more");
+  assert.equal(words.hint, "Nothing to do, it's already in your wage estimate. To avoid it next time, start the meal break within 6 hours of starting work.");
+  assert.equal(words.question, null);
+  assert.deepEqual(words.choices, []);
+  // Without an amount it still reads as a whole sentence
+  assert.match(noteWords(note(fields)).detail, /pays an extra 50%$/);
+});

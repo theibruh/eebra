@@ -276,6 +276,63 @@ export function mealBreakExtraFrom(awardCode: AwardCode | null, startAt: string,
   return from < Date.parse(endAt) ? { at: new Date(from).toISOString(), percent: rules.extraPercent } : null;
 }
 
+export interface LateMealBreak {
+  // When the shift's pay starts, when the award wanted the break by, and when it started, to the minute
+  startAt: string;
+  dueAt: string;
+  breakAt: string;
+  minutes: number;
+  percent: number;
+}
+
+// A finished shift whose meal break came later than the award allows, read the way the wage engine reads it
+// (addMealBreakPenalty in week-cost.ts, for the breaks clock-pay.ts hands it). Null when the break was in time, there
+// was none (that is the No meal break question), the award pays no extra, or this isn't the shift's last record.
+export function lateMealBreakOf(
+  record: PayClockRecord,
+  decisions: readonly PayDecision[],
+  awardCode: AwardCode | null,
+  nowMillis: number,
+  siblings: readonly ShiftSibling[] = [],
+): LateMealBreak | null {
+  const award = awardOf(awardCode);
+  const rules = award?.breaks.lateMealBreakPenalty;
+  if (!award || !rules) return null;
+  const run = shiftRun(record, decisions, siblings, nowMillis);
+  if (run.length === 0 || run[run.length - 1]!.record !== record || !Number.isFinite(run[run.length - 1]!.end)) return null;
+  // Offered and declined: no extra is owed
+  if (run.some((piece) => piece.decisions.some((made) => made.timeId === piece.record.timeId && made.kind === "noMealBreak" && made.choice === "declined"))) return null;
+  const start = run[0]!.start;
+  let paid = 0;
+  let end = start;
+  let realEnd = run[0]!.realStart;
+  const breaks: { at: number; minutes: number }[] = [];
+  for (const piece of run) {
+    const gap = piece.start - end;
+    if (gap > 0) {
+      const away = piece.realStart - realEnd;
+      breaks.push({ at: end, minutes: Math.floor(away / MINUTE) });
+      if (away < PAID_BREAK_UNDER_MINUTES * MINUTE) paid += gap / MINUTE;
+    }
+    for (const one of piece.record.breaks) {
+      const from = Date.parse(one.startAt);
+      if (from < piece.start || from >= piece.end) continue;
+      const to = one.endAt ? Date.parse(one.endAt) : piece.end;
+      breaks.push({ at: Math.floor(from / MINUTE) * MINUTE, minutes: Math.floor((to - from) / MINUTE) });
+    }
+    paid += piece.paidMinutes;
+    end = Math.max(end, piece.end);
+    realEnd = Math.max(realEnd, piece.realEnd);
+  }
+  if (rules.onlyShiftsOverHours !== null && paid <= rules.onlyShiftsOverHours * 60) return null;
+  const opensAt = start + rules.notBeforeHours * HOUR;
+  const dueAt = start + rules.afterHours * HOUR;
+  const first = breaks.sort((left, right) => left.at - right.at).find((one) => one.minutes >= award.breaks.mealBreakMinMinutes && one.at >= opensAt);
+  if (!first || first.at <= dueAt) return null;
+  const iso = (millis: number) => new Date(millis).toISOString();
+  return { startAt: iso(start), dueAt: iso(dueAt), breakAt: iso(first.at), minutes: (first.at - dueAt) / MINUTE, percent: rules.extraPercent };
+}
+
 // ---------------------------------------------------------------- what needs a decision
 
 // Every question a finished record raises for the times in force. A record a manager added raises none about its start,
