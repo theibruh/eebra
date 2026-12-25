@@ -229,7 +229,7 @@ No new AWS resources and no new IAM permissions: it reuses `AdminCreateUser`, `A
 
 ### Standing shifts
 
-Each staff member can have a usual week: a shift template for each weekday, or none. A roster week is only filled from it when someone presses "Fill standing shifts". Loading a week never writes anything.
+Each staff member can have a usual week: a shift template for each weekday, or none. A roster week is only filled from it when someone presses "Fill the week" and picks Standing shifts. Loading a week never writes anything.
 
 ```
  BROWSER                              AWS ap-southeast-2
@@ -259,6 +259,10 @@ Each staff member can have a usual week: a shift template for each weekday, or n
 7. The Standing shifts tab loads `GET /stores/:storeId/availability` and marks each usual shift outside the approved availability in force today, or outside an approved change that starts later (`standingAvailabilityNotes`). Red for Restaurant and Hospitality part timers, amber for everyone else.
 
 No new AWS resources. A fill is one Lambda run with at most one write per person per day.
+
+**Copying last week (26 Dec 2026).** The same button and route: `{ today, from: "lastWeek" }` (missing `from` means `"standing"`). `planLastWeekCopy` turns the week before into a pattern per person and runs `planStandingFill` on it, so the skips and reasons are the same, plus `wasCover` (a shift taken for someone away, not copied; the away person's own shift is) and `leftStaff`. Shifts go in by template, with the times it has now. The preview runs in the browser from `nearbyShifts`, which now carry `templateId` and `coversStaffId`.
+
+**Printing (26 Dec 2026).** `components/RosterPrint.tsx` holds a hidden page that replaces everything else on paper: names, days and times only. It prints the published copy once there is one, so the wall matches what staff see, and says Draft before that. Browser only, nothing stored.
 
 ### Roster wage costs
 

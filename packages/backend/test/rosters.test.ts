@@ -412,6 +412,60 @@ describe("rosters", () => {
     });
   });
 
+  describe("fill from the week before", () => {
+    const nextWeek = () => addDaysTo(futureWeek, 7);
+    const copyWeek = (from: unknown = "lastWeek") => call("POST", `${week(nextWeek())}/fill`, { token, body: { today: today(), from } });
+
+    it("copies last week's shifts to the same weekdays, and says so in the history", async () => {
+      await assign(futureWeek, addDaysTo(futureWeek, 1), lateTemplate);
+      await assign(futureWeek, addDaysTo(futureWeek, 3));
+      const shown = await call("GET", week(nextWeek()), { token });
+      const nearby = shown.body.nearbyShifts.find((shift: { date: string }) => shift.date === addDaysTo(futureWeek, 1));
+      assert.equal(nearby.templateId, lateTemplate);
+      assert.equal(nearby.coversStaffId, null);
+      const reply = await copyWeek();
+      assert.equal(reply.status, 200, reply.text);
+      assert.deepEqual(reply.body.added.map((shift: { date: string }) => shift.date).sort(), [addDaysTo(nextWeek(), 1), addDaysTo(nextWeek(), 3)]);
+      const copied = dynamo.get(`STORE#${storeId}`, `ROSTER#${nextWeek()}#SHIFT#${addDaysTo(nextWeek(), 1)}#${staffId}`)!;
+      assert.equal(copied.templateName, "Late");
+      assert.ok(dynamo.all().some((item) => item.action === "roster.fill" && String(item.what).includes("from the week before")));
+      const again = await copyWeek();
+      assert.deepEqual([again.body.added.length, again.body.skipped.length], [0, 2], "nothing is replaced");
+    });
+
+    it("leaves a sick call and its cover behind", async () => {
+      const date = addDaysTo(futureWeek, 2);
+      await assign(futureWeek, date);
+      const key = `ROSTER#${futureWeek}#SHIFT#${date}#${staffId}`;
+      const saved = dynamo.get(`STORE#${storeId}`, key)!;
+      dynamo.put({ ...saved, absence: { reason: "sick", paidLeave: true, note: "flu", markedAt: "2026-01-01T00:00:00.000Z", markedByEmail: "x@example.com" }, coversStaffId: undefined });
+      const reply = await copyWeek();
+      assert.equal(reply.body.added.length, 1, "the sick person's own shift comes along");
+      const copied = dynamo.get(`STORE#${storeId}`, `ROSTER#${nextWeek()}#SHIFT#${addDaysTo(date, 7)}#${staffId}`)!;
+      assert.equal(copied.absence, undefined);
+      dynamo.put({ ...saved, coversStaffId: "01J00000000000000000000B0B" });
+      dynamo.remove(`STORE#${storeId}`, String(copied.SK));
+      const cover = await copyWeek();
+      assert.deepEqual([cover.body.added.length, cover.body.skipped[0].reason], [0, "wasCover"]);
+    });
+
+    it("refuses a locked week, and works when the store's week starts on a Thursday", async () => {
+      await assign(futureWeek, addDaysTo(futureWeek, 1));
+      await assign(nextWeek(), nextWeek());
+      dynamo.put({ ...header(nextWeek())!, status: "locked" });
+      assert.equal((await copyWeek()).status, 409);
+      dynamo.put({ ...dynamo.get(`ORG#${org.orgId}`, `STORE#${storeId}`)!, weekStartDay: 4 });
+      const thursday = addDaysTo(futureWeek, 17);
+      await assign(thursday, addDaysTo(thursday, 5));
+      const reply = await call("POST", `${week(addDaysTo(thursday, 7))}/fill`, { token, body: { today: today(), from: "lastWeek" } });
+      assert.deepEqual(reply.body.added.map((shift: { date: string }) => shift.date), [addDaysTo(thursday, 12)]);
+    });
+
+    it("refuses a source it doesn't know", async () => {
+      for (const from of ["nextWeek", 5, {}, "constructor"]) assert.equal((await copyWeek(from)).status, 400);
+    });
+  });
+
   describe("fill from standing shifts", () => {
     const fill = (weekStart: string, body: unknown = { today: today() }) => call("POST", `${week(weekStart)}/fill`, { token, body });
     beforeEach(() => {

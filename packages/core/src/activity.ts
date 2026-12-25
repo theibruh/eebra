@@ -449,8 +449,8 @@ export const activityOf = {
     if (marks.covering === false) parts.push("took the cover label off {whose} shift");
     return { kind: "roster", action: "roster.mark", what: `${parts.join(", ")}, ${activityDay(date, at)}`, about: person };
   },
-  weekFilled(weekStart: string, planned: number, at: string): ActivityEvent {
-    return { kind: "roster", action: "roster.fill", what: `filled ${weekWords(weekStart, at)} from usual shifts, ${countOf(planned, "shift", "shifts")}` };
+  weekFilled(weekStart: string, planned: number, at: string, from: "standing" | "lastWeek"): ActivityEvent {
+    return { kind: "roster", action: "roster.fill", what: `filled ${weekWords(weekStart, at)} from ${from === "standing" ? "usual shifts" : "the week before"}, ${countOf(planned, "shift", "shifts")}` };
   },
   weekFillShort(weekStart: string, added: number, planned: number, at: string): ActivityEvent {
     return {

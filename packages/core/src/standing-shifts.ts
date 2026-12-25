@@ -2,7 +2,7 @@
 // Pure, so the fill route and the browser use the same rules, and it is unit tested.
 import { WEEKDAY_KEYS, type OpeningHours, type StandingShifts, type WeekdayKey } from "./types.ts";
 import type { AwardCode } from "./awards/award-types.ts";
-import { isoWeekday, weekDates } from "./roster-week.ts";
+import { addDays, isoWeekday, weekDates } from "./roster-week.ts";
 import {
   personRules,
   placementBlock,
@@ -48,6 +48,7 @@ export function weekdayKeyOf(calendarDate: string): WeekdayKey {
 // overlap: it would run into another of their own shifts, such as one past midnight.
 // maxHours: it would take them past their max weekly hours.
 // rosterRule: it would break a roster rule the award says must not be broken, or make a broken one worse.
+// Only when copying last week: wasCover, a shift taken for someone who was away, and leftStaff, someone since removed.
 export type FillSkipReason =
   | "past"
   | "closed"
@@ -60,7 +61,9 @@ export type FillSkipReason =
   | "outsideAvailability"
   | "overlap"
   | "maxHours"
-  | "rosterRule";
+  | "rosterRule"
+  | "wasCover"
+  | "leftStaff";
 
 export interface PlannedShift {
   date: string;
@@ -188,6 +191,42 @@ export function planStandingFill(input: StandingFillInput): { add: PlannedShift[
   return { add, skipped };
 }
 
+// Where a fill takes its shifts from
+export const FILL_SOURCES = ["standing", "lastWeek"] as const;
+export type FillSource = (typeof FILL_SOURCES)[number];
+
+export interface LastWeekShift {
+  staffId: string;
+  date: string;
+  templateId: string;
+  // On a cover shift, the person it was for
+  coversStaffId?: string | null;
+}
+
+// Copies the week before into this one, on the same weekdays and by the same rules as a fill from standing shifts.
+// Someone who called in sick keeps their shift, and the person who covered for them doesn't get it again. The shifts
+// are copied by template, so one whose times were changed since goes in with today's times.
+export function planLastWeekCopy(
+  input: Omit<StandingFillInput, "people"> & { people: readonly PlacementPerson[]; lastWeek: readonly LastWeekShift[] },
+): { add: PlannedShift[]; skipped: SkippedShift[] } {
+  const firstDay = addDays(input.weekStart, -7);
+  const patterns = new Map(input.people.map((person) => [person.staffId, emptyStandingShifts()]));
+  const setAside: SkippedShift[] = [];
+  const taken = new Set(input.shifts.map((shift) => `${shift.date}|${shift.staffId}`));
+  for (const shift of input.lastWeek) {
+    if (shift.date < firstDay || shift.date >= input.weekStart) continue;
+    const pattern = patterns.get(shift.staffId);
+    const date = addDays(shift.date, 7);
+    if (pattern && !shift.coversStaffId) {
+      pattern[weekdayKeyOf(shift.date)] = shift.templateId;
+    } else if (date > input.today && !taken.has(`${date}|${shift.staffId}`)) {
+      setAside.push({ date, staffId: shift.staffId, templateId: shift.templateId, reason: pattern ? "wasCover" : "leftStaff" });
+    }
+  }
+  const plan = planStandingFill({ ...input, people: input.people.map((person) => ({ ...person, standingShifts: patterns.get(person.staffId) })) });
+  return { add: plan.add, skipped: [...plan.skipped, ...setAside] };
+}
+
 // How each reason reads after a count, such as "2 on approved time off"
 const FILL_SKIP_COUNT_WORDS: Record<FillSkipReason, string> = {
   past: "on a day already past",
@@ -202,6 +241,8 @@ const FILL_SKIP_COUNT_WORDS: Record<FillSkipReason, string> = {
   overlap: "overlapping another of the person's shifts",
   maxHours: "past the person's max weekly hours",
   rosterRule: "that would break a roster rule",
+  wasCover: "that covered for someone away",
+  leftStaff: "for someone no longer on the Staff list",
 };
 
 // Why one person's shift was skipped, to follow their name and day
@@ -210,7 +251,7 @@ const FILL_SKIP_WORDS: Record<FillSkipReason, string> = {
   closed: "the store is closed",
   filled: "already has a shift",
   today: "today is already under way, so add it by hand if you need it",
-  templateRemoved: "their usual shift was deleted",
+  templateRemoved: "that shift was deleted from the Shifts page",
   dayOff: "it's their rostered day off",
   timeOff: "on approved time off",
   timeOffWaiting: "asked for time off, not answered yet",
@@ -218,6 +259,8 @@ const FILL_SKIP_WORDS: Record<FillSkipReason, string> = {
   overlap: "it would overlap another of their shifts",
   maxHours: "it would take them past their max weekly hours",
   rosterRule: "it would break a roster rule",
+  wasCover: "they were covering for someone who was away",
+  leftStaff: "not on the Staff list any more",
 };
 
 // "1 already filled, 1 on a closed day", in the order the reasons first come up

@@ -10,7 +10,7 @@ import type { RequestKind, RequestOverride, RequestStatus, TimeOffItem } from "@
 import { fetchAuthSession } from "aws-amplify/auth";
 import type { EmploymentType, OpeningHours, PublishedCopy, RosterStatus, StandingShifts } from "@eebra/core/types";
 import type { RosteredShift, RosteredWeekInfo } from "@eebra/core/rostered-side";
-import type { SkippedShift } from "@eebra/core/standing-shifts";
+import type { FillSource, SkippedShift } from "@eebra/core/standing-shifts";
 import type { AttentionStoreInput } from "@eebra/core/attention";
 import type { BreakKind, ClockAction } from "@eebra/core/clock-times";
 import type { BreakLengths } from "@eebra/core/kiosk-countdown";
@@ -513,6 +513,9 @@ export interface NearbyShiftView {
   noSchoolToday: boolean;
   dayOffMoved: boolean;
   absence: { reason: AbsenceReason; paidLeave: boolean } | null;
+  // To copy last week into this one
+  templateId: string;
+  coversStaffId: string | null;
 }
 
 // Where a roster week is in its life. Status is null until the first shift is added or the week is published.
@@ -744,9 +747,9 @@ export interface RosterFillResult {
   skipped: SkippedShift[];
 }
 
-// Copies standing shifts into the week's empty cells. today is the browser's date, so past days are skipped.
-export function fillRosterWeek(storeId: string, weekStart: string, today: string): Promise<RosterFillResult> {
-  return callApi<RosterFillResult>(`${rosterRoute(storeId, weekStart)}/fill`, "POST", { today });
+// Copies standing shifts, or last week's roster, into the week's empty cells. today is the browser's date, so past days are skipped.
+export function fillRosterWeek(storeId: string, weekStart: string, today: string, from: FillSource): Promise<RosterFillResult> {
+  return callApi<RosterFillResult>(`${rosterRoute(storeId, weekStart)}/fill`, "POST", { today, from });
 }
 
 export interface AttentionPayload {
