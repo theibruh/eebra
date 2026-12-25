@@ -381,6 +381,23 @@ describe("clock time inbox and decisions", () => {
     assert.equal(made.status, 201, made.text);
   });
 
+  it("lists every waiting note when the database hands them back a few at a time, and stops at the newest 50 answered ones", async () => {
+    await earlyClockIn();
+    const first = notes()[0]!;
+    const copy = (index: number, fields: Record<string, unknown>) => {
+      const createdAt = new Date(Date.now() - (index + 1) * MINUTE).toISOString();
+      const noteId = `01AAAAAAAAAAAAAAAAAAAAAA${String(index).padStart(2, "0")}`;
+      dynamo.put({ ...first, SK: `NOTE#${createdAt}#${noteId}`, noteId, createdAt, ...fields });
+    };
+    // The practice database gives 7 items a page
+    for (let index = 0; index < 13; index += 1) copy(index, { GSI1SK: `x${index}` });
+    const read = await call("GET", "/inbox", { token: world.a.owner.token });
+    assert.equal(read.body.notes.length, 14);
+    assert.equal(read.body.waitingCount, 14);
+    for (let index = 13; index < 75; index += 1) copy(index, { needsDecision: false, GSI1PK: undefined, GSI1SK: undefined });
+    assert.equal((await call("GET", "/inbox", { token: world.a.owner.token })).body.notes.length, 50);
+  });
+
   it("counts a forgotten clock out on the dashboard before anyone opens the inbox, and once after", async () => {
     const key = await makeKiosk();
     await setPin(world.staffA1);

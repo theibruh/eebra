@@ -1,6 +1,6 @@
 import { Router, type Request, type Response } from "express";
 import { DynamoDBClient, ConditionalCheckFailedException, TransactionCanceledException } from "@aws-sdk/client-dynamodb";
-import { BatchGetCommand, DynamoDBDocumentClient, GetCommand, QueryCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import { BatchGetCommand, DynamoDBDocumentClient, GetCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import {
   INBOX_NOTES_PER_STORE,
   MARK_READ_CEILING,
@@ -41,7 +41,7 @@ import {
 import { addMealBreak } from "./clock-corrections";
 import { readGatedStore, readGatedStoreId, requireStoreAccess } from "../middleware/store-gate";
 import { listLiveStores } from "../live-stores";
-import { queryAllPages } from "../query-pages";
+import { queryAllPages, queryUpTo } from "../query-pages";
 import { ID_PATTERN, readBody, readParam } from "../route-helpers";
 import { closeWithoutClockOut, type ClockRecord } from "./kiosk";
 
@@ -113,25 +113,27 @@ async function readOpenRecords(storeId: string, nowIso: string): Promise<ClockRe
 // Notes about the caller's own clock times that only the owner can decide never count as waiting for them
 async function readStoreNotes(storeId: string, caller: AuthenticatedContext): Promise<{ notes: ClockNoteRecord[]; waitingCount: number }> {
   const [newest, waiting, waitingKeys] = await Promise.all([
-    inboxDocClient.send(
-      new QueryCommand({
+    queryUpTo<ClockNoteRecord>(
+      inboxDocClient,
+      {
         TableName: inboxTableName,
         KeyConditionExpression: "PK = :storePartition AND SK BETWEEN :from AND :to",
         ExpressionAttributeValues: { ":storePartition": `STORE#${storeId}`, ":from": "NOTE#", ":to": "NOTE#~" },
         ScanIndexForward: false,
-        Limit: INBOX_NOTES_PER_STORE,
-      }),
+      },
+      INBOX_NOTES_PER_STORE,
     ),
     // Notes still waiting for a decision, however old, so they don't drop off the list (the newest ones, capped)
-    inboxDocClient.send(
-      new QueryCommand({
+    queryUpTo<ClockNoteRecord>(
+      inboxDocClient,
+      {
         TableName: inboxTableName,
         IndexName: "gsi1",
         KeyConditionExpression: "GSI1PK = :waiting",
         ExpressionAttributeValues: { ":waiting": decisionGsiKey(storeId) },
         ScanIndexForward: false,
-        Limit: WAITING_NOTES_PER_STORE,
-      }),
+      },
+      WAITING_NOTES_PER_STORE,
     ),
     // And how many there are, who they are about only
     queryAllPages<{ staffId: string }>(inboxDocClient, {
@@ -145,8 +147,8 @@ async function readStoreNotes(storeId: string, caller: AuthenticatedContext): Pr
   const byId = new Map<string, ClockNoteRecord>();
   // The table read is the latest; the index can lag a moment behind a decision
   // (the index can lag a moment behind a decision; deciding again then answers "already decided")
-  for (const note of (waiting.Items ?? []) as ClockNoteRecord[]) byId.set(note.noteId, note);
-  for (const note of (newest.Items ?? []) as ClockNoteRecord[]) byId.set(note.noteId, note);
+  for (const note of waiting) byId.set(note.noteId, note);
+  for (const note of newest) byId.set(note.noteId, note);
   return { notes: [...byId.values()], waitingCount: waitingKeys.filter((note) => ownItemRuling(caller, { storeId, staffId: note.staffId }).allowed).length };
 }
 

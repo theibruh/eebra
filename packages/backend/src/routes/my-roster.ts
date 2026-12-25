@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { ConditionalCheckFailedException, DynamoDBClient } from "@aws-sdk/client-dynamodb";
-import { DynamoDBDocumentClient, GetCommand, PutCommand } from "@aws-sdk/lib-dynamodb";
-import type { AuthenticatedContext, PublishedShift, PublishHistoryRecord, RosterRecord, StaffLink, StaffRecord, StoreRecord } from "@eebra/core/types";
+import { BatchGetCommand, DynamoDBDocumentClient, GetCommand, PutCommand } from "@aws-sdk/lib-dynamodb";
+import type { AuthenticatedContext, PublishedShift, PublishHistoryRecord, RosterRecord, RosterShiftRecord, StaffLink, StaffRecord, StoreRecord } from "@eebra/core/types";
 import { measureShift } from "@eebra/core/shift-math";
 import { isCalendarDate, isWithinWeek } from "@eebra/core/roster-week";
 import {
@@ -45,6 +45,24 @@ export async function readPlace(auth: AuthenticatedContext, link: StaffLink): Pr
   const person = staffLookup.Item as StaffRecord | undefined;
   if (!store || !person || person.orgId !== auth.orgId || person.userId !== auth.userId) return null;
   return { link, store, person };
+}
+
+// The days a manager has recorded this person as not working (they called in sick, say), among shifts already
+// published to them. Only that fact is read: never the reason, the note or anything still in the draft.
+async function readAwayDays(storeId: string, staffId: string, shifts: readonly { weekStart: string; date: string }[]): Promise<Set<string>> {
+  const away = new Set<string>();
+  for (let start = 0; start < shifts.length; start += 100) {
+    let pending: Record<string, unknown>[] | undefined = shifts
+      .slice(start, start + 100)
+      .map((shift) => ({ PK: `STORE#${storeId}`, SK: `ROSTER#${shift.weekStart}#SHIFT#${shift.date}#${staffId}` }));
+    for (let round = 0; pending && pending.length > 0; round += 1) {
+      if (round >= 5) throw new Error("Could not read who is away");
+      const batch = await myRosterDocClient.send(new BatchGetCommand({ RequestItems: { [myRosterTableName]: { Keys: pending } } }));
+      for (const item of (batch.Responses?.[myRosterTableName] ?? []) as RosterShiftRecord[]) if (item.absence) away.add(item.date);
+      pending = batch.UnprocessedKeys?.[myRosterTableName]?.Keys as Record<string, unknown>[] | undefined;
+    }
+  }
+  return away;
 }
 
 function toMyShift(shift: PublishedShift) {
@@ -144,7 +162,7 @@ async function readMyStore(auth: AuthenticatedContext, link: StaffLink, today: s
   ]);
 
   const placeView = { storeId: store.storeId, storeName: store.name, staffId: person.staffId, fullName: person.fullName, weekStartDay, weekStarts };
-  const weeks = [];
+  const weeks: { storeId: string; weekStart: string; status: string; publishedAt: string; shifts: (ReturnType<typeof toMyShift> & { away?: true })[] }[] = [];
   const changes = [];
 
   const publishedNow = new Map<string, PublishedShift[]>();
@@ -160,6 +178,9 @@ async function readMyStore(auth: AuthenticatedContext, link: StaffLink, today: s
       shifts: header.published.shifts.filter((shift) => shift.staffId === person.staffId).map(toMyShift),
     });
   }
+
+  const away = await readAwayDays(store.storeId, person.staffId, weeks.flatMap((week) => week.shifts.map((shift) => ({ weekStart: week.weekStart, date: shift.date }))));
+  for (const week of weeks) week.shifts = week.shifts.map((shift) => (away.has(shift.date) ? { ...shift, away: true } : shift));
 
   const agreed = new Map<string, { agreedAt: string }>();
   for (const record of agreements) {
