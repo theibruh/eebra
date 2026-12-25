@@ -95,6 +95,42 @@ describe("the owner's download of a store's records", () => {
     assert.deepEqual([second.body.clock.length, second.body.weeks.length, second.body.requests.length, second.body.publishes.length], [1, 0, 0, 0]);
   });
 
+  it("finds time off that began earlier and runs into the period, and nothing else", async () => {
+    const request = (startDate: string, endDate: string, last: string, extra: Record<string, unknown> = {}) =>
+      put(`REQUEST#${startDate}#${ID(last)}`, {
+        requestId: ID(last), staffId: alex, kind: "annualLeave", startDate, endDate, note: last, status: "approved", daysGiven: 20, daysRequired: 14, shortNotice: false,
+        createdAt: STAMP, createdByUserId: "SECRETUSER", createdByEmail: "alex@example.com", createdByManager: false, updatedAt: STAMP, ...extra,
+      });
+    request(addDaysTo(WEEK, -365), WEEK, "1");
+    request(addDaysTo(WEEK, -1), addDaysTo(WEEK, 3), "2");
+    request(addDaysTo(WEEK, -9), addDaysTo(WEEK, -1), "3");
+    request(WEEK, WEEK, "4");
+    request(addDaysTo(WEEK, -2), WEEK, "5", { orgId: "someone-else" });
+    const reply = await call("GET", `/stores/${storeId}/records/earlier-requests?from=${WEEK}`, { token: org.owner.token });
+    assert.equal(reply.status, 200, reply.text);
+    assert.deepEqual(reply.body.requests.map((one: { note: string }) => one.note), ["1", "2"]);
+    assert.doesNotMatch(reply.text, /SECRET/);
+    assert.equal((await call("GET", `/stores/${storeId}/records/earlier-requests?from=soon`, { token: org.owner.token })).status, 400);
+  });
+
+  it("names deleted people from the activity history, and never another business's", async () => {
+    const log = (at: string, staffId: string, aboutName: string, orgId = org.orgId) =>
+      dynamo.put({ PK: `ORG#${orgId}`, SK: `ACTIVITY#${at}#${staffId}`, GSI1PK: `ACT#${storeId}`, GSI1SK: `${at}#${staffId}`, orgId, aboutStaffId: staffId, aboutName });
+    log("2026-01-01T00:00:00.000Z", ID("G"), "Kim Old");
+    log("2026-02-01T00:00:00.000Z", ID("G"), "Kim New");
+    log("2026-02-01T00:00:00.000Z", alex, "Alex Alpha");
+    log("2026-02-01T00:00:00.000Z", ID("H"), "Not yours", "someone-else");
+    assert.deepEqual((await start()).body.formerStaff, [{ staffId: ID("G"), fullName: "Kim New" }]);
+  });
+
+  it("says who locked a week, and leaves out items of another business", async () => {
+    put(`ROSTER#${WEEK}`, { weekStart: WEEK, status: "locked", lockedAt: STAMP, lockedByEmail: "boss@example.com", published: { at: STAMP, byUserId: "SECRETUSER", byEmail: "boss@example.com", shifts: [] } });
+    seedShift(WEEK, WEEK, { orgId: "someone-else" });
+    const reply = await days(WEEK, WEEK);
+    assert.deepEqual(reply.body.weeks, [{ weekStart: WEEK, status: "locked", published: [], locked: { at: STAMP, byEmail: "boss@example.com" }, draft: [] }]);
+    assert.ok((await start()).body.settings.some((one: { label: string }) => one.label === "Opening hours"));
+  });
+
   it("refuses spans that are too long, backwards or not dates", async () => {
     assert.equal((await days(WEEK, addDaysTo(WEEK, 30))).status, 200);
     for (const [from, to] of [[WEEK, addDaysTo(WEEK, 31)], [WEEK, addDaysTo(WEEK, -1)], ["2026-02-30", WEEK], [WEEK, "x"]] as const) {

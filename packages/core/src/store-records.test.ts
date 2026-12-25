@@ -11,6 +11,7 @@ import {
   type RecordsClock,
   type RecordsDraftShift,
   type RecordsPerson,
+  type RecordsRequest,
   type StoreRecordsDays,
   type StoreRecordsStart,
 } from "./store-records.ts";
@@ -50,7 +51,9 @@ function start(extra: Partial<StoreRecordsStart> = {}): StoreRecordsStart {
     serverTime: at("2026-12-26", "10:00"),
     firstDay: MON,
     lastDay: "2026-12-20",
+    settings: [{ label: "Leave notice", value: "14 days" }],
     staff: [person("A", "Alex"), person("B", "Bo")],
+    formerStaff: [],
     shiftTemplates: [{ templateId: "T", name: "Open", startTime: "09:00", endTime: "17:00", unpaidBreakMinutes: 30 }],
     availability: [],
     ...extra,
@@ -86,8 +89,8 @@ function clocked(extra: Partial<RecordsClock["record"]> = {}, rest: Partial<Reco
 }
 
 // Rows of one sheet as objects by column heading, blanks left out
-function sheet(from: StoreRecordsStart, parts: StoreRecordsDays[], name: string, period: typeof PERIOD | null = PERIOD): Record<string, XlsxCell>[] {
-  const found = storeRecordsSheets(from, parts, period).sheets.find((one) => one.name === name)!;
+function sheet(from: StoreRecordsStart, parts: StoreRecordsDays[], name: string, period: typeof PERIOD | null = PERIOD, earlier: RecordsRequest[] = []): Record<string, XlsxCell>[] {
+  const found = storeRecordsSheets(from, parts, period, earlier).sheets.find((one) => one.name === name)!;
   return found.rows.map((row) => {
     assert.equal(row.length, found.columns.length, `${name}: every row fills its columns`);
     return Object.fromEntries(row.flatMap((cell, index) => (cell === null ? [] : [[found.columns[index]!.header, cell]])));
@@ -117,7 +120,7 @@ test("an owner can pick everything or a financial year that has records", () => 
 test("two people with one name are told apart, and someone deleted keeps the name their records saved", () => {
   const from = start({ staff: [person("A", "Sam Lee"), person("B", "Sam Lee", { createdAt: "2026-02-01T00:00:00.000Z" })] });
   assert.deepEqual(sheet(from, [], "Staff").map((row) => row.Name), ["Sam Lee", "Sam Lee (2)"]);
-  const parts = [days({ clock: [clocked({ staffId: "GONE", fullName: "Kim" })], weeks: [{ weekStart: MON, status: "draft", published: null, draft: [draft("B", MON), draft("GONE", TUE), draft("X", TUE), draft("Y", TUE)] }] })];
+  const parts = [days({ clock: [clocked({ staffId: "GONE", fullName: "Kim" })], weeks: [{ weekStart: MON, status: "draft", published: null, locked: null, draft: [draft("B", MON), draft("GONE", TUE), draft("X", TUE), draft("Y", TUE)] }] })];
   const rows = sheet(from, parts, "Roster").map((row) => row.Name);
   assert.deepEqual(rows, ["Sam Lee (2)", "Kim, no longer on the Staff list", "Someone deleted from the Staff list (1)", "Someone deleted from the Staff list (2)"]);
 });
@@ -127,6 +130,7 @@ test("the roster is what staff were shown, with unpublished edits, sick calls an
   const week = {
     weekStart: MON,
     status: "published" as const,
+    locked: null,
     published: [{ ...DAY, date: MON, staffId: "A" }, { ...DAY, date: TUE, staffId: "A" }, { ...DAY, date: "2026-12-16", staffId: "A" }],
     draft: [draft("A", MON, { absence }), draft("B", MON, { coversStaffId: "A" }), draft("A", TUE, { startTime: "10:00" })],
   };
@@ -211,7 +215,7 @@ test("publish history lists each change with who agreed to it", () => {
 });
 
 test("only the period's days are in, though the spans start earlier", () => {
-  const early = { weekStart: "2026-12-07", status: "draft" as const, published: null, draft: [draft("A", "2026-12-13"), draft("A", "2026-12-08")] };
+  const early = { weekStart: "2026-12-07", status: "draft" as const, published: null, locked: null, draft: [draft("A", "2026-12-13"), draft("A", "2026-12-08")] };
   const parts = [days({ weeks: [early], clock: [clocked({ date: "2026-12-13" })] })];
   assert.equal(sheet(start(), parts, "Roster").length, 0);
   assert.equal(sheet(start(), parts, "Clock times").length, 0);
@@ -231,4 +235,41 @@ test("a level and pay details read as words", () => {
   const words = staffPayWords({ apprentice: { schemeId: "fourYearFrom2014", startDate: "2026-01-05", keepsPriorRate: true }, personAllowances: { hasFirstAid: true, hasLiquorLicence: false, launders: false, providesOwnTools: false } }, "MA000004");
   assert.match(words, /apprentice.*, from 2026-01-05, keeps their old rate if higher\. First aid allowance$/);
   assert.equal(staffPayWords({}, null), "");
+});
+
+test("the status says what the counted hours come from and what is still unanswered", () => {
+  const status = (record: Partial<RecordsClock["record"]>, decisions: RecordsClock["decisions"] = []) => sheet(start(), [days({ clock: [clocked(record, { decisions })] })], "Clock times")[0]!;
+  assert.equal(status({}).Status, "Counted from the clock in to the clock out");
+  assert.equal(status({ outAt: at(MON, "18:00"), needsDecision: ["lateFinish"] }).Status, "Counted from the clock in to the clock out. A manager hasn't answered about the late finish yet");
+  const answered = status({ outAt: at(MON, "18:00"), needsDecision: ["lateFinish"] }, [{ timeId: "R1", kind: "lateFinish", choice: "rostered", finishAt: null }]);
+  assert.deepEqual([answered.Status, answered["Counted to"]], ["Counted from the clock in to the rostered finish, as a manager answered", "5:00pm"]);
+  const set = status({ outAt: null, status: "noClockOut", needsDecision: ["missingClockOut"] }, [{ timeId: "R1", kind: "missingClockOut", choice: "setFinish", finishAt: at(MON, "16:00") }]);
+  assert.deepEqual([set.Status, set["Clock out"], set["Counted to"]], ["Counted from the clock in to the finish a manager set", undefined, "4:00pm"]);
+  assert.equal(status({ outAt: null, status: "noClockOut", needsDecision: ["missingClockOut"] }).Status, "No clock out, waiting for a manager to set the finish");
+  const gone = status({ notWorked: true });
+  assert.deepEqual([gone.Status, gone["Counted hours"]], ["Marked as not worked", undefined]);
+});
+
+test("someone deleted who only ever had roster shifts is named from the activity history", () => {
+  const from = start({ formerStaff: [{ staffId: "GONE", fullName: "Kim" }] });
+  const parts = [days({ weeks: [{ weekStart: MON, status: "draft", published: null, locked: null, draft: [draft("GONE", MON)] }] })];
+  assert.equal(sheet(from, parts, "Roster")[0]!.Name, "Kim, no longer on the Staff list");
+});
+
+test("time off that began before the period is in when it runs into it", () => {
+  const request = (startDate: string, endDate: string): RecordsRequest => ({
+    staffId: "A", kind: "annualLeave", startDate, endDate, status: "pending", note: null, daysGiven: 20, daysRequired: 14, shortNotice: false, createdAt: at(MON, "09:00"), createdByEmail: "a@example.com",
+    createdByManager: false, decidedAt: null, decidedByEmail: null, decisionNote: null, override: null, cancelledAt: null, cancelledByEmail: null,
+  });
+  const rows = sheet(start(), [days({ requests: [request("2026-12-10", "2026-12-13"), request("2026-12-12", MON)] })], "Time off requests", PERIOD, [request("2026-11-20", "2026-12-15")]);
+  assert.deepEqual(rows.map((row) => row["First day"]), ["2026-11-20", "2026-12-12"]);
+});
+
+test("a locked week says who locked it and when, after its publish, and the settings are on the first sheet", () => {
+  const week = { weekStart: MON, status: "locked" as const, published: [], locked: { at: at("2026-12-21", "09:00"), byEmail: "boss@example.com" }, draft: [] };
+  const publish = { weekStart: MON, at: at(MON, "10:00"), byEmail: "mo@example.com", firstPublish: true, shiftCount: 1, changeCount: 0, changes: [], names: {} };
+  const rows = sheet(start(), [days({ weeks: [week], publishes: [publish] })], "Publish history");
+  assert.deepEqual(rows.map((row) => row["Published by"]), ["mo@example.com", "boss@example.com"]);
+  assert.equal(rows[1]!.What, "Week locked");
+  assert.ok(storeRecordsSheets(start(), [], PERIOD).sheets[0]!.rows.some((row) => row[0] === "Leave notice" && row[1] === "14 days"));
 });
