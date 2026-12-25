@@ -565,7 +565,7 @@ flowchart LR
   subgraph Browser[Owner or manager browser]
     Bell[4 bell count on load, focus and changes]
     Inbox[5 Inbox page]
-    Dash[Dashboard: N clock times need a decision]
+    Dash[Dashboard: N clock in questions to answer]
   end
   Tap -->|2 POST /kiosk/clock| Clock[/kiosk/clock/]
   Clock -->|3 one transaction: TIME record plus NOTE when early, late, no shift, missing clock out| Table[(STORE partition)]
@@ -582,7 +582,7 @@ flowchart LR
 - `GET /inbox` (owners every store, managers their stores, staff 403, no query allowed) returns `notes` (newest 50 a store plus up to 200 waiting a store, newest first), `live` (open records past `rostered.endAt` plus the overstay minutes), `unreadCount`, `waitingCount` (the full count) and `serverTime`. It also closes forgotten clock outs it finds, so a manager hears about one even if the person never taps again.
 - `POST /inbox/read` `{ notes: [{ storeId, createdAt, noteId }] }` (1 to 100) adds the caller to `readBy`; notes from stores the caller can't see, other businesses or already read are skipped. Returns `{ marked }`.
 - `POST /stores/:storeId/times/:date/:staffId/:timeId/decision` `{ kind, choice, reason?, finishDate?, finishTime? }`: `earlyStart` `clockIn` or `rostered`, `lateFinish` `clockOut` or `rostered`, `unrostered` `approve` or `reject`, `missingClockOut` `setFinish` with the store's own date and time. A reason (up to 200 characters) is needed for `rostered`, `reject` and `setFinish`. A set finish must be after the clock in and every break, within 24 hours and not in the future. 404 for a record not in this store or business, 409 for a kind the record doesn't need (or a finish on a record that has its clock out) and for a second decision (the answer names who decided and what). Saved as `DECISION#<date>#<staffId>#<timeId>#<kind>` with `choice`, `reason`, `finishAt`, `decidedAt`, `decidedByUserId`, `decidedByEmail`.
-- `/attention` sends `pendingClockDecisions` per store (gsi1 keys only), shown on the Dashboard as "N clock times need a decision" linking to `/inbox?store=ID`.
+- `/attention` sends `pendingClockDecisions` per store (gsi1 keys only), shown on the Dashboard as "N clock in questions to answer" linking to `/inbox?store=ID`.
 - Deleting a store for good removes its notes and decisions too (see "Removing a store").
 - Web: the bell (`InboxBell` in `AppFrame`) counts waiting decisions, new notes that need none and overstays, from one shared answer reused for a minute, asked again on focus, tab return and after any change, never on a timer. The Inbox page (`pages/InboxPage.tsx`) has Waiting and All, a store filter for owners with several stores, a "Still clocked in past their finish" box, and each note's choices inline: a tap opens "Yes, save" with the reason field (and day and time for a missing clock out). Only notes on screen are marked read. First time tip `inboxDecide`.
 
