@@ -212,6 +212,13 @@ export const HELP_GROUPS: HelpGroup[] = [
         also: "lunch penalty break",
       },
       {
+        id: "late-meal-break",
+        question: "Why does a late meal break cost more?",
+        answer: ["Under the Restaurant and Hospitality awards, a meal break of at least 30 minutes must start within 6 hours of starting work. After that, 50% extra is owed until the break starts.", "Clock times always shows it. Your Inbox also tells you when a break clocked on the tablet came later than the few minutes your store allows.", "A break in the first hour (Restaurant) or first 2 hours (Hospitality) is too early to count."],
+        link: { to: "/inbox", label: "Open Inbox" },
+        also: "lunch penalty 6 hours inbox extra",
+      },
+      {
         id: "worked-through-break",
         question: "Someone worked through their unpaid break. How is it paid?",
         answer: ["The time is always paid, because it was work.", "For full and part timers, it is overtime when it takes them past the paid hours on their roster, or past a part timer's usual hours that day if those are longer. For casuals it is normal hours, unless they pass the award's daily or weekly limit.", "Awards give no grace for a few minutes, so a 25 minute break on a 30 minute roster pays 5 minutes of overtime. If they did take the break, press Edit times and add it."],

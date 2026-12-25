@@ -1103,8 +1103,8 @@ export function sendKioskClock(key: string, staffId: string, pin: string, action
 
 // The clock time inbox (owners and managers)
 
-export type InboxNoteKind = "earlyStart" | "lateFinish" | "unrostered" | "missingClockOut" | "noMealBreak" | "personHeld";
-export type ClockDecisionKind = Exclude<InboxNoteKind, "personHeld">;
+export type InboxNoteKind = "earlyStart" | "lateFinish" | "unrostered" | "missingClockOut" | "noMealBreak" | "personHeld" | "lateMealBreak";
+export type ClockDecisionKind = Exclude<InboxNoteKind, "personHeld" | "lateMealBreak">;
 export type ClockDecisionChoice = "clockIn" | "clockOut" | "rostered" | "approve" | "reject" | "setFinish" | "notGiven" | "declined";
 // hadBreak is not a saved answer: it adds the break to the clock times as a correction
 export type ClockAnswerChoice = ClockDecisionChoice | "hadBreak";

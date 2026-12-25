@@ -11,8 +11,14 @@ import type { ClockBreak, DecisionKind } from "./clock-times.ts";
 // Notes
 
 // personHeld: a person locked out of the kiosk for the day after too many wrong PINs (no decision, a new PIN fixes it)
-export type NoteKind = DecisionKind | "personHeld";
-export const NOTE_KINDS: readonly NoteKind[] = ["earlyStart", "lateFinish", "unrostered", "missingClockOut", "noMealBreak", "personHeld"];
+// lateMealBreak: the meal break came later than the award allows, so extra pay is owed (no decision, only good to know)
+export type NoteKind = DecisionKind | "personHeld" | "lateMealBreak";
+export const NOTE_KINDS: readonly NoteKind[] = ["earlyStart", "lateFinish", "unrostered", "missingClockOut", "noMealBreak", "personHeld", "lateMealBreak"];
+
+// Notes that only tell a manager something. They never wait for an answer.
+export function asksNothing(kind: NoteKind): kind is Exclude<NoteKind, DecisionKind> {
+  return kind === "personHeld" || kind === "lateMealBreak";
+}
 
 // PK STORE#<storeId>, SK NOTE#<createdAt>#<noteId>. Written once when the thing happened, never reworded.
 // A note that needs a decision carries GSI1PK DECIDE#<storeId> until it is decided, so the waiting ones are one
@@ -35,7 +41,7 @@ export interface ClockNoteRecord {
   outAt: string | null;
   rosteredStartAt: string | null;
   rosteredEndAt: string | null;
-  // Minutes early or late
+  // Minutes early or late (for lateMealBreak, how long after it was due the break started)
   minutes: number | null;
   readBy: string[];
   needsDecision: boolean;
@@ -49,9 +55,15 @@ export interface ClockNoteRecord {
   correctedAt?: string;
   // A later answer made the question go away (someone's hours weren't approved, so their break no longer matters)
   closedUnasked?: boolean;
-  // noMealBreak only: when the award's extra started, or null when none is owed on this shift
+  // noMealBreak and lateMealBreak only: when the award's extra started, or null when none is owed on this shift
   extraFromAt?: string | null;
   extraPercent?: number | null;
+  // lateMealBreak only: when the break started
+  breakAt?: string | null;
+  // lateMealBreak only: what counts as the meal break, and one they had in time that doesn't
+  minBreakMinutes?: number;
+  opensAt?: string;
+  notCounted?: { why: "short" | "early"; minutes: number } | null;
   GSI1PK?: string;
   GSI1SK?: string;
 }
@@ -197,6 +209,10 @@ function minutesWords(minutes: number): string {
   return rest === 0 ? hourPart : `${hourPart} ${rest} min`;
 }
 
+function wholeHoursBetween(from: string, to: string): number {
+  return Math.round((Date.parse(to) - Date.parse(from)) / 360000) / 10;
+}
+
 export interface NoteChoice {
   // hadBreak: they had one, so the break is added to the clock times
   choice: DecisionChoice | "hadBreak";
@@ -216,8 +232,9 @@ function firstName(fullName: string): string {
   return fullName.trim().split(/\s+/)[0] || "Someone";
 }
 
-// What a note says, worked out when read so wording fixes reach old notes too
-export function noteWords(note: Pick<ClockNoteRecord, "kind" | "fullName" | "timeZone" | "inAt" | "outAt" | "rosteredStartAt" | "rosteredEndAt" | "minutes" | "createdAt" | "extraFromAt" | "extraPercent">): NoteWords {
+// What a note says, worked out when read so wording fixes reach old notes too. extraCents: what a late meal break's
+// extra comes to, worked out when read and never saved, or null when it can't be.
+export function noteWords(note: Pick<ClockNoteRecord, "kind" | "fullName" | "timeZone" | "inAt" | "outAt" | "rosteredStartAt" | "rosteredEndAt" | "minutes" | "createdAt" | "extraFromAt" | "extraPercent" | "breakAt" | "minBreakMinutes" | "opensAt" | "notCounted">, extraCents: number | null = null): NoteWords {
   const zone = note.timeZone;
   const name = firstName(note.fullName);
   if (note.kind === "earlyStart" && note.inAt && note.rosteredStartAt) {
@@ -283,6 +300,25 @@ export function noteWords(note: Pick<ClockNoteRecord, "kind" | "fullName" | "tim
         { choice: "notGiven", label: "It wasn't given" },
         { choice: "declined", label: "They chose not to take it" },
       ],
+    };
+  }
+  if (note.kind === "lateMealBreak" && note.inAt && note.breakAt && note.extraFromAt) {
+    const minutes = note.minutes ?? 0;
+    const due = timeWords(zone, note.extraFromAt);
+    const earlier = !note.notCounted
+      ? ""
+      : note.notCounted.why === "short"
+        ? `. The earlier ${note.notCounted.minutes} minute break was too short to count`
+        : ". The earlier break was too soon after starting to count";
+    const from = note.opensAt ? wholeHoursBetween(note.inAt, note.opensAt) : 0;
+    const avoid = `To avoid it next time, start a meal break of at least ${note.minBreakMinutes ?? 30} minutes between ${from} and ${wholeHoursBetween(note.inAt, note.extraFromAt)} hours after they start work.`;
+    const cost = extraCents === null ? "" : `, about $${(extraCents / 100).toFixed(2)} more`;
+    return {
+      title: `${name}'s meal break came ${minutesWords(minutes)} late`,
+      detail: `Started work ${momentWords(zone, note.inAt)} and went on break at ${timeWords(zone, note.breakAt)}. The award says by ${due}, so the time from ${due} until the break pays an extra ${note.extraPercent ?? 50}%${cost}${earlier}`,
+      question: null,
+      hint: `${extraCents === null ? `Eebra can't work out the amount for ${name}, so check it with whoever runs your payroll.` : "Nothing to do, it's already in your wage estimate."} ${avoid}`,
+      choices: [],
     };
   }
   if (note.kind === "personHeld") {

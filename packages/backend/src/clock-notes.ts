@@ -1,5 +1,6 @@
 import { ulid } from "ulid";
-import { decisionGsiKey, type ClockNoteRecord, type NoteKind } from "@eebra/core/clock-inbox";
+import { asksNothing, decisionGsiKey, type ClockNoteRecord, type NoteKind } from "@eebra/core/clock-inbox";
+import type { LateMealBreak } from "@eebra/core/clock-corrections";
 import type { DecisionKind, RosteredMatch } from "@eebra/core/clock-times";
 import type { StoreTimeZone } from "@eebra/core/kiosk";
 
@@ -7,6 +8,8 @@ import type { StoreTimeZone } from "@eebra/core/kiosk";
 // for a saved punch or point at one that was never saved. Key: STORE#<storeId> / NOTE#<createdAt>#<noteId>.
 
 const noteTableName = process.env.EEBRA_TABLE_NAME!;
+
+export type NoteKeys = Partial<Record<DecisionKind | "lateMealBreak", string>>;
 
 interface NoteSource {
   orgId: string;
@@ -38,9 +41,10 @@ export function buildNote(fields: {
   minutes?: number | null;
   extraFromAt?: string | null;
   extraPercent?: number | null;
+  late?: LateMealBreak;
 }): ClockNoteRecord {
   const noteId = ulid();
-  const needsDecision = fields.kind !== "personHeld";
+  const needsDecision = !asksNothing(fields.kind);
   const SK = `NOTE#${fields.createdAt}#${noteId}`;
   return {
     PK: `STORE#${fields.storeId}`,
@@ -59,7 +63,8 @@ export function buildNote(fields: {
     rosteredStartAt: fields.rosteredStartAt ?? null,
     rosteredEndAt: fields.rosteredEndAt ?? null,
     minutes: fields.minutes ?? null,
-    ...(fields.kind === "noMealBreak" ? { extraFromAt: fields.extraFromAt ?? null, extraPercent: fields.extraPercent ?? null } : {}),
+    ...(fields.kind === "noMealBreak" || fields.kind === "lateMealBreak" ? { extraFromAt: fields.extraFromAt ?? null, extraPercent: fields.extraPercent ?? null } : {}),
+    ...(fields.late ? { breakAt: fields.late.breakAt, minBreakMinutes: fields.late.minBreakMinutes, opensAt: fields.late.opensAt, notCounted: fields.late.notCounted } : {}),
     readBy: [],
     needsDecision,
     // Only notes waiting for a decision carry the index key, so the waiting ones are one small query
@@ -92,13 +97,37 @@ export function notesForRecord(record: NoteSource, kinds: readonly DecisionKind[
   );
 }
 
+// The note that says a meal break came late and what that means. Nothing to answer. Times and minutes only: what it
+// costs is worked out when the inbox is read, since nothing about money is stored.
+export function lateMealBreakNote(record: NoteSource, late: LateMealBreak, createdAt: string): ClockNoteRecord {
+  return buildNote({
+    orgId: record.orgId,
+    storeId: record.storeId,
+    kind: "lateMealBreak",
+    staffId: record.staffId,
+    fullName: record.fullName,
+    timeZone: record.timeZone,
+    createdAt,
+    timeSK: record.SK,
+    inAt: late.startAt,
+    outAt: record.outAt,
+    rosteredStartAt: record.rostered?.startAt ?? null,
+    rosteredEndAt: record.rostered?.endAt ?? null,
+    minutes: late.minutes,
+    extraFromAt: late.dueAt,
+    extraPercent: late.percent,
+    late,
+  });
+}
+
 export function notePuts(notes: readonly ClockNoteRecord[]) {
   return notes.map((note) => ({ Put: { TableName: noteTableName, Item: note, ConditionExpression: "attribute_not_exists(PK)" } }));
 }
 
-// Which note a decision kind settles, kept on the clock record so a decision finds it with a plain key read
-export function noteKeysOf(notes: readonly ClockNoteRecord[]): Partial<Record<DecisionKind, string>> {
-  const keys: Partial<Record<DecisionKind, string>> = {};
+// Which note is about which kind of question (or the late meal break), kept on the clock record so a decision or a
+// correction finds it with a plain key read
+export function noteKeysOf(notes: readonly ClockNoteRecord[]): NoteKeys {
+  const keys: NoteKeys = {};
   for (const note of notes) {
     if (note.kind !== "personHeld") keys[note.kind] = note.SK;
   }

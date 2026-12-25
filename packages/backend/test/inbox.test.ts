@@ -200,6 +200,112 @@ describe("clock time inbox and decisions", () => {
     }
   });
 
+  // Clocked in on a rostered shift, then the clock moved back: a meal break from breakAt to breakAt + 35 minutes in
+  async function lateBreakShift(options: { breakAt: number; workedFor?: number; awardCode?: string; rosteredFrom?: number; unrostered?: boolean }) {
+    dynamo.put({ ...dynamo.get(`ORG#${world.a.orgId}`, `STORE#${world.storeA1}`)!, jurisdiction: "NSW", awardCode: options.awardCode ?? "MA000119" });
+    dynamo.put({ ...dynamo.get(`STORE#${world.storeA1}`, `STAFF#${world.staffA1}`)!, dateOfBirth: "1990-05-05", employmentType: "casual", classification: { awardCode: options.awardCode ?? "MA000119", levelId: "L1" } });
+    const key = await makeKiosk();
+    await setPin(world.staffA1);
+    if (!options.unrostered) seedShift(world.staffA1, 0, 60);
+    assert.equal((await clock(key, "clockIn")).status, 201);
+    const workedFor = options.workedFor ?? 8 * 60;
+    const start = Math.floor((Date.now() - workedFor * MINUTE) / MINUTE) * MINUTE;
+    const moment = (minutes: number) => new Date(start + minutes * MINUTE).toISOString();
+    const open = timeRecord();
+    dynamo.put({
+      ...open,
+      inAt: moment(0),
+      breaks: [{ startAt: moment(options.breakAt), endAt: moment(options.breakAt + 35), kind: "meal" }],
+      rostered: options.unrostered ? null : { ...(open.rostered as object), startAt: moment(options.rosteredFrom ?? 0), endAt: new Date(Date.now() + 5 * MINUTE).toISOString() },
+    });
+    assert.equal((await clock(key, "clockOut")).status, 200);
+    return { key, moment };
+  }
+
+  it("tells a manager once about a meal break that came late, with its cost, and asks nothing", async () => {
+    const { moment } = await lateBreakShift({ breakAt: 6 * 60 + 40 });
+    const [note, ...others] = notes();
+    assert.equal(others.length, 0);
+    assert.equal(note!.kind, "lateMealBreak");
+    assert.equal(note!.needsDecision, false);
+    assert.equal(note!.GSI1PK, undefined);
+    assert.deepEqual([note!.minutes, note!.extraFromAt, note!.breakAt, note!.extraPercent], [40, moment(360), moment(400), 50]);
+    assert.ok(!JSON.stringify(note).toLowerCase().includes("cents"), "nothing about money is stored");
+    assert.deepEqual(timeRecord().needsDecision, []);
+    assert.equal((timeRecord().noteKeys as Record<string, string>).lateMealBreak, note!.SK);
+
+    const inbox = await call("GET", "/inbox", { token: world.managerA1.token });
+    assert.equal(inbox.body.waitingCount, 0);
+    assert.equal(inbox.body.unreadCount, 1);
+    const [shown] = inbox.body.notes;
+    assert.equal(shown.waiting, false);
+    assert.match(shown.words.title, /meal break came 40 minutes late$/);
+    assert.match(shown.words.detail, /an extra 50%, about \$\d+\.\d\d more$/);
+
+    // Someone who can't be costed any more: the same words, no amount
+    dynamo.put({ ...dynamo.get(`STORE#${world.storeA1}`, `STAFF#${world.staffA1}`)!, classification: null });
+    const again = await call("GET", "/inbox", { token: world.managerA1.token });
+    assert.match(again.body.notes[0].words.detail, /an extra 50%$/);
+  });
+
+  it("says nothing about a break in time, one inside the store's own window, or an award that pays no extra", async () => {
+    for (const options of [{ breakAt: 300 }, { breakAt: 370 }, { breakAt: 400, awardCode: "MA000004" }]) {
+      resetWorld();
+      world = buildWorld();
+      await lateBreakShift(options);
+      assert.deepEqual(notes().map((note) => note.kind), [], JSON.stringify(options));
+    }
+  });
+
+  it("closes the late break note when the corrected times owe no extra", async () => {
+    await lateBreakShift({ breakAt: 400 });
+    const record = timeRecord();
+    const local = localMomentIn(ZONE, Date.parse(String(record.inAt)));
+    const finish = localMomentIn(ZONE, Date.parse(String(record.inAt)) + 300 * MINUTE);
+    const corrected = await call("POST", `/stores/${world.storeA1}/times/${record.date}/${record.staffId}/${record.timeId}/corrections`, {
+      token: world.managerA1.token,
+      body: { version: record.version, reason: "They left early", startDate: local.date, startTime: local.time, finishDate: finish.date, finishTime: finish.time, breaks: [] },
+    });
+    assert.equal(corrected.status, 201, corrected.text);
+    const shown = (await call("GET", "/inbox", { token: world.managerA1.token })).body.notes.find((note: { kind: string }) => note.kind === "lateMealBreak");
+    assert.equal(shown.resolved.words, "Times corrected");
+    assert.doesNotMatch(shown.words.detail, /about \$/);
+
+  });
+
+  const lateNotes = () => notes().filter((note) => note.kind === "lateMealBreak");
+  const answer = async (body: Record<string, unknown>) => {
+    const reply = await call("POST", decisionPath(timeRecord()), { token: world.managerA1.token, body });
+    assert.equal(reply.status, 201, reply.text);
+  };
+
+  it("keeps the late break note when an answer changes nothing about it, and replaces it when it does", async () => {
+    await lateBreakShift({ breakAt: 400, rosteredFrom: 30 });
+    dynamo.put({ ...timeRecord(), needsDecision: ["earlyStart", "lateFinish"], earlyStartMinutes: 30, lateFinishMinutes: 20, rostered: { ...(timeRecord().rostered as object), endAt: new Date(Date.now() - 20 * MINUTE).toISOString() } });
+    // Paying to the rostered finish has nothing to do with when the break was due
+    await answer({ kind: "lateFinish", choice: "rostered", reason: "Wasn't asked to stay" });
+    assert.equal(lateNotes().length, 1);
+    assert.equal(lateNotes()[0]!.resolvedAt, undefined);
+    // Paying from the rostered start, 30 minutes later, leaves 10 of the 40 minutes: inside the store's window
+    await answer({ kind: "earlyStart", choice: "rostered", reason: "Wasn't asked to" });
+    const shown = (await call("GET", "/inbox", { token: world.managerA1.token })).body.notes.find((note: { kind: string }) => note.kind === "lateMealBreak");
+    assert.equal(shown.resolved.words, "Paid hours changed");
+    // Back to the clock in: 40 minutes late again, told again
+    await answer({ kind: "earlyStart", choice: "clockIn", reason: "They were asked", replaces: 1 });
+    assert.deepEqual(lateNotes().map((note) => [note.minutes, note.resolvedAt === undefined]), [[40, false], [40, true]]);
+  });
+
+  it("tells about the late break once an unrostered shift is approved, and takes it back if it isn't", async () => {
+    const { key } = await lateBreakShift({ breakAt: 400, unrostered: true });
+    assert.ok(key);
+    assert.deepEqual(notes().map((note) => note.kind), ["unrostered"]);
+    await answer({ kind: "unrostered", choice: "approve" });
+    assert.deepEqual(lateNotes().map((note) => note.minutes), [40]);
+    await answer({ kind: "unrostered", choice: "reject", reason: "Wrong person", replaces: 1 });
+    assert.ok(lateNotes()[0]!.resolvedAt);
+    assert.equal(lateNotes().length, 1);
+  });
+
   it("lets only one of two managers deciding at the same moment win", async () => {
     const key = await makeKiosk();
     await setPin(world.staffA1);

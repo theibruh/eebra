@@ -28,7 +28,7 @@
 // normally work; Eebra can't tell, so it is costed as paid, which never understates.
 
 import type { AwardCode, AwardData, CalendarDate, SpanExceptionId } from "./awards/award-types.ts";
-import { AWARDS } from "./awards/base-rate.ts";
+import { AWARDS, resolveBaseRate } from "./awards/base-rate.ts";
 import { holidaysOn, type Jurisdiction } from "./awards/public-holidays.ts";
 import {
   costWeek,
@@ -40,7 +40,7 @@ import {
   type WeekShiftInput,
 } from "./awards/week-cost.ts";
 import { isWorkedShift, type AbsenceReason } from "./shift-absence.ts";
-import { addDays, isoWeekday, isWithinWeek } from "./roster-week.ts";
+import { addDays, isoWeekday, isWithinWeek, weekStartFor } from "./roster-week.ts";
 import { isSchoolDay } from "./school-terms.ts";
 import { measureShift } from "./shift-math.ts";
 import {
@@ -309,6 +309,51 @@ function agreedDayMinutes(context: PersonWeekContext, date: CalendarDate): numbe
   return context.templatePaidMinutes.get(templateId) ?? 0;
 }
 
+// The apprentice details the engine takes for a week, or null when they aren't one then
+function apprenticeFor(person: RosterCostPerson, awardCode: AwardCode, weekStart: CalendarDate): NonNullable<WeekCostInput["apprentice"]> | null {
+  const award = awardFor(awardCode);
+  if (!person.apprentice || !award?.apprentices) return null;
+  const scheme = award.apprentices.schemes.find((candidate) => candidate.id === person.apprentice?.schemeId);
+  const stage = scheme?.sixMonthStages != null ? apprenticeStageOn(person.apprentice.startDate, weekStart) : null;
+  const year = stage != null ? Math.ceil(stage / 2) : apprenticeYearOn(person.apprentice.startDate, weekStart);
+  // Before it starts or after its last year, they are paid as their own classification
+  if (!scheme || person.apprentice.startDate > weekStart || year > scheme.lengthYears) return null;
+  return {
+    schemeId: scheme.id,
+    year,
+    ...(stage != null ? { stage } : {}),
+    adultApprentice: isAdultApprentice(person.dateOfBirth, person.apprentice.startDate),
+    keepsPriorRate: person.apprentice.keepsPriorRate,
+  };
+}
+
+// The person's plain hourly rate on a day: no casual loading, penalties or overtime. For words that name one small
+// amount without costing the week. Null when they can't be costed.
+export function plainHourlyCents(store: Pick<RosterCostStore, "awardCode" | "weekStartDay">, person: RosterCostPerson, date: CalendarDate): number | null {
+  const { awardCode } = store;
+  const classification = classificationForStore(person.classification, awardCode);
+  if (awardCode === null || classification === null || person.employmentType === null) return null;
+  if (person.employmentType === "fullTime" && person.payArrangement !== null) return null;
+  const weekStart = weekStartFor(date, store.weekStartDay);
+  try {
+    return resolveBaseRate({
+      awardCode,
+      classificationId: classification.levelId,
+      payPeriodStart: weekStart,
+      shiftDate: date,
+      dateOfBirth: person.dateOfBirth,
+      startDate: person.startDate,
+      employmentType: person.employmentType,
+      apprentice: apprenticeFor(person, awardCode, weekStart),
+      servesAlcohol: person.servesAlcohol,
+      tradeQualified: person.tradeQualified,
+    }).permanentHourlyCents;
+  } catch {
+    // Something saved that the award has no rate for: the week's own cost says so
+    return null;
+  }
+}
+
 function engineInputFor(context: PersonWeekContext, weekStart: CalendarDate, ordinaryHoursEarlierInCycle: number | null): WeekCostInput {
   const { person, store } = context;
   const inWeek = (shift: RosterCostShift) => isWithinWeek(shift.date, weekStart);
@@ -361,24 +406,6 @@ function engineInputFor(context: PersonWeekContext, weekStart: CalendarDate, ord
     return engineShift;
   });
 
-  const award = awardFor(store.awardCode);
-  let apprentice: WeekCostInput["apprentice"] = null;
-  if (person.apprentice && award?.apprentices) {
-    const scheme = award.apprentices.schemes.find((candidate) => candidate.id === person.apprentice?.schemeId);
-    const stage = scheme?.sixMonthStages != null ? apprenticeStageOn(person.apprentice.startDate, weekStart) : null;
-    const year = stage != null ? Math.ceil(stage / 2) : apprenticeYearOn(person.apprentice.startDate, weekStart);
-    // Before it starts or after its last year, they are paid as their own classification
-    if (scheme && person.apprentice.startDate <= weekStart && year <= scheme.lengthYears) {
-      apprentice = {
-        schemeId: scheme.id,
-        year,
-        ...(stage != null ? { stage } : {}),
-        adultApprentice: isAdultApprentice(person.dateOfBirth, person.apprentice.startDate),
-        keepsPriorRate: person.apprentice.keepsPriorRate,
-      };
-    }
-  }
-
   return {
     awardCode: store.awardCode,
     classificationId: context.classificationId,
@@ -405,7 +432,7 @@ function engineInputFor(context: PersonWeekContext, weekStart: CalendarDate, ord
     isShiftworker: person.isShiftworker,
     isBakingProduction: person.isShiftworker && person.isBakingProduction,
     isFullTimeSchoolStudent: schoolStudent,
-    apprentice,
+    apprentice: apprenticeFor(person, store.awardCode, weekStart),
     servesAlcohol: person.servesAlcohol,
     tradeQualified: person.tradeQualified,
     fullTimeDailyOrdinaryHours:

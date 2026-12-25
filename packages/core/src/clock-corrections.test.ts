@@ -5,6 +5,7 @@ import {
   clockTimesWords,
   historyLines,
   inForce,
+  lateMealBreakOf,
   mealBreakExtraFrom,
   planMealBreakAdded,
   planTimes,
@@ -21,7 +22,7 @@ import {
 } from "./clock-corrections.ts";
 import { costClockedWeek, mealBreakExtraOf, mealBreakExtraWords, recordPay, shiftsWithNoClockIn, type ClockedWeekInput, type PayClockRecord, type PayDecision } from "./clock-pay.ts";
 import { utcFromLocal } from "./kiosk.ts";
-import { costRosterWeek, type RosterCostPerson } from "./roster-cost.ts";
+import { costRosterWeek, plainHourlyCents, type RosterCostPerson } from "./roster-cost.ts";
 import { NO_WAGE_EXTRAS } from "./staff-wage-settings.ts";
 import { emptyStandingShifts } from "./standing-shifts.ts";
 import { payrollExport, costReportWeeks, summarisePeriod, costCsv } from "./wage-report.ts";
@@ -390,4 +391,43 @@ test("a shift clocked in two pieces is asked about its meal break once, as one s
   assert.equal(asks(long, [piece("T6", "15:30", "17:20")]), true);
   // Another day's or another person's record never counts
   assert.equal(asks(long, [{ ...back, record: { ...back.record, staffId: "P9" } }]), true);
+});
+
+test("a late meal break is read exactly as the wage engine pays it, seconds and split shifts included", () => {
+  // A fixed sequence, so a failure can be run again
+  let seed = 7;
+  const next = (below: number) => {
+    seed = (seed * 48271) % 2147483647;
+    return seed % below;
+  };
+  const start = Date.parse(at(TUE, "09:00"));
+  const iso = (minutes: number) => new Date(start + minutes * 60000 + next(60) * 1000).toISOString();
+  const rostered = { ...saved().rostered!, startTime: "09:00", endTime: "17:00", startAt: at(TUE, "09:00"), endAt: at(TUE, "17:00") };
+  let lateSeen = 0;
+  for (let round = 0; round < 1500; round += 1) {
+    const from = next(30);
+    const breakFrom = from + 60 + next(420);
+    const breakTo = breakFrom + 20 + next(30);
+    const to = breakTo + 5 + next(180);
+    const restFrom = from + 10 + next(40);
+    const rest = { startAt: iso(restFrom), endAt: iso(restFrom + 9), kind: "rest" as const };
+    const split = next(2) === 1;
+    const pieces = split
+      ? [eightHours({ rostered, inAt: iso(from), outAt: iso(breakFrom), breaks: [rest] }), eightHours({ rostered, timeId: "T2", inAt: iso(breakTo), outAt: iso(to) })]
+      : [eightHours({ rostered, inAt: iso(from), outAt: iso(to), breaks: [rest, { startAt: iso(breakFrom), endAt: iso(breakTo), kind: "meal" }] })];
+    for (const awardCode of ["MA000119", "MA000009", "MA000003"] as const) {
+      const input = week(awardCode, pieces);
+      const clocked = costClockedWeek(input);
+      const last = pieces[pieces.length - 1]!;
+      const extra = mealBreakExtraOf(clocked, last.timeId);
+      const late = lateMealBreakOf(last, [], awardCode, input.nowMillis, pieces.slice(0, -1).map((record) => ({ record, decisions: [] })));
+      assert.equal(late?.minutes ?? null, extra?.reason === "late" ? extra.minutes : null, `${awardCode} round ${round}`);
+      if (!late) continue;
+      lateSeen += 1;
+      const rate = plainHourlyCents(input.store, input.people[0]!, TUE)!;
+      assert.equal(Math.round((rate * late.minutes * late.percent) / 6000), extra!.cents);
+      if (split) assert.equal(lateMealBreakOf(pieces[0]!, [], awardCode, input.nowMillis, [{ record: last, decisions: [] }]), null);
+    }
+  }
+  assert.ok(lateSeen > 200, `${lateSeen} late breaks tried`);
 });
