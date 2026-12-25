@@ -214,7 +214,7 @@ export const HELP_GROUPS: HelpGroup[] = [
       {
         id: "late-meal-break",
         question: "Why does a late meal break cost more?",
-        answer: ["Under the Restaurant and Hospitality awards, the meal break must start within 6 hours of starting work. After that, 50% extra is owed until the break starts.", "Your Inbox tells you when it happens and about what it cost. There is nothing to answer, it's already in the wage estimate.", "To avoid it, send people on their break before the 6 hours are up."],
+        answer: ["Under the Restaurant and Hospitality awards, a meal break of at least 30 minutes must start within 6 hours of starting work. After that, 50% extra is owed until the break starts.", "Clock times always shows it. Your Inbox also tells you when a break clocked on the tablet came later than the few minutes your store allows.", "A break in the first hour (Restaurant) or first 2 hours (Hospitality) is too early to count."],
         link: { to: "/inbox", label: "Open Inbox" },
         also: "lunch penalty 6 hours inbox extra",
       },
