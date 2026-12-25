@@ -4,6 +4,13 @@ How Eebra fits together today, from the outside in, following the C4 levels: con
 
 Everything runs in one AWS account in `ap-southeast-2`, defined in `sst.config.ts` (SST v4).
 
+## How the website loads
+
+- Each page is a file of its own (`packages/web/src/lazy-pages.ts`), fetched when it is first opened. The page in the address starts loading before the sign in check (someone signed out gets the sign in page instead). About 2.5 seconds later the pages that person opens all day are fetched in the background, unless the phone is saving data. Staff pages and the kiosk never load award data.
+- `components/PageLoader.tsx` keeps the last page up until the next is ready, says "Opening the page" when that takes over a quarter of a second, and shows a card with a way out when a file can't be fetched or a page breaks.
+- **The kiosk without Wi-Fi:** the build lists the kiosk page's files in a `kiosk-files` tag in `index.html` (`vite.config.ts`), and `public/kiosk-sw.js` keeps every one of them. The build fails if the kiosk page isn't found, so the list can't go missing quietly.
+- All stylesheets are imported in one fixed order in `styles.ts`, so how pages are split never changes which rule wins. New ones go at the end.
+
 ## Request flow
 
 ```

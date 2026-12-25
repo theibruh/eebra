@@ -3,6 +3,23 @@
   color: var(--text-secondary);
 }
 
+/* When a page can't be opened, there is no frame around the message */
+.pageOpening {
+  position: fixed;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 60;
+  margin: 0;
+  padding: 6px 16px;
+  border-radius: 999px;
+  background: var(--charcoal);
+  color: #ffffff;
+  font-size: 14px;
+  pointer-events: none;
+}
+.pageStopped { max-width: 560px; margin: 0 auto; padding: var(--pad-page); }
+
 .wordmark {
   font-family: var(--font-brand);
   font-weight: 500;

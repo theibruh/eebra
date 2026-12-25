@@ -1,7 +1,7 @@
 import { AWARDS } from "./awards/base-rate.ts";
 import type { AwardCode } from "./awards/award-types.ts";
 import type { DecisionChoice } from "./clock-inbox.ts";
-import { momentWords, timeWords } from "./clock-inbox.ts";
+import { clockTimesWords, momentWords, timeWords } from "./clock-inbox.ts";
 import { SAME_SHIFT_GAP_MINUTES, realEdges, recordPay, type PayClockRecord, type PayDecision } from "./clock-pay.ts";
 import { PAID_BREAK_UNDER_MINUTES, breakWords, decisionsNeeded, earlyStartMinutes, isStaleOpen, isUnpaidBreak, lateFinishMinutes, type BreakKind, type ClockBreak, type DecisionKind } from "./clock-times.ts";
 import { localMomentIn, utcFromLocal, type StoreTimeZone } from "./kiosk.ts";
@@ -524,14 +524,6 @@ export function clashWith(
 }
 
 // ---------------------------------------------------------------- words
-
-// "9:00am to 5:00pm, meal break 12:00pm to 12:30pm". A finish on another day says so.
-export function clockTimesWords(zone: StoreTimeZone, times: ClockTimes): string {
-  const day = localMomentIn(zone, Date.parse(times.inAt)).date;
-  const finish = times.outAt === null ? "no clock out" : localMomentIn(zone, Date.parse(times.outAt)).date === day ? timeWords(zone, times.outAt) : momentWords(zone, times.outAt);
-  const breaks = times.breaks.map((piece) => `${breakWords(piece.kind)} ${timeWords(zone, piece.startAt)}${piece.endAt ? ` to ${timeWords(zone, piece.endAt)}` : ", not ended"}`);
-  return [`${timeWords(zone, times.inAt)} to ${finish}`, ...(breaks.length > 0 ? breaks : ["no breaks"])].join(", ");
-}
 
 // The kind to show in the edit form for a break saved before breaks had one: how it is paid now
 export function kindInForce(piece: ClockBreak, finish: string | null): BreakKind {

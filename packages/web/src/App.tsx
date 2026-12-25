@@ -4,31 +4,36 @@ import { fetchWhoAmI } from "./api-client";
 import { readKioskKey } from "./kiosk-key";
 import { useSession } from "./session-keeper";
 import { pageAfterSignIn } from "./sign-in-return";
-import { LoginPage } from "./pages/LoginPage";
-import { SignupPage } from "./pages/SignupPage";
-import { ConfirmPage } from "./pages/ConfirmPage";
-import { ForgotPasswordPage } from "./pages/ForgotPasswordPage";
-import { DashboardPage } from "./pages/DashboardPage";
-import { StoresPage } from "./pages/StoresPage";
-import { StaffPage } from "./pages/StaffPage";
-import { ShiftTemplatesPage } from "./pages/ShiftTemplatesPage";
-import { RosterPage } from "./pages/RosterPage";
-import { ManagersPage } from "./pages/ManagersPage";
-import { InboxPage } from "./pages/InboxPage";
-import { TimesPage } from "./pages/TimesPage";
-import { RecordsPage } from "./pages/RecordsPage";
-import { ReportsPage } from "./pages/ReportsPage";
-import { ActivityPage } from "./pages/ActivityPage";
-import { MyShiftsPage } from "./pages/MyShiftsPage";
-import { MyRequestsPage } from "./pages/MyRequestsPage";
-import { AvailabilityPage } from "./pages/AvailabilityPage";
-import { MyAvailabilityPage } from "./pages/MyAvailabilityPage";
-import { RequestsPage } from "./pages/RequestsPage";
-import { KioskPage } from "./pages/KioskPage";
-import { KiosksPage } from "./pages/KiosksPage";
-import { HelpPage } from "./pages/HelpPage";
-import { SettingsPage } from "./pages/SettingsPage";
 import { ErrorScroller } from "./components/ErrorScroller";
+import { PageLoader } from "./components/PageLoader";
+import {
+  ActivityPage,
+  AvailabilityPage,
+  ConfirmPage,
+  DashboardPage,
+  ForgotPasswordPage,
+  HelpPage,
+  InboxPage,
+  KioskPage,
+  KiosksPage,
+  LoginPage,
+  ManagersPage,
+  MyAvailabilityPage,
+  MyRequestsPage,
+  MyShiftsPage,
+  RecordsPage,
+  ReportsPage,
+  RequestsPage,
+  RosterPage,
+  SettingsPage,
+  ShiftTemplatesPage,
+  SignupPage,
+  StaffPage,
+  StoresPage,
+  TimesPage,
+  loadOwnPages,
+  loadTeamPages,
+} from "./lazy-pages";
 
 function MembersOnly({ children }: { children: ReactElement }) {
   const { phase } = useSession();
@@ -45,7 +50,9 @@ function TeamOnly({ children }: { children: ReactElement }) {
     let abandoned = false;
     fetchWhoAmI()
       .then((who) => {
-        if (!abandoned) setVerdict(who.role === "staff" ? "staff" : "team");
+        if (abandoned) return;
+        setVerdict(who.role === "staff" ? "staff" : "team");
+        if (who.role !== "staff") loadTeamPages();
       })
       .catch(() => {
         if (!abandoned) setVerdict("team");
@@ -56,6 +63,12 @@ function TeamOnly({ children }: { children: ReactElement }) {
   }, []);
   if (verdict === "checking") return <p className="bootNote">Loading</p>;
   if (verdict === "staff") return <Navigate to="/my" replace />;
+  return children;
+}
+
+// Someone's own pages, for staff and for managers who work shifts
+function OwnPages({ children }: { children: ReactElement }) {
+  useEffect(loadOwnPages, []);
   return children;
 }
 
@@ -73,6 +86,7 @@ export function App() {
   return (
     <>
     <ErrorScroller />
+    <PageLoader>
     <Routes>
       <Route path="/kiosk" element={<KioskPage />} />
       <Route path="/login" element={<VisitorsOnly><LoginPage /></VisitorsOnly>} />
@@ -93,13 +107,14 @@ export function App() {
       <Route path="/reports" element={<MembersOnly><TeamOnly><ReportsPage /></TeamOnly></MembersOnly>} />
       <Route path="/records" element={<MembersOnly><TeamOnly><RecordsPage /></TeamOnly></MembersOnly>} />
       <Route path="/managers" element={<MembersOnly><TeamOnly><ManagersPage /></TeamOnly></MembersOnly>} />
-      <Route path="/my" element={<MembersOnly><MyShiftsPage /></MembersOnly>} />
-      <Route path="/my/requests" element={<MembersOnly><MyRequestsPage /></MembersOnly>} />
-      <Route path="/my/availability" element={<MembersOnly><MyAvailabilityPage /></MembersOnly>} />
+      <Route path="/my" element={<MembersOnly><OwnPages><MyShiftsPage /></OwnPages></MembersOnly>} />
+      <Route path="/my/requests" element={<MembersOnly><OwnPages><MyRequestsPage /></OwnPages></MembersOnly>} />
+      <Route path="/my/availability" element={<MembersOnly><OwnPages><MyAvailabilityPage /></OwnPages></MembersOnly>} />
       <Route path="/help" element={<MembersOnly><HelpPage /></MembersOnly>} />
       <Route path="/settings" element={<MembersOnly><SettingsPage /></MembersOnly>} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
+    </PageLoader>
     </>
   );
 }
