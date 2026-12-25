@@ -51,13 +51,13 @@ export function OpenedHeading({ className, children }: { className: string; chil
 
 // Going back to the list, by the link or the browser's back button: onLeave closes whatever was open on that page,
 // then the keyboard carries on from the row that was open (marked with data-open)
-export function useBackToRow(openId: string | null, onLeave: () => void) {
+export function useBackToRow(openId: string | null, onLeave: (leftId: string) => void) {
   const lastId = useRef<string | null>(null);
   useEffect(() => {
     const left = lastId.current;
     lastId.current = openId;
     if (!left || openId) return;
-    onLeave();
+    onLeave(left);
     // After the next paint, since an open form was hiding the list. The Staff page has a table and a phone list,
     // so take the one on show
     requestAnimationFrame(() => {

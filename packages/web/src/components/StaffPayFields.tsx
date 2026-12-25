@@ -304,6 +304,7 @@ function Check({ checked, disabled, onToggle, label, hint }: CheckProps) {
 }
 
 interface StaffPayFieldsProps {
+  storeId: string;
   draft: PayDraft;
   onChange: (next: PayDraft) => void;
   disabled: boolean;
@@ -361,7 +362,7 @@ export function StaffPayFields(props: StaffPayFieldsProps) {
             <p className="fieldHint">
               {props.isOwner ? (
                 <>
-                  Set the award on the <Link to="/stores">Stores page</Link> first.
+                  Set the award on the <Link to={`/stores?store=${props.storeId}`}>Stores page</Link> first.
                 </>
               ) : (
                 "The owner needs to set this store's award first."

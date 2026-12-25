@@ -188,6 +188,7 @@ export function StoresPage() {
     setKioskDraft(kioskDraftFromSaved(DEFAULT_KIOSK_SETTINGS));
     setHoursProblem(null);
     setFormProblem("");
+    openAtHours.current = false;
     setFormTarget({ kind: "adding" });
   }
 
@@ -263,6 +264,7 @@ export function StoresPage() {
       ...wagePayload(wageDraft),
     };
 
+    const target = formTarget;
     setSaving(true);
     setHoursProblem(null);
     setFormProblem("");
@@ -276,9 +278,10 @@ export function StoresPage() {
         const made = await createStore(details);
         setStoreRows((current) => sortByName([...current, made]));
       }
-      closeForm();
+      if (formOnScreen.current === target) closeForm();
     } catch (caught) {
-      setFormProblem(describeFailure(caught));
+      if (formOnScreen.current === target) setFormProblem(describeFailure(caught));
+      else setRowProblem(`Your changes to ${cleanName} weren't saved. ${describeFailure(caught)}`);
     } finally {
       setSaving(false);
     }
@@ -291,7 +294,7 @@ export function StoresPage() {
     try {
       await removeStore(row.storeId);
       setStoreRows((current) => current.filter((kept) => kept.storeId !== row.storeId));
-      if (formTarget.kind === "editing" && formTarget.storeId === row.storeId) closeForm();
+      if (formOnScreen.current.kind === "editing" && formOnScreen.current.storeId === row.storeId) closeForm();
       setRemovedNotice(`${row.name} was removed. You can restore it under Removed stores, at the bottom of this page.`);
       setRemovedReloads((count) => count + 1);
       announceInboxChange();
@@ -321,11 +324,17 @@ export function StoresPage() {
   const openAtHours = useRef(false);
   const hoursFieldsRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (!formIsOpen) return;
-    if (openAtHours.current) hoursFieldsRef.current?.scrollIntoView({ block: "start" });
-    else window.scrollTo(0, 0);
-    openAtHours.current = false;
-  }, [formIsOpen]);
+    if (formTarget.kind === "closed") return;
+    if (openAtHours.current) {
+      hoursFieldsRef.current?.focus({ preventScroll: true });
+      hoursFieldsRef.current?.scrollIntoView({ block: "start" });
+    } else {
+      window.scrollTo(0, 0);
+    }
+  }, [formTarget]);
+  // The form on screen now, for a save that lands after someone has moved on
+  const formOnScreen = useRef(formTarget);
+  formOnScreen.current = formTarget;
   const openRow = phoneLayout && loadPhase === "ready" ? storeRows.find((row) => row.storeId === openStoreId) : undefined;
 
   // The open store was removed, or the address names one that isn't theirs: back to the list
@@ -337,8 +346,8 @@ export function StoresPage() {
   }, [loadPhase, openStoreId, storeRows, setSearchParams]);
 
   // The browser's back button also closes the store's edit form
-  useBackToRow(openStoreId, () => {
-    if (formTarget.kind === "editing") closeForm();
+  useBackToRow(openStoreId, (leftId) => {
+    if (formTarget.kind === "editing" && formTarget.storeId === leftId) closeForm();
   });
   const tip = usePageTip(loadPhase === "ready" && (isOwner || isManager) ? profile : null, [
     { id: "storesOpeningHours", when: isOwner && !formIsOpen && storeRows.some((row) => row.openingHours === null) },
@@ -492,7 +501,7 @@ export function StoresPage() {
                   value={nameDraft}
                   maxLength={NAME_CEILING}
                   onChange={(event) => setNameDraft(event.target.value)}
-                  autoFocus
+                  autoFocus={!openAtHours.current}
                 />
               </div>
               <div>
@@ -529,7 +538,7 @@ export function StoresPage() {
               <StoreWageFields draft={wageDraft} disabled={saving} onChange={setWageDraft} />
               <StorePolicyFields draft={policyDraft} disabled={saving} onChange={setPolicyDraft} />
               <KioskSettingsFields draft={kioskDraft} disabled={saving} onChange={setKioskDraft} />
-              <div ref={hoursFieldsRef} className="storeHoursFields">
+              <div ref={hoursFieldsRef} tabIndex={-1} role="group" aria-label="Opening hours" className="storeHoursFields">
                 <OpeningHoursFields
                   draft={hoursDraft}
                   problemGroup={hoursProblem?.group ?? null}

@@ -131,6 +131,7 @@
 }
 
 .storeHoursFields { scroll-margin-top: 72px; }
+.storeHoursFields:focus { outline: none; }
 
 /* A store's own page on a phone */
 .storeOwnPage { display: flex; flex-direction: column; gap: var(--gap-md); }

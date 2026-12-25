@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { formatClockTime, formatDuration, measureShift } from "@eebra/core/shift-math";
 import { AppFrame } from "../components/AppFrame";
@@ -16,7 +16,7 @@ import {
   type ShiftTemplateView,
 } from "../api-client";
 import { FormField } from "../components/FormField";
-import { TapList } from "../components/TapList";
+import { TapList, useBackToRow } from "../components/TapList";
 import { usePhoneLayout } from "../hooks/use-phone-layout";
 import "./stores-page.css";
 import "./shift-templates-page.css";
@@ -138,7 +138,33 @@ export function ShiftTemplatesPage() {
     setFormTarget({ kind: "closed" });
     setDraft(BLANK_DRAFT);
     setFormProblem("");
+    if (shiftPushedRef.current) {
+      shiftPushedRef.current = false;
+      window.history.back();
+    }
   }
+
+  // On a phone the form takes the list's place, so it gets its own address (?shift=ID) and the back button returns
+  // to the list
+  const openShiftId = searchParams.get("shift");
+  const shiftPushedRef = useRef(false);
+  function openShift(row: ShiftTemplateView) {
+    shiftPushedRef.current = true;
+    setSearchParams({ shift: row.templateId });
+    openEditForm(row);
+    window.scrollTo(0, 0);
+  }
+  useBackToRow(openShiftId, () => {
+    shiftPushedRef.current = false;
+    if (formTarget.kind === "editing") closeForm();
+  });
+  // After a refresh, or the forward button, there is no form to go with the address
+  useEffect(() => {
+    if (openShiftId && !shiftPushedRef.current) setSearchParams({}, { replace: true });
+  }, [openShiftId, setSearchParams]);
+  // The form on screen now, for a save or a delete that lands after someone has moved on
+  const formOnScreen = useRef(formTarget);
+  formOnScreen.current = formTarget;
 
   function openAddForm() {
     setPendingRemovalId(null);
@@ -198,6 +224,7 @@ export function ShiftTemplatesPage() {
       unpaidBreakMinutes: breakMinutes,
     };
 
+    const target = formTarget;
     setSaving(true);
     setFormProblem("");
     try {
@@ -210,9 +237,10 @@ export function ShiftTemplatesPage() {
         const made = await createShiftTemplate(selectedStoreId, details);
         setTemplateRows((current) => sortTemplates([...current, made]));
       }
-      closeForm();
+      if (formOnScreen.current === target) closeForm();
     } catch (caught) {
-      setFormProblem(describeFailure(caught));
+      if (formOnScreen.current === target) setFormProblem(describeFailure(caught));
+      else setRowProblem(`Your changes to ${cleanName} weren't saved. ${describeFailure(caught)}`);
     } finally {
       setSaving(false);
     }
@@ -226,7 +254,7 @@ export function ShiftTemplatesPage() {
       await removeShiftTemplate(selectedStoreId, templateId);
       setTemplateRows((current) => current.filter((row) => row.templateId !== templateId));
       setPendingRemovalId(null);
-      if (formTarget.kind === "editing" && formTarget.templateId === templateId) closeForm();
+      if (formOnScreen.current.kind === "editing" && formOnScreen.current.templateId === templateId) closeForm();
     } catch (caught) {
       setRowProblem(describeFailure(caught));
     } finally {
@@ -281,8 +309,8 @@ export function ShiftTemplatesPage() {
     }
     return (
       <>
-        <span>Delete this shift? Shifts already on a roster stay.</span>
-        <button type="button" className="dangerButtonFilled" disabled={busy} onClick={() => void confirmRemoval(templateId)}>
+        <span>Delete this shift? Shifts already on a roster stay. Anyone with it as a standing shift will need a new one.</span>
+        <button type="button" className="dangerButtonFilled" disabled={busy || saving} onClick={() => void confirmRemoval(templateId)}>
           {busy ? "Deleting" : "Yes, delete"}
         </button>
         <button type="button" className="secondaryButton" disabled={busy} onClick={() => setPendingRemovalId(null)}>
@@ -342,7 +370,7 @@ export function ShiftTemplatesPage() {
             {templatePhase === "ready" && !formIsOpen && (
               <div className="pageToolbarActions">
                 {templateRows.length > 0 && (
-                  <Link className="secondaryButton" to="/roster">
+                  <Link className="secondaryButton" to={`/roster?store=${selectedStoreId}`}>
                     Go to roster
                   </Link>
                 )}
@@ -419,10 +447,10 @@ export function ShiftTemplatesPage() {
                     </p>
                   )}
                   <div className="storeFormActions">
-                    <button type="submit" className="primaryButton" disabled={saving}>
+                    <button type="submit" className="primaryButton" disabled={saving || removingId !== null}>
                       {saving ? "Saving" : formTarget.kind === "editing" ? "Save changes" : "Add shift"}
                     </button>
-                    <button type="button" className="secondaryButton" onClick={closeForm} disabled={saving}>
+                    <button type="button" className="secondaryButton" onClick={closeForm} disabled={saving || removingId !== null}>
                       Cancel
                     </button>
                   </div>
@@ -472,7 +500,7 @@ export function ShiftTemplatesPage() {
                         {formatDuration(row.paidMinutes)} paid, {row.unpaidBreakMinutes === 0 ? "no break" : `${row.unpaidBreakMinutes} min unpaid break`}
                       </>
                     ),
-                    onOpen: () => openEditForm(row),
+                    onOpen: () => openShift(row),
                   }))}
                 />
               )}

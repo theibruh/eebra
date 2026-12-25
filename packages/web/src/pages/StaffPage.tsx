@@ -389,6 +389,7 @@ export function StaffPage() {
       contactPhone: textOrNull(draft.contactPhone),
     };
 
+    const target = formTarget;
     setSaving(true);
     setFormProblem("");
     try {
@@ -407,9 +408,10 @@ export function StaffPage() {
         });
         setStaffRows((current) => sortByFullName([...current, made]));
       }
-      closeForm();
+      if (formOnScreen.current === target) closeForm();
     } catch (caught) {
-      setFormProblem(describeFailure(caught));
+      if (formOnScreen.current === target) setFormProblem(describeFailure(caught));
+      else setRowProblem(`Your changes to ${cleanName} weren't saved. ${describeFailure(caught)}`);
     } finally {
       setSaving(false);
     }
@@ -451,6 +453,9 @@ export function StaffPage() {
   }
 
   const formIsOpen = formTarget.kind !== "closed";
+  // The form on screen now, for a save that lands after someone has gone back
+  const formOnScreen = useRef(formTarget);
+  formOnScreen.current = formTarget;
   const inviteRow = staffRows.find((row) => row.staffId === inviteStaffId);
   const openPersonRow = staffPhase === "ready" ? staffRows.find((row) => row.staffId === openPersonId) : undefined;
 
@@ -707,6 +712,7 @@ export function StaffPage() {
                     />
                   </div>
                   <StaffPayFields
+                    storeId={selectedStoreId}
                     draft={payDraft}
                     onChange={setPayDraft}
                     disabled={saving}
