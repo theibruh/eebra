@@ -810,7 +810,7 @@ One DynamoDB table, keys `PK` and `SK`, plus index `gsi1` on `GSI1PK` and `GSI1S
 | Item | PK | SK | Written by |
 | --- | --- | --- | --- |
 | Org | `ORG#<orgId>` | `META` | post confirmation Lambda. Holds `ownerEmail` and `staffAccountCount` |
-| User | `ORG#<orgId>` | `USER#<userId>` (gsi1 `SUB#<sub>` / `USER`) | post confirmation Lambda (owners), `/managers` (managers), the staff access route (staff). Optional `staffLinks`, `firstSignedInAt`, `adminAccess`, `seenTips`, `showTips` and `homeStoreId` |
+| User | `ORG#<orgId>` | `USER#<userId>` (gsi1 `SUB#<sub>` / `USER`) | post confirmation Lambda (owners), `/managers` (managers), the staff access route (staff). Optional `staffLinks`, `firstSignedInAt`, `inviteSentAt` (an invite is sent again at most once in 5 minutes), `adminAccess`, `seenTips`, `showTips` and `homeStoreId` |
 | Activity record | `ORG#<orgId>` | `ACTIVITY#<at>#<id>` (gsi1 `ACT#<storeId>` / `<at>#<id>`, none for managers' records) | every owner and manager change, in the same transaction. Never changed or deleted |
 | Store | `ORG#<orgId>` | `STORE#<storeId>` | `/stores`, includes optional `openingHours` Optional `removedAt`, `removedByUserId`, `removedByEmail` while removed, and `deletingSince`, `deletingByUserId`, `deletingByEmail` once a delete for good has started |
 | Staff | `STORE#<storeId>` | `STAFF#<staffId>` | `/stores/:storeId/staff`, includes optional `standingShifts` and `userId` (the linked login) |
