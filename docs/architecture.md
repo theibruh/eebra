@@ -229,7 +229,7 @@ No new AWS resources and no new IAM permissions: it reuses `AdminCreateUser`, `A
 
 ### Standing shifts
 
-Each staff member can have a usual week: a shift template for each weekday, or none. A roster week is only filled from it when someone presses "Fill from standing shifts". Loading a week never writes anything.
+Each staff member can have a usual week: a shift template for each weekday, or none. A roster week is only filled from it when someone presses "Fill standing shifts". Loading a week never writes anything.
 
 ```
  BROWSER                              AWS ap-southeast-2
