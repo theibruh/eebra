@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { formatClockTime, formatDuration, measureShift } from "@eebra/core/shift-math";
 import { AppFrame } from "../components/AppFrame";
-import { OwnerContact } from "../components/OwnerContact";
+import { NoStoresYet } from "../components/NoStoresYet";
 import { StorePicker } from "../components/StorePicker";
 import { useOwnerStores } from "../hooks/use-owner-stores";
 import { usePageTip } from "../hooks/use-first-tip";
@@ -267,7 +267,7 @@ export function ShiftTemplatesPage() {
   // The header line stays quiet while loading, so the page only says "Loading" once, in the body
   let subtitle = "";
   if (phase === "ready" && !canManage) {
-    subtitle = "Shift templates";
+    subtitle = "";
   } else if (phase === "ready" && stores.length === 0) {
     subtitle = "No stores yet";
   } else if (phase === "ready" && chosenStore && templatePhase === "ready") {
@@ -321,7 +321,7 @@ export function ShiftTemplatesPage() {
   }
 
   return (
-    <AppFrame activeLabel="Shifts" title="Shift templates" subtitle={subtitle} profile={profile}>
+    <AppFrame activeLabel="Shifts" title="Shifts" subtitle={subtitle} profile={profile}>
       {phase === "loading" && <p>Loading your shifts</p>}
 
       {phase === "failed" && (
@@ -337,31 +337,11 @@ export function ShiftTemplatesPage() {
       {phase === "ready" && !canManage && (
         <section className="readCard">
           <h2 className="cardTitle">Not available</h2>
-          <p>Only owners and managers can manage shift templates.</p>
+          <p>Only owners and managers can change the shifts.</p>
         </section>
       )}
 
-      {phase === "ready" && canManage && !isOwner && stores.length === 0 && (
-        <section className="readCard">
-          <h2 className="cardTitle">No stores yet</h2>
-          <p>
-            The owner hasn't given you any stores to manage.{" "}
-            <OwnerContact ownerEmail={profile?.ownerEmail} task="to add you to a store" />.
-          </p>
-        </section>
-      )}
-
-      {phase === "ready" && isOwner && stores.length === 0 && (
-        <section className="readCard">
-          <h2 className="cardTitle">Add a store first</h2>
-          <p>Shift templates belong to a store, so create your first store before adding shifts.</p>
-          <p>
-            <Link className="primaryButton" to="/stores">
-              Go to stores
-            </Link>
-          </p>
-        </section>
-      )}
+      {phase === "ready" && canManage && stores.length === 0 && <NoStoresYet isOwner={isOwner} ownerEmail={profile?.ownerEmail} why="Each store has its own shifts, such as Open and Close." />}
 
       {phase === "ready" && canManage && stores.length > 0 && (
         <>

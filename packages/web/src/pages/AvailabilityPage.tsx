@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useSearchParams } from "react-router-dom";
 import { AppFrame } from "../components/AppFrame";
+import { NoStoresYet } from "../components/NoStoresYet";
 import {
   AvailabilityDetails,
   AvailabilityEditor,
@@ -222,12 +223,7 @@ export function AvailabilityPage() {
         </section>
       )}
 
-      {phase === "ready" && canManage && stores.length === 0 && (
-        <section className="readCard">
-          <h2 className="cardTitle">No stores yet</h2>
-          <p>Availability belongs to a store. Add a store first.</p>
-        </section>
-      )}
+      {phase === "ready" && canManage && stores.length === 0 && <NoStoresYet isOwner={profile?.role === "owner"} ownerEmail={profile?.ownerEmail} why="When a store's staff can work shows here." />}
 
       {phase === "ready" && canManage && stores.length > 0 && (
         <>

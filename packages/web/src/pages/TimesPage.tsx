@@ -11,8 +11,8 @@ import { ABSENCE_REASON_LABELS, isWorkedShift } from "@eebra/core/shift-absence"
 import { rosterUsedWords, type RosteredShift } from "@eebra/core/rostered-side";
 import { formatClockTime, formatDuration, measureShift } from "@eebra/core/shift-math";
 import { AppFrame } from "../components/AppFrame";
+import { NoStoresYet } from "../components/NoStoresYet";
 import { ClockAnswerForm, ClockHistory, ClockTimesForm, NotWorkedForm, typedTimesOf } from "../components/ClockForms";
-import { OwnerContact } from "../components/OwnerContact";
 import { StorePicker } from "../components/StorePicker";
 import { useOwnerStores } from "../hooks/use-owner-stores";
 import { dayLabel, formatDay, localToday } from "../dates";
@@ -872,22 +872,7 @@ export function TimesPage() {
         </section>
       )}
 
-      {phase === "ready" && canManage && stores.length === 0 && (
-        <section className="readCard">
-          <h2 className="cardTitle">No stores yet</h2>
-          <p>
-            {isOwner ? (
-              <>
-                Add a store first. <Link to="/stores">Go to stores</Link>
-              </>
-            ) : (
-              <>
-                The owner hasn't given you any stores to manage. <OwnerContact ownerEmail={profile?.ownerEmail} task="to add you to a store" />.
-              </>
-            )}
-          </p>
-        </section>
-      )}
+      {phase === "ready" && canManage && stores.length === 0 && <NoStoresYet isOwner={isOwner} ownerEmail={profile?.ownerEmail} why="Clock times come from the staff at a store." />}
 
       {phase === "ready" && canManage && stores.length > 0 && (
         <>

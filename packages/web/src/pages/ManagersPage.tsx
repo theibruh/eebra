@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { MANAGER_CEILING } from "@eebra/core/constants";
 import { AppFrame } from "../components/AppFrame";
+import { NoStoresYet } from "../components/NoStoresYet";
 import {
   ApiRejection,
   fetchManagers,
@@ -318,13 +319,7 @@ export function ManagersPage() {
       )}
 
       {loadPhase === "ready" && isOwner && stores.length === 0 && managers.length === 0 && (
-        <section className="managerEmpty">
-          <h2 className="cardTitle">Add a store first</h2>
-          <p>Managers look after one or more of your stores, so you need at least one store before inviting anyone.</p>
-          <Link to="/stores" className="primaryButton">
-            Go to stores
-          </Link>
-        </section>
+        <NoStoresYet isOwner ownerEmail={null} why="Managers look after the stores you choose for them." />
       )}
 
       {loadPhase === "ready" && isOwner && (stores.length > 0 || managers.length > 0) && (

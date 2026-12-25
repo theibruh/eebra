@@ -501,7 +501,7 @@ export function StaffPayFields(props: StaffPayFieldsProps) {
       )}
 
       {award && (
-        <details className="staffMoreSettings">
+        <details className="moreSettings">
           <summary>More pay settings</summary>
           <div className="staffMoreBody">
             {shown.shiftwork && (

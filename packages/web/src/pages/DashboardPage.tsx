@@ -5,6 +5,7 @@ import { formatDuration } from "@eebra/core/shift-math";
 import { dayListWords, describeGap } from "@eebra/core/cover-words";
 import { collectAttention, storesWithoutKiosk, type AttentionItem, type AttentionStoreInput, type StoreAttention } from "@eebra/core/attention";
 import { AppFrame } from "../components/AppFrame";
+import { NoStoresYet } from "../components/NoStoresYet";
 import { OwnerContact } from "../components/OwnerContact";
 import { GettingStartedCard } from "../components/GettingStarted";
 import { useFirstTip } from "../hooks/use-first-tip";
@@ -77,6 +78,15 @@ function toLine(storeId: string, item: AttentionItem, isOwner: boolean): Attenti
         detail: `Week of ${formatDay(item.weekStart, { day: "numeric", month: "short" })}`,
         to: rosterLink(storeId, "week", item.weekStart),
         goWords: "Open roster",
+      };
+    case "noStaff":
+      return {
+        key: "noStaff",
+        dot: "attentionDotSetup",
+        text: "No staff added yet",
+        detail: "Add them to start rostering",
+        to: `/staff?store=${encodeURIComponent(storeId)}`,
+        goWords: "Add staff",
       };
     case "noOpeningHours":
       return {
@@ -388,21 +398,21 @@ export function DashboardPage() {
   const kioskOffer = useFirstTip(loadPhase === "ready" ? profile : null, [{ id: "dashboardKiosk", when: firstNoKiosk !== undefined }]);
 
   // The header line stays quiet while loading, so the page only says "Loading" once, in the body
-  let subtitle = "";
+  const brandNew = loadPhase === "ready" && stores.length === 0 && isOwner;
+  let subtitle = brandNew ? "Set up your store, then build your first roster" : "";
   if (loadPhase === "ready" && stores.length > 0) {
     const where = stores.length === 1 ? "this week and next" : "across your stores, this week and next";
     subtitle = total === 0 ? "Nothing needs attention" : `${total === 1 ? "1 thing" : `${total} things`} ${where}`;
   }
 
   return (
-    <AppFrame activeLabel="Dashboard" title="Needs attention" subtitle={subtitle} profile={profile}>
+    <AppFrame activeLabel="Dashboard" title={brandNew ? "Welcome to Eebra" : "Needs attention"} subtitle={subtitle} profile={profile}>
       {loadPhase === "loading" && <p>Loading your stores</p>}
 
       {loadPhase === "failed" && (
         <section className="readCard problemCard" role="alert">
           <h2 className="cardTitle">Could not load what needs attention</h2>
           <p>{failureText}</p>
-          <p>If you just signed up, wait a few seconds for your organisation to be created, then try again.</p>
           <button type="button" className="secondaryButton" onClick={() => setAttemptCount((n) => n + 1)}>
             Try again
           </button>
@@ -431,26 +441,7 @@ export function DashboardPage() {
       )}
 
       {loadPhase === "ready" && stores.length === 0 && !showChecklist && (
-        <section className="readCard">
-          {profile?.role === "owner" ? (
-            <>
-              <h2 className="cardTitle">Add a store first</h2>
-              <p>Once a store has staff, shifts and opening hours, anything that needs fixing shows up here.</p>
-              <p>
-                <Link className="primaryButton" to="/stores">
-                  Go to stores
-                </Link>
-              </p>
-            </>
-          ) : (
-            <>
-              <h2 className="cardTitle">No stores yet</h2>
-              <p>
-                <OwnerContact ownerEmail={profile?.ownerEmail} task="to give you access to a store" />
-              </p>
-            </>
-          )}
-        </section>
+        <NoStoresYet isOwner={isOwner} ownerEmail={profile?.ownerEmail} why="Once a store has staff, shifts and opening hours, anything that needs fixing shows here." />
       )}
 
       {loadPhase === "ready" && stores.length > 0 && (

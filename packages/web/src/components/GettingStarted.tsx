@@ -24,7 +24,7 @@ function linkFor(step: GettingStartedStep): string {
   const store = step.storeId ? `?store=${encodeURIComponent(step.storeId)}` : "";
   switch (step.id) {
     case "addStore":
-      return "/stores";
+      return step.done ? "/stores" : "/stores?add=1";
     case "award":
     case "openingHours":
       return `/stores${store}`;

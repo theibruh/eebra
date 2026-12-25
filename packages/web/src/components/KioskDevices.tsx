@@ -31,6 +31,10 @@ export function KioskDevices({ storeId }: KioskDevicesProps) {
   const [pendingOffId, setPendingOffId] = useState<string | null>(null);
   const [switchingId, setSwitchingId] = useState<string | null>(null);
 
+  // The list itself didn't load, so nothing can be said about which kiosks there are
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+
   useEffect(() => {
     let abandoned = false;
     fetchKiosks(storeId)
@@ -39,14 +43,14 @@ export function KioskDevices({ storeId }: KioskDevicesProps) {
       })
       .catch((caught: unknown) => {
         if (!abandoned) {
-          setKiosks([]);
+          setLoadFailed(true);
           setProblem(describeFailure(caught));
         }
       });
     return () => {
       abandoned = true;
     };
-  }, [storeId]);
+  }, [storeId, attempt]);
 
   async function handleSwitchOff(deviceId: string) {
     setSwitchingId(deviceId);
@@ -70,7 +74,20 @@ export function KioskDevices({ storeId }: KioskDevicesProps) {
         </p>
       )}
 
-      {kiosks === null && <p className="fieldHint">Loading your kiosks</p>}
+      {kiosks === null && !loadFailed && <p className="fieldHint">Loading your kiosks</p>}
+      {loadFailed && (
+        <button
+          type="button"
+          className="secondaryButton"
+          onClick={() => {
+            setLoadFailed(false);
+            setProblem("");
+            setAttempt((count) => count + 1);
+          }}
+        >
+          Try again
+        </button>
+      )}
 
       {kiosks !== null && kiosks.length === 0 && !problem && (
         <p className="kioskPlain">None yet. Once a tablet is turned into a kiosk it shows here, and you can switch it off from anywhere.</p>

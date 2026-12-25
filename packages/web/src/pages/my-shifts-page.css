@@ -1,10 +1,16 @@
 /* My shifts: a staff member's own published shifts and the changes made to them. Phone first. */
 
 .myShiftsPage {
+  display: grid;
+  grid-template-columns: minmax(0, 640px) minmax(0, 480px);
+  align-items: start;
+  gap: var(--gap-lg) 40px;
+}
+
+.myShiftsColumn {
   display: flex;
   flex-direction: column;
   gap: var(--gap-lg);
-  max-width: 640px;
   min-width: 0;
 }
 
@@ -136,8 +142,20 @@
   border-left-color: #2f5d8a;
 }
 
+/* Called in sick, or away for another reason */
+.myShiftAway {
+  background: #f1f0ec;
+  color: var(--text-primary);
+  border-left: var(--strip-width) solid #9a958a;
+}
+
+.myShiftAway .myShiftTimes { text-decoration: line-through; }
+
+.myShiftAwayWords { font-weight: 600; }
+
+/* Quieter, but still easy to read: 0.85 keeps every tint above 4.5 to 1 */
 .myShiftPast {
-  opacity: 0.65;
+  opacity: 0.85;
 }
 
 .myShiftCard p {
@@ -168,9 +186,21 @@
 
 @media (max-width: 1024px), (pointer: coarse) and (max-width: 1400px) {
   .myShiftsPage {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .myShiftsPage {
     max-width: none;
   }
   .myToggleButton {
     align-self: stretch;
   }
+}
+
+/* Weeks further ahead that nobody has published yet, in one line */
+.myWeeksLater {
+  margin: 0;
+  padding: 12px 0;
+  border-top: 1px solid var(--border);
+  color: var(--text-secondary);
 }

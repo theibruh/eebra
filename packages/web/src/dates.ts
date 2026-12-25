@@ -23,7 +23,14 @@ export function dayRangeLabel(startDate: string, endDate: string): string {
   return startDate === endDate ? dayLabel(startDate) : `${dayLabel(startDate)} to ${dayLabel(endDate)}`;
 }
 
-// "20 Dec, 3:04 pm" from a saved time stamp
+// "3:04pm" on this device's clock, written like every other time in Eebra
+export function stampTime(isoStamp: string): string {
+  return new Date(isoStamp).toLocaleTimeString("en-AU", { hour: "numeric", minute: "2-digit", hour12: true }).replace(/\s/g, "").toLowerCase();
+}
+
+// "20 Dec, 3:04pm" from a saved time stamp, on this device's clock
 export function stampLabel(isoStamp: string): string {
-  return new Intl.DateTimeFormat("en-AU", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }).format(new Date(isoStamp));
+  const at = new Date(isoStamp);
+  if (Number.isNaN(at.getTime())) return "";
+  return `${new Intl.DateTimeFormat("en-AU", { day: "numeric", month: "short" }).format(at)}, ${stampTime(isoStamp)}`;
 }

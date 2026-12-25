@@ -125,6 +125,25 @@ describe("my roster", () => {
       assert.equal(shift.paidMinutes, 480);
     });
 
+    it("marks a shift they called in sick for as away, with nothing about why, and only theirs", async () => {
+      const [date, workDate] = [addDaysTo(nextWeek, 1), addDaysTo(nextWeek, 2)];
+      await assign(nextWeek, date, morning);
+      await assign(nextWeek, workDate, morning);
+      await assign(nextWeek, date, morning, otherStaffId);
+      await publish(nextWeek);
+      const saved = dynamo.get(`STORE#${storeId}`, `ROSTER#${nextWeek}#SHIFT#${date}#${staffId}`)!;
+      const reply = await call("PATCH", `${weekPath(nextWeek)}/shifts/${date}/${staffId}`, {
+        token: owner(),
+        body: { updatedAt: saved.updatedAt, absence: { reason: "sick", note: "Private illness", paidLeave: true } },
+      });
+      assert.equal(reply.status, 200, reply.text);
+      const read = await mine();
+      const days = Object.fromEntries(read.body.weeks[0].shifts.map((shift: { date: string; away?: boolean }) => [shift.date, shift.away]));
+      assert.deepEqual(days, { [date]: true, [workDate]: undefined });
+      assert.doesNotMatch(read.text, /Private illness|sick|paidLeave|recordedBy/);
+      assert.equal((await mine(otherStaff)).body.weeks[0].shifts[0].away, undefined);
+    });
+
     it("shows a locked week that has ended, inside the two weeks back", async () => {
       await assign(pastWeek, pastWeek, morning);
       await publish(pastWeek);

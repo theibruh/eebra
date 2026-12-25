@@ -1,6 +1,6 @@
 import { Router, type Request, type Response } from "express";
 import { DynamoDBClient, ConditionalCheckFailedException, TransactionCanceledException } from "@aws-sdk/client-dynamodb";
-import { BatchGetCommand, DynamoDBDocumentClient, GetCommand, QueryCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import { BatchGetCommand, DynamoDBDocumentClient, GetCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import {
   INBOX_NOTES_PER_STORE,
   MARK_READ_CEILING,
@@ -41,7 +41,7 @@ import {
 import { addMealBreak } from "./clock-corrections";
 import { readGatedStore, readGatedStoreId, requireStoreAccess } from "../middleware/store-gate";
 import { listLiveStores } from "../live-stores";
-import { queryAllPages } from "../query-pages";
+import { queryAllPages, queryUpTo } from "../query-pages";
 import { ID_PATTERN, readBody, readParam } from "../route-helpers";
 import { closeWithoutClockOut, type ClockRecord } from "./kiosk";
 
@@ -68,9 +68,8 @@ async function visibleStores(req: Request): Promise<StoreRecord[]> {
   return caller.role === "owner" ? stores : stores.filter((store) => caller.storeIds.includes(store.storeId));
 }
 
-// The store's open clock records. One left open 16 hours is closed here as missing a clock out, so the
-// manager hears about it even if the person never comes back to the kiosk.
-async function readOpenRecords(storeId: string, nowIso: string): Promise<ClockRecord[]> {
+// Every clock record the store's open pointers lead to, forgotten ones included. Reads only.
+export async function readPointedRecords(storeId: string): Promise<ClockRecord[]> {
   const pointers = await queryAllPages<{ timeSK: string }>(inboxDocClient, {
     TableName: inboxTableName,
     KeyConditionExpression: "PK = :storePartition AND begins_with(SK, :openPrefix)",
@@ -88,9 +87,14 @@ async function readOpenRecords(storeId: string, nowIso: string): Promise<ClockRe
       pending = batch.UnprocessedKeys?.[inboxTableName]?.Keys as Record<string, unknown>[] | undefined;
     }
   }
+  return records.filter((record) => record.status === "open");
+}
+
+// The store's open clock records. One left open 16 hours is closed here as missing a clock out, so the
+// manager hears about it even if the person never comes back to the kiosk.
+async function readOpenRecords(storeId: string, nowIso: string): Promise<ClockRecord[]> {
   const open: ClockRecord[] = [];
-  for (const record of records) {
-    if (record.status !== "open") continue;
+  for (const record of await readPointedRecords(storeId)) {
     if (isStaleOpen(record, Date.parse(nowIso))) {
       // Someone else may have closed it a moment ago; either way it is no longer open. A failed close is
       // tried again on the next read or kiosk tap, so it never stops the inbox loading.
@@ -109,25 +113,27 @@ async function readOpenRecords(storeId: string, nowIso: string): Promise<ClockRe
 // Notes about the caller's own clock times that only the owner can decide never count as waiting for them
 async function readStoreNotes(storeId: string, caller: AuthenticatedContext): Promise<{ notes: ClockNoteRecord[]; waitingCount: number }> {
   const [newest, waiting, waitingKeys] = await Promise.all([
-    inboxDocClient.send(
-      new QueryCommand({
+    queryUpTo<ClockNoteRecord>(
+      inboxDocClient,
+      {
         TableName: inboxTableName,
         KeyConditionExpression: "PK = :storePartition AND SK BETWEEN :from AND :to",
         ExpressionAttributeValues: { ":storePartition": `STORE#${storeId}`, ":from": "NOTE#", ":to": "NOTE#~" },
         ScanIndexForward: false,
-        Limit: INBOX_NOTES_PER_STORE,
-      }),
+      },
+      INBOX_NOTES_PER_STORE,
     ),
     // Notes still waiting for a decision, however old, so they don't drop off the list (the newest ones, capped)
-    inboxDocClient.send(
-      new QueryCommand({
+    queryUpTo<ClockNoteRecord>(
+      inboxDocClient,
+      {
         TableName: inboxTableName,
         IndexName: "gsi1",
         KeyConditionExpression: "GSI1PK = :waiting",
         ExpressionAttributeValues: { ":waiting": decisionGsiKey(storeId) },
         ScanIndexForward: false,
-        Limit: WAITING_NOTES_PER_STORE,
-      }),
+      },
+      WAITING_NOTES_PER_STORE,
     ),
     // And how many there are, who they are about only
     queryAllPages<{ staffId: string }>(inboxDocClient, {
@@ -141,8 +147,8 @@ async function readStoreNotes(storeId: string, caller: AuthenticatedContext): Pr
   const byId = new Map<string, ClockNoteRecord>();
   // The table read is the latest; the index can lag a moment behind a decision
   // (the index can lag a moment behind a decision; deciding again then answers "already decided")
-  for (const note of (waiting.Items ?? []) as ClockNoteRecord[]) byId.set(note.noteId, note);
-  for (const note of (newest.Items ?? []) as ClockNoteRecord[]) byId.set(note.noteId, note);
+  for (const note of waiting) byId.set(note.noteId, note);
+  for (const note of newest) byId.set(note.noteId, note);
   return { notes: [...byId.values()], waitingCount: waitingKeys.filter((note) => ownItemRuling(caller, { storeId, staffId: note.staffId }).allowed).length };
 }
 

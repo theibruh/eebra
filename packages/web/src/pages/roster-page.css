@@ -1413,6 +1413,17 @@
   list-style: none;
 }
 
+.rosterCoverPeople > li {
+  display: flex;
+  align-items: center;
+  gap: 4px 12px;
+}
+
+/* Ringing them comes first, so the number sits beside the button that gives them the shift */
+.rosterCoverCall {
+  flex: 0 0 auto;
+}
+
 .rosterCoverPerson {
   display: flex;
   justify-content: flex-start;

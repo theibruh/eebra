@@ -110,6 +110,8 @@ export type AttentionItem =
       maxWeeklyHours: number;
     }
   | { kind: "noOpeningHours" }
+  // Nobody works here yet. Said once, instead of "Nobody on" for every open day.
+  | { kind: "noStaff" }
   // The store has no award or state, so no wages can be worked out
   | { kind: "noAward" }
   // Staff with no classification level under the store's award, sorted by name
@@ -190,7 +192,7 @@ function weekItems(
   }
 
   // Days already past can't be fixed, so they are skipped
-  if (store.openingHours) {
+  if (store.openingHours && store.staff.length > 0) {
     const problemDays: DayGaps[] = [];
     for (const date of weekDates(weekStart)) {
       if (date < today) continue;
@@ -305,6 +307,7 @@ export function collectAttention(store: AttentionStoreInput, today: string): Sto
   const workedShifts = knownShifts.filter((shift) => shift.absent !== true);
 
   const setup: AttentionItem[] = [];
+  if (store.staff.length === 0) setup.push({ kind: "noStaff" });
   if (!store.openingHours) setup.push({ kind: "noOpeningHours" });
   const untyped = store.staff
     .filter((member) => member.employmentType === null)

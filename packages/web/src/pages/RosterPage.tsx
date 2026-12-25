@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import { stampLabel } from "../dates";
+import { CallLink } from "../components/CallLink";
 import { formatClockTime, formatDuration, minuteOfDay } from "@eebra/core/shift-math";
 import { addDays, isCalendarDate, isoWeekday, weekDates, weekStartFor } from "@eebra/core/roster-week";
 import type { DayOpeningHours, OpeningHours, WeekdayKey } from "@eebra/core/types";
 import { checkDayCover, type DayCover } from "@eebra/core/cover-check";
 import { dayListWords, describeGap, groupSameGaps, minuteClock } from "@eebra/core/cover-words";
 import { fillSkipCounts, planLastWeekCopy, planStandingFill, type FillSource, type SkippedShift } from "@eebra/core/standing-shifts";
-import { publishedChanges } from "@eebra/core/roster-lifecycle";
+import { changesNeedingNotice, publishedChanges } from "@eebra/core/roster-lifecycle";
 import { RosterFill, type FillPlan } from "../components/RosterFill";
 import { RosterPrint } from "../components/RosterPrint";
 import { formatDay } from "../format-day";
@@ -34,6 +36,7 @@ import {
 } from "@eebra/core/shift-absence";
 import type { AbsenceCost } from "@eebra/core/roster-cost";
 import { AppFrame } from "../components/AppFrame";
+import { NoStoresYet } from "../components/NoStoresYet";
 import { OwnerContact } from "../components/OwnerContact";
 import { RosterStatusBar } from "../components/RosterStatusBar";
 import { RosterSuggest } from "../components/RosterSuggest";
@@ -162,13 +165,6 @@ function describeFill(addedCount: number, skipped: SkippedShift[]): string {
   const added = addedCount === 1 ? "Added 1 shift." : `Added ${addedCount} shifts.`;
   if (skipped.length === 0) return added;
   return `${added} Skipped ${skipped.length}: ${fillSkipCounts(skipped)}.`;
-}
-
-// When something was saved, like "20 Dec, 3:04 pm", on this device's clock
-function formatStamp(iso: string): string {
-  const at = new Date(iso);
-  if (Number.isNaN(at.getTime())) return "";
-  return new Intl.DateTimeFormat("en-AU", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }).format(at);
 }
 
 // Whole weeks from one week start to another, both YYYY-MM-DD
@@ -815,6 +811,35 @@ export function RosterPage() {
     return rosterCost?.absences.get(shiftKey(shift.date, shift.staffId));
   }
 
+  // What the award asks when this person's published shifts change, or null when it sets no notice
+  function noticeRuleFor(staffId: string) {
+    return changeNoticeRule(chosenStore?.awardCode ?? null, team.staff.find((member) => member.staffId === staffId)?.employmentType ?? null);
+  }
+
+  // Whether the person covering can see their new shift yet, and what the award asks before they're told.
+  // Null when there is nothing to say: the week was never published, or it is locked with the change left out.
+  function coverStandingOf(cover: RosterShiftView, coverName: string): { words: string; toPublish: boolean } | null {
+    const published = week.lifecycle.published;
+    if (!published) return null;
+    const changes = publishedChanges(published.shifts, week.shifts).filter((change) => change.staffId === cover.staffId && change.date === cover.date);
+    if (changes.length === 0) return { words: `${coverName} can see it.`, toPublish: false };
+    if (week.lifecycle.status === "locked") return null;
+    // The same rule as the publish box, so the two never disagree
+    const rule = changesNeedingNotice(changes, today, noticeRuleFor)[0]?.rule;
+    const ask =
+      rule === undefined ? "" : rule === "fastFoodPartTime" ? ` ${coverName} is part time, so get their agreement in writing first.` : ` It's short notice, so check that ${coverName} agrees.`;
+    return { words: `${coverName} sees it once you publish the changes.${ask}`, toPublish: true };
+  }
+
+  // The Publish button sits at the top of the page, a long way up a phone from the sick call box
+  function goToPublish() {
+    const bar = document.querySelector<HTMLElement>(".rosterStatusBar");
+    if (!bar) return;
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    bar.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "center" });
+    bar.querySelector<HTMLElement>(".primaryButton")?.focus({ preventScroll: true });
+  }
+
   // The sick call box. idPrefix keeps ids unique between the wide and phone views, which are both on the page.
   function renderAbsenceBox(idPrefix: string) {
     if (!absenceBox || absenceBox.key !== weekKey) return null;
@@ -917,6 +942,7 @@ export function RosterPage() {
     const cost = absenceCostOf(shift);
     const cover = coverFor(shift);
     const coverName = cover ? staffNames.get(cover.staffId) ?? "Someone" : null;
+    const coverStanding = cover && coverName ? coverStandingOf(cover, coverName) : null;
     const template = team.templates.find((option) => option.templateId === shift.templateId);
     const dayCover = coverByDate.get(shift.date)?.cover;
     const gapLine = dayCover && dayCover.gaps.length > 0 ? `${dayName}: ${coverLine(dayCover)}.` : null;
@@ -948,7 +974,7 @@ export function RosterPage() {
           <p className="rosterAbsenceHint">It's a public holiday, so they're paid for it even without leave.</p>
         )}
         <p className="rosterAbsenceHint">
-          Recorded by {absence.recordedByEmail}, {formatStamp(absence.recordedAt)}
+          Recorded by {absence.recordedByEmail}, {stampLabel(absence.recordedAt)}
         </p>
         {!weekLocked && box.confirmUndo && cover && coverName ? (
           <div className="rosterAbsenceConfirm" role="group" aria-label="Undo sick call">
@@ -989,9 +1015,12 @@ export function RosterPage() {
           {cover && coverName ? (
             <p>
               {coverName} is covering {member.fullName}'s shift.
-              {week.lifecycle.published
-                ? ` ${coverName}'s new shift is a change to publish, and ${coverName} must agree to it.`
-                : ""}
+              {coverStanding && ` ${coverStanding.words}`}{" "}
+              {coverStanding?.toPublish && (
+                <button type="button" className="linkButton" onClick={goToPublish}>
+                  Go to publish
+                </button>
+              )}
             </p>
           ) : weekLocked ? (
             <p className="rosterAbsenceHint">Nobody was linked as covering this shift.</p>
@@ -1009,7 +1038,7 @@ export function RosterPage() {
               ) : (
                 <>
                   <p className="rosterAbsenceHint">
-                    They get the {template.name} shift, {formatClockTime(template.startTime)} to {formatClockTime(template.endTime)}.
+                    Tap a name to give them the {template.name} shift, {formatClockTime(template.startTime)} to {formatClockTime(template.endTime)}.
                   </p>
                   <ul className="rosterCoverPeople">
                     {free.map(({ row, weekMinutes, overLimit, dayOff }) => {
@@ -1029,6 +1058,7 @@ export function RosterPage() {
                             </span>
                             {overLimit && <span className="rosterCoverPersonOver">Goes over their {row.maxWeeklyHours}h limit</span>}
                           </button>
+                          {row.contactPhone && <CallLink phone={row.contactPhone} name={row.fullName} className="callLink rosterCoverCall" />}
                         </li>
                       );
                     })}
@@ -1833,27 +1863,7 @@ export function RosterPage() {
         </section>
       )}
 
-      {phase === "ready" && canManage && !isOwner && stores.length === 0 && (
-        <section className="readCard">
-          <h2 className="cardTitle">No stores yet</h2>
-          <p>
-            The owner hasn't given you any stores to manage.{" "}
-            <OwnerContact ownerEmail={profile?.ownerEmail} task="to add you to a store" />.
-          </p>
-        </section>
-      )}
-
-      {phase === "ready" && isOwner && stores.length === 0 && (
-        <section className="readCard">
-          <h2 className="cardTitle">Add a store first</h2>
-          <p>A roster belongs to a store, so create your first store before building one.</p>
-          <p>
-            <Link className="primaryButton" to="/stores">
-              Go to stores
-            </Link>
-          </p>
-        </section>
-      )}
+      {phase === "ready" && canManage && stores.length === 0 && <NoStoresYet isOwner={isOwner} ownerEmail={profile?.ownerEmail} why="Each store has its own roster." />}
 
       {phase === "ready" && canManage && stores.length > 0 && (
         <>
@@ -1970,12 +1980,7 @@ export function RosterPage() {
               lifecycle={week.lifecycle}
               shifts={week.shifts}
               staffNames={staffNames}
-              noticeRuleFor={(staffId) =>
-                changeNoticeRule(
-                  chosenStore?.awardCode ?? null,
-                  team.staff.find((member) => member.staffId === staffId)?.employmentType ?? null,
-                )
-              }
+              noticeRuleFor={noticeRuleFor}
               typeLabelFor={(staffId) => {
                 const type = team.staff.find((member) => member.staffId === staffId)?.employmentType;
                 return type ? EMPLOYMENT_TYPE_LABELS[type].toLowerCase() : null;

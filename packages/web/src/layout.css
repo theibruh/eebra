@@ -461,8 +461,15 @@
   .pageToolbarActions > * { flex: 1; }
 }
 /* Folded away: how a page's numbers come about */
+.callLink { display: inline-flex; align-items: center; color: var(--teal); font-weight: 500; white-space: nowrap; }
+@media (max-width: 1024px), (pointer: coarse) and (max-width: 1400px) { .callLink { min-height: var(--touch-min); } }
 .howBlock { max-width: 1360px; }
 .howBlock summary { display: inline-flex; align-items: center; min-height: var(--touch-min); color: var(--teal); font-weight: 500; cursor: pointer; }
+/* An arrow on every folded section, since flex takes the browser's own one away */
+.howBlock summary::after,
+.moreSettings > summary::after { content: ""; flex: 0 0 auto; width: 7px; height: 7px; margin: -4px 4px 0 8px; border: solid var(--teal); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.howBlock[open] summary::after,
+.moreSettings[open] > summary::after { margin-top: 4px; transform: rotate(225deg); }
 .howBlock ul { margin: 0; padding-left: 20px; color: var(--text-secondary); }
 .howBlock li { margin: 4px 0; }
 .readCard {

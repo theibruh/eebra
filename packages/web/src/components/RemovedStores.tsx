@@ -9,6 +9,7 @@ import {
   type RemovedStoreView,
   type StoreView,
 } from "../api-client";
+import { stampTime } from "../dates";
 import "./removed-stores.css";
 
 const RETRY_CEILING = 3;
@@ -25,8 +26,7 @@ function dayWords(isoStamp: string): string {
 }
 
 function momentWords(isoStamp: string): string {
-  const time = new Date(isoStamp).toLocaleTimeString("en-AU", { hour: "numeric", minute: "2-digit" });
-  return `${dayWords(isoStamp)} at ${time}`;
+  return `${dayWords(isoStamp)} at ${stampTime(isoStamp)}`;
 }
 
 function pause(seconds: number): Promise<void> {

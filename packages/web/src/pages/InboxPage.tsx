@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { AppFrame } from "../components/AppFrame";
 import { ClockAnswerForm } from "../components/ClockForms";
+import { InboxApproveAll, unrosteredGroups } from "../components/InboxApproveAll";
 import { FirstTimeTip } from "../components/FirstTimeTip";
 import { usePageTip } from "../hooks/use-first-tip";
 import { useOwnerStores } from "../hooks/use-owner-stores";
@@ -63,6 +64,8 @@ export function InboxPage() {
 
   const [pending, setPending] = useState<Pending>(null);
   const [rowProblem, setRowProblem] = useState("");
+  // Approving several together: the list isn't reloaded under it, and no single question opens meanwhile
+  const [approvingAll, setApprovingAll] = useState(false);
 
   // Links such as /inbox?store=ID open on that store, then the address is cleared
   useEffect(() => {
@@ -102,7 +105,7 @@ export function InboxPage() {
   // visibilitychange). Never while a choice is open.
   useEffect(() => {
     function handleVisible() {
-      if (document.visibilityState === "visible" && pending === null) setAttempt((count) => count + 1);
+      if (document.visibilityState === "visible" && pending === null && !approvingAll) setAttempt((count) => count + 1);
     }
     window.addEventListener("focus", handleVisible);
     document.addEventListener("visibilitychange", handleVisible);
@@ -110,7 +113,7 @@ export function InboxPage() {
       window.removeEventListener("focus", handleVisible);
       document.removeEventListener("visibilitychange", handleVisible);
     };
-  }, [pending]);
+  }, [pending, approvingAll]);
 
   const notes = (inbox?.notes ?? [])
     .filter((note) => !storeFilter || note.storeId === storeFilter)
@@ -247,6 +250,22 @@ export function InboxPage() {
             </section>
           )}
 
+          {filter === "waiting" &&
+            unrosteredGroups(waiting).map((group) => (
+              <InboxApproveAll
+                key={group.key}
+                group={group}
+                showStore={manyStores}
+                held={pending !== null}
+                onBusy={setApprovingAll}
+                onDone={(answeredIds, problem) => {
+                  setDecidedIds((current) => new Set([...current, ...answeredIds]));
+                  setRowProblem(problem);
+                  reload();
+                }}
+              />
+            ))}
+
           <ul className="requestList">
             {shown.map((note) => {
               const active = pending?.noteId === note.noteId ? pending : null;
@@ -298,6 +317,7 @@ export function InboxPage() {
                             key={option.choice}
                             type="button"
                             className="secondaryButton"
+                            disabled={approvingAll}
                             onClick={() => openChoice(note, option.choice, option.label)}
                           >
                             {option.label}

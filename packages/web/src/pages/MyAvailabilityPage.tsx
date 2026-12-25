@@ -115,7 +115,7 @@ export function MyAvailabilityPage() {
           text: `This is short notice: ${daysWord(plan.daysGiven)} and ${place.storeName} asks for ${daysWord(plan.daysRequired)}. You can still send it. A manager has to approve it and give a reason.`,
           warn: true,
         }
-      : { text: `You're giving ${daysWord(plan.daysGiven)} notice. ${place.storeName} asks for ${daysWord(plan.daysRequired)}.`, warn: false };
+      : { text: `You're giving ${daysWord(plan.daysGiven)}${plan.daysGiven === 1 ? "'s" : "'"} notice. ${place.storeName} asks for ${daysWord(plan.daysRequired)}.`, warn: false };
   }
 
   async function handleSend(event: FormEvent) {

@@ -130,6 +130,7 @@ export function StoresPage() {
   const [wageDraft, setWageDraft] = useState<WageDraft>(() => wageDraftFromSaved(null));
   const [policyDraft, setPolicyDraft] = useState<PolicyDraft>(() => policyDraftFromSaved(DEFAULT_STORE_POLICIES));
   const [kioskDraft, setKioskDraft] = useState<KioskSettingsDraft>(() => kioskDraftFromSaved(DEFAULT_KIOSK_SETTINGS));
+  const [moreOpen, setMoreOpen] = useState(false);
   const [formProblem, setFormProblem] = useState("");
   const [saving, setSaving] = useState(false);
 
@@ -137,6 +138,7 @@ export function StoresPage() {
   const [removingId, setRemovingId] = useState<string | null>(null);
   const [rowProblem, setRowProblem] = useState("");
   const [removedNotice, setRemovedNotice] = useState("");
+  const [addedStore, setAddedStore] = useState<StoreView | null>(null);
   const [removedReloads, setRemovedReloads] = useState(0);
 
   useEffect(() => {
@@ -188,13 +190,16 @@ export function StoresPage() {
     setKioskDraft(kioskDraftFromSaved(DEFAULT_KIOSK_SETTINGS));
     setHoursProblem(null);
     setFormProblem("");
+    setMoreOpen(false);
     openAtHours.current = false;
+    setAddedStore(null);
     setFormTarget({ kind: "adding" });
   }
 
   // Plain Edit on a store without hours leaves the box unticked, so a rename never saves hours by accident.
   // The "Set hours" link passes true to start with it ticked.
   function openEditForm(row: StoreView, startWithHours = false) {
+    setAddedStore(null);
     setPendingRemovalId(null);
     setRowProblem("");
     setNameDraft(row.name);
@@ -207,6 +212,7 @@ export function StoresPage() {
     setKioskDraft(kioskDraftFromSaved(row.kioskSettings ?? DEFAULT_KIOSK_SETTINGS));
     setHoursProblem(null);
     setFormProblem("");
+    setMoreOpen(false);
     setFormTarget({ kind: "editing", storeId: row.storeId });
   }
 
@@ -230,11 +236,13 @@ export function StoresPage() {
     }
     const foundPolicyProblem = findPolicyProblem(policyDraft);
     if (foundPolicyProblem) {
+      setMoreOpen(true);
       setFormProblem(foundPolicyProblem);
       return;
     }
     const foundKioskProblem = findKioskSettingsProblem(kioskDraft);
     if (foundKioskProblem) {
+      setMoreOpen(true);
       setFormProblem(foundKioskProblem);
       return;
     }
@@ -277,6 +285,7 @@ export function StoresPage() {
       } else if (formTarget.kind === "adding") {
         const made = await createStore(details);
         setStoreRows((current) => sortByName([...current, made]));
+        setAddedStore(made);
       }
       if (formOnScreen.current === target) closeForm();
     } catch (caught) {
@@ -289,6 +298,7 @@ export function StoresPage() {
 
   async function confirmRemoval(row: StoreView) {
     setRemovingId(row.storeId);
+    setAddedStore(null);
     setRowProblem("");
     setRemovedNotice("");
     try {
@@ -336,6 +346,14 @@ export function StoresPage() {
   const formOnScreen = useRef(formTarget);
   formOnScreen.current = formTarget;
   const openRow = phoneLayout && loadPhase === "ready" ? storeRows.find((row) => row.storeId === openStoreId) : undefined;
+
+  // "Add your first store" on another page comes straight to the form
+  const addAsked = searchParams.get("add") !== null;
+  useEffect(() => {
+    if (loadPhase !== "ready" || !addAsked) return;
+    setSearchParams({}, { replace: true });
+    if (isOwner) openAddForm();
+  }, [loadPhase, addAsked, isOwner, setSearchParams]);
 
   // The open store was removed, or the address names one that isn't theirs: back to the list
   useEffect(() => {
@@ -536,8 +554,6 @@ export function StoresPage() {
                 <p className="fieldHint">Each weekly roster for this store runs for seven days from this day.</p>
               </div>
               <StoreWageFields draft={wageDraft} disabled={saving} onChange={setWageDraft} />
-              <StorePolicyFields draft={policyDraft} disabled={saving} onChange={setPolicyDraft} />
-              <KioskSettingsFields draft={kioskDraft} disabled={saving} onChange={setKioskDraft} />
               <div ref={hoursFieldsRef} tabIndex={-1} role="group" aria-label="Opening hours" className="storeHoursFields">
                 <OpeningHoursFields
                   draft={hoursDraft}
@@ -549,6 +565,20 @@ export function StoresPage() {
                   }}
                 />
               </div>
+              <details
+                className="moreSettings"
+                open={moreOpen}
+                onToggle={(event) => setMoreOpen(event.currentTarget.open)}
+              >
+                <summary>Notice and kiosk settings</summary>
+                <div className="storeMoreBody">
+                  {formTarget.kind === "adding" && (
+                    <p className="fieldHint">These suit most stores. You can change them any time.</p>
+                  )}
+                  <StorePolicyFields draft={policyDraft} disabled={saving} onChange={setPolicyDraft} />
+                  <KioskSettingsFields draft={kioskDraft} disabled={saving} onChange={setKioskDraft} />
+                </div>
+              </details>
               <div className="storeFormActions">
                 <button type="submit" className="primaryButton" disabled={saving}>
                   {saving ? "Saving" : formTarget.kind === "editing" ? "Save changes" : "Add store"}
@@ -563,6 +593,12 @@ export function StoresPage() {
           {rowProblem && (
             <p className="bannerProblem" role="alert">
               {rowProblem}
+            </p>
+          )}
+
+          {addedStore && !formIsOpen && (
+            <p className="bannerNotice" role="status">
+              {addedStore.name} was added. Next, <Link to={`/shifts?store=${encodeURIComponent(addedStore.storeId)}`}>make its shifts</Link>, such as Open and Close.
             </p>
           )}
 

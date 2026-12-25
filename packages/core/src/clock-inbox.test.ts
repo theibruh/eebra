@@ -61,6 +61,8 @@ test("a late finish, a clock in with no shift, a missing clock out and a kiosk l
   assert.deepEqual(unrostered.choices.map((choice) => choice.choice), ["approve", "reject"]);
   const missing = noteWords(note({ kind: "missingClockOut" }));
   assert.equal(missing.title, "Sam didn't clock out");
+  assert.match(missing.detail, /never clocked out\. Rostered to finish at 5:00pm Tue 22 Dec$/);
+  assert.match(noteWords(note({ kind: "missingClockOut", rosteredStartAt: null, rosteredEndAt: null })).detail, /They weren't rostered$/);
   assert.deepEqual(missing.choices.map((choice) => choice.choice), ["setFinish"]);
   const held = noteWords(note({ kind: "personHeld", timeSK: null, inAt: null, rosteredStartAt: null, rosteredEndAt: null, minutes: null }));
   assert.equal(held.title, "Sam was locked out of the kiosk");
