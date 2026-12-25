@@ -8,6 +8,8 @@ import type { ExportRow, PayrollExport } from "./wage-report.ts";
 // MYOB finds the pay item and the person by its own names and employee numbers, which only the store knows. They
 // are matched once (PayrollMatch) and kept, and no file is made while one is missing. A timesheet can only carry
 // hours, so dollar amounts (allowances, meal break extras) are listed for the payroll person to add in the pay run.
+// People Eebra can't cost never go in: a salaried person's hours would be paid on top of their salary, and anyone
+// else's Sunday would go in as plain hours.
 
 // The longest each field can be, from the same help page
 export const MYOB_LIMITS = { payItem: 31, lastName: 30, firstName: 20, employeeNumber: 15 } as const;
@@ -40,7 +42,7 @@ export function payKeyOf(row: Pick<ExportRow, "payType" | "percent">): string {
 
 // Hours a timesheet can carry. Hours that still need a decision, and amounts of money, are for a person to add.
 function goesInFile(row: ExportRow): boolean {
-  return row.hours !== null && row.hours > 0 && !needsDecision(row);
+  return row.hours !== null && row.hours > 0 && row.kind !== "notCosted" && !needsDecision(row);
 }
 
 function needsDecision(row: ExportRow): boolean {
@@ -114,28 +116,43 @@ export interface MyobFile {
   lineCount: number;
   // The hours in the file, to check against MYOB after the import
   hours: number;
-  // The part of them nobody worked: paid leave, and guaranteed hours still owed
+  // The part of them nobody worked: paid leave, guaranteed hours still owed, and short shift top ups
   notWorkedHours: number;
 }
 
-// Last names two people in the file share. MYOB's import matches people by last name, so these are worth a look there.
+// Last names in the file that someone else matched to MYOB shares, whether or not they worked this time. MYOB's import
+// matches people by last name, so these are worth a look there.
 export function myobSharedLastNames(exported: PayrollExport, match: PayrollMatch): string[] {
-  const seen = new Map<string, number>();
-  const names = new Map<string, string>();
+  const everyone = Object.values(match.people);
+  const shared = new Map<string, string>();
   for (const staffId of myobNeeds(exported).staffIds) {
-    const lastName = match.people[staffId]?.lastName;
-    if (!lastName) continue;
-    seen.set(lastName.toLowerCase(), (seen.get(lastName.toLowerCase()) ?? 0) + 1);
-    names.set(lastName.toLowerCase(), lastName);
+    const person = match.people[staffId];
+    if (!person) continue;
+    const key = person.lastName.toLowerCase();
+    // Someone taken off the Staff list and added again is two entries here and one person in MYOB
+    if (everyone.some((other) => other.lastName.toLowerCase() === key && other.employeeNumber !== person.employeeNumber)) shared.set(key, person.lastName);
   }
-  return [...seen].filter(([, count]) => count > 1).map(([key]) => names.get(key)!);
+  return [...shared.values()];
 }
 
 // What the file can't carry: dollar amounts, and guaranteed hours someone has to decide on
 export function myobByHand(exported: PayrollExport): MyobByHand[] {
   return exported.rows
-    .filter((row) => row.amountCents !== null || needsDecision(row))
+    // A cent or two either way on a shift is only rounding, not something to pay someone
+    .filter((row) => (row.amountCents !== null && !(row.kind === "adjustment" && Math.abs(row.amountCents) <= 2)) || needsDecision(row))
     .map((row) => ({ staffId: row.staffId, date: row.date, words: row.kind === "adjustment" ? "Top up for how the unpaid break or higher duties are paid" : row.payType, amountCents: row.amountCents, hours: row.hours }));
+}
+
+// People whose hours stay out of the file, with why Eebra can't cost them
+export function myobLeftOut(exported: PayrollExport): { staffId: string; hours: number; reason: string }[] {
+  const people = new Map<string, { staffId: string; hours: number; reason: string }>();
+  for (const row of exported.rows) {
+    if (row.kind !== "notCosted") continue;
+    const entry = people.get(row.staffId) ?? { staffId: row.staffId, hours: 0, reason: row.note.split("Not costed: ")[1] ?? "" };
+    entry.hours += row.hours ?? 0;
+    people.set(row.staffId, entry);
+  }
+  return [...people.values()];
 }
 
 function auDate(date: string): string {
@@ -161,6 +178,7 @@ export function myobTimesheets(exported: PayrollExport, match: PayrollMatch): My
     const line = lines.get(key) ?? { staffId: row.staffId, date: row.date, payItem, hours: 0, times: new Set(), notes: new Set() };
     line.hours += row.hours!;
     if (row.kind === "leave" || row.kind === "guaranteedHours") notWorkedHours += row.hours!;
+    else notWorkedHours += row.topUpHours ?? 0;
     // The clocked times go in MYOB's own column for them; anything else worth knowing is a note
     if (row.note) (row.kind === "hours" ? line.times : line.notes).add(row.note);
     lines.set(key, line);
@@ -196,6 +214,13 @@ function readField(raw: unknown, label: string, ceiling: number, optional = fals
   return { value };
 }
 
+// Whether one employee number on two entries is a mistake. Someone taken off the Staff list and added again has two
+// entries and one number, which is right; two different names with one number would share a payslip.
+export function numberClash(left: MyobPerson, right: MyobPerson): boolean {
+  const plain = (words: string) => words.trim().toLowerCase();
+  return plain(left.employeeNumber) === plain(right.employeeNumber) && (plain(left.lastName) !== plain(right.lastName) || plain(left.firstName) !== plain(right.firstName));
+}
+
 // A whole match as sent by the browser, checked field by field
 export function readPayrollMatch(raw: unknown): { match: PayrollMatch } | { error: string } {
   if (!isPlainObject(raw)) return { error: "match must be an object" };
@@ -216,7 +241,7 @@ export function readPayrollMatch(raw: unknown): { match: PayrollMatch } | { erro
     payItems.push([key, read.value]);
   }
   const people: [string, MyobPerson][] = [];
-  const numbers = new Set<string>();
+  const byNumber = new Map<string, MyobPerson>();
   for (const [staffId, value] of personEntries) {
     if (!STAFF_ID_PATTERN.test(staffId)) return { error: "Invalid staff id" };
     if (!isPlainObject(value)) return { error: "Each person must be an object" };
@@ -229,9 +254,11 @@ export function readPayrollMatch(raw: unknown): { match: PayrollMatch } | { erro
     const employeeNumber = readField(value.employeeNumber, "Employee number", MYOB_LIMITS.employeeNumber);
     if ("error" in employeeNumber) return employeeNumber;
     // One number on two people would put both people's hours on one payslip
-    if (numbers.has(employeeNumber.value)) return { error: `Employee number ${employeeNumber.value} is on two people` };
-    numbers.add(employeeNumber.value);
-    people.push([staffId, { lastName: lastName.value, firstName: firstName.value, employeeNumber: employeeNumber.value }]);
+    const person: MyobPerson = { lastName: lastName.value, firstName: firstName.value, employeeNumber: employeeNumber.value };
+    const holder = byNumber.get(person.employeeNumber.toLowerCase());
+    if (holder && numberClash(holder, person)) return { error: `Employee number ${person.employeeNumber} is on two people` };
+    byNumber.set(person.employeeNumber.toLowerCase(), person);
+    people.push([staffId, person]);
   }
   return { match: { payItems: Object.fromEntries(payItems), people: Object.fromEntries(people) } };
 }

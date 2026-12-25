@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { localMomentIn } from "@eebra/core/kiosk";
 import { addDays, weekStartFor } from "@eebra/core/roster-week";
@@ -20,7 +20,7 @@ import {
 import { formatDuration } from "@eebra/core/shift-math";
 import { AppFrame } from "../components/AppFrame";
 import { FirstTimeTip } from "../components/FirstTimeTip";
-import { MyobExport } from "../components/MyobExport";
+import { MyobExport, type MyobDrafts } from "../components/MyobExport";
 import { OwnerContact } from "../components/OwnerContact";
 import { StorePicker } from "../components/StorePicker";
 import { usePageTip } from "../hooks/use-first-tip";
@@ -163,6 +163,7 @@ export function ReportsPage() {
 
   const tip = usePageTip(phase === "ready" && canManage ? profile : null, [{ id: "reportsPeriod", when: ready }]);
 
+  const myobDrafts = useRef<MyobDrafts>({});
   const nameOf = (staffId: string): string =>
     load.staff.find((member) => member.staffId === staffId)?.fullName ??
     load.report?.records.find((record) => record.staffId === staffId)?.fullName ??
@@ -445,6 +446,12 @@ export function ReportsPage() {
               <section className="readCard reportsExport">
                 <h2 className="cardTitle">Downloads</h2>
                 <p className="reportsQuiet">Excel to read, check or print. CSV to load into other software.</p>
+                {exported && exported.waitingRecords > 0 && (
+                  <p className="bannerNotice">
+                    {exported.waitingRecords === 1 ? "1 clock time waits" : `${exported.waitingRecords} clock times wait`} for a decision and {exported.waitingRecords === 1 ? "isn't" : "aren't"} in
+                    these files. Answer them before you download. <Link to="/inbox">Open the inbox</Link>
+                  </p>
+                )}
                 {(
                   [
                     { title: "Wage cost", save: downloadCosts, empty: people.length === 0 },
@@ -468,6 +475,8 @@ export function ReportsPage() {
                     storeId={selectedStoreId}
                     exported={exported}
                     nameOf={nameOf}
+                    isOnStaffList={(staffId) => load.staff.some((member) => member.staffId === staffId)}
+                    drafts={myobDrafts}
                     formatCents={formatCents}
                     onDownload={(text) => download(`eebra-myob-timesheets-${fileSafe(chosenStore!.name)}-${range.from}-to-${range.to}`, "txt", text)}
                   />
@@ -477,7 +486,7 @@ export function ReportsPage() {
                   <ul>
                     <li>MYOB Business: the MYOB file above. It is laid out the way MYOB's help page asks for.</li>
                     <li>Xero: it has no timesheet import of its own that we could find in December 2026. Type the hours in from the Excel file, or use an import app from Xero's App Store.</li>
-                    <li>QuickBooks and Employment Hero: both say they load a timesheet file and ask you which column is which. Try the CSV with one week, and check with them first.</li>
+                    <li>QuickBooks and Employment Hero: they load a timesheet file and ask you which column is which, but our CSV isn't laid out for either. It has no start and finish columns, and lines with a dollar amount or the word Check have to come out first. Ask them before you rely on it.</li>
                   </ul>
                 </details>
                 <p className="reportsQuiet">
@@ -497,12 +506,6 @@ export function ReportsPage() {
                     {week.reason === "noClockTimes" && week.weekStart <= storeToday ? ". Roster hours are never sent as worked hours" : ""}.
                   </p>
                 ))}
-                {exported && exported.waitingRecords > 0 && (
-                  <p className="bannerNotice">
-                    {exported.waitingRecords === 1 ? "1 clock time waits" : `${exported.waitingRecords} clock times wait`} for a decision and {exported.waitingRecords === 1 ? "isn't" : "aren't"} in
-                    the file. <Link to="/inbox">Open the inbox</Link>
-                  </p>
-                )}
                 {exported && exported.undecidedRecords > 0 && (
                   <p className="reportsQuiet">
                     {exported.undecidedRecords === 1 ? "1 early start or late finish is" : `${exported.undecidedRecords} early starts or late finishes are`} in the file
