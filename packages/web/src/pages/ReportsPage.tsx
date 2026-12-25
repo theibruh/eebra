@@ -19,9 +19,9 @@ import {
 } from "@eebra/core/wage-report";
 import { formatDuration } from "@eebra/core/shift-math";
 import { AppFrame } from "../components/AppFrame";
+import { NoStoresYet } from "../components/NoStoresYet";
 import { FirstTimeTip } from "../components/FirstTimeTip";
 import { MyobExport, type MyobDrafts } from "../components/MyobExport";
-import { OwnerContact } from "../components/OwnerContact";
 import { StorePicker } from "../components/StorePicker";
 import { usePageTip } from "../hooks/use-first-tip";
 import { useOwnerStores } from "../hooks/use-owner-stores";
@@ -209,22 +209,7 @@ export function ReportsPage() {
         </section>
       )}
 
-      {phase === "ready" && canManage && stores.length === 0 && (
-        <section className="readCard">
-          <h2 className="cardTitle">No stores yet</h2>
-          <p>
-            {isOwner ? (
-              <>
-                Add a store first. <Link to="/stores">Go to stores</Link>
-              </>
-            ) : (
-              <>
-                The owner hasn't given you any stores to manage. <OwnerContact ownerEmail={profile?.ownerEmail} task="to add you to a store" />.
-              </>
-            )}
-          </p>
-        </section>
-      )}
+      {phase === "ready" && canManage && stores.length === 0 && <NoStoresYet isOwner={isOwner} ownerEmail={profile?.ownerEmail} why="Reports show what a store's staff cost." />}
 
       {phase === "ready" && canManage && stores.length > 0 && (
         <>

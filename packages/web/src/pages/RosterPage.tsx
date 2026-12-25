@@ -34,6 +34,7 @@ import {
 } from "@eebra/core/shift-absence";
 import type { AbsenceCost } from "@eebra/core/roster-cost";
 import { AppFrame } from "../components/AppFrame";
+import { NoStoresYet } from "../components/NoStoresYet";
 import { OwnerContact } from "../components/OwnerContact";
 import { RosterStatusBar } from "../components/RosterStatusBar";
 import { RosterSuggest } from "../components/RosterSuggest";
@@ -1833,27 +1834,7 @@ export function RosterPage() {
         </section>
       )}
 
-      {phase === "ready" && canManage && !isOwner && stores.length === 0 && (
-        <section className="readCard">
-          <h2 className="cardTitle">No stores yet</h2>
-          <p>
-            The owner hasn't given you any stores to manage.{" "}
-            <OwnerContact ownerEmail={profile?.ownerEmail} task="to add you to a store" />.
-          </p>
-        </section>
-      )}
-
-      {phase === "ready" && isOwner && stores.length === 0 && (
-        <section className="readCard">
-          <h2 className="cardTitle">Add a store first</h2>
-          <p>A roster belongs to a store, so create your first store before building one.</p>
-          <p>
-            <Link className="primaryButton" to="/stores">
-              Go to stores
-            </Link>
-          </p>
-        </section>
-      )}
+      {phase === "ready" && canManage && stores.length === 0 && <NoStoresYet isOwner={isOwner} ownerEmail={profile?.ownerEmail} why="Each store has its own roster." />}
 
       {phase === "ready" && canManage && stores.length > 0 && (
         <>

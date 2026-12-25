@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { AppFrame } from "../components/AppFrame";
-import { OwnerContact } from "../components/OwnerContact";
+import { NoStoresYet } from "../components/NoStoresYet";
 import { StorePicker } from "../components/StorePicker";
 import { StandingShiftsGrid } from "../components/StandingShiftsGrid";
 import { StaffPinCell } from "../components/StaffPinBox";
@@ -509,27 +509,7 @@ export function StaffPage() {
         </section>
       )}
 
-      {phase === "ready" && canManage && !isOwner && stores.length === 0 && (
-        <section className="readCard">
-          <h2 className="cardTitle">No stores yet</h2>
-          <p>
-            The owner hasn't given you any stores to manage.{" "}
-            <OwnerContact ownerEmail={profile?.ownerEmail} task="to add you to a store" />.
-          </p>
-        </section>
-      )}
-
-      {phase === "ready" && isOwner && stores.length === 0 && (
-        <section className="readCard">
-          <h2 className="cardTitle">Add a store first</h2>
-          <p>Staff belong to a store, so create your first store before adding people.</p>
-          <p>
-            <Link className="primaryButton" to="/stores">
-              Go to stores
-            </Link>
-          </p>
-        </section>
-      )}
+      {phase === "ready" && canManage && stores.length === 0 && <NoStoresYet isOwner={isOwner} ownerEmail={profile?.ownerEmail} why="Each store has its own Staff list." />}
 
       {phase === "ready" && canManage && stores.length > 0 && (
         <>

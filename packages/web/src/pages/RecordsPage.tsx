@@ -4,6 +4,7 @@ import { readRecordsSpans } from "@eebra/core/records-reading";
 import { PAY_RECORD_YEARS } from "@eebra/core/store-removal";
 import { recordsPeriodChoices, recordsSpans, storeRecordsXlsx, type StoreRecordsStart } from "@eebra/core/store-records";
 import { AppFrame } from "../components/AppFrame";
+import { NoStoresYet } from "../components/NoStoresYet";
 import { useOwnerStores } from "../hooks/use-owner-stores";
 import { formatDay, localToday } from "../dates";
 import { fileSafe, saveFile } from "../save-file";
@@ -210,14 +211,7 @@ export function RecordsPage() {
         </section>
       )}
 
-      {ready && !store && !missing && (
-        <section className="readCard">
-          <h2 className="cardTitle">No stores yet</h2>
-          <p>
-            Add a store first. <Link to="/stores">Go to stores</Link>
-          </p>
-        </section>
-      )}
+      {ready && !store && !missing && <NoStoresYet isOwner={isOwner} ownerEmail={profile?.ownerEmail} why="This is where you download a store's records." />}
 
       {ready && store && (
         <div className="recordsLayout">

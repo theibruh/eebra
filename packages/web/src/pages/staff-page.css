@@ -26,19 +26,6 @@
   overflow-wrap: anywhere;
 }
 /* Pay settings most people never need, folded away under the pay details */
-.staffMoreSettings {
-  border-top: 1px solid var(--border-hairline);
-}
-
-.staffMoreSettings > summary {
-  display: flex;
-  align-items: center;
-  min-height: var(--touch-min);
-  cursor: pointer;
-  color: var(--teal);
-  font-weight: 500;
-}
-
 .staffMoreBody {
   display: flex;
   flex-direction: column;

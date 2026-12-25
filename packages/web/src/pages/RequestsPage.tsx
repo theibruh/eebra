@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useSearchParams } from "react-router-dom";
 import { AppFrame } from "../components/AppFrame";
+import { NoStoresYet } from "../components/NoStoresYet";
 import { OwnerContact } from "../components/OwnerContact";
 import { RequestDetails } from "../components/RequestParts";
 import { StorePicker } from "../components/StorePicker";
@@ -218,12 +219,7 @@ export function RequestsPage() {
         </section>
       )}
 
-      {phase === "ready" && canManage && stores.length === 0 && (
-        <section className="readCard">
-          <h2 className="cardTitle">No stores yet</h2>
-          <p>Time off requests belong to a store. Add a store first.</p>
-        </section>
-      )}
+      {phase === "ready" && canManage && stores.length === 0 && <NoStoresYet isOwner={profile?.role === "owner"} ownerEmail={profile?.ownerEmail} why="Time off that a store's staff ask for shows here." />}
 
       {phase === "ready" && canManage && stores.length > 0 && (
         <>

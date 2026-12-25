@@ -278,12 +278,15 @@ export function StandingShiftsGrid({
   return (
     <>
       <p className="standingIntro">
-        Pick each person's usual shift for each day. Changes save straight away. On the Roster page, press Fill the
-        week and pick Standing shifts to copy this into a week's empty boxes.{" "}
-        {agreedHoursMatter
-          ? "For part timers these are their agreed shifts: hours past them are costed as overtime unless the extra hours were agreed in writing."
-          : "For part timers these are their guaranteed hours, paid each week even when not rostered. Hours rostered past them are paid at normal rates."}
+        Pick each person's usual shift for each day. It saves as you go. Then Fill the week on the Roster page copies it in.
       </p>
+      {staff.some((member) => member.employmentType === "partTime") && (
+        <p className="standingIntro">
+          {agreedHoursMatter
+            ? "For part timers these are their agreed shifts: hours past them are costed as overtime unless the extra hours were agreed in writing."
+            : "For part timers these are their guaranteed hours, paid each week even when not rostered. Hours rostered past them are paid at normal rates."}
+        </p>
+      )}
 
       {problem && (
         <p className="bannerProblem" role="alert">
