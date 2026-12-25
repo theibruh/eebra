@@ -272,7 +272,7 @@ export function noteWords(note: Pick<ClockNoteRecord, "kind" | "fullName" | "tim
   if (note.kind === "noMealBreak" && note.inAt) {
     const extra = note.extraFromAt
       ? `The award pays an extra ${note.extraPercent ?? 50}% from ${timeWords(zone, note.extraFromAt)} when the break isn't given. It is counted until you answer.`
-      : "The award says they should get one, with no extra pay when they don't.";
+      : "The award says they should get one. If they worked through it, that time is paid and can be overtime.";
     return {
       title: `${name} has no meal break for ${dayWords(localMomentIn(zone, Date.parse(note.inAt)).date)}`,
       detail: `Worked ${timeWords(zone, note.inAt)}${note.outAt ? ` to ${timeWords(zone, note.outAt)}` : ""} with no meal break of 30 minutes clocked`,

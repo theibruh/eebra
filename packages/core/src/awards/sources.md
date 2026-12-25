@@ -1657,6 +1657,33 @@ Readings:
 **Audit gate.** 40 scenarios (`oracle-meal-break-scenarios.ts`): MR1 to MR21 (Restaurant, with one Fast Food and one Retail check) and MH1 to MH19 (Hospitality), each hand costed by two agents that never saw the code (`meal-breaks\audit\`). They agreed on 39, and the engine is within 3 cents on wages, allowances, the extra and super, with minutes exact. MH18 (an unpaid 15 minute gap between blocks) split 165 against 180 minutes; the higher is used. Without the new input the engine gave identical results to the version before it on 20,150 weeks (every earlier audit scenario and 20,000 random ones across the four awards). The clause by clause code review was done by the builder, not by a separate agent.
 
 Known gaps:
-- Worked through break minutes are ordinary time unless a daily or weekly cap or the rostered start or finish is passed. Restaurant 10.13(b)(iii), 23.1(a) and Hospitality 10.13(b)(iii), 28.2(a) can be read to make them overtime for full and part timers, since they are past the rostered hours. Not costed, so this can understate.
 - The annualised wage clauses (Restaurant 20.1(a), Hospitality 24.2(a)) and the Hospitality loaded rate do not absorb clause 16, so those staff may be owed the extra too. Eebra does not cost them at all.
 - A shift running on from last week's final record is counted from its own start.
+
+## Working through an unpaid break (26 Dec 2026)
+
+Researched by two independent agents (`C:\Users\dr402\eebra-research\worked-through-break\A.md` and `B.md`) from the saved award texts. Example: rostered 9:00 to 17:00 with 30 minutes unpaid (7.5 paid hours), worked straight through, finished 17:00.
+
+| Who | The 30 minutes | Clauses | How sure |
+|---|---|---|---|
+| Retail and Fast Food part time | Overtime, unless agreed in writing before the shift ended | Retail 10.8, 10.6; Fast Food 10.9, 10.6 | High |
+| Restaurant and Hospitality part time | Overtime, "in excess of the employee's rostered hours" | 10.13(b)(iii) in both | Medium to high |
+| Full time, all four | Overtime. Certain once past 38 hours or the daily limit, the careful choice below that | Retail Table 10 (i), 21.2(b); Fast Food 20.2; Restaurant 23.1(a); Hospitality 28.2(a), 15.1 | Medium |
+| Casual, all four | Ordinary, unless past the daily or weekly limit | Retail Table 10; Fast Food 20.4; Restaurant 11.5; Hospitality 11.4 | High |
+
+How Eebra applies it (`workedBreak` on a shift in `week-cost.ts`, the `workedThroughBreak` trigger in the award data):
+- **How much.** Only the break time worked, and only what took the shift past its rostered paid hours. Starting late or leaving early uses it up. Time outside the rostered times that is already overtime (outside the roster, the span or the 12 hour spread) is never counted twice.
+- **Retail full time past the finish** stays as it was: not overtime for that reason alone (the Federal Court declaration reported on [2026] FCA 1893). So a day with a worked break and a late finish has only the break as overtime.
+- **Retail and Fast Food part time** come from the agreed hours, as before. If the agreed day is longer than the roster, the time up to the agreed hours is ordinary.
+- **A few minutes.** No award gives a grace period, so every whole minute counts. Seconds do not: a break is rounded up to the minute here, so 29 minutes 40 seconds is a full 30. The store's early and late window only decides whether Clock times highlights it.
+- **Which minutes.** The last ones worked ("in excess of"). It only changes the money when the rate changes during the shift.
+- **With the 50% missed break extra.** Both are paid. The extra is on the plain rate and added, never multiplied. No clause says so for overtime in words.
+- **Not a worked break:** a rest break of 30 minutes or more (probably the wrong button), and time clocked out between two records of one shift.
+- **Hospitality full time below their agreed day** (rostered 6.5 hours, worked 7, agreed day 7.6): 28.2(a) read strictly makes it ordinary. Both cost checkers gave both answers. Eebra pays the higher.
+- **Restaurant public holiday.** Table 7 prints no overtime rate for one and points to 24.1, so the time gets 225%.
+- **Restaurant 23.2(c).** The overtime sits at the end of the shift, so a next start within 8 hours is all overtime. Read strictly, a break worked mid shift need not trigger that. Never underpays.
+- **Guaranteed hours.** Overtime never counts toward a full timer's 38 or a part timer's guaranteed hours, the same as other overtime.
+- Shiftworkers' breaks are paid already, so nothing changes for them.
+- **Known gap, the night the clocks go forward.** The rostered paid hours are read off the clock face, so a shift across the change has an hour less of real work than they say and a worked break that night is ordinary. Clock times warns that such a shift can be out by up to an hour.
+
+**Audit gate.** 25 scenarios (`oracle-worked-break-scenarios.ts`, WR, WF, WS and WH) each hand costed by two agents that never saw the code (`worked-through-break\audit\`). They agreed on all 25, and the engine is within 3 cents on wages, the extra and super, with hours exact. Without the new input nothing changes, and every earlier audit figure still holds.

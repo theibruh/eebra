@@ -228,6 +228,7 @@ export const RESTAURANT_AWARD: AwardData = {
           { kind: "pastDailyHours", dailyHours: 11.5, longDayHours: null, longDaysPerWeek: null },
           { kind: "beforeRosteredStart" },
           { kind: "afterRosteredFinish" },
+          { kind: "workedThroughBreak" },
         ],
       },
       partTime: {
@@ -237,6 +238,7 @@ export const RESTAURANT_AWARD: AwardData = {
           { kind: "pastDailyHours", dailyHours: 11.5, longDayHours: null, longDaysPerWeek: null },
           { kind: "beforeRosteredStart" },
           { kind: "afterRosteredFinish" },
+          { kind: "workedThroughBreak" },
         ],
       },
       casual: {

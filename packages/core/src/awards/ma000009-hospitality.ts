@@ -261,6 +261,7 @@ export const HOSPITALITY_AWARD: AwardData = {
           { kind: "pastArrangedDailyHours", defaultHours: 7.6, maxHours: 11.5 },
           { kind: "beforeRosteredStart" },
           { kind: "afterRosteredFinish" },
+          { kind: "workedThroughBreak" },
         ],
       },
       partTime: {
@@ -270,6 +271,7 @@ export const HOSPITALITY_AWARD: AwardData = {
           { kind: "pastDailyHours", dailyHours: 11.5, longDayHours: null, longDaysPerWeek: null },
           { kind: "beforeRosteredStart" },
           { kind: "afterRosteredFinish" },
+          { kind: "workedThroughBreak" },
         ],
       },
       casual: {
