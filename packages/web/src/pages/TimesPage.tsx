@@ -599,7 +599,7 @@ export function TimesPage() {
                   // A few minutes are paid the same way but only said in words. Past the store's own window it stands out.
                   const askingBreak = record.needsDecision.includes("noMealBreak") && !decisions.some((made) => made.timeId === record.timeId && made.kind === "noMealBreak");
                   if (broken && storeCostable && !askingBreak && broken.overtimeMinutes > kioskSettingsOf(chosenStore!).earlyLateWindowMinutes) {
-                    flags.push({ text: `Worked ${formatDuration(broken.minutes)} of their break`, tone: "amber" });
+                    flags.push({ text: broken.minutes >= broken.plannedMinutes && !broken.confirmed ? "No unpaid break clocked" : `Worked ${formatDuration(broken.minutes)} of their break`, tone: "amber" });
                   }
                   const topUp = shiftCost?.minimumEngagementHours ?? 0;
                   return (
@@ -634,7 +634,7 @@ export function TimesPage() {
                       {broken && storeCostable && (
                         <div className="timesRow">
                           <span className="timesLabel">Unpaid break</span>
-                          <span>{workedBreakWords(broken, askingBreak)}</span>
+                          <span>{workedBreakWords(broken)}</span>
                         </div>
                       )}
                       {extra && storeCostable && (
