@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { EMPTY_PAYROLL_MATCH, myobByHand, myobMissing, myobNeeds, myobSharedLastNames, myobTimesheets, payKeyOf, readPayrollMatch, splitName, type PayrollMatch } from "./myob-timesheets.ts";
+import { EMPTY_PAYROLL_MATCH, myobByHand, myobLeftOut, myobMissing, myobNeeds, myobSharedLastNames, myobTimesheets, payKeyOf, readPayrollMatch, splitName, type PayrollMatch } from "./myob-timesheets.ts";
 import type { ExportRow, PayrollExport } from "./wage-report.ts";
 
 const ANN = "01J00000000000000000000ANN";
@@ -57,10 +57,12 @@ test("money, and hours someone still has to decide on, are listed and never in t
   assert.deepEqual(myobByHand(exported).map((item) => [item.words, item.amountCents, item.hours]), [["First aid", 1390, null], ["Missed meal break extra", 4762, null], ["Check: guaranteed hours not worked", null, 3]]);
 });
 
-test("guaranteed hours that are owed, leave and hours Eebra can't cost do go in", () => {
-  const exported = exportOf(row({ kind: "guaranteedHours", payType: "Guaranteed hours not worked", hours: 2 }), row({ kind: "leave", payType: "Paid personal leave" }), row({ kind: "notCosted", payType: "Hours worked (not costed)", percent: null, estimateCents: null }));
-  assert.equal(myobNeeds(exported).payTypes.length, 3);
-  assert.equal(payKeyOf(exported.rows[2]!), "Hours worked (not costed)|");
+test("guaranteed hours that are owed and leave go in, people Eebra can't cost are named instead", () => {
+  const exported = exportOf(row({ kind: "guaranteedHours", payType: "Guaranteed hours not worked", hours: 2 }), row({ kind: "leave", payType: "Paid personal leave" }), ...[4, 5].map((hours) => row({ staffId: BOB, kind: "notCosted", payType: "Hours worked (not costed)", percent: null, estimateCents: null, hours, note: "09:00 to 17:00. Not costed: Annualised wage" })));
+  assert.deepEqual(myobNeeds(exported).staffIds, [ANN]);
+  assert.equal(myobNeeds(exported).payTypes.length, 2);
+  assert.equal(payKeyOf(exported.rows[0]!), "Guaranteed hours not worked|100");
+  assert.deepEqual(myobLeftOut(exported), [{ staffId: BOB, hours: 9, reason: "Annualised wage" }]);
 });
 
 test("each line carries the clocked times, and why hours nobody worked are there", () => {
@@ -84,6 +86,25 @@ test("shared last names are pointed out", () => {
   assert.equal(myobSharedLastNames(exportOf(row({}), row({ staffId: BOB })), match).length, 0);
 });
 
+test("a shared last name is pointed out even when only one of them worked, and never for the same person twice", () => {
+  const twins = { ...match, people: { ...match.people, [BOB]: { lastName: "Nguyen", firstName: "Bob", employeeNumber: "EMP002" } } };
+  assert.deepEqual(myobSharedLastNames(exportOf(row({})), twins), ["Nguyen"]);
+  assert.deepEqual(myobSharedLastNames(exportOf(row({})), { ...match, people: { ...match.people, [BOB]: match.people[ANN]! } }), []);
+});
+
+test("a short shift's top up counts as paid but not worked, and a stray cent isn't something to pay", () => {
+  const exported = exportOf(row({ hours: 3, topUpHours: 1.5 }), row({ kind: "adjustment", hours: null, amountCents: -1 }), row({ kind: "adjustment", hours: null, amountCents: 40 }));
+  const file = myobTimesheets(exported, match)!;
+  assert.deepEqual([file.hours, file.notWorkedHours], [3, 1.5]);
+  assert.deepEqual(myobByHand(exported).map((item) => item.amountCents), [40]);
+});
+
+test("someone taken off the Staff list and added again keeps their employee number", () => {
+  const bob = { lastName: "Lee", firstName: "Bob", employeeNumber: "7" };
+  assert.ok("match" in readPayrollMatch({ payItems: {}, people: { [BOB]: bob, [ANN]: { ...bob, lastName: "LEE" } } }));
+  assert.ok("error" in readPayrollMatch({ payItems: {}, people: { [BOB]: bob, [ANN]: { ...bob, firstName: "Ann" } } }));
+});
+
 test("a name is split into a first guess", () => {
   assert.deepEqual(splitName("Ann Nguyen"), { lastName: "Nguyen", firstName: "Ann" });
   assert.deepEqual(splitName("  Mary Jo  Smith "), { lastName: "Smith", firstName: "Mary Jo" });
@@ -105,7 +126,7 @@ test("a saved match is trimmed and every field fits MYOB", () => {
     [{ payItems: {}, people: { nope: person } }, /Invalid staff id/],
     [{ payItems: {}, people: { [BOB]: { ...person, pin: "1" } } }, /Unknown field: pin/],
     [{ payItems: {}, people: { [BOB]: { ...person, employeeNumber: "" } } }, /Employee number can't be blank/],
-    [{ payItems: {}, people: { [BOB]: person, [ANN]: person } }, /on two people/],
+    [{ payItems: {}, people: { [BOB]: person, [ANN]: { ...person, lastName: "Ng" } } }, /on two people/],
   ];
   for (const [raw, words] of bad) {
     const read = readPayrollMatch(raw);

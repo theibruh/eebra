@@ -355,6 +355,11 @@ export function payTypeWords(label: string): string {
     });
 }
 
+// Time paid but not worked, to bring a short shift up to the award's minimum
+function isTopUpBand(bandId: string | null | undefined): boolean {
+  return !!bandId?.startsWith("minimum-engagement") || bandId === SUNDAY_MINIMUM_BAND;
+}
+
 function whyOf(shift: WeekShiftCost, broken: WorkedBreak | null): string[] {
   const why: string[] = [];
   // Fast Food's Sunday overtime minimum is counted in the overtime hours, the shortest shift top up is not
@@ -367,7 +372,7 @@ function whyOf(shift: WeekShiftCost, broken: WorkedBreak | null): string[] {
   const rates = new Set<string>();
   for (const segment of shift.segments) {
     // The top up is explained above in words, so it isn't listed as a rate as well
-    if (segment.hours > 0 && !segment.bandId?.startsWith("minimum-engagement") && segment.bandId !== SUNDAY_MINIMUM_BAND) rates.add(`${payTypeWords(segment.bandLabel)} ${segment.percent}%`);
+    if (segment.hours > 0 && !isTopUpBand(segment.bandId)) rates.add(`${payTypeWords(segment.bandLabel)} ${segment.percent}%`);
   }
   if (rates.size > 0) why.push([...rates].join(", "));
   if (broken) why.push(workedBreakWords(broken));
@@ -466,6 +471,8 @@ export interface ExportRow {
   percent: number | null;
   baseHourlyCents: number | null;
   hours: number | null;
+  // The part of hours paid but not worked, when a short shift is topped up to the award's minimum
+  topUpHours?: number;
   // Allowances, the meal break extra and adjustments: the amount to pay
   amountCents: number | null;
   // Hours rows only: what Eebra estimates the row pays, so the totals can be checked against payroll
@@ -491,6 +498,7 @@ interface PayTypeRow {
   payType: string;
   percent: number;
   hours: number;
+  topUpHours?: number;
   cents: number;
 }
 
@@ -507,6 +515,7 @@ export function payTypeRows(shift: WeekShiftCost): { rows: PayTypeRow[]; adjustm
     const row = groups.get(key) ?? { payType: payTypeWords(segment.bandLabel), percent: segment.percent, hours: 0, cents: 0 };
     row.hours += segment.hours;
     row.cents += segment.cents;
+    if (isTopUpBand(segment.bandId)) row.topUpHours = (row.topUpHours ?? 0) + segment.hours;
     groups.set(key, row);
   }
   const rows = [...groups.values()];
@@ -571,6 +580,7 @@ export function payrollExport(weeks: readonly ReportWeek[], range: ReportRange):
             percent: row.percent,
             baseHourlyCents: shiftCost.base.permanentHourlyCents,
             hours: row.hours,
+            ...(row.topUpHours ? { topUpHours: Math.min(row.topUpHours, row.hours) } : {}),
             amountCents: null,
             estimateCents: row.cents,
             note,
