@@ -1,9 +1,9 @@
-import { breakWords, longRestBreakMinutes, oddMealBreaks } from "@eebra/core/clock-times";
+import { breakWords, kioskSettingsOf, longRestBreakMinutes, oddMealBreaks } from "@eebra/core/clock-times";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { decidedWords, noteWords, timeWords } from "@eebra/core/clock-inbox";
 import { finishInForce, mealBreakExtraFrom, type ClockTimes, type TypedTimes } from "@eebra/core/clock-corrections";
-import { clockedShiftCostOf, costClockedWeek, mealBreakExtraOf, mealBreakExtraWords, recordPay, shiftsWithNoClockIn, type ClockedProblem, type PayClockRecord, type PayDecision, type RecordPay } from "@eebra/core/clock-pay";
+import { clockedShiftCostOf, costClockedWeek, mealBreakExtraOf, mealBreakExtraWords, recordPay, shiftsWithNoClockIn, workedBreakOf, workedBreakWords, type ClockedProblem, type PayClockRecord, type PayDecision, type RecordPay } from "@eebra/core/clock-pay";
 import { localMomentIn, type StoreTimeZone } from "@eebra/core/kiosk";
 import { costRosterWeek } from "@eebra/core/roster-cost";
 import { addDays, isCalendarDate, isWithinWeek, weekDates, weekStartFor } from "@eebra/core/roster-week";
@@ -595,6 +595,12 @@ export function TimesPage() {
                   const flags = flagsOf(record, decisions);
                   const extra = mealBreakExtraOf(estimates.clocked, record.timeId);
                   const shiftCost = clockedShiftCostOf(estimates.clocked, record.timeId);
+                  const broken = workedBreakOf(estimates.clocked, record.timeId);
+                  // A few minutes are paid the same way but only said in words. Past the store's own window it stands out.
+                  const askingBreak = record.needsDecision.includes("noMealBreak") && !decisions.some((made) => made.timeId === record.timeId && made.kind === "noMealBreak");
+                  if (broken && storeCostable && !askingBreak && broken.overtimeMinutes > kioskSettingsOf(chosenStore!).earlyLateWindowMinutes) {
+                    flags.push({ text: `Worked ${formatDuration(broken.minutes)} of their break`, tone: "amber" });
+                  }
                   const topUp = shiftCost?.minimumEngagementHours ?? 0;
                   return (
                     <div key={record.timeId} className="timesRecord">
@@ -623,6 +629,12 @@ export function TimesPage() {
                         <div className="timesRow">
                           <span className="timesLabel">Shortest shift</span>
                           <span>Paid as {formatDuration(Math.round((shiftCost!.ordinaryHours + shiftCost!.overtimeHours + topUp) * 60))}, the shortest the award lets you pay</span>
+                        </div>
+                      )}
+                      {broken && storeCostable && (
+                        <div className="timesRow">
+                          <span className="timesLabel">Unpaid break</span>
+                          <span>{workedBreakWords(broken, askingBreak)}</span>
                         </div>
                       )}
                       {extra && storeCostable && (

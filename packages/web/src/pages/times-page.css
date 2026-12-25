@@ -47,6 +47,6 @@
 
 @media (max-width: 1024px), (pointer: coarse) and (max-width: 1400px) {
   .timesCostCard { text-align: left; }
-  .timesRow { flex-wrap: wrap; }
+  .timesRow { flex-wrap: wrap; row-gap: 0; }
   .timesRow > span:last-child { text-align: left; }
 }
