@@ -82,8 +82,8 @@ export const HELP_GROUPS: HelpGroup[] = [
         id: "copy-last-week",
         question: "How do I copy last week's roster?",
         answer: [
-          "Open the new week on the Roster page, press Fill the week and pick Last week. Check what goes in, then press Fill.",
-          "It only fills empty boxes from tomorrow on, and leaves out anyone who is away or can't work. If someone called in sick last week, their own shift is copied and the cover shift isn't.",
+          "Open the new week on the Roster page, press Fill the week and pick the week before. Check what goes in, then press Fill.",
+          "It only fills empty boxes from tomorrow on, and leaves out anyone who is away or can't work. If someone called in sick, their own shift is copied and the cover shift isn't.",
         ],
         link: { to: "/roster", label: "Open Roster" },
         also: "duplicate repeat previous same again",

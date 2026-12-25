@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { fillSkipCounts, fillSkipWords, fillSkipsToName, FILL_SOURCES, type FillSource, type PlannedShift, type SkippedShift } from "@eebra/core/standing-shifts";
-import { formatDay } from "../format-day";
+import { formatDay, shortClockTime } from "../format-day";
 import "./roster-fill.css";
 
 // The panel under "Fill the week" on the Roster page: pick where the shifts come from, see what goes in and who is
@@ -16,22 +16,22 @@ interface RosterFillProps {
   onSource: (source: FillSource) => void;
   plans: Record<FillSource, FillPlan>;
   staffNames: ReadonlyMap<string, string>;
-  templateNames: ReadonlyMap<string, string>;
-  // How many of last week's shifts have had their times changed on the Shifts page since
-  newTimes: number;
+  templates: ReadonlyMap<string, { name: string; startTime: string; endTime: string }>;
+  // The week before the one on screen, in words: "4 to 10 Jan"
+  weekBefore: string;
+  // The boxes ("date|staffId") whose shift has had its times or break changed on the Shifts page since the week before
+  changedSince: ReadonlySet<string>;
   // Shown when that source has no shifts at all
   empty: Record<FillSource, ReactNode | null>;
   busy: boolean;
   onFill: () => void;
 }
 
-const SOURCE_LABELS: Record<FillSource, string> = { standing: "Standing shifts", lastWeek: "Last week" };
-
 function count(howMany: number, one: string, many: string): string {
   return `${howMany} ${howMany === 1 ? one : many}`;
 }
 
-export function RosterFill({ source, onSource, plans, staffNames, templateNames, newTimes, empty, busy, onFill }: RosterFillProps) {
+export function RosterFill({ source, onSource, plans, staffNames, templates, weekBefore, changedSince, empty, busy, onFill }: RosterFillProps) {
   const plan = plans[source];
   const skips = fillSkipsToName(plan.skipped);
   const nameOf = (staffId: string) => staffNames.get(staffId) ?? "Someone removed";
@@ -41,12 +41,18 @@ export function RosterFill({ source, onSource, plans, staffNames, templateNames,
   const sortedSkips = [...skips].sort((left, right) => left.date.localeCompare(right.date) || nameOf(left.staffId).localeCompare(nameOf(right.staffId)));
   const day = (date: string) => formatDay(date, { weekday: "short", day: "numeric", month: "short" });
 
+  const shiftWords = (planned: PlannedShift) => {
+    const template = templates.get(planned.templateId);
+    const times = template ? ` ${shortClockTime(template.startTime)} to ${shortClockTime(template.endTime)}` : "";
+    return `${formatDay(planned.date, { weekday: "short" })}${times}${source === "lastWeek" && changedSince.has(`${planned.date}|${planned.staffId}`) ? " (new times)" : ""}`;
+  };
+
   return (
     <div className="rosterFill">
       <div className="rosterFillSources" role="group" aria-label="Fill the week from">
         {FILL_SOURCES.map((option) => (
           <button key={option} type="button" className="rosterFillSource" aria-pressed={source === option} disabled={busy} onClick={() => onSource(option)}>
-            {SOURCE_LABELS[option]}
+            {option === "standing" ? "Standing shifts" : `Week before, ${weekBefore}`}
             <small>{plans[option].add.length === 0 ? "Nothing to add" : count(plans[option].add.length, "shift to add", "shifts to add")}</small>
           </button>
         ))}
@@ -56,14 +62,14 @@ export function RosterFill({ source, onSource, plans, staffNames, templateNames,
           {empty[source] ??
             (plan.add.length > 0 ? (
               <>
-                {source === "standing" ? "Puts people's usual shifts into" : "Copies last week's shifts into"} <strong>{count(plan.add.length, "empty box", "empty boxes")}</strong> for{" "}
+                {source === "standing" ? "Puts people's usual shifts into" : `Copies the shifts of ${weekBefore} into`} <strong>{count(plan.add.length, "empty box", "empty boxes")}</strong> for{" "}
                 {count(byPerson.size, "person", "people")}. Nothing already on the roster changes.
                 {skips.length > 0 && ` It will skip ${fillSkipCounts(skips)}.`}
-                {source === "lastWeek" && newTimes > 0 && ` ${count(newTimes, "shift has", "shifts have")} new times since last week, and the new times are used.`}
+                {source === "lastWeek" && changedSince.size > 0 && ` ${count(changedSince.size, "shift was", "shifts were")} changed on the Shifts page since then, so the new times go in.`}
               </>
             ) : (
               <>
-                {source === "standing" ? "Standing shifts have" : "Last week has"} nothing to add to this week
+                {source === "standing" ? "Standing shifts have" : `The week of ${weekBefore} has`} nothing to add to this week
                 {skips.length > 0 ? ` (${fillSkipCounts(skips)})` : ""}.
               </>
             ))}
@@ -80,7 +86,7 @@ export function RosterFill({ source, onSource, plans, staffNames, templateNames,
           <ul>
             {people.map(([staffId, shifts]) => (
               <li key={staffId}>
-                <strong>{nameOf(staffId)}</strong>: {shifts.map((planned) => `${formatDay(planned.date, { weekday: "short" })} ${templateNames.get(planned.templateId) ?? ""}`.trim()).join(", ")}
+                <strong>{nameOf(staffId)}</strong>: {shifts.map(shiftWords).join(", ")}
               </li>
             ))}
           </ul>

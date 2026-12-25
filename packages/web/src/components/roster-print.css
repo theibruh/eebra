@@ -2,8 +2,7 @@
 .rosterPrint { display: none; }
 
 @media print {
-  @page { size: A4 landscape; margin: 10mm; }
-  /* Only while a roster page is open, so other pages print as they are */
+  /* Only while a roster page is open, so other pages print as they are. The sideways page is set by RosterPrint. */
   body:has(> .rosterPrint) > :not(.rosterPrint) { display: none !important; }
   .rosterPrint { display: block; color: #000000; font-family: inherit; }
   .rosterPrint header { display: flex; align-items: baseline; gap: 6mm; margin-bottom: 4mm; }
@@ -13,12 +12,16 @@
   .rosterPrint .rosterPrintDraft { padding: 1mm 3mm; border: 0.5mm solid #000000; font-weight: 700; }
   .rosterPrint table { width: 100%; border-collapse: collapse; table-layout: fixed; }
   .rosterPrint th, .rosterPrint td { border: 0.25mm solid #777777; padding: 2.6mm 1.5mm; font-size: 10.5pt; line-height: 1.2; text-align: center; overflow-wrap: anywhere; }
+  /* A time never wraps: one tall row can push the last people onto a second page */
+  .rosterPrint tbody td { padding-left: 0.5mm; padding-right: 0.5mm; white-space: nowrap; }
+  .rosterPrint-longTimes tbody td { font-size: 9pt !important; }
+  .rosterPrint-longTimes.rosterPrint-tight tbody td { font-size: 8.5pt !important; }
   .rosterPrint thead { display: table-header-group; }
   .rosterPrint thead th { padding: 2mm 1mm; background: #e8e8e8; font-weight: 700; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
   .rosterPrint th:first-child { width: 17%; text-align: left; font-weight: 700; }
   .rosterPrint tr { break-inside: avoid; }
   .rosterPrint td span { color: #666666; }
-  .rosterPrint-snug tbody th, .rosterPrint-snug td { padding: 1mm 1.2mm; font-size: 10pt; }
-  .rosterPrint-tight tbody th, .rosterPrint-tight td { padding: 0.4mm 1mm; font-size: 8.5pt; }
+  .rosterPrint-snug tbody th, .rosterPrint-snug tbody td { padding: 1mm 0.5mm; font-size: 10pt; }
+  .rosterPrint-tight tbody th, .rosterPrint-tight tbody td { padding: 0.4mm 0.5mm; font-size: 8.5pt; }
   .rosterPrintOff { margin: 3mm 0 0; font-size: 10pt; }
 }

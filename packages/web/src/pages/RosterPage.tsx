@@ -1334,22 +1334,27 @@ export function RosterPage() {
     };
     return { standing: planStandingFill(input), lastWeek: planLastWeekCopy({ ...input, lastWeek: week.nearbyShifts }) };
   }, [ready, weekStart, today, chosenStore, team, week.shifts, week.nearbyShifts, week.timeOff, week.availability]);
+  const weekBeforeWords = `${formatDay(addDays(weekStart, -7), { day: "numeric", ...(addDays(weekStart, -7).slice(0, 7) === addDays(weekStart, -1).slice(0, 7) ? {} : { month: "short" }) })} to ${formatDay(addDays(weekStart, -1), { day: "numeric", month: "short" })}`;
   const lastWeekShifts = week.nearbyShifts.filter((shift) => shift.date < weekStart && shift.date >= addDays(weekStart, -7));
   const fillResultShown = fillResult !== null && fillResult.key === weekKey;
   const anyStandingShifts = team.staff.some((member) =>
     Object.values(member.standingShifts ?? {}).some((templateId) => templateId !== null),
   );
+  // A new week or store starts from its own best choice
+  useEffect(() => setFillPicked(null), [weekKey]);
   // Until someone picks: standing shifts when they have something to add, else last week when it does
   const fillSource: FillSource = fillPicked ?? (fillPlans.standing.add.length === 0 && (fillPlans.lastWeek.add.length > 0 || !anyStandingShifts) ? "lastWeek" : "standing");
   const lastWeekByCell = new Map(lastWeekShifts.map((shift) => [cellKey(shift.staffId, addDays(shift.date, 7)), shift]));
-  const fillNewTimes = fillPlans.lastWeek.add.filter((planned) => {
+  const fillChangedSince = new Set(fillPlans.lastWeek.add.filter((planned) => {
     const before = lastWeekByCell.get(cellKey(planned.staffId, planned.date));
     const now = team.templates.find((template) => template.templateId === planned.templateId);
-    return before && now && (before.startTime !== now.startTime || before.endTime !== now.endTime);
-  }).length;
+    return before && now && (before.startTime !== now.startTime || before.endTime !== now.endTime || before.unpaidBreakMinutes !== now.unpaidBreakMinutes);
+  }).map((planned) => `${planned.date}|${planned.staffId}`));
 
   async function fillWeek() {
     const fillingFor = weekKey;
+    // Stays on this choice once it has nothing left, so a second tap can't fill from the other one
+    setFillPicked(fillSource);
     setFilling(true);
     setSaveProblem("");
     try {
@@ -1669,7 +1674,7 @@ export function RosterPage() {
     rosterTapShift: phoneLayout
       ? "Pick a shift beside each person to put them on, or pick another to change it"
       : "Click an empty box to add a shift, or click a shift to change it, clear it or record a sick call",
-    rosterFill: "Fill the week puts everyone's standing shifts, or last week's roster, into the empty boxes from tomorrow on. You see what goes in first, and nothing already on the roster is replaced",
+    rosterFill: "Fill the week puts everyone's standing shifts, or the shifts of the week before, into the empty boxes from tomorrow on. You see what goes in first, and nothing already on the roster is replaced",
     rosterSuggest:
       "Gaps in cover? Suggest cheapest roster fills them with the cheapest people who are free. You see every change, and the cost, before anything is saved",
     rosterPublish: "Staff only see this roster once you press Publish. Changes after that wait for Publish changes",
@@ -2072,8 +2077,9 @@ export function RosterPage() {
                     onSource={setFillPicked}
                     plans={fillPlans}
                     staffNames={staffNames}
-                    templateNames={new Map(team.templates.map((template) => [template.templateId, template.name]))}
-                    newTimes={fillNewTimes}
+                    templates={new Map(team.templates.map((template) => [template.templateId, template]))}
+                    weekBefore={weekBeforeWords}
+                    changedSince={fillChangedSince}
                     empty={{
                       standing: anyStandingShifts ? null : (
                         <>
@@ -2081,7 +2087,7 @@ export function RosterPage() {
                           <Link to={`/staff?store=${encodeURIComponent(selectedStoreId)}&tab=standing`}>Set standing shifts</Link>
                         </>
                       ),
-                      lastWeek: lastWeekShifts.length > 0 ? null : "Nobody was on the roster last week, so there is nothing to copy.",
+                      lastWeek: lastWeekShifts.length > 0 ? null : `Nobody is on the roster for ${weekBeforeWords}, so there is nothing to copy.`,
                     }}
                     busy={filling}
                     onFill={() => void fillWeek()}
