@@ -1,27 +1,35 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type RefObject } from "react";
 import {
   EMPTY_PAYROLL_MATCH,
   MYOB_LIMITS,
   myobByHand,
+  myobLeftOut,
   myobMissing,
   myobNeeds,
   myobSharedLastNames,
   myobTimesheets,
+  numberClash,
   splitName,
   type MyobPerson,
   type PayrollMatch,
 } from "@eebra/core/myob-timesheets";
 import type { PayrollExport } from "@eebra/core/wage-report";
-import { fetchPayrollMatch, savePayrollMatch } from "../api-client";
+import { ApiRejection, fetchPayrollMatch, savePayrollMatch } from "../api-client";
 import "./myob-export.css";
 
 // The "Timesheets for MYOB" download on the Reports page: match Eebra's pay types and people to MYOB's own names
 // once, then download the file each week. Also says what the file can't carry, and how to import it.
 
+// Names typed and not saved yet, by store. The Reports page holds them, since this section goes away while another
+// week loads.
+export type MyobDrafts = Record<string, { payItems: Record<string, string>; people: Record<string, MyobPerson> }>;
+
 interface MyobExportProps {
   storeId: string;
   exported: PayrollExport;
   nameOf: (staffId: string) => string;
+  isOnStaffList: (staffId: string) => boolean;
+  drafts: RefObject<MyobDrafts>;
   formatCents: (cents: number) => string;
   onDownload: (text: string) => void;
 }
@@ -48,7 +56,7 @@ function namesWords(names: string[]): string {
   return names.length < 2 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 }
 
-export function MyobExport({ storeId, exported, nameOf, formatCents, onDownload }: MyobExportProps) {
+export function MyobExport({ storeId, exported, nameOf, isOnStaffList, drafts, formatCents, onDownload }: MyobExportProps) {
   const [load, setLoad] = useState<MatchLoad>(LOADING);
   const [attempt, setAttempt] = useState(0);
   const [open, setOpen] = useState(false);
@@ -57,6 +65,8 @@ export function MyobExport({ storeId, exported, nameOf, formatCents, onDownload 
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState("");
   const [notice, setNotice] = useState("");
+  const formHeading = useRef<HTMLHeadingElement>(null);
+  const matchButton = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     let abandoned = false;
@@ -65,7 +75,10 @@ export function MyobExport({ storeId, exported, nameOf, formatCents, onDownload 
     setNotice("");
     fetchPayrollMatch(storeId)
       .then(({ match, updatedAt }) => {
-        if (!abandoned) setLoad({ phase: "ready", failure: "", match, updatedAt });
+        if (abandoned) return;
+        setLoad({ phase: "ready", failure: "", match, updatedAt });
+        // Typing left behind by a change of week comes back
+        if (drafts.current[storeId]) showForm(match);
       })
       .catch((caught: unknown) => {
         if (!abandoned) setLoad({ ...LOADING, phase: "failed", failure: caught instanceof Error ? caught.message : "Something went wrong." });
@@ -73,6 +86,7 @@ export function MyobExport({ storeId, exported, nameOf, formatCents, onDownload 
     return () => {
       abandoned = true;
     };
+    // showForm reads what this section was made with; it is made again for each week
   }, [storeId, attempt]);
 
   const needs = myobNeeds(exported);
@@ -81,6 +95,8 @@ export function MyobExport({ storeId, exported, nameOf, formatCents, onDownload 
   const file = load.phase === "ready" ? myobTimesheets(exported, load.match) : null;
   const nothingToSend = needs.payTypes.length === 0;
   const sortedStaff = [...needs.staffIds].sort((left, right) => nameOf(left).localeCompare(nameOf(right)));
+  const leftOut = myobLeftOut(exported).sort((left, right) => nameOf(left.staffId).localeCompare(nameOf(right.staffId)));
+  const coversMonth = Date.parse(exported.range.to) - Date.parse(exported.range.from) > 7 * 86_400_000;
   const sharedNames = myobSharedLastNames(exported, load.match);
 
   // Dollar amounts add up per person and kind, so a week of the same allowance is one line to type
@@ -94,16 +110,53 @@ export function MyobExport({ storeId, exported, nameOf, formatCents, onDownload 
   }
   const byHandLines = [...byHand.values()].sort((left, right) => nameOf(left.staffId).localeCompare(nameOf(right.staffId)));
 
-  function openMatch() {
-    setPayItems(Object.fromEntries(needs.payTypes.map((entry) => [entry.key, load.match.payItems[entry.key] ?? ""])));
-    setPeople(Object.fromEntries(needs.staffIds.map((staffId) => [staffId, load.match.people[staffId] ?? { ...splitName(nameOf(staffId)), employeeNumber: "" }])));
+  // The boxes for this period: what was typed and not saved, else what is saved, else a guess
+  function showForm(saved: PayrollMatch) {
+    const draft = drafts.current[storeId];
+    setPayItems(Object.fromEntries(needs.payTypes.map((entry) => [entry.key, draft?.payItems[entry.key] ?? saved.payItems[entry.key] ?? ""])));
+    setPeople(Object.fromEntries(needs.staffIds.map((staffId) => [staffId, draft?.people[staffId] ?? saved.people[staffId] ?? { ...splitName(nameOf(staffId)), employeeNumber: "" }])));
     setProblem("");
     setNotice("");
     setOpen(true);
   }
 
+  function openMatch() {
+    showForm(load.match);
+    requestAnimationFrame(() => formHeading.current?.focus());
+  }
+
+  function closeForm() {
+    delete drafts.current[storeId];
+    setOpen(false);
+    requestAnimationFrame(() => matchButton.current?.focus());
+  }
+
+  function draftNow() {
+    return (drafts.current[storeId] ??= { payItems: {}, people: {} });
+  }
+
+  function setPayItem(key: string, value: string) {
+    draftNow().payItems[key] = value;
+    setPayItems((current) => ({ ...current, [key]: value }));
+  }
+
   function setPerson(staffId: string, field: keyof MyobPerson, value: string) {
-    setPeople((current) => ({ ...current, [staffId]: { ...current[staffId]!, [field]: value } }));
+    const person = { ...people[staffId]!, [field]: value };
+    draftNow().people[staffId] = person;
+    setPeople((current) => ({ ...current, [staffId]: person }));
+  }
+
+  // Someone else saved first: take in what they saved and keep what is typed here, so nobody types it twice
+  async function takeInTheirs() {
+    try {
+      const theirs = await fetchPayrollMatch(storeId);
+      setLoad({ phase: "ready", failure: "", ...theirs });
+      setPayItems((current) => Object.fromEntries(Object.entries(current).map(([key, value]) => [key, value.trim() ? value : (theirs.match.payItems[key] ?? "")])));
+      setPeople((current) => Object.fromEntries(Object.entries(current).map(([staffId, person]) => [staffId, person.employeeNumber.trim() ? person : (theirs.match.people[staffId] ?? person)])));
+      setProblem("Someone else saved names a moment ago. What you typed is still here. Look it over, then press Save names again.");
+    } catch (caught) {
+      setProblem(caught instanceof Error ? caught.message : "Something went wrong.");
+    }
   }
 
   async function save(event: FormEvent) {
@@ -118,15 +171,17 @@ export function MyobExport({ storeId, exported, nameOf, formatCents, onDownload 
       if (person.employeeNumber.trim()) next.people[staffId] = person;
       else delete next.people[staffId];
     }
-    const namesByNumber = new Map<string, string>();
-    for (const [staffId, person] of Object.entries(next.people)) {
-      const number = person.employeeNumber.trim();
-      const taken = namesByNumber.get(number);
-      if (taken !== undefined) {
-        setProblem(`${taken} and ${nameOf(staffId)} have the same employee number, ${number}. Each person has their own in MYOB.`);
-        return;
+    for (const [staffId, person] of Object.entries(people)) {
+      if (!next.people[staffId]) continue;
+      const other = Object.keys(next.people).find((id) => id !== staffId && numberClash(next.people[id]!, person));
+      if (other === undefined) continue;
+      // An old entry nobody can see any more gives its number up
+      if (!people[other] && !isOnStaffList(other)) {
+        delete next.people[other];
+        continue;
       }
-      namesByNumber.set(number, nameOf(staffId));
+      setProblem(`${nameOf(other)} and ${nameOf(staffId)} have the same employee number, ${person.employeeNumber.trim()}. Each person has their own in MYOB.`);
+      return;
     }
     setSaving(true);
     setProblem("");
@@ -134,11 +189,15 @@ export function MyobExport({ storeId, exported, nameOf, formatCents, onDownload 
       const saved = await savePayrollMatch(storeId, next, load.updatedAt);
       setLoad({ phase: "ready", failure: "", ...saved });
       const left = myobMissing(exported, saved.match);
-      const leftCount = left.payKeys.length + left.staffIds.length;
-      setNotice(leftCount === 0 ? "Saved. The MYOB file is ready to download." : `Saved. ${leftCount} still to fill in before the file can be made.`);
-      setOpen(false);
+      const leftWords = [
+        left.payKeys.length > 0 ? count(left.payKeys.length, "pay item", "pay items") : "",
+        left.staffIds.length > 0 ? count(left.staffIds.length, "employee number", "employee numbers") : "",
+      ].filter((words) => words !== "");
+      setNotice(leftWords.length === 0 ? "Saved. The MYOB file is ready to download." : `Saved what you filled in. Still needed before the file can be made: ${leftWords.join(" and ")}.`);
+      closeForm();
     } catch (caught) {
-      setProblem(caught instanceof Error ? caught.message : "Something went wrong.");
+      if (caught instanceof ApiRejection && caught.statusCode === 409) await takeInTheirs();
+      else setProblem(caught instanceof Error ? caught.message : "Something went wrong.");
     } finally {
       setSaving(false);
     }
@@ -155,12 +214,12 @@ export function MyobExport({ storeId, exported, nameOf, formatCents, onDownload 
                 <button type="button" className="primaryButton" onClick={() => onDownload(file.text)}>
                   MYOB file
                 </button>
-                <button type="button" className="secondaryButton" onClick={openMatch}>
+                <button type="button" className="secondaryButton" ref={matchButton} onClick={openMatch}>
                   Change names
                 </button>
               </>
             ) : (
-              <button type="button" className="secondaryButton" onClick={openMatch} disabled={nothingToSend}>
+              <button type="button" className="secondaryButton" ref={matchButton} onClick={openMatch} disabled={nothingToSend}>
                 Match names to MYOB
               </button>
             )}
@@ -183,9 +242,11 @@ export function MyobExport({ storeId, exported, nameOf, formatCents, onDownload 
         </p>
       )}
 
-      {load.phase === "ready" && !open && !nothingToSend && (
+      {load.phase === "ready" && !open && (
         <>
-          {missingCount > 0 ? (
+          {nothingToSend ? (
+            <p className="reportsQuiet">No hours here can go in a MYOB file.</p>
+          ) : missingCount > 0 ? (
             <p className="reportsQuiet">
               Load worked hours into MYOB Business without typing them. First tell Eebra what MYOB calls{" "}
               {[
@@ -201,14 +262,19 @@ export function MyobExport({ storeId, exported, nameOf, formatCents, onDownload 
               <p className="reportsQuiet">
                 {count(file.lineCount, "line", "lines")}, {hoursWords(file.hours)} in total
                 {file.notWorkedHours > 0 &&
-                  `: ${hoursWords(file.hours - file.notWorkedHours)} worked, and ${hoursWords(file.notWorkedHours)} paid but not worked (leave or guaranteed hours)`}
+                  `: ${hoursWords(file.hours - file.notWorkedHours)} worked, and ${hoursWords(file.notWorkedHours)} paid but not worked (leave, guaranteed hours or short shift top ups)`}
                 . MYOB should show the same total after you import it.
               </p>
             )
           )}
-          {missingCount === 0 && byHandLines.length > 0 && (
+          {coversMonth && !nothingToSend && (
+            <p className="bannerNotice">
+              This file covers the whole month. If you already imported a week of it, download the other weeks one at a time instead, so nobody is paid twice.
+            </p>
+          )}
+          {byHandLines.length > 0 && (
             <div className="bannerNotice myobByHand">
-              <p>A timesheet only holds hours. Add these in MYOB's pay run yourself:</p>
+              <p>Not in the MYOB file, because a timesheet only holds hours. Add these in MYOB's pay run yourself:</p>
               <ul>
                 {byHandLines.map((line) => (
                   <li key={`${line.staffId}|${line.words}`}>
@@ -218,23 +284,39 @@ export function MyobExport({ storeId, exported, nameOf, formatCents, onDownload 
               </ul>
             </div>
           )}
+          {leftOut.length > 0 && (
+            <div className="bannerNotice myobByHand">
+              <p>Also not in the MYOB file, because Eebra can't work out their pay. Skip anyone on a salary, and type the others' hours into MYOB:</p>
+              <ul>
+                {leftOut.map((person) => (
+                  <li key={person.staffId}>
+                    {nameOf(person.staffId)}: {hoursWords(person.hours)} worked{person.reason && ` (${person.reason})`}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           {missingCount === 0 && sharedNames.length > 0 && (
             <p className="bannerNotice">
-              More than one person has the last name {namesWords(sharedNames)}. MYOB finds people by last name, so check their timesheets after importing.
+              More than one person at this store has the last name {namesWords(sharedNames)}. MYOB finds people by last name, so check their timesheets after importing.
             </p>
           )}
-          {missingCount === 0 && (
+          {missingCount === 0 && !nothingToSend && (
             <details className="howBlock">
               <summary>How to import it into MYOB</summary>
               <ol>
+                <li>The first time, switch timesheets on in MYOB's payroll settings. MYOB adds timesheet hours on top of standard pay hours, so set those to zero for people paid from timesheets.</li>
                 <li>In MYOB Business, click the settings menu and choose Import and export data.</li>
                 <li>On the Import tab, choose Timesheets as the data type, then Browse and pick the file.</li>
                 <li>At Match employees using, choose Company name or last name, then click Import.</li>
-                <li>Check the hours on MYOB's Timesheets page before you pay anyone, above all the first time.</li>
+                <li>Check the hours on MYOB's Timesheets page before you pay anyone. MYOB finds people by last name, and Eebra can't see people who are only in MYOB.</li>
               </ol>
               <p>
-                MYOB adds timesheet hours on top of someone's standard pay hours, so set those to zero for people paid from timesheets. The file follows the layout on
-                MYOB's help page in December 2026.
+                Import each day once. If you change clock times after importing, delete that week's timesheets in MYOB before you import the new file, or people could be paid
+                twice.
+              </p>
+              <p>
+                The file follows the layout on MYOB's help page in December 2026. We haven't tried it in a live MYOB account yet, so start with one week and check every line.
               </p>
             </details>
           )}
@@ -243,7 +325,9 @@ export function MyobExport({ storeId, exported, nameOf, formatCents, onDownload 
 
       {open && (
         <form className="myobForm" onSubmit={(event) => void save(event)} noValidate>
-          <h4 className="myobHeading">Pay items</h4>
+          <h4 className="myobHeading" ref={formHeading} tabIndex={-1}>
+            Pay items
+          </h4>
           <p className="reportsQuiet">
             Type each pay item's name exactly as it is in MYOB. The percent is of the base rate before casual loading, so pick the pay item that pays that much.
           </p>
@@ -266,13 +350,13 @@ export function MyobExport({ storeId, exported, nameOf, formatCents, onDownload 
                 autoComplete="off"
                 maxLength={MYOB_LIMITS.payItem}
                 value={payItems[entry.key] ?? ""}
-                onChange={(event) => setPayItems((current) => ({ ...current, [entry.key]: event.target.value }))}
+                onChange={(event) => setPayItem(entry.key, event.target.value)}
               />
             </div>
           ))}
           <h4 className="myobHeading">People</h4>
           <p className="reportsQuiet">
-            In MYOB, the employee number is under Payroll, Employees, then the person's Contact details. The names are Eebra's guess, so check them too.
+            In MYOB, the employee number is under Payroll, Employees, then the person's Contact details. The names are Eebra's guess, so check them too. Someone without a number isn't saved yet.
           </p>
           {sortedStaff.map((staffId) => (
             <fieldset key={staffId} className="myobPerson">
@@ -310,7 +394,7 @@ export function MyobExport({ storeId, exported, nameOf, formatCents, onDownload 
             <button type="submit" className="primaryButton" disabled={saving}>
               {saving ? "Saving" : "Save names"}
             </button>
-            <button type="button" className="secondaryButton" onClick={() => setOpen(false)} disabled={saving}>
+            <button type="button" className="secondaryButton" onClick={closeForm} disabled={saving}>
               Cancel
             </button>
           </div>
