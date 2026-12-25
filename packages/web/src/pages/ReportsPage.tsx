@@ -20,6 +20,7 @@ import {
 import { formatDuration } from "@eebra/core/shift-math";
 import { AppFrame } from "../components/AppFrame";
 import { FirstTimeTip } from "../components/FirstTimeTip";
+import { MyobExport } from "../components/MyobExport";
 import { OwnerContact } from "../components/OwnerContact";
 import { StorePicker } from "../components/StorePicker";
 import { usePageTip } from "../hooks/use-first-tip";
@@ -75,10 +76,11 @@ function fileSafe(text: string): string {
   return text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "store";
 }
 
-type FileKind = "xlsx" | "csv";
+type FileKind = "xlsx" | "csv" | "txt";
 const FILE_TYPES: Record<FileKind, string> = {
   xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   csv: "text/csv;charset=utf-8",
+  txt: "text/plain;charset=utf-8",
 };
 
 // Saves a file through the browser. Nothing leaves the device.
@@ -173,12 +175,12 @@ export function ReportsPage() {
   const exported = computed?.exported ?? null;
   const storeToday = load.report?.timeZone ? localMomentIn(load.report.timeZone, Date.parse(load.report.serverTime)).date : today;
 
-  function downloadCosts(kind: FileKind) {
+  function downloadCosts(kind: "xlsx" | "csv") {
     if (!period || !chosenStore) return;
     download(`eebra-wage-cost-${fileSafe(chosenStore.name)}-${range.from}-to-${range.to}`, kind, (kind === "xlsx" ? costXlsx : costCsv)(period, chosenStore.name, nameOf));
   }
 
-  function downloadHours(kind: FileKind) {
+  function downloadHours(kind: "xlsx" | "csv") {
     if (!exported || !chosenStore) return;
     download(`eebra-worked-hours-${fileSafe(chosenStore.name)}-${range.from}-to-${range.to}`, kind, (kind === "xlsx" ? payrollXlsx : payrollCsv)(exported, chosenStore.name, nameOf));
   }
@@ -442,7 +444,7 @@ export function ReportsPage() {
 
               <section className="readCard reportsExport">
                 <h2 className="cardTitle">Downloads</h2>
-                <p className="reportsQuiet">Excel to read, check or print. CSV to load into payroll or other software.</p>
+                <p className="reportsQuiet">Excel to read, check or print. CSV to load into other software.</p>
                 {(
                   [
                     { title: "Wage cost", save: downloadCosts, empty: people.length === 0 },
@@ -461,6 +463,23 @@ export function ReportsPage() {
                     </div>
                   </div>
                 ))}
+                {exported && hoursRows > 0 && (
+                  <MyobExport
+                    storeId={selectedStoreId}
+                    exported={exported}
+                    nameOf={nameOf}
+                    formatCents={formatCents}
+                    onDownload={(text) => download(`eebra-myob-timesheets-${fileSafe(chosenStore!.name)}-${range.from}-to-${range.to}`, "txt", text)}
+                  />
+                )}
+                <details className="howBlock">
+                  <summary>Which file does my payroll software take?</summary>
+                  <ul>
+                    <li>MYOB Business: the MYOB file above. It is laid out the way MYOB's help page asks for.</li>
+                    <li>Xero: it has no timesheet import of its own that we could find in December 2026. Type the hours in from the Excel file, or use an import app from Xero's App Store.</li>
+                    <li>QuickBooks and Employment Hero: both say they load a timesheet file and ask you which column is which. Try the CSV with one week, and check with them first.</li>
+                  </ul>
+                </details>
                 <p className="reportsQuiet">
                   Worked hours are for your payroll provider, not a payslip: clock times after your decisions, never roster hours, split by day and pay type
                   with allowances as amounts.

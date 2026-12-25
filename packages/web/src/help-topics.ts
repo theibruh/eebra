@@ -242,9 +242,9 @@ export const HELP_GROUPS: HelpGroup[] = [
       {
         id: "payroll",
         question: "How do I send hours to payroll?",
-        answer: ["On Reports, pick the week and download Worked hours for payroll.", "Excel is best to read or print. CSV is for loading into other software.", "A week is only in the file if people clocked in, it's over and nobody is still clocked in."],
+        answer: ["On Reports, pick the week and download Worked hours for payroll.", "For MYOB Business, press Match names to MYOB once, then download the MYOB file each week. Xero has no timesheet import of its own that we could find, so type the hours in from the Excel file or use an import app.", "QuickBooks and Employment Hero ask you which column is which when you load the CSV. Try one week first.", "A week is only in the file if people clocked in, it's over and nobody is still clocked in."],
         link: { to: "/reports", label: "Open Reports" },
-        also: "xero myob export csv excel download",
+        also: "xero myob quickbooks employment hero keypay import timesheet export csv excel download",
       },
       {
         id: "estimate",
