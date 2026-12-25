@@ -1,3 +1,4 @@
+import type { PayrollMatch } from "@eebra/core/myob-timesheets";
 import type { ActivityKind } from "@eebra/core/activity";
 import type { AddedBy, ClockTimes, TimeCorrection, TypedTimes } from "@eebra/core/clock-corrections";
 import type { StorePolicies } from "@eebra/core/store-policies";
@@ -1342,6 +1343,20 @@ export interface CostReportView {
 
 export function fetchCostReport(storeId: string, from: string, weeks: number): Promise<CostReportView> {
   return callApi<CostReportView>(`/stores/${encodeURIComponent(storeId)}/reports/costs?from=${encodeURIComponent(from)}&weeks=${weeks}`);
+}
+
+// What this store's pay types and people are called in MYOB. updatedAt is null until someone saves it.
+export interface PayrollMatchView {
+  match: PayrollMatch;
+  updatedAt: string | null;
+}
+
+export function fetchPayrollMatch(storeId: string): Promise<PayrollMatchView> {
+  return callApi<PayrollMatchView>(`/stores/${encodeURIComponent(storeId)}/payroll-match`);
+}
+
+export function savePayrollMatch(storeId: string, match: PayrollMatch, expectUpdatedAt: string | null): Promise<PayrollMatchView> {
+  return callApi<PayrollMatchView>(`/stores/${encodeURIComponent(storeId)}/payroll-match`, "PUT", { match, expectUpdatedAt });
 }
 
 // A staff member's own clocked hours against the published roster, hours only

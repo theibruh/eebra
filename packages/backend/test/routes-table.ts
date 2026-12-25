@@ -92,6 +92,8 @@ export function allRoutes(w: World): Route[] {
     store("POST missing clock times", "POST", `${a1}/times`, { staffId: ids.staff, reason: "Forgot", startDate: ids.week, startTime: "00:00", finishDate: ids.week, finishTime: "00:01", breaks: [] }),
     store("GET clock times week", "GET", `${a1}/times?weekStart=${ids.week}`),
     store("GET wage cost report", "GET", `${a1}/reports/costs?from=${ids.week}&weeks=6`),
+    store("GET payroll match", "GET", `${a1}/payroll-match`),
+    store("PUT payroll match", "PUT", `${a1}/payroll-match`, { match: { payItems: { "Saturday|125": "Saturday" }, people: {} }, expectUpdatedAt: null }),
     store("GET pins", "GET", `${a1}/pins`),
     store("PUT pin", "PUT", `${a1}/pins/${ids.staff}`, { pin: "4821" }),
     store("DELETE pin", "DELETE", `${a1}/pins/${ids.staff}`),

@@ -1,5 +1,9 @@
 /* Reports page: the period buttons, the person table and the downloads box */
 .reportsMode { display: inline-flex; gap: var(--gap-sm); }
+@media (max-width: 560px) {
+  .reportsMode { flex: 1 1 100%; }
+  .reportsMode button { flex: 1; }
+}
 .reportsTable th:not(:first-child),
 .reportsTable td:not(:first-child) { text-align: right; white-space: nowrap; }
 .reportsTable tfoot td {
