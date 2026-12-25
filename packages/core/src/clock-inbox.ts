@@ -60,6 +60,10 @@ export interface ClockNoteRecord {
   extraPercent?: number | null;
   // lateMealBreak only: when the break started
   breakAt?: string | null;
+  // lateMealBreak only: what counts as the meal break, and one they had in time that doesn't
+  minBreakMinutes?: number;
+  opensAt?: string;
+  notCounted?: { why: "short" | "early"; minutes: number } | null;
   GSI1PK?: string;
   GSI1SK?: string;
 }
@@ -230,7 +234,7 @@ function firstName(fullName: string): string {
 
 // What a note says, worked out when read so wording fixes reach old notes too. extraCents: what a late meal break's
 // extra comes to, worked out when read and never saved, or null when it can't be.
-export function noteWords(note: Pick<ClockNoteRecord, "kind" | "fullName" | "timeZone" | "inAt" | "outAt" | "rosteredStartAt" | "rosteredEndAt" | "minutes" | "createdAt" | "extraFromAt" | "extraPercent" | "breakAt">, extraCents: number | null = null): NoteWords {
+export function noteWords(note: Pick<ClockNoteRecord, "kind" | "fullName" | "timeZone" | "inAt" | "outAt" | "rosteredStartAt" | "rosteredEndAt" | "minutes" | "createdAt" | "extraFromAt" | "extraPercent" | "breakAt" | "minBreakMinutes" | "opensAt" | "notCounted">, extraCents: number | null = null): NoteWords {
   const zone = note.timeZone;
   const name = firstName(note.fullName);
   if (note.kind === "earlyStart" && note.inAt && note.rosteredStartAt) {
@@ -301,12 +305,19 @@ export function noteWords(note: Pick<ClockNoteRecord, "kind" | "fullName" | "tim
   if (note.kind === "lateMealBreak" && note.inAt && note.breakAt && note.extraFromAt) {
     const minutes = note.minutes ?? 0;
     const due = timeWords(zone, note.extraFromAt);
+    const earlier = !note.notCounted
+      ? ""
+      : note.notCounted.why === "short"
+        ? `. The earlier ${note.notCounted.minutes} minute break was too short to count`
+        : ". The earlier break was too soon after starting to count";
+    const from = note.opensAt ? wholeHoursBetween(note.inAt, note.opensAt) : 0;
+    const avoid = `To avoid it next time, start a meal break of at least ${note.minBreakMinutes ?? 30} minutes between ${from} and ${wholeHoursBetween(note.inAt, note.extraFromAt)} hours after they start work.`;
     const cost = extraCents === null ? "" : `, about $${(extraCents / 100).toFixed(2)} more`;
     return {
       title: `${name}'s meal break came ${minutesWords(minutes)} late`,
-      detail: `Started work ${momentWords(zone, note.inAt)} and went on break at ${timeWords(zone, note.breakAt)}. The award says by ${due}, so the time from ${due} until the break pays an extra ${note.extraPercent ?? 50}%${cost}`,
+      detail: `Started work ${momentWords(zone, note.inAt)} and went on break at ${timeWords(zone, note.breakAt)}. The award says by ${due}, so the time from ${due} until the break pays an extra ${note.extraPercent ?? 50}%${cost}${earlier}`,
       question: null,
-      hint: `Nothing to do, it's already in your wage estimate. To avoid it next time, start the meal break within ${wholeHoursBetween(note.inAt, note.extraFromAt)} hours of starting work.`,
+      hint: `${extraCents === null ? `Eebra can't work out the amount for ${name}, so check it with whoever runs your payroll.` : "Nothing to do, it's already in your wage estimate."} ${avoid}`,
       choices: [],
     };
   }

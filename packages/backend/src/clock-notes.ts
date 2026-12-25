@@ -41,7 +41,7 @@ export function buildNote(fields: {
   minutes?: number | null;
   extraFromAt?: string | null;
   extraPercent?: number | null;
-  breakAt?: string | null;
+  late?: LateMealBreak;
 }): ClockNoteRecord {
   const noteId = ulid();
   const needsDecision = !asksNothing(fields.kind);
@@ -64,7 +64,7 @@ export function buildNote(fields: {
     rosteredEndAt: fields.rosteredEndAt ?? null,
     minutes: fields.minutes ?? null,
     ...(fields.kind === "noMealBreak" || fields.kind === "lateMealBreak" ? { extraFromAt: fields.extraFromAt ?? null, extraPercent: fields.extraPercent ?? null } : {}),
-    ...(fields.kind === "lateMealBreak" ? { breakAt: fields.breakAt ?? null } : {}),
+    ...(fields.late ? { breakAt: fields.late.breakAt, minBreakMinutes: fields.late.minBreakMinutes, opensAt: fields.late.opensAt, notCounted: fields.late.notCounted } : {}),
     readBy: [],
     needsDecision,
     // Only notes waiting for a decision carry the index key, so the waiting ones are one small query
@@ -116,7 +116,7 @@ export function lateMealBreakNote(record: NoteSource, late: LateMealBreak, creat
     minutes: late.minutes,
     extraFromAt: late.dueAt,
     extraPercent: late.percent,
-    breakAt: late.breakAt,
+    late,
   });
 }
 

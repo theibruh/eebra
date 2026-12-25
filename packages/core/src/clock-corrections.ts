@@ -283,6 +283,11 @@ export interface LateMealBreak {
   breakAt: string;
   minutes: number;
   percent: number;
+  // What counts as the meal break: this long, and not before this moment
+  minBreakMinutes: number;
+  opensAt: string;
+  // A meal break they did have in time that doesn't count, too short or too soon after starting
+  notCounted: { why: "short" | "early"; minutes: number } | null;
 }
 
 // A finished shift whose meal break came later than the award allows, read the way the wage engine reads it
@@ -306,19 +311,19 @@ export function lateMealBreakOf(
   let paid = 0;
   let end = start;
   let realEnd = run[0]!.realStart;
-  const breaks: { at: number; minutes: number }[] = [];
+  const breaks: { at: number; minutes: number; rest: boolean }[] = [];
   for (const piece of run) {
     const gap = piece.start - end;
     if (gap > 0) {
       const away = piece.realStart - realEnd;
-      breaks.push({ at: end, minutes: Math.floor(away / MINUTE) });
+      breaks.push({ at: end, minutes: Math.floor(away / MINUTE), rest: false });
       if (away < PAID_BREAK_UNDER_MINUTES * MINUTE) paid += gap / MINUTE;
     }
     for (const one of piece.record.breaks) {
       const from = Date.parse(one.startAt);
       if (from < piece.start || from >= piece.end) continue;
       const to = one.endAt ? Date.parse(one.endAt) : piece.end;
-      breaks.push({ at: Math.floor(from / MINUTE) * MINUTE, minutes: Math.floor((to - from) / MINUTE) });
+      breaks.push({ at: Math.floor(from / MINUTE) * MINUTE, minutes: Math.floor((to - from) / MINUTE), rest: one.kind === "rest" });
     }
     paid += piece.paidMinutes;
     end = Math.max(end, piece.end);
@@ -327,10 +332,23 @@ export function lateMealBreakOf(
   if (rules.onlyShiftsOverHours !== null && paid <= rules.onlyShiftsOverHours * 60) return null;
   const opensAt = start + rules.notBeforeHours * HOUR;
   const dueAt = start + rules.afterHours * HOUR;
-  const first = breaks.sort((left, right) => left.at - right.at).find((one) => one.minutes >= award.breaks.mealBreakMinMinutes && one.at >= opensAt);
+  const minBreakMinutes = award.breaks.mealBreakMinMinutes;
+  const first = breaks.sort((left, right) => left.at - right.at).find((one) => one.minutes >= minBreakMinutes && one.at >= opensAt);
   if (!first || first.at <= dueAt) return null;
+  const inTime = breaks.filter((one) => !one.rest && one.at <= dueAt);
+  const early = inTime.find((one) => one.minutes >= minBreakMinutes);
+  const missed = early ?? inTime[inTime.length - 1];
   const iso = (millis: number) => new Date(millis).toISOString();
-  return { startAt: iso(start), dueAt: iso(dueAt), breakAt: iso(first.at), minutes: (first.at - dueAt) / MINUTE, percent: rules.extraPercent };
+  return {
+    startAt: iso(start),
+    dueAt: iso(dueAt),
+    breakAt: iso(first.at),
+    minutes: (first.at - dueAt) / MINUTE,
+    percent: rules.extraPercent,
+    minBreakMinutes,
+    opensAt: iso(opensAt),
+    notCounted: missed ? { why: early ? "early" : "short", minutes: missed.minutes } : null,
+  };
 }
 
 // ---------------------------------------------------------------- what needs a decision
