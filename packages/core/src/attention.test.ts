@@ -393,3 +393,20 @@ test("a store with staff and no clock in tablet is offered one, without counting
   assert.deepEqual(storesWithoutKiosk([{ ...none, hasKiosk: true }, store(), { ...none, staff: [] }]), [], "switched on, not known, and nobody to clock in yet");
   assert.equal(collectAttention(none, TODAY).total, collectAttention(store(), TODAY).total);
 });
+
+test("a pay change is listed on its own and never counts as a problem", () => {
+  const change = { staffId: "A", fullName: "Alex", date: "2026-12-18", reason: "birthday", age: 19, fromCents: 1800, toCents: 2100, casualCents: null } as const;
+  const result = collectAttention(store({ payChanges: [change, { ...change, date: TODAY }] }), TODAY);
+  assert.deepEqual(result.pay.map((item) => item.kind === "payChange" && item.past), [false, true]);
+  assert.equal(result.total, collectAttention(store(), TODAY).total);
+});
+
+test("a part timer whose standing shifts reach 38 hours is named, a full timer isn't", () => {
+  const base = { maxWeeklyHours: null, hasStandingShifts: true } as const;
+  const staff: AttentionStaff[] = [
+    { ...base, staffId: "A", fullName: "Alex", employmentType: "partTime", standingMinutes: 38 * 60 },
+    { ...base, staffId: "B", fullName: "Bo", employmentType: "fullTime", standingMinutes: 38 * 60 },
+    { ...base, staffId: "C", fullName: "Cy", employmentType: "partTime", standingMinutes: 38 * 60 - 1 },
+  ];
+  assert.deepEqual(collectAttention(store({ staff }), TODAY).setup, [{ kind: "partTimeFullWeek", fullNames: ["Alex"] }]);
+});

@@ -11,6 +11,7 @@ import {
   UserNotFoundException,
   LimitExceededException,
   TooManyRequestsException,
+  UnsupportedUserStateException,
 } from "@aws-sdk/client-cognito-identity-provider";
 import { isRemovedStore } from "@eebra/core/store-removal";
 import type { UserRecord } from "@eebra/core/types";
@@ -26,7 +27,10 @@ import {
   isTransactionRefusal,
   LOGIN_NOT_DELETING,
   loginHoldOver,
+  INVITE_EMAIL_LIMIT_MESSAGE,
   refusedAt,
+  INVITE_JUST_SENT_MESSAGE,
+  resendInvite,
 } from "../staff-logins";
 
 const managerDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
@@ -297,11 +301,8 @@ managersRouter.post("/", async (req, res) => {
       res.status(409).json({ error: "That email already has an Eebra account" });
       return;
     }
-    // The default Cognito sender allows about 50 emails a day until SES is set up
     if (err instanceof LimitExceededException || err instanceof TooManyRequestsException) {
-      res.status(429).json({
-        error: `Eebra has sent as many invite emails as it can for now. Try again tomorrow, or contact Eebra support at ${SUPPORT_EMAIL}`,
-      });
+      res.status(429).json({ error: INVITE_EMAIL_LIMIT_MESSAGE });
       return;
     }
     throw err;
@@ -441,6 +442,52 @@ managersRouter.patch("/:userId", async (req, res) => {
     return;
   }
   res.status(409).json({ error: "This manager's stores were just changed somewhere else. Reload and try again" });
+});
+
+// POST /managers/:userId/invite: a new temporary password by email, for someone who lost the first one or let its 7 days
+// run out. Refused once they have chosen their own password.
+managersRouter.post("/:userId/invite", async (req, res) => {
+  const caller = req.auth!;
+  const userId = readUserIdParam(req);
+  if (!userId) {
+    res.status(400).json({ error: "Invalid manager id" });
+    return;
+  }
+  const record = await readOrgManager(caller.orgId, userId);
+  if (!record) {
+    res.status(404).json({ error: "Manager not found" });
+    return;
+  }
+  // The email may belong to a newer account by now, which must not be sent anything
+  const status = await readCognitoStatus(record);
+  if (status !== "invited") {
+    res.status(409).json({
+      error: status === "active" ? `${record.email} has already set their password and can sign in` : "Their sign in was deleted. Remove them, then invite them again",
+    });
+    return;
+  }
+  try {
+    if (!(await resendInvite(record))) {
+      res.status(409).json({ error: INVITE_JUST_SENT_MESSAGE });
+      return;
+    }
+  } catch (err) {
+    // They chose their password in the last moment
+    if (err instanceof UnsupportedUserStateException) {
+      res.status(409).json({ error: `${record.email} has already set their password and can sign in` });
+      return;
+    }
+    if (err instanceof LimitExceededException || err instanceof TooManyRequestsException) {
+      res.status(429).json({ error: INVITE_EMAIL_LIMIT_MESSAGE });
+      return;
+    }
+    throw err;
+  }
+  // The email can't be taken back, so a failure to record it is logged, not shown as a failed invite
+  await saveTogether([activityPut(caller, null, activityOf.managerInviteResent(record), new Date().toISOString())]).catch((err: unknown) => {
+    console.error("Could not record a resent manager invite on the activity history:", describeError(err));
+  });
+  res.json({ email: record.email });
 });
 
 // Cognito first, then the table, so a retry after any failure still finishes the job

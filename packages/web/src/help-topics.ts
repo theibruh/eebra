@@ -286,6 +286,20 @@ export const HELP_GROUPS: HelpGroup[] = [
         also: "permission role admin",
       },
       {
+        id: "manager-invite-again",
+        question: "A manager's invite ran out or never came",
+        answer: ["Ask them to check their junk folder first.", "Then press Resend invite on their card on the Managers page. They get a new temporary password that lasts 7 days, and the old one stops working.", "Only the owner can do this."],
+        link: { to: "/managers", label: "Open Managers" },
+        also: "resend email temporary password expired",
+      },
+      {
+        id: "pay-rate-changes",
+        question: "Someone's birthday changes their pay rate. What do I do?",
+        answer: ["Eebra changes its own costs on the day, so there is nothing to do here.", "Your payroll software may not. The Dashboard shows a line from a week before to a week after, with the old and new base rate, so you can update it there. For a casual it also gives the new rate with casual loading in it.", "It covers juniors' birthdays, six months in the job where the award pays more after it, and an apprenticeship starting, moving on or finishing.", "When an apprenticeship finishes, check the person's level in Staff. It decides their pay from then on."],
+        link: { to: "/", label: "Open Dashboard" },
+        also: "junior age apprentice increase payroll",
+      },
+      {
         id: "activity",
         question: "How do I see who changed something?",
         answer: ["The Activity page lists what owners and managers change, with who and when.", "Clock times also have a History of their own, and the roster has a Publish history."],

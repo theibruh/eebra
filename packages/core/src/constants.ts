@@ -10,3 +10,6 @@ export const MANAGER_CEILING = 100;
 
 // Most staff logins one organisation can have, separate from managers. The backend enforces it
 export const STAFF_ACCOUNT_CEILING = 1000;
+
+// 38 hours is a full time week under every award Eebra has
+export const FULL_TIME_WEEK_MINUTES = 38 * 60;

@@ -401,6 +401,11 @@ export function fetchActivity(filters: ActivityFilters, before: string | null): 
   return callApi<ActivityPagePayload>(`/activity${text ? `?${text}` : ""}`);
 }
 
+// A new temporary password by email, for a manager who hasn't signed in yet
+export async function resendManagerInvite(userId: string): Promise<void> {
+  await callApi<{ email: string }>(`/managers/${encodeURIComponent(userId)}/invite`, "POST");
+}
+
 export async function removeManager(userId: string): Promise<void> {
   await callApi<void>(`/managers/${encodeURIComponent(userId)}`, "DELETE");
 }

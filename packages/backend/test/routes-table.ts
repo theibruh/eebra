@@ -61,6 +61,7 @@ export function allRoutes(w: World): Route[] {
     { label: "GET /managers", method: "GET", path: "/managers", kind: "ownerOnly" },
     { label: "POST /managers", method: "POST", path: "/managers", body: { email: "new@example.com", storeIds: [w.storeA1] }, kind: "ownerOnly" },
     { label: "PATCH /managers/:id", method: "PATCH", path: `/managers/${w.managerA1.userId}`, body: { storeIds: [w.storeA1, w.storeA2] }, kind: "ownerOnly" },
+    { label: "POST /managers/:id/invite", method: "POST", path: `/managers/${w.managerA1.userId}/invite`, kind: "ownerOnly" },
     { label: "DELETE /managers/:id", method: "DELETE", path: `/managers/${w.managerA1.userId}`, kind: "ownerOnly" },
     store("GET staff", "GET", `${a1}/staff`),
     store("POST staff", "POST", `${a1}/staff`, { fullName: "Eve", dateOfBirth: "1990-01-01", employmentType: "casual" }),

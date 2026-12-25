@@ -219,6 +219,26 @@ describe("attention", () => {
     assert.deepEqual(reply.body.stores[0].pendingRequests, { count: 2, shortNoticeCount: 1 });
   });
 
+  it("names a junior whose birthday moves their base rate, and adds up a week of standing shifts", async () => {
+    const store = dynamo.get(`ORG#${org.orgId}`, `STORE#${storeId}`)!;
+    dynamo.put({ ...store, awardCode: "MA000004", jurisdiction: "NSW" });
+    const template = seedTemplate(org, storeId, { startTime: "09:00", endTime: "17:30", unpaidBreakMinutes: 30 });
+    const birthday = addDaysTo(today(), 3);
+    const staff = dynamo.get(`STORE#${storeId}`, `STAFF#${staffId}`)!;
+    dynamo.put({
+      ...staff,
+      dateOfBirth: `${Number(birthday.slice(0, 4)) - 18}${birthday.slice(4)}`,
+      employmentType: "partTime",
+      startDate: "2024-01-01",
+      classification: { awardCode: "MA000004", levelId: "L1" },
+      standingShifts: { "1": template, "2": template, "3": null, "4": null, "5": null, "6": null, "7": null },
+    });
+    const [shown] = (await read()).body.stores;
+    assert.deepEqual(shown.payChanges.map((change: { date: string; reason: string; age: number }) => [change.date, change.reason, change.age]), [[birthday, "birthday", 18]]);
+    assert.ok(shown.payChanges[0].toCents > shown.payChanges[0].fromCents);
+    assert.equal(shown.staff.find((member: { staffId: string }) => member.staffId === staffId).standingMinutes, 960);
+  });
+
   it("counts the availability changes nobody has answered", async () => {
     const days = { "1": null, "2": null, "3": null, "4": null, "5": null, "6": null, "7": null };
     const change = (id: string, status: string, shortNotice: boolean) =>

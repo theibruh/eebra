@@ -28,7 +28,7 @@
 // normally work; Eebra can't tell, so it is costed as paid, which never understates.
 
 import type { AwardCode, AwardData, CalendarDate, SpanExceptionId } from "./awards/award-types.ts";
-import { AWARDS, resolveBaseRate } from "./awards/base-rate.ts";
+import { AWARDS, resolveBaseRate, type BaseRateResult } from "./awards/base-rate.ts";
 import { holidaysOn, type Jurisdiction } from "./awards/public-holidays.ts";
 import {
   costWeek,
@@ -310,7 +310,7 @@ function agreedDayMinutes(context: PersonWeekContext, date: CalendarDate): numbe
 }
 
 // The apprentice details the engine takes for a week, or null when they aren't one then
-function apprenticeFor(person: RosterCostPerson, awardCode: AwardCode, weekStart: CalendarDate): NonNullable<WeekCostInput["apprentice"]> | null {
+export function apprenticeFor(person: RosterCostPerson, awardCode: AwardCode, weekStart: CalendarDate): NonNullable<WeekCostInput["apprentice"]> | null {
   const award = awardFor(awardCode);
   if (!person.apprentice || !award?.apprentices) return null;
   const scheme = award.apprentices.schemes.find((candidate) => candidate.id === person.apprentice?.schemeId);
@@ -330,6 +330,17 @@ function apprenticeFor(person: RosterCostPerson, awardCode: AwardCode, weekStart
 // The person's plain hourly rate on a day: no casual loading, penalties or overtime. For words that name one small
 // amount without costing the week. Null when they can't be costed.
 export function plainHourlyCents(store: Pick<RosterCostStore, "awardCode" | "weekStartDay">, person: RosterCostPerson, date: CalendarDate): number | null {
+  return baseRateOn(store, person, date)?.permanentHourlyCents ?? null;
+}
+
+// The same, with the casual rate beside it. `tablesFrom` prices the day from another week's award tables, to tell a
+// change in the person from a yearly rise.
+export function baseRateOn(
+  store: Pick<RosterCostStore, "awardCode" | "weekStartDay">,
+  person: RosterCostPerson,
+  date: CalendarDate,
+  tablesFrom?: CalendarDate,
+): BaseRateResult | null {
   const { awardCode } = store;
   const classification = classificationForStore(person.classification, awardCode);
   if (awardCode === null || classification === null || person.employmentType === null) return null;
@@ -339,7 +350,7 @@ export function plainHourlyCents(store: Pick<RosterCostStore, "awardCode" | "wee
     return resolveBaseRate({
       awardCode,
       classificationId: classification.levelId,
-      payPeriodStart: weekStart,
+      payPeriodStart: tablesFrom ?? weekStart,
       shiftDate: date,
       dateOfBirth: person.dateOfBirth,
       startDate: person.startDate,
@@ -347,7 +358,7 @@ export function plainHourlyCents(store: Pick<RosterCostStore, "awardCode" | "wee
       apprentice: apprenticeFor(person, awardCode, weekStart),
       servesAlcohol: person.servesAlcohol,
       tradeQualified: person.tradeQualified,
-    }).permanentHourlyCents;
+    });
   } catch {
     // Something saved that the award has no rate for: the week's own cost says so
     return null;

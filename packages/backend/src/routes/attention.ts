@@ -3,11 +3,13 @@ import { isActiveStatus, type StaffRequestRecord } from "@eebra/core/staff-reque
 import { Router } from "express";
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient, QueryCommand, type QueryCommandInput } from "@aws-sdk/lib-dynamodb";
-import type { AuthenticatedContext, RosterRecord, RosterShiftRecord, StaffRecord, StoreRecord } from "@eebra/core/types";
+import type { AuthenticatedContext, RosterRecord, RosterShiftRecord, ShiftTemplateRecord, StaffRecord, StoreRecord } from "@eebra/core/types";
 import type { AttentionShift, AttentionStaff, AttentionStoreInput, AttentionWeekStatus } from "@eebra/core/attention";
 import { publishedChanges } from "@eebra/core/roster-lifecycle";
 import { addDays, weekStartFor } from "@eebra/core/roster-week";
-import { classificationForStore } from "@eebra/core/staff-wage-settings";
+import { payChangesAround } from "@eebra/core/pay-changes";
+import { measureShift } from "@eebra/core/shift-math";
+import { classificationForStore, staffWageExtrasOf } from "@eebra/core/staff-wage-settings";
 import { normalizeStandingShifts } from "@eebra/core/standing-shifts";
 import { decisionGsiKey } from "@eebra/core/clock-inbox";
 import { ownItemRuling } from "../activity-log";
@@ -39,7 +41,7 @@ async function loadStore(store: StoreRecord, today: string, withSetup: boolean, 
   const thisWeekStart = weekStartFor(today, weekStartDay);
   const storePartition = `STORE#${store.storeId}`;
 
-  const [staffItems, rosterItems, requestItems, availabilityItems, setupFound, waitingClockNotes, kiosks] = await Promise.all([
+  const [staffItems, rosterItems, requestItems, availabilityItems, setupFound, waitingClockNotes, kiosks, templates] = await Promise.all([
     queryAll<StaffRecord>({
       TableName: attentionTableName,
       KeyConditionExpression: "PK = :storePartition AND begins_with(SK, :staffPrefix)",
@@ -89,6 +91,12 @@ async function loadStore(store: StoreRecord, today: string, withSetup: boolean, 
       ExpressionAttributeValues: { ":storePartition": storePartition, ":kioskPrefix": "KIOSK#" },
       ProjectionExpression: "revokedAt",
     }),
+    // For the hours a week of standing shifts comes to
+    queryAll<ShiftTemplateRecord>({
+      TableName: attentionTableName,
+      KeyConditionExpression: "PK = :storePartition AND begins_with(SK, :templatePrefix)",
+      ExpressionAttributeValues: { ":storePartition": storePartition, ":templatePrefix": "TEMPLATE#" },
+    }),
   ]);
   // What a manager can't decide because it is their own is waiting for the owner, not for them
   const callerDecides = (item: { staffId: string; createdByUserId?: string; createdByManager?: boolean }) =>
@@ -97,6 +105,9 @@ async function loadStore(store: StoreRecord, today: string, withSetup: boolean, 
   // The same window as the requests inbox: nothing that ended over 30 days ago
   const waitingRequests = requestItems.filter((item) => item.status === "pending" && item.endDate >= addDays(today, -30) && callerDecides(item));
 
+  const templateMinutes = new Map(
+    templates.map((template) => [template.templateId, measureShift(template.startTime, template.endTime, template.unpaidBreakMinutes).paidMinutes]),
+  );
   const staff: AttentionStaff[] = staffItems.map((member) => ({
     staffId: member.staffId,
     fullName: member.fullName,
@@ -107,7 +118,23 @@ async function loadStore(store: StoreRecord, today: string, withSetup: boolean, 
     startDate: member.startDate ?? null,
     isShiftworker: member.isShiftworker === true,
     hasStandingShifts: Object.values(normalizeStandingShifts(member.standingShifts)).some((templateId) => templateId !== null),
+    standingMinutes: Object.values(normalizeStandingShifts(member.standingShifts)).reduce((sum, templateId) => sum + (templateMinutes.get(templateId ?? "") ?? 0), 0),
   }));
+  const awardCode = store.awardCode ?? null;
+  const payChanges = payChangesAround(
+    { awardCode, weekStartDay },
+    staffItems.map((member) => ({
+      ...staffWageExtrasOf(member),
+      staffId: member.staffId,
+      fullName: member.fullName,
+      dateOfBirth: member.dateOfBirth,
+      employmentType: member.employmentType ?? null,
+      classification: classificationForStore(member.classification, awardCode),
+      startDate: member.startDate ?? null,
+      standingShifts: normalizeStandingShifts(member.standingShifts),
+    })),
+    today,
+  );
   // Week headers sit in the same range but have no staffId
   const shiftRecords = rosterItems.filter((item): item is RosterShiftRecord => "staffId" in item && typeof item.staffId === "string");
   const shifts: AttentionShift[] = shiftRecords
@@ -153,6 +180,7 @@ async function loadStore(store: StoreRecord, today: string, withSetup: boolean, 
     awardCode: store.awardCode ?? null,
     staff,
     shifts,
+    payChanges,
     pendingRequests: {
       count: waitingRequests.length,
       shortNoticeCount: waitingRequests.filter((item) => item.shortNotice).length,

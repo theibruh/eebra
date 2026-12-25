@@ -1,14 +1,16 @@
 // Turns one store's hours, staff and shifts into the Dashboard's "Needs attention" list.
 // Pure, so it runs in the browser with the browser's own date and is easy to test. Nothing here is stored.
 import type { EmploymentType, OpeningHours, RosterStatus, WeekdayKey } from "./types.ts";
+import { FULL_TIME_WEEK_MINUTES } from "./constants.ts";
 import { measureShift } from "./shift-math.ts";
-import { addDays, isWithinWeek, isoWeekday, weekDates, weekStartFor } from "./roster-week.ts";
+import { addDays, ageOn, isWithinWeek, isoWeekday, weekDates, weekStartFor } from "./roster-week.ts";
 import { checkDayCover, type CoverGap } from "./cover-check.ts";
 import { groupSameGaps, type DayGaps } from "./cover-words.ts";
 import type { AwardCode } from "./awards/award-types.ts";
 import { partTimeAgreedHoursMatter } from "./store-wage-settings.ts";
 import { availabilityConflicts, type AvailabilityPattern } from "./staff-availability.ts";
 import { timeOffConflicts, type TimeOffItem } from "./staff-requests.ts";
+import type { PayChange } from "./pay-changes.ts";
 import { checkRosterRules, type RosterRuleKind, type RosterRuleSeverity } from "./roster-rules.ts";
 
 export interface AttentionStaff {
@@ -26,6 +28,8 @@ export interface AttentionStaff {
   hasStandingShifts?: boolean;
   // Retail shiftworkers have paid meal breaks. Missing reads as false.
   isShiftworker?: boolean;
+  // The paid minutes of their standing shifts in a week. Missing means not known.
+  standingMinutes?: number;
 }
 
 export interface AttentionShift {
@@ -68,6 +72,8 @@ export interface AttentionStoreInput {
   pendingClockDecisions?: number;
   // True when a clock in tablet is switched on here. Missing means not known (older answers).
   hasKiosk?: boolean;
+  // Base rates that move by themselves about now, worked out on the server. Missing means not known (older answers).
+  payChanges?: PayChange[];
   // For the owner's Get started checklist. Only sent to an owner who has not finished or hidden it.
   setup?: AttentionStoreSetup;
 }
@@ -139,7 +145,11 @@ export type AttentionItem =
   // The week is published but has changes staff can't see yet
   | { kind: "unpublishedChanges"; weekStart: string; count: number }
   // Shifts from today on whose staff member no longer exists. The roster grid hides them.
-  | { kind: "removedStaffShifts"; weekStart: string; count: number };
+  | { kind: "removedStaffShifts"; weekStart: string; count: number }
+  // A birthday, six months in the job or an apprenticeship stage moves someone's base rate
+  | { kind: "payChange"; change: PayChange; past: boolean }
+  // Part timers whose standing shifts add up to a full time week, sorted by name
+  | { kind: "partTimeFullWeek"; fullNames: string[] };
 
 export interface StoreAttention {
   storeId: string;
@@ -151,6 +161,8 @@ export interface StoreAttention {
   setup: AttentionItem[];
   // Things waiting for the person to answer, such as time off requests
   requests: AttentionItem[];
+  // Changes to what people are paid, to pass on to payroll. Not in the total: nothing in Eebra makes them go away
+  pay: AttentionItem[];
   total: number;
 }
 
@@ -275,12 +287,6 @@ function weekItems(
   return items;
 }
 
-// Whole years old on a date. Both are YYYY-MM-DD, so the month and day compare as text.
-function ageOn(dateOfBirth: string, onDate: string): number {
-  const years = Number(onDate.slice(0, 4)) - Number(dateOfBirth.slice(0, 4));
-  return onDate.slice(5) < dateOfBirth.slice(5) ? years - 1 : years;
-}
-
 // Stores ready for a clock in tablet but without one: they have staff, and no kiosk is switched on.
 // The Dashboard offers to set one up. It is an offer, not a problem, so it never adds to a store's count.
 export function storesWithoutKiosk(stores: readonly AttentionStoreInput[]): { storeId: string; name: string }[] {
@@ -323,12 +329,16 @@ export function collectAttention(store: AttentionStoreInput, today: string): Sto
   const agreedShiftsMatter = store.awardCode === undefined || store.awardCode === null || partTimeAgreedHoursMatter(store.awardCode);
   const unagreed = namesWhere((member) => member.employmentType === "partTime" && member.hasStandingShifts === false);
   if (unagreed.length > 0) setup.push({ kind: agreedShiftsMatter ? "noAgreedShifts" : "noGuaranteedHours", fullNames: unagreed });
+  const fullWeek = namesWhere((member) => member.employmentType === "partTime" && (member.standingMinutes ?? 0) >= FULL_TIME_WEEK_MINUTES);
+  if (fullWeek.length > 0) setup.push({ kind: "partTimeFullWeek", fullNames: fullWeek });
   for (const weekStart of [thisWeekStart, nextWeekStart]) {
     const count = store.shifts.filter(
       (shift) => !staffIds.has(shift.staffId) && shift.date >= today && isWithinWeek(shift.date, weekStart),
     ).length;
     if (count > 0) setup.push({ kind: "removedStaffShifts", weekStart, count });
   }
+
+  const pay: AttentionItem[] = (store.payChanges ?? []).map((change) => ({ kind: "payChange", change, past: change.date <= today }));
 
   const requests: AttentionItem[] = [];
   if (store.pendingRequests && store.pendingRequests.count > 0) {
@@ -354,6 +364,7 @@ export function collectAttention(store: AttentionStoreInput, today: string): Sto
     nextWeek,
     setup,
     requests,
+    pay,
     total: thisWeek.length + nextWeek.length + setup.length + requests.length,
   };
 }

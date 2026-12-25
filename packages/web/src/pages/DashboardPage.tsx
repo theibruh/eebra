@@ -144,6 +144,41 @@ function toLine(storeId: string, item: AttentionItem, isOwner: boolean): Attenti
         to: `/staff?store=${encodeURIComponent(storeId)}&tab=standing`,
         goWords: "Set guaranteed hours",
       };
+    case "partTimeFullWeek":
+      return {
+        key: "fullWeek",
+        dot: "attentionDotSetup",
+        text: `${describeNames(item.fullNames)} ${item.fullNames.length === 1 ? "is a part timer" : "are part timers"} with standing shifts of 38h or more`,
+        detail: "That is a full time week. Change their type to full time, or take a shift off",
+        to: `/staff?store=${encodeURIComponent(storeId)}&tab=standing`,
+        goWords: "Open standing shifts",
+      };
+    case "payChange": {
+      const { change, past } = item;
+      const day = formatDay(change.date, { weekday: "short", day: "numeric", month: "short" });
+      const why = {
+        birthday: `${past ? "turned" : "turns"} ${change.age} on ${day}`,
+        sixMonths: `${past ? "passed" : "passes"} 6 months in the job on ${day}`,
+        apprenticeStart: `${past ? "started" : "starts"} their apprenticeship on ${day}`,
+        apprentice: `${past ? "moved" : "moves"} to a new stage of the apprenticeship on ${day}`,
+        apprenticeEnd: `${past ? "finished" : "finishes"} their apprenticeship on ${day}`,
+      }[change.reason];
+      const finished = change.reason === "apprenticeEnd";
+      const rate = finished
+        ? `${past ? "is" : "will be"} ${hourly(change.toCents)} an hour, the rate for their level`
+        : `${past ? "went" : "goes"} from ${hourly(change.fromCents)} to ${hourly(change.toCents)} an hour`;
+      const casual = change.casualCents === null ? "" : `, or ${hourly(change.casualCents)} with casual loading`;
+      return {
+        key: `pay|${change.staffId}|${change.date}`,
+        dot: "attentionDotSetup",
+        text: `${change.fullName} ${why}, so their base rate ${rate}${casual}`,
+        detail: finished
+          ? "Check their level and pay details in Staff, then update your payroll software"
+          : "Eebra's costs change by themselves, but your payroll software may need updating",
+        to: `/staff?store=${encodeURIComponent(storeId)}`,
+        goWords: "Open staff",
+      };
+    }
     case "rosterRule":
       // Red for a rule the award says must not be broken, amber for one that can be fine by agreement
       return {
@@ -213,6 +248,10 @@ function toLine(storeId: string, item: AttentionItem, isOwner: boolean): Attenti
         goWords: "Open roster",
       };
   }
+}
+
+function hourly(cents: number): string {
+  return `$${(cents / 100).toFixed(2)}`;
 }
 
 interface AttentionGroupProps {
@@ -297,6 +336,7 @@ function StoreCard({ store, isOwner, ownerEmail }: StoreCardProps) {
           <AttentionGroup title="Setup" storeId={store.storeId} items={store.setup} isOwner={isOwner} ownerEmail={ownerEmail} />
         </>
       )}
+      <AttentionGroup title="Pay rates that change" storeId={store.storeId} items={store.pay} isOwner={isOwner} ownerEmail={ownerEmail} />
     </section>
   );
 }
