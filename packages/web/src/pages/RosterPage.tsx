@@ -5,7 +5,11 @@ import { addDays, isCalendarDate, isoWeekday, weekDates, weekStartFor } from "@e
 import type { DayOpeningHours, OpeningHours, WeekdayKey } from "@eebra/core/types";
 import { checkDayCover, type DayCover } from "@eebra/core/cover-check";
 import { dayListWords, describeGap, groupSameGaps, minuteClock } from "@eebra/core/cover-words";
-import { fillSkipCounts, fillSkipWords, fillSkipsToName, planStandingFill, type SkippedShift } from "@eebra/core/standing-shifts";
+import { fillSkipCounts, planLastWeekCopy, planStandingFill, type FillSource, type SkippedShift } from "@eebra/core/standing-shifts";
+import { publishedChanges } from "@eebra/core/roster-lifecycle";
+import { RosterFill, type FillPlan } from "../components/RosterFill";
+import { RosterPrint } from "../components/RosterPrint";
+import { formatDay } from "../format-day";
 import { dayOffPatternThatCounts, isDayOffOn } from "@eebra/core/staff-wage-settings";
 import {
   costRosterWeek,
@@ -160,30 +164,6 @@ function describeFill(addedCount: number, skipped: SkippedShift[]): string {
   return `${added} Skipped ${skipped.length}: ${fillSkipCounts(skipped)}.`;
 }
 
-// Who the fill leaves out, on which day and why, one line each
-function FillSkipList({ skips, names }: { skips: readonly SkippedShift[]; names: ReadonlyMap<string, string> }) {
-  if (skips.length === 0) return null;
-  const sorted = [...skips].sort((left, right) => left.date.localeCompare(right.date) || (names.get(left.staffId) ?? "").localeCompare(names.get(right.staffId) ?? ""));
-  return (
-    <details className="rosterFillSkips">
-      <summary>See who and why</summary>
-      <ul>
-        {sorted.map((skip) => (
-          <li key={`${skip.date}|${skip.staffId}`}>
-            <strong>{names.get(skip.staffId) ?? "Someone"}</strong>, {formatDay(skip.date, { weekday: "short", day: "numeric", month: "short" })}: {fillSkipWords(skip)}
-          </li>
-        ))}
-      </ul>
-    </details>
-  );
-}
-
-function formatDay(calendarDate: string, options: Intl.DateTimeFormatOptions): string {
-  return new Intl.DateTimeFormat("en-AU", { ...options, timeZone: "UTC" }).format(
-    new Date(`${calendarDate}T00:00:00Z`),
-  );
-}
-
 // When something was saved, like "20 Dec, 3:04 pm", on this device's clock
 function formatStamp(iso: string): string {
   const at = new Date(iso);
@@ -302,6 +282,8 @@ function notCostedReason(name: string, entry: PersonCost): string {
   return name;
 }
 
+const NOTHING_TO_FILL: FillPlan = { add: [], skipped: [] };
+
 // What the row of pills above the grid can open
 type WeekPanel = "cover" | "rules" | "costs" | "ticks" | "fill";
 
@@ -398,6 +380,9 @@ export function RosterPage() {
   const [filling, setFilling] = useState(false);
   // Which pill above the grid is open
   const [weekPanel, setWeekPanel] = useState<WeekPanel | null>(null);
+  // The week a print was asked for, to say when it differs from the page
+  const [printNote, setPrintNote] = useState<string | null>(null);
+  const [fillPicked, setFillPicked] = useState<FillSource | null>(null);
   // Remembers the week it was for, so the line disappears when the week changes
   const [fillResult, setFillResult] = useState<{ key: string; text: string } | null>(null);
   // The shift whose tick box is open under the desktop grid, remembered with its week so it closes on a week change
@@ -1333,37 +1318,42 @@ export function RosterPage() {
     );
   }
 
-  // What "Fill standing shifts" would add, worked out with the same rules the server uses
-  const fillPlan = useMemo(
-    () =>
-      ready
-        ? planStandingFill({
-            weekStart,
-            today,
-            awardCode: chosenStore?.awardCode ?? null,
-            openingHours: chosenStore?.openingHours ?? null,
-            people: team.staff,
-            templates: new Map(team.templates.map((template) => [template.templateId, template])),
-            shifts: [...week.shifts, ...week.nearbyShifts],
-            timeOff: week.timeOff,
-            availability: week.availability,
-          })
-        : { add: [], skipped: [] },
-    [ready, weekStart, today, chosenStore, team, week.shifts, week.nearbyShifts, week.timeOff, week.availability],
-  );
-  const fillPeople = new Set(fillPlan.add.map((planned) => planned.staffId)).size;
-  const fillSkipsToMention = fillSkipsToName(fillPlan.skipped);
+  // What "Fill the week" would add from each place, worked out with the same rules the server uses
+  const fillPlans = useMemo<Record<FillSource, FillPlan>>(() => {
+    if (!ready) return { standing: NOTHING_TO_FILL, lastWeek: NOTHING_TO_FILL };
+    const input = {
+      weekStart,
+      today,
+      awardCode: chosenStore?.awardCode ?? null,
+      openingHours: chosenStore?.openingHours ?? null,
+      people: team.staff,
+      templates: new Map(team.templates.map((template) => [template.templateId, template])),
+      shifts: [...week.shifts, ...week.nearbyShifts],
+      timeOff: week.timeOff,
+      availability: week.availability,
+    };
+    return { standing: planStandingFill(input), lastWeek: planLastWeekCopy({ ...input, lastWeek: week.nearbyShifts }) };
+  }, [ready, weekStart, today, chosenStore, team, week.shifts, week.nearbyShifts, week.timeOff, week.availability]);
+  const lastWeekShifts = week.nearbyShifts.filter((shift) => shift.date < weekStart && shift.date >= addDays(weekStart, -7));
   const fillResultShown = fillResult !== null && fillResult.key === weekKey;
   const anyStandingShifts = team.staff.some((member) =>
     Object.values(member.standingShifts ?? {}).some((templateId) => templateId !== null),
   );
+  // Until someone picks: standing shifts when they have something to add, else last week when it does
+  const fillSource: FillSource = fillPicked ?? (fillPlans.standing.add.length === 0 && (fillPlans.lastWeek.add.length > 0 || !anyStandingShifts) ? "lastWeek" : "standing");
+  const lastWeekByCell = new Map(lastWeekShifts.map((shift) => [cellKey(shift.staffId, addDays(shift.date, 7)), shift]));
+  const fillNewTimes = fillPlans.lastWeek.add.filter((planned) => {
+    const before = lastWeekByCell.get(cellKey(planned.staffId, planned.date));
+    const now = team.templates.find((template) => template.templateId === planned.templateId);
+    return before && now && (before.startTime !== now.startTime || before.endTime !== now.endTime);
+  }).length;
 
-  async function fillFromStanding() {
+  async function fillWeek() {
     const fillingFor = weekKey;
     setFilling(true);
     setSaveProblem("");
     try {
-      const result = await fillRosterWeek(selectedStoreId, weekStart, today);
+      const result = await fillRosterWeek(selectedStoreId, weekStart, today, fillSource);
       setWeek((current) => {
         if (current.key !== fillingFor) return current;
         const addedCells = new Set(result.added.map((shift) => cellKey(shift.staffId, shift.date)));
@@ -1507,6 +1497,15 @@ export function RosterPage() {
   const weekLocked = ready && week.lifecycle.status === "locked";
   const staffNames = new Map(team.staff.map((member) => [member.staffId, member.fullName]));
   const openingHours = chosenStore?.openingHours;
+
+  // Paper shows what staff were sent once the week is published, so the wall and their phones agree
+  const published = week.lifecycle.published;
+  const printShifts = published ? published.shifts : shifts;
+  const unpublishedCount = published ? publishedChanges(published.shifts, week.shifts).length : 0;
+  function printRoster() {
+    setPrintNote(weekKey);
+    window.print();
+  }
 
   // Cover per day, or nothing when the store has no opening hours yet.
   const coverByDate = new Map<string, { cover: DayCover; hours: DayOpeningHours | null }>();
@@ -1659,7 +1658,7 @@ export function RosterPage() {
   const canEditWeek = ready && hasTeam && !weekLocked;
   const tip = usePageTip(canManage ? profile : null, [
     { id: "rosterTapShift", when: canEditWeek },
-    { id: "rosterFill", when: canEditWeek && fillPlan.add.length > 0 },
+    { id: "rosterFill", when: canEditWeek && fillPlans.standing.add.length + fillPlans.lastWeek.add.length > 0 },
     { id: "rosterSuggest", when: canEditWeek && suggestUseful },
     { id: "rosterPublish", when: canEditWeek && week.lifecycle.status === "draft" && shifts.length > 0 },
     { id: "rosterSickCall", when: canEditWeek && shifts.length > 0 },
@@ -1670,7 +1669,7 @@ export function RosterPage() {
     rosterTapShift: phoneLayout
       ? "Pick a shift beside each person to put them on, or pick another to change it"
       : "Click an empty box to add a shift, or click a shift to change it, clear it or record a sick call",
-    rosterFill: "Fill standing shifts puts everyone's usual shifts into the empty boxes, from tomorrow on. It leaves out anyone who is away or can't work, and nothing already on the roster is replaced",
+    rosterFill: "Fill the week puts everyone's standing shifts, or last week's roster, into the empty boxes from tomorrow on. You see what goes in first, and nothing already on the roster is replaced",
     rosterSuggest:
       "Gaps in cover? Suggest cheapest roster fills them with the cheapest people who are free. You see every change, and the cost, before anything is saved",
     rosterPublish: "Staff only see this roster once you press Publish. Changes after that wait for Publish changes",
@@ -1875,6 +1874,11 @@ export function RosterPage() {
               <Link className="linkButton" to={`/times?store=${selectedStoreId}&week=${weekStart}`}>
                 Clock times
               </Link>
+              {ready && hasTeam && (
+                <button type="button" className="linkButton" disabled={printShifts.length === 0} onClick={printRoster}>
+                  Print
+                </button>
+              )}
             </div>
           </div>
 
@@ -1921,6 +1925,13 @@ export function RosterPage() {
             </section>
           )}
 
+          {printNote === weekKey && unpublishedCount > 0 && (
+            <p className="bannerNotice" role="status">
+              The print is the published roster, the one staff see. {unpublishedCount === 1 ? "1 change" : `${unpublishedCount} changes`} on this page {unpublishedCount === 1 ? "isn't" : "aren't"} on
+              it until you publish {unpublishedCount === 1 ? "it" : "them"}.
+            </p>
+          )}
+
           {saveProblem && (
             <p className="bannerProblem" role="alert">
               {saveProblem}
@@ -1932,6 +1943,17 @@ export function RosterPage() {
               {orphanCount === 1 ? "1 shift belongs" : `${orphanCount} shifts belong`} to staff who have been removed,
               and {orphanCount === 1 ? "is" : "are"} not shown.
             </p>
+          )}
+
+          {ready && hasTeam && (
+            <RosterPrint
+              storeName={chosenStore?.name ?? ""}
+              days={days}
+              closedDays={new Set(openingHours ? days.filter((date) => openingHours[String(isoWeekday(date)) as WeekdayKey] === null) : [])}
+              people={team.staff}
+              shifts={printShifts}
+              publishedOn={published ? new Date(published.at).toLocaleDateString("en-AU", { day: "numeric", month: "long" }) : null}
+            />
           )}
 
           {ready && hasTeam && (
@@ -1993,7 +2015,7 @@ export function RosterPage() {
                     aria-controls="rosterWeekPanel"
                     onClick={() => setWeekPanel(shownPanel === "fill" ? null : "fill")}
                   >
-                    {fillPlan.add.length > 0 ? `Fill standing shifts (${fillPlan.add.length})` : "Fill standing shifts"}
+                    Fill the week
                   </button>
                   <RosterSuggest
                     key={`suggest|${weekKey}`}
@@ -2045,34 +2067,25 @@ export function RosterPage() {
                   </>
                 )}
                 {shownPanel === "fill" && (
-                  <div className="weekPanelFill">
-                    <p>
-                      {fillPlan.add.length > 0 ? (
-                        <>
-                          Puts people's usual shifts into{" "}
-                          <strong>{fillPlan.add.length === 1 ? "1 empty box" : `${fillPlan.add.length} empty boxes`}</strong> for{" "}
-                          {fillPeople === 1 ? "1 person" : `${fillPeople} people`}. Nothing already on the roster changes.
-                          {fillSkipsToMention.length > 0 && ` It will skip ${fillSkipCounts(fillSkipsToMention)}.`}
-                        </>
-                      ) : anyStandingShifts ? (
-                        <>
-                          Standing shifts have nothing to fill this week
-                          {fillSkipsToMention.length > 0 ? ` (${fillSkipCounts(fillSkipsToMention)})` : ""}.
-                        </>
-                      ) : (
+                  <RosterFill
+                    source={fillSource}
+                    onSource={setFillPicked}
+                    plans={fillPlans}
+                    staffNames={staffNames}
+                    templateNames={new Map(team.templates.map((template) => [template.templateId, template.name]))}
+                    newTimes={fillNewTimes}
+                    empty={{
+                      standing: anyStandingShifts ? null : (
                         <>
                           Standing shifts are the shifts someone works every week. Nobody has any yet.{" "}
                           <Link to={`/staff?store=${encodeURIComponent(selectedStoreId)}&tab=standing`}>Set standing shifts</Link>
                         </>
-                      )}
-                    </p>
-                    {fillPlan.add.length > 0 && (
-                      <button type="button" className="primaryButton" disabled={filling} onClick={() => void fillFromStanding()}>
-                        {filling ? "Filling" : fillPlan.add.length === 1 ? "Fill 1 shift" : `Fill ${fillPlan.add.length} shifts`}
-                      </button>
-                    )}
-                    <FillSkipList skips={fillSkipsToMention} names={staffNames} />
-                  </div>
+                      ),
+                      lastWeek: lastWeekShifts.length > 0 ? null : "Nobody was on the roster last week, so there is nothing to copy.",
+                    }}
+                    busy={filling}
+                    onFill={() => void fillWeek()}
+                  />
                 )}
               </div>
             </div>

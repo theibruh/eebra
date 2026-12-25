@@ -73,10 +73,30 @@ export const HELP_GROUPS: HelpGroup[] = [
         question: "Someone works the same shifts every week. Do I add them each time?",
         answer: [
           "No. Set their usual week once, on the Standing shifts tab of the Staff page.",
-          "Then press Fill standing shifts on the Roster page, check what it will add, and press Fill. It only fills empty boxes, and says who it skipped and why.",
+          "Then press Fill the week on the Roster page, pick Standing shifts, check what goes in, and press Fill. It only fills empty boxes, and says who it left out and why.",
         ],
         link: { to: "/staff", label: "Open Staff" },
         also: "standing repeat copy recurring regular",
+      },
+      {
+        id: "copy-last-week",
+        question: "How do I copy last week's roster?",
+        answer: [
+          "Open the new week on the Roster page, press Fill the week and pick Last week. Check what goes in, then press Fill.",
+          "It only fills empty boxes from tomorrow on, and leaves out anyone who is away or can't work. If someone called in sick last week, their own shift is copied and the cover shift isn't.",
+        ],
+        link: { to: "/roster", label: "Open Roster" },
+        also: "duplicate repeat previous same again",
+      },
+      {
+        id: "print-roster",
+        question: "How do I print the roster?",
+        answer: [
+          "Press Print at the top of the Roster page, next to the dates. It makes an A4 page on its side with names, days and times, and no costs or leave. More than about 30 people take a second page.",
+          "Once a week is published, the print shows the published roster, the same one staff see. Before that it says Draft.",
+        ],
+        link: { to: "/roster", label: "Open Roster" },
+        also: "paper wall staff room pdf",
       },
       {
         id: "cheapest",
