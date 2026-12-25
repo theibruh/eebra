@@ -111,6 +111,8 @@ export function allRoutes(w: World): Route[] {
     { label: "GET /my/availability", method: "GET", path: "/my/availability", kind: "my" },
     { label: "POST /my/availability", method: "POST", path: "/my/availability", body: { storeId: w.storeA1, days: WEEK_DAYS, effectiveFrom: later, today }, kind: "my" },
     { label: "GET /my/roster", method: "GET", path: `/my/roster?today=${today}`, kind: "my" },
+    { label: "GET /my/pins", method: "GET", path: "/my/pins", kind: "my" },
+    { label: "PUT /my/pins", method: "PUT", path: `/my/pins/${w.storeA1}`, body: { pin: "4821" }, kind: "my" },
     { label: "GET /my/times", method: "GET", path: `/my/times?today=${today}`, kind: "my" },
     {
       label: "POST /my/roster/agreements",
