@@ -18,7 +18,7 @@ import type {
 } from "@eebra/core/types";
 import { measureShift } from "@eebra/core/shift-math";
 import { WEEKDAY_NAMES, addDays, isCalendarDate, isWithinWeek, isoWeekday, weekDates } from "@eebra/core/roster-week";
-import { planStandingFill, type SkippedShift } from "@eebra/core/standing-shifts";
+import { planStandingFill, planLastWeekCopy, FILL_SOURCES, type FillSource, type SkippedShift } from "@eebra/core/standing-shifts";
 import { staffWageExtrasOf } from "@eebra/core/staff-wage-settings";
 import {
   PUBLISH_HISTORY_PAGE_SIZE,
@@ -292,9 +292,12 @@ function checkShiftPath(rawDate: unknown, rawStaffId: unknown, weekStart: string
 // week before also feeds the rest check and the 6th day rule. The week after feeds the 6th day rule.
 const NEARBY_WEEKS_BEFORE = 3;
 
-// Only what the wage estimate needs from a shift outside the week being shown
+// Only what the wage estimate and copying last week need from a shift outside the week being shown
 function toNearbyShift(record: RosterShiftRecord) {
   return {
+    // Which shift it was, and whether it covered for someone, to copy last week into this one
+    templateId: record.templateId,
+    coversStaffId: record.coversStaffId ?? null,
     staffId: record.staffId,
     date: record.date,
     startTime: record.startTime,
@@ -744,6 +747,10 @@ rostersRouter.delete("/:weekStart/shifts/:date/:staffId", async (req, res) => {
   res.status(204).end();
 });
 
+function isFillSource(value: unknown): value is FillSource {
+  return FILL_SOURCES.some((source) => source === value);
+}
+
 // Writes one filled shift only while the cell is empty and the week is not locked. Another edit to the week
 // at the same moment can make DynamoDB refuse the write, so that is tried again a couple of times.
 async function writeFilledShift(
@@ -780,7 +787,8 @@ async function writeFilledShift(
   }
 }
 
-// Copies each person's standing shifts into the week's empty cells, from tomorrow on. Shifts already there are never
+// Copies each person's standing shifts, or the shifts of the week before (from: "lastWeek"), into the week's empty cells,
+// from tomorrow on. Shifts already there are never
 // replaced, and a shift is skipped for the same reasons Suggest cheapest roster would not use it (planStandingFill):
 // time off approved or waiting, availability, day off, max hours, an overlap, or a must fix roster rule. Returns what
 // was added and what was skipped, with why. Another manager's edit to a different day in the same second is not seen,
@@ -794,6 +802,13 @@ rostersRouter.post("/:weekStart/fill", async (req, res) => {
   const todayReading = readBrowserToday(rawToday);
   if ("error" in todayReading) {
     res.status(400).json({ error: todayReading.error });
+    return;
+  }
+
+  // Missing means standing shifts, as a page opened before there was a choice sends it
+  const from = (body as { from?: unknown }).from ?? "standing";
+  if (!isFillSource(from)) {
+    res.status(400).json({ error: "from must be standing or lastWeek" });
     return;
   }
 
@@ -821,7 +836,7 @@ rostersRouter.post("/:weekStart/fill", async (req, res) => {
   }
 
   const templates = new Map(templateItems.map((template) => [template.templateId, template]));
-  const plan = planStandingFill({
+  const planInput = {
     weekStart,
     today: todayReading.today,
     awardCode: store.awardCode ?? null,
@@ -842,7 +857,8 @@ rostersRouter.post("/:weekStart/fill", async (req, res) => {
     shifts: [...around.shifts, ...around.otherShifts],
     timeOff: around.timeOff,
     availability: around.availability,
-  });
+  };
+  const plan = from === "standing" ? planStandingFill(planInput) : planLastWeekCopy({ ...planInput, lastWeek: around.otherShifts });
 
   const skipped: SkippedShift[] = [...plan.skipped];
   const added: RosterShiftRecord[] = [];
@@ -855,7 +871,7 @@ rostersRouter.post("/:weekStart/fill", async (req, res) => {
       // added without it. The shifts themselves are separate writes (a big week is past one transaction's limit).
       await saveTogether([
         { Update: headerTouch(storePartition, weekStart, req.auth!.orgId, store.storeId, stamp) },
-        activityPut(req.auth!, store, activityOf.weekFilled(weekStart, plan.add.length, stamp), stamp),
+        activityPut(req.auth!, store, activityOf.weekFilled(weekStart, plan.add.length, stamp, from), stamp),
       ]);
     } catch (caught) {
       if (conditionFailedAt(caught, 0)) {

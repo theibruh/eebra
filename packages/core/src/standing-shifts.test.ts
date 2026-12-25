@@ -6,6 +6,7 @@ import {
   fillSkipWords,
   fillSkipsToName,
   normalizeStandingShifts,
+  planLastWeekCopy,
   planStandingFill,
   standingAvailabilityNotes,
   standingShiftFitsPattern,
@@ -213,6 +214,36 @@ test("a deleted template is reported as removed, never as outside availability",
   const pattern: AvailabilityPattern = { staffId: "A", effectiveFrom: "2026-01-01", days: WEEKDAYS_ONLY };
   const plan = planStandingFill(input({ templates: new Map(), availability: [pattern] }));
   assert.ok(plan.skipped.every((item) => item.reason === "templateRemoved"));
+});
+
+// Copying the week before: Monday 14 to Sunday 20 Dec into Monday 21 to Sunday 27
+function copy(lastWeek: Parameters<typeof planLastWeekCopy>[0]["lastWeek"], overrides: Partial<StandingFillInput> = {}) {
+  return planLastWeekCopy({ ...input(overrides), lastWeek });
+}
+const worked = (date: string, extra: object = {}) => ({ staffId: "A", date, templateId: "OPEN", ...extra });
+
+test("last week goes onto the same weekdays, and standing shifts play no part", () => {
+  const plan = copy([worked("2026-12-15"), worked("2026-12-18", { templateId: "MID" }), worked("2026-12-08"), worked("2026-12-21")]);
+  assert.deepEqual(plan.add.map((item) => [item.date, item.templateId]), [["2026-12-22", "OPEN"], ["2026-12-25", "MID"]]);
+  assert.deepEqual(plan.skipped, []);
+});
+
+test("a copy skips for the same reasons as a fill, and never touches a filled box", () => {
+  const plan = copy([worked("2026-12-15"), worked("2026-12-16", { templateId: "GONE" }), worked("2026-12-17"), worked("2026-12-20")], {
+    openingHours: closedSunday,
+    shifts: [onRoster("2026-12-22")],
+    timeOff: [leave({ startDate: "2026-12-24", endDate: "2026-12-24" })],
+  });
+  assert.deepEqual(plan.add, []);
+  assert.deepEqual(plan.skipped.map((skip) => skip.reason), ["filled", "templateRemoved", "timeOff", "closed"]);
+});
+
+test("cover for a sick call isn't copied, and people since removed are said, but not on days gone or filled", () => {
+  const plan = copy([worked("2026-12-15", { coversStaffId: "B" }), worked("2026-12-16", { staffId: "GONE" })]);
+  assert.deepEqual(plan.add, []);
+  assert.deepEqual(plan.skipped.map((skip) => [skip.date, skip.reason]), [["2026-12-22", "wasCover"], ["2026-12-23", "leftStaff"]]);
+  assert.deepEqual(copy([worked("2026-12-15", { coversStaffId: "B" })], { today: "2026-12-22" }).skipped, []);
+  assert.deepEqual(copy([worked("2026-12-15", { coversStaffId: "B" })], { shifts: [onRoster("2026-12-22")] }).skipped, []);
 });
 
 test("standingShiftFitsPattern checks the weekday window and the morning after", () => {
