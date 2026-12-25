@@ -59,6 +59,7 @@ const HOURS_GROUP: NavGroup = {
   ],
 };
 const MANAGERS_ENTRY: NavEntry = { label: "Managers", to: "/managers", hint: "Who runs which store" };
+const RECORDS_ENTRY: NavEntry = { label: "Records", to: "/records", hint: "Download a store's records as Excel" };
 
 function businessGroup(isOwner: boolean): NavGroup {
   return {
@@ -67,9 +68,10 @@ function businessGroup(isOwner: boolean): NavGroup {
       { label: "Stores", to: "/stores", hint: "Opening hours, award and rules" },
       SHIFTS_ENTRY,
       { label: "Kiosk", to: "/kiosks", hint: "The tablet staff clock in on" },
-      // Only the owner can invite or change managers
+      // Only the owner can invite or change managers, or download a whole store
       ...(isOwner ? [MANAGERS_ENTRY] : []),
       { label: "Activity", to: "/activity", hint: "Who changed what, and when" },
+      ...(isOwner ? [RECORDS_ENTRY] : []),
     ],
   };
 }

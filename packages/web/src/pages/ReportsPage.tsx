@@ -26,6 +26,7 @@ import { StorePicker } from "../components/StorePicker";
 import { usePageTip } from "../hooks/use-first-tip";
 import { useOwnerStores } from "../hooks/use-owner-stores";
 import { dayLabel, formatDay, localToday } from "../dates";
+import { fileSafe, saveFile } from "../save-file";
 import { fetchCostReport, fetchShiftTemplates, fetchStaff, type CostReportView, type ShiftTemplateView, type StaffView } from "../api-client";
 import "./stores-page.css";
 import "./roster-page.css";
@@ -70,29 +71,6 @@ function monthFrom(today: string, offset: number): string {
   const [year, month] = today.split("-").map(Number) as [number, number];
   const index = year * 12 + (month - 1) + offset;
   return `${Math.floor(index / 12)}-${String((index % 12) + 1).padStart(2, "0")}`;
-}
-
-function fileSafe(text: string): string {
-  return text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "store";
-}
-
-type FileKind = "xlsx" | "csv" | "txt";
-const FILE_TYPES: Record<FileKind, string> = {
-  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-  csv: "text/csv;charset=utf-8",
-  txt: "text/plain;charset=utf-8",
-};
-
-// Saves a file through the browser. Nothing leaves the device.
-function download(name: string, kind: FileKind, content: string | Uint8Array<ArrayBuffer>): void {
-  const url = URL.createObjectURL(new Blob([content], { type: FILE_TYPES[kind] }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = `${name}.${kind}`;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export function ReportsPage() {
@@ -178,12 +156,12 @@ export function ReportsPage() {
 
   function downloadCosts(kind: "xlsx" | "csv") {
     if (!period || !chosenStore) return;
-    download(`eebra-wage-cost-${fileSafe(chosenStore.name)}-${range.from}-to-${range.to}`, kind, (kind === "xlsx" ? costXlsx : costCsv)(period, chosenStore.name, nameOf));
+    saveFile(`eebra-wage-cost-${fileSafe(chosenStore.name)}-${range.from}-to-${range.to}`, kind, (kind === "xlsx" ? costXlsx : costCsv)(period, chosenStore.name, nameOf));
   }
 
   function downloadHours(kind: "xlsx" | "csv") {
     if (!exported || !chosenStore) return;
-    download(`eebra-worked-hours-${fileSafe(chosenStore.name)}-${range.from}-to-${range.to}`, kind, (kind === "xlsx" ? payrollXlsx : payrollCsv)(exported, chosenStore.name, nameOf));
+    saveFile(`eebra-worked-hours-${fileSafe(chosenStore.name)}-${range.from}-to-${range.to}`, kind, (kind === "xlsx" ? payrollXlsx : payrollCsv)(exported, chosenStore.name, nameOf));
   }
 
   const people = period ? [...period.people].sort((left, right) => nameOf(left.staffId).localeCompare(nameOf(right.staffId))) : [];
@@ -478,7 +456,7 @@ export function ReportsPage() {
                     isOnStaffList={(staffId) => load.staff.some((member) => member.staffId === staffId)}
                     drafts={myobDrafts}
                     formatCents={formatCents}
-                    onDownload={(text) => download(`eebra-myob-timesheets-${fileSafe(chosenStore!.name)}-${range.from}-to-${range.to}`, "txt", text)}
+                    onDownload={(text) => saveFile(`eebra-myob-timesheets-${fileSafe(chosenStore!.name)}-${range.from}-to-${range.to}`, "txt", text)}
                   />
                 )}
                 <details className="howBlock">
