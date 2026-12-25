@@ -1,15 +1,17 @@
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient, QueryCommand } from "@aws-sdk/lib-dynamodb";
+import { activityStoreKey, type ActivityRecord } from "@eebra/core/activity";
 import { AWARDS } from "@eebra/core/awards/base-rate";
 import { storeTimeZone } from "@eebra/core/kiosk";
 import type { ChangeAgreementRecord } from "@eebra/core/my-roster";
 import { addDays, isCalendarDate } from "@eebra/core/roster-week";
 import type { AvailabilityRecord } from "@eebra/core/staff-availability";
 import { staffLevelWords, staffPayWords } from "@eebra/core/staff-pay-words";
-import type { StaffRequestRecord } from "@eebra/core/staff-requests";
+import { REQUEST_SPAN_CEILING, type StaffRequestRecord } from "@eebra/core/staff-requests";
 import { normalizeStandingShifts } from "@eebra/core/standing-shifts";
-import { RECORDS_MAX_DAYS, type RecordsWeek, type StoreRecordsDays, type StoreRecordsStart } from "@eebra/core/store-records";
+import { RECORDS_MAX_DAYS, type RecordsEarlierRequests, type RecordsRequest, type RecordsWeek, type StoreRecordsDays, type StoreRecordsStart } from "@eebra/core/store-records";
+import { storeSettingWords } from "@eebra/core/store-settings-words";
 import type { PublishHistoryRecord, RosterRecord, RosterShiftRecord, ShiftTemplateRecord, StaffRecord, StoreRecord } from "@eebra/core/types";
 import { readClockEntries } from "../clock-records";
 import { readStoreEvenRemoved } from "../live-stores";
@@ -20,7 +22,8 @@ const recordsDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 const recordsTableName = process.env.EEBRA_TABLE_NAME!;
 
 // The owner's download of a store's records. GET /stores/:storeId/records is the store as it is now and which days it
-// has records for; GET /stores/:storeId/records/days?from=&to= is everything dated in at most RECORDS_MAX_DAYS days. The browser
+// has records for; GET /stores/:storeId/records/days?from=&to= is everything dated in at most RECORDS_MAX_DAYS days;
+// GET /stores/:storeId/records/earlier-requests?from= is time off that began before that day and runs into it. The browser
 // asks for the spans one after another and builds the file (core store-records), so no answer is ever a whole store.
 // Reads only. Owner only, and it works on a removed store too, since before deleting one for good is when it matters
 // most. Never PINs, kiosk keys, the kiosk a tap came from or login ids.
@@ -115,6 +118,26 @@ function decidedView(one: Decided) {
   };
 }
 
+function requestView(one: StaffRequestRecord): RecordsRequest {
+  return { staffId: one.staffId, kind: one.kind, startDate: one.startDate, endDate: one.endDate, ...decidedView(one) };
+}
+
+// Names the activity history has for people about to be named by id only. The latest one wins.
+async function readFormerStaff(store: StoreRecord, current: ReadonlySet<string>): Promise<StoreRecordsStart["formerStaff"]> {
+  const about = await queryAllPages<Pick<ActivityRecord, "orgId" | "aboutStaffId" | "aboutName">>(recordsDocClient, {
+    TableName: recordsTableName,
+    IndexName: "gsi1",
+    KeyConditionExpression: "GSI1PK = :part",
+    ExpressionAttributeValues: { ":part": activityStoreKey(store.storeId) },
+    ProjectionExpression: "orgId, aboutStaffId, aboutName",
+  });
+  const names = new Map<string, string>();
+  for (const { orgId, aboutStaffId, aboutName } of about) {
+    if (orgId === store.orgId && aboutStaffId && aboutName && !current.has(aboutStaffId)) names.set(aboutStaffId, aboutName);
+  }
+  return [...names].map(([staffId, fullName]) => ({ staffId, fullName }));
+}
+
 recordsRouter.get("/", async (req, res) => {
   if (refuseUnknown(req, res, [])) return;
   const store = res.locals.store as StoreRecord;
@@ -127,6 +150,7 @@ recordsRouter.get("/", async (req, res) => {
     Promise.all(["TIME", "REQUEST"].map((prefix) => edgeDate(store, prefix, "last"))),
     edgeDate(store, "ROSTER", "last"),
   ]);
+  const formerStaff = await readFormerStaff(store, new Set(staff.map((member) => member.staffId)));
   const first = firsts.flat().sort();
   const last = [...lasts.flat(), ...lastWeek.map((weekStart) => addDays(weekStart, 6))].sort();
   const answer: StoreRecordsStart = {
@@ -142,6 +166,8 @@ recordsRouter.get("/", async (req, res) => {
     serverTime: new Date().toISOString(),
     firstDay: first[0] ?? null,
     lastDay: last[last.length - 1] ?? null,
+    settings: storeSettingWords(store),
+    formerStaff,
     staff: staff.map((member) => ({
       staffId: member.staffId,
       fullName: member.fullName,
@@ -186,7 +212,7 @@ recordsRouter.get("/days", async (req, res) => {
 
   const weeks = new Map<string, RecordsWeek>();
   const weekOf = (weekStart: string) => {
-    const week = weeks.get(weekStart) ?? { weekStart, status: "draft", published: null, draft: [] };
+    const week = weeks.get(weekStart) ?? { weekStart, status: "draft", published: null, locked: null, draft: [] };
     weeks.set(weekStart, week);
     return week;
   };
@@ -214,6 +240,7 @@ recordsRouter.get("/days", async (req, res) => {
       const week = weekOf(item.weekStart);
       week.status = item.status;
       week.published = item.published?.shifts ?? null;
+      week.locked = item.status === "locked" && item.lockedAt ? { at: item.lockedAt, byEmail: item.lockedByEmail ?? null } : null;
     }
   }
 
@@ -263,7 +290,7 @@ recordsRouter.get("/days", async (req, res) => {
         decidedByEmail,
       })),
     })),
-    requests: requests.map((one) => ({ staffId: one.staffId, kind: one.kind, startDate: one.startDate, endDate: one.endDate, ...decidedView(one) })),
+    requests: requests.map(requestView),
     publishes: publishes.map((one) => ({
       weekStart: one.weekStart,
       at: one.at,
@@ -276,5 +303,18 @@ recordsRouter.get("/days", async (req, res) => {
     })),
     agreements: agreements.map(({ publishAt, date, staffId, agreedAt, email }) => ({ publishAt, date, staffId, agreedAt, email })),
   };
+  res.json(answer);
+});
+
+recordsRouter.get("/earlier-requests", async (req, res) => {
+  if (refuseUnknown(req, res, ["from"])) return;
+  const { from } = req.query;
+  if (typeof from !== "string" || !isCalendarDate(from)) {
+    res.status(400).json({ error: "from must be a date like 2026-12-21" });
+    return;
+  }
+  // No request is longer than the ceiling, so nothing older can still be running
+  const earlier = await readDated<StaffRequestRecord>(res.locals.store as StoreRecord, "REQUEST", addDays(from, -REQUEST_SPAN_CEILING), addDays(from, -1));
+  const answer: RecordsEarlierRequests = { requests: earlier.filter((one) => one.endDate >= from).map(requestView) };
   res.json(answer);
 });

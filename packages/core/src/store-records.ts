@@ -1,12 +1,13 @@
 import { answerNumber, historyLines, type AddedBy, type ClockTimes, type TimeAnswer, type TimeCorrection } from "./clock-corrections.ts";
 import { dayWords, decidedWords, timeWords } from "./clock-inbox.ts";
-import { recordPay, type PayClockRecord, type RecordPayStatus } from "./clock-pay.ts";
+import { recordPay, type PayClockRecord, type RecordPay, type RecordPayStatus } from "./clock-pay.ts";
 import { breakWords } from "./clock-times.ts";
 import type { PayDecision } from "./clock-pay.ts";
 import { localMomentIn, type StoreTimeZone } from "./kiosk.ts";
 import { publishHistorySummary, type PublishedChange } from "./roster-lifecycle.ts";
 import { addDays, WEEKDAY_NAMES } from "./roster-week.ts";
 import { formatClockTime, measureShift } from "./shift-math.ts";
+import type { SettingWords } from "./store-settings-words.ts";
 import { ABSENCE_REASON_LABELS, type ShiftAbsence } from "./shift-absence.ts";
 import { describeWindowTimes, type WeekAvailability } from "./staff-availability.ts";
 import { REQUEST_KIND_LABELS, type RequestKind, type RequestOverride, type RequestStatus } from "./staff-requests.ts";
@@ -29,7 +30,11 @@ export interface StoreRecordsStart {
   // The first and last day with a roster, a clock time or a request. Null when there are none.
   firstDay: string | null;
   lastDay: string | null;
+  // The rest of the store's settings, in words
+  settings: SettingWords[];
   staff: RecordsPerson[];
+  // People no longer on the Staff list whose name the activity history still has
+  formerStaff: { staffId: string; fullName: string }[];
   shiftTemplates: { templateId: string; name: string; startTime: string; endTime: string; unpaidBreakMinutes: number }[];
   availability: RecordsAvailability[];
 }
@@ -95,6 +100,8 @@ export interface RecordsWeek {
   status: RosterStatus;
   // The copy staff were shown, null when the week was never published
   published: PublishedShift[] | null;
+  // Set while the week is locked
+  locked: { at: string; byEmail: string | null } | null;
   draft: RecordsDraftShift[];
 }
 
@@ -130,7 +137,8 @@ export interface RecordsAgreement {
 }
 
 // The dated records from one day to another: roster weeks and publishes by the day the week starts, clock times by the
-// day of the shift, requests by their first day. So days asked for in turn never miss or repeat one.
+// day of the shift, requests by their first day. So days asked for in turn never miss or repeat one. Time off that
+// began before the first span and runs into it is asked for on its own (RecordsEarlierRequests).
 export interface StoreRecordsDays {
   from: string;
   to: string;
@@ -139,6 +147,11 @@ export interface StoreRecordsDays {
   requests: RecordsRequest[];
   publishes: RecordsPublish[];
   agreements: RecordsAgreement[];
+}
+
+// Time off that starts before a day and ends on or after it
+export interface RecordsEarlierRequests {
+  requests: RecordsRequest[];
 }
 
 export interface RecordsPeriod {
@@ -177,14 +190,23 @@ export function recordsPeriodChoices(start: Pick<StoreRecordsStart, "firstDay" |
 
 const EMPLOYMENT_WORDS: Record<EmploymentType, string> = { casual: "Casual", partTime: "Part time", fullTime: "Full time" };
 const STATUS_WORDS: Record<RequestStatus, string> = { pending: "Waiting for an answer", approved: "Approved", rejected: "Not approved", cancelled: "Cancelled" };
-const PAY_WORDS: Record<RecordPayStatus, string> = {
-  paid: "Counted",
+const PAY_WORDS: Record<Exclude<RecordPayStatus, "paid">, string> = {
   stillIn: "Still clocked in",
   waitingApproval: "Waiting for approval, no shift was rostered",
   notApproved: "Not approved, no shift was rostered",
   waitingFinish: "No clock out, waiting for a manager to set the finish",
   notWorked: "Marked as not worked",
 };
+
+// What the counted hours come from: the clock, the roster or a manager, and any question still waiting
+function countedWords(pay: RecordPay): string {
+  if (pay.status !== "paid") return PAY_WORDS[pay.status];
+  const start = pay.startFrom === "rostered" ? "the rostered start" : "the clock in";
+  const finish = pay.endFrom === "setFinish" ? "the finish a manager set" : pay.endFrom === "rostered" ? "the rostered finish" : "the clock out";
+  const answered = pay.startFrom === "rostered" || pay.endFrom === "rostered" ? ", as a manager answered" : "";
+  const waiting = [pay.undecided.includes("earlyStart") && "the early start", pay.undecided.includes("lateFinish") && "the late finish"].filter(Boolean).join(" or ");
+  return `Counted from ${start} to ${finish}${answered}${waiting && `. A manager hasn't answered about ${waiting} yet`}`;
+}
 
 const text = (header: string, width: number): XlsxColumn => ({ header, kind: "text", width });
 const note = (header: string, width: number): XlsxColumn => ({ header, kind: "note", width });
@@ -202,12 +224,12 @@ export interface StoreRecordsSheets {
   counts: { staff: number; shifts: number; clockTimes: number; requests: number; publishes: number };
 }
 
-export function storeRecordsXlsx(start: StoreRecordsStart, days: readonly StoreRecordsDays[], period: RecordsPeriodChoice | null): { bytes: Uint8Array<ArrayBuffer>; counts: StoreRecordsSheets["counts"] } {
-  const { sheets, counts } = storeRecordsSheets(start, days, period);
+export function storeRecordsXlsx(start: StoreRecordsStart, days: readonly StoreRecordsDays[], period: RecordsPeriodChoice | null, earlier: readonly RecordsRequest[] = []): { bytes: Uint8Array<ArrayBuffer>; counts: StoreRecordsSheets["counts"] } {
+  const { sheets, counts } = storeRecordsSheets(start, days, period, earlier);
   return { bytes: writeXlsx(sheets), counts };
 }
 
-export function storeRecordsSheets(start: StoreRecordsStart, days: readonly StoreRecordsDays[], period: RecordsPeriodChoice | null): StoreRecordsSheets {
+export function storeRecordsSheets(start: StoreRecordsStart, days: readonly StoreRecordsDays[], period: RecordsPeriodChoice | null, earlier: readonly RecordsRequest[] = []): StoreRecordsSheets {
   // A store with no state has no clock times. Only when something was saved is left, shown in Sydney time.
   const zone = start.timeZone ?? "Australia/Sydney";
   const moment = (iso: string, at: StoreTimeZone = zone) => {
@@ -222,9 +244,9 @@ export function storeRecordsSheets(start: StoreRecordsStart, days: readonly Stor
     .flatMap((one) => one.clock)
     .filter((one) => inPeriod(one.record.date))
     .sort((left, right) => left.record.date.localeCompare(right.record.date) || left.record.inAt.localeCompare(right.record.inAt));
-  const requests = days
-    .flatMap((one) => one.requests)
-    .filter((one) => inPeriod(one.startDate))
+  // Any time off that touches the period, even when it began before it
+  const requests = [...earlier, ...days.flatMap((one) => one.requests)]
+    .filter((one) => period !== null && one.startDate <= period.to && one.endDate >= period.from)
     .sort((left, right) => left.startDate.localeCompare(right.startDate));
   const publishes = days
     .flatMap((one) => one.publishes)
@@ -232,7 +254,7 @@ export function storeRecordsSheets(start: StoreRecordsStart, days: readonly Stor
     .sort((left, right) => left.weekStart.localeCompare(right.weekStart) || left.at.localeCompare(right.at));
 
   // Names. Two people with the same name are told apart by a number, the same one on every sheet. Someone deleted from
-  // the Staff list keeps the name their clock times or a publish saved, or gets a number of their own.
+  // the Staff list keeps the name the activity history, their clock times or a publish saved, or gets a number of their own.
   const names = new Map<string, string>();
   const taken = new Map<string, number>();
   const give = (staffId: string, fullName: string, after = "") => {
@@ -246,6 +268,7 @@ export function storeRecordsSheets(start: StoreRecordsStart, days: readonly Stor
   for (const person of staff) give(person.staffId, person.fullName);
   for (const one of clock) give(one.record.staffId, one.record.fullName, ", no longer on the Staff list");
   for (const one of publishes) for (const [staffId, name] of Object.entries(one.names)) give(staffId, name, ", no longer on the Staff list");
+  for (const one of start.formerStaff) give(one.staffId, one.fullName, ", no longer on the Staff list");
   let unnamed = 0;
   const nameOf = (staffId: string): string => {
     if (!names.has(staffId)) names.set(staffId, `Someone deleted from the Staff list (${(unnamed += 1)})`);
@@ -333,7 +356,7 @@ export function storeRecordsSheets(start: StoreRecordsStart, days: readonly Stor
       time(record.inAt),
       time(record.outAt),
       record.breaks.map((piece) => `${breakWords(piece.kind)} ${time(piece.startAt)}${piece.endAt ? ` to ${time(piece.endAt)}` : ", not ended"}`).join(", ") || null,
-      PAY_WORDS[pay.status],
+      countedWords(pay),
       time(pay.paidStartAt),
       time(pay.paidEndAt),
       pay.status === "paid" ? pay.unpaidBreakMinutes : null,
@@ -396,10 +419,13 @@ export function storeRecordsSheets(start: StoreRecordsStart, days: readonly Stor
   ];
 
   const agreed = new Map(days.flatMap((one) => one.agreements).map((one) => [`${one.publishAt}|${one.date}|${one.staffId}`, one]));
-  const publishRows = publishes.flatMap((one): XlsxCell[][] => {
+  const lockRows = weeks
+    .filter((week) => week.status === "locked" && week.locked && weekInPeriod(week.weekStart))
+    .map((week) => ({ weekStart: week.weekStart, at: week.locked!.at, rows: [[week.weekStart, moment(week.locked!.at), week.locked!.byEmail, "Week locked", null, null, null, null, null] as XlsxCell[]] }));
+  const publishBlocks = publishes.map((one) => {
     const head = (what: string): XlsxCell[] => [one.weekStart, moment(one.at), one.byEmail, what];
     const left = one.changeCount - one.changes.length;
-    return [
+    const rows: XlsxCell[][] = [
       [...head(one.firstPublish ? `First publish. ${publishHistorySummary(one)}` : `Published again. ${one.changeCount === 0 ? "No changes" : publishHistorySummary(one)}`), null, null, null, null, null],
       ...one.changes.map((change): XlsxCell[] => {
         const agreement = agreed.get(`${one.at}|${change.date}|${change.staffId}`);
@@ -414,7 +440,9 @@ export function storeRecordsSheets(start: StoreRecordsStart, days: readonly Stor
       }),
       ...(left > 0 ? [[...head(`${left} more ${left === 1 ? "change" : "changes"} not listed`), null, null, null, null, null]] : []),
     ];
+    return { weekStart: one.weekStart, at: one.at, rows };
   });
+  const publishRows = [...publishBlocks, ...lockRows].sort((left, right) => left.weekStart.localeCompare(right.weekStart) || left.at.localeCompare(right.at)).flatMap((one) => one.rows);
 
   const availabilityRows = [...start.availability]
     .sort((left, right) => nameOf(left.staffId).localeCompare(nameOf(right.staffId)) || left.effectiveFrom.localeCompare(right.effectiveFrom))
@@ -425,10 +453,11 @@ export function storeRecordsSheets(start: StoreRecordsStart, days: readonly Stor
     ["Address", start.store.address],
     ["Award", start.store.award ?? "Not set"],
     ["State", start.store.state ?? "Not set"],
+    ...start.settings.map((one): XlsxCell[] => [one.label, one.value]),
     ["Added to Eebra", moment(start.store.createdAt)],
     ["Downloaded", moment(start.serverTime)],
     ["Period", period ? `${dayWords(period.from)} ${period.from.slice(0, 4)} to ${dayWords(period.to)} ${period.to.slice(0, 4)}` : "No rosters, clock times or requests yet"],
-    ["What the period covers", "Roster, Clock times, Clock time changes, Time off requests (by first day) and Publish history. Staff, Shifts and Availability are as they are now, whatever the period."],
+    ["What the period covers", "Roster, Clock times, Clock time changes, Time off requests (any that touch it) and Publish history. The settings above, Staff, Shifts and Availability are as they are now, whatever the period."],
     ["Times", start.timeZone ? "In the store's own time" : "This store has no state set, so when things were saved is in Sydney time"],
     ["Keep it safe", "This file holds birthdays, contact details and sick calls. Share it only with people who need it."],
     ["Not in this file", "Wage costs, which are on the Reports page. Kiosk PINs, which nobody can read back. Who changed settings, which is on the Activity page. People deleted from the Staff list aren't on the Staff sheet, but their shifts and clock times are here."],
@@ -490,7 +519,7 @@ export function storeRecordsSheets(start: StoreRecordsStart, days: readonly Stor
         text("Clock in", 14),
         text("Clock out", 14),
         note("Breaks", 40),
-        note("Status", 30),
+        note("Status", 44),
         text("Counted from", 14),
         text("Counted to", 14),
         { header: "Unpaid break, minutes", kind: "text", width: 14 },
