@@ -461,6 +461,8 @@
   .pageToolbarActions > * { flex: 1; }
 }
 /* Folded away: how a page's numbers come about */
+.callLink { display: inline-flex; align-items: center; color: var(--teal); font-weight: 500; white-space: nowrap; }
+@media (max-width: 1024px), (pointer: coarse) and (max-width: 1400px) { .callLink { min-height: var(--touch-min); } }
 .howBlock { max-width: 1360px; }
 .howBlock summary { display: inline-flex; align-items: center; min-height: var(--touch-min); color: var(--teal); font-weight: 500; cursor: pointer; }
 /* An arrow on every folded section, since flex takes the browser's own one away */

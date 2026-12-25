@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import { stampLabel } from "../dates";
+import { CallLink } from "../components/CallLink";
 import { formatClockTime, formatDuration, minuteOfDay } from "@eebra/core/shift-math";
 import { addDays, isCalendarDate, isoWeekday, weekDates, weekStartFor } from "@eebra/core/roster-week";
 import type { DayOpeningHours, OpeningHours, WeekdayKey } from "@eebra/core/types";
@@ -163,13 +165,6 @@ function describeFill(addedCount: number, skipped: SkippedShift[]): string {
   const added = addedCount === 1 ? "Added 1 shift." : `Added ${addedCount} shifts.`;
   if (skipped.length === 0) return added;
   return `${added} Skipped ${skipped.length}: ${fillSkipCounts(skipped)}.`;
-}
-
-// When something was saved, like "20 Dec, 3:04 pm", on this device's clock
-function formatStamp(iso: string): string {
-  const at = new Date(iso);
-  if (Number.isNaN(at.getTime())) return "";
-  return new Intl.DateTimeFormat("en-AU", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }).format(at);
 }
 
 // Whole weeks from one week start to another, both YYYY-MM-DD
@@ -816,6 +811,20 @@ export function RosterPage() {
     return rosterCost?.absences.get(shiftKey(shift.date, shift.staffId));
   }
 
+  // What the award asks when this person's published shifts change, or null when it sets no notice
+  function noticeRuleFor(staffId: string) {
+    return changeNoticeRule(chosenStore?.awardCode ?? null, team.staff.find((member) => member.staffId === staffId)?.employmentType ?? null);
+  }
+
+  // The Publish button sits at the top of the page, a long way up a phone from the sick call box
+  function goToPublish() {
+    const bar = document.querySelector<HTMLElement>(".rosterStatusBar");
+    if (!bar) return;
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    bar.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "center" });
+    bar.querySelector<HTMLElement>(".primaryButton")?.focus({ preventScroll: true });
+  }
+
   // The sick call box. idPrefix keeps ids unique between the wide and phone views, which are both on the page.
   function renderAbsenceBox(idPrefix: string) {
     if (!absenceBox || absenceBox.key !== weekKey) return null;
@@ -949,7 +958,7 @@ export function RosterPage() {
           <p className="rosterAbsenceHint">It's a public holiday, so they're paid for it even without leave.</p>
         )}
         <p className="rosterAbsenceHint">
-          Recorded by {absence.recordedByEmail}, {formatStamp(absence.recordedAt)}
+          Recorded by {absence.recordedByEmail}, {stampLabel(absence.recordedAt)}
         </p>
         {!weekLocked && box.confirmUndo && cover && coverName ? (
           <div className="rosterAbsenceConfirm" role="group" aria-label="Undo sick call">
@@ -991,8 +1000,15 @@ export function RosterPage() {
             <p>
               {coverName} is covering {member.fullName}'s shift.
               {week.lifecycle.published
-                ? ` ${coverName}'s new shift is a change to publish, and ${coverName} must agree to it.`
-                : ""}
+                ? ` ${coverName} sees it once you publish the changes.${
+                    shift.date >= today && noticeRuleFor(cover.staffId) !== null ? ` It's short notice, so check that ${coverName} agrees.` : ""
+                  }`
+                : ""}{" "}
+              {week.lifecycle.published && (
+                <button type="button" className="linkButton" onClick={goToPublish}>
+                  Go to publish
+                </button>
+              )}
             </p>
           ) : weekLocked ? (
             <p className="rosterAbsenceHint">Nobody was linked as covering this shift.</p>
@@ -1010,7 +1026,7 @@ export function RosterPage() {
               ) : (
                 <>
                   <p className="rosterAbsenceHint">
-                    They get the {template.name} shift, {formatClockTime(template.startTime)} to {formatClockTime(template.endTime)}.
+                    Tap a name to give them the {template.name} shift, {formatClockTime(template.startTime)} to {formatClockTime(template.endTime)}.
                   </p>
                   <ul className="rosterCoverPeople">
                     {free.map(({ row, weekMinutes, overLimit, dayOff }) => {
@@ -1030,6 +1046,7 @@ export function RosterPage() {
                             </span>
                             {overLimit && <span className="rosterCoverPersonOver">Goes over their {row.maxWeeklyHours}h limit</span>}
                           </button>
+                          {row.contactPhone && <CallLink phone={row.contactPhone} name={row.fullName} className="callLink rosterCoverCall" />}
                         </li>
                       );
                     })}
@@ -1951,12 +1968,7 @@ export function RosterPage() {
               lifecycle={week.lifecycle}
               shifts={week.shifts}
               staffNames={staffNames}
-              noticeRuleFor={(staffId) =>
-                changeNoticeRule(
-                  chosenStore?.awardCode ?? null,
-                  team.staff.find((member) => member.staffId === staffId)?.employmentType ?? null,
-                )
-              }
+              noticeRuleFor={noticeRuleFor}
               typeLabelFor={(staffId) => {
                 const type = team.staff.find((member) => member.staffId === staffId)?.employmentType;
                 return type ? EMPLOYMENT_TYPE_LABELS[type].toLowerCase() : null;

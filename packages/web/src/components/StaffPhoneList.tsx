@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { CallLink } from "./CallLink";
 import { StaffSignInCell } from "./StaffSignIn";
 import { EMPLOYMENT_TYPE_LABELS } from "../employment-labels";
 import { StaffPinCell } from "./StaffPinBox";
@@ -116,7 +117,7 @@ export function StaffPerson(props: StaffPersonProps) {
           <DetailLine label="Age">{age}</DetailLine>
           <DetailLine label="Max hours">{row.maxWeeklyHours ?? <Muted words="No cap" />}</DetailLine>
           <DetailLine label="Email">{row.contactEmail ?? <Muted words="Not set" />}</DetailLine>
-          <DetailLine label="Phone">{row.contactPhone ?? <Muted words="Not set" />}</DetailLine>
+          <DetailLine label="Phone">{row.contactPhone ? <CallLink phone={row.contactPhone} name={row.fullName} /> : <Muted words="Not set" />}</DetailLine>
         </section>
       </div>
 

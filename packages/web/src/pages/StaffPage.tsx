@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import { CallLink } from "../components/CallLink";
 import { AppFrame } from "../components/AppFrame";
 import { NoStoresYet } from "../components/NoStoresYet";
 import { StorePicker } from "../components/StorePicker";
@@ -855,7 +856,7 @@ export function StaffPage() {
                             {row.contactEmail || row.contactPhone ? (
                               <div className="staffContactCell">
                                 {row.contactEmail && <span>{row.contactEmail}</span>}
-                                {row.contactPhone && <span>{row.contactPhone}</span>}
+                                {row.contactPhone && <CallLink phone={row.contactPhone} name={row.fullName} />}
                               </div>
                             ) : (
                               <span className="storeMutedCell">None</span>
