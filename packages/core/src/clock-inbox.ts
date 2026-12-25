@@ -2,7 +2,8 @@ import { localMomentIn, utcFromLocal, type StoreTimeZone } from "./kiosk.ts";
 import { WEEKDAY_NAMES, isCalendarDate, isoWeekday } from "./roster-week.ts";
 import { formatClockTime, isClockTime } from "./shift-math.ts";
 import { readReason } from "./staff-requests.ts";
-import type { ClockBreak, DecisionKind } from "./clock-times.ts";
+import type { ClockTimes } from "./clock-corrections.ts";
+import { breakWords, type ClockBreak, type DecisionKind } from "./clock-times.ts";
 
 // The manager's inbox for clock times: notes about early starts, late finishes, clock ins with no shift,
 // forgotten clock outs and people locked out of the kiosk, the decisions a manager makes on them, and the
@@ -199,6 +200,14 @@ export function timeWords(zone: StoreTimeZone, iso: string): string {
 export function momentWords(zone: StoreTimeZone, iso: string): string {
   const local = localMomentIn(zone, Date.parse(iso));
   return `${formatClockTime(local.time)} ${dayWords(local.date)}`;
+}
+
+// "9:00am to 5:00pm, meal break 12:00pm to 12:30pm". A finish on another day says so.
+export function clockTimesWords(zone: StoreTimeZone, times: ClockTimes): string {
+  const day = localMomentIn(zone, Date.parse(times.inAt)).date;
+  const finish = times.outAt === null ? "no clock out" : localMomentIn(zone, Date.parse(times.outAt)).date === day ? timeWords(zone, times.outAt) : momentWords(zone, times.outAt);
+  const breaks = times.breaks.map((piece) => `${breakWords(piece.kind)} ${timeWords(zone, piece.startAt)}${piece.endAt ? ` to ${timeWords(zone, piece.endAt)}` : ", not ended"}`);
+  return [`${timeWords(zone, times.inAt)} to ${finish}`, ...(breaks.length > 0 ? breaks : ["no breaks"])].join(", ");
 }
 
 function minutesWords(minutes: number): string {

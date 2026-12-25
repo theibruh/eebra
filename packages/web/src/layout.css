@@ -3,6 +3,9 @@
   color: var(--text-secondary);
 }
 
+/* When a page can't be opened, there is no frame around the message */
+.pageStopped { max-width: 560px; margin: 0 auto; padding: var(--pad-page); }
+
 .wordmark {
   font-family: var(--font-brand);
   font-weight: 500;

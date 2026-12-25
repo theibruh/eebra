@@ -2,7 +2,6 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   clashWith,
-  clockTimesWords,
   historyLines,
   inForce,
   lateMealBreakOf,
@@ -20,6 +19,7 @@ import {
   type TimeCorrection,
   type TypedTimes,
 } from "./clock-corrections.ts";
+import { clockTimesWords } from "./clock-inbox.ts";
 import { costClockedWeek, mealBreakExtraOf, mealBreakExtraWords, recordPay, shiftsWithNoClockIn, type ClockedWeekInput, type PayClockRecord, type PayDecision } from "./clock-pay.ts";
 import { utcFromLocal } from "./kiosk.ts";
 import { costRosterWeek, plainHourlyCents, type RosterCostPerson } from "./roster-cost.ts";
