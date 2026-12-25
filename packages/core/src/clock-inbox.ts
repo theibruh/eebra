@@ -289,9 +289,9 @@ export function noteWords(note: Pick<ClockNoteRecord, "kind" | "fullName" | "tim
   if (note.kind === "missingClockOut" && note.inAt) {
     return {
       title: `${name} didn't clock out`,
-      detail: `Clocked in ${momentWords(zone, note.inAt)} and never clocked out`,
+      detail: `Clocked in ${momentWords(zone, note.inAt)} and never clocked out.${note.rosteredEndAt ? ` Rostered to finish at ${momentWords(zone, note.rosteredEndAt)}` : " They weren't rostered"}`,
       question: "What time did they finish?",
-      hint: "Ask them, or check the roster. The time you set is saved with your name and reason.",
+      hint: "Ask them when they really left. The time you set is saved with your name and reason.",
       choices: [{ choice: "setFinish", label: "Set finish time" }],
     };
   }
