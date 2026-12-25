@@ -109,6 +109,7 @@ export function RosterSuggest(props: RosterSuggestProps) {
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
   const [message, setMessage] = useState("");
   const [rearrange, setRearrange] = useState(false);
+  const [whyOpen, setWhyOpen] = useState(false);
   const workerRef = useRef<Worker | null>(null);
   // A run that finishes after the page moved on is ignored
   const runCount = useRef(0);
@@ -175,48 +176,40 @@ export function RosterSuggest(props: RosterSuggestProps) {
 
   if (blocked) {
     return (
-      <div className="rosterFillBanner rosterFillQuiet rosterSuggest">
-        <p>
-          {blocked.text}
-          {blocked.linkTo && (
-            <>
-              {" "}
-              <Link to={blocked.linkTo}>{blocked.linkText}</Link>
-            </>
-          )}
-        </p>
-        <button type="button" className="primaryButton" disabled>
+      <>
+        <button type="button" className="secondaryButton" aria-expanded={whyOpen} onClick={() => setWhyOpen((open) => !open)}>
           Suggest cheapest roster
         </button>
-      </div>
+        {whyOpen && (
+          <div className="weekPanel">
+            <p>
+              {blocked.text}
+              {blocked.linkTo && (
+                <>
+                  {" "}
+                  <Link to={blocked.linkTo}>{blocked.linkText}</Link>
+                </>
+              )}
+            </p>
+          </div>
+        )}
+      </>
     );
   }
 
   if (phase.kind !== "preview") {
     return (
       <>
-        <div className="rosterFillBanner rosterSuggest">
-          <p role="status">
-            {phase.kind === "applying"
-              ? `Saving ${phase.done + 1 > phase.total ? phase.total : phase.done + 1} of ${phase.total} changes`
-              : phase.kind === "working"
-                ? "Working out the cheapest roster"
-                : "Let Eebra fill this week's cover gaps with the cheapest people who are free. You see every change before anything is saved."}
-          </p>
-          <button
-            type="button"
-            className="primaryButton"
-            disabled={busy || phase.kind !== "idle"}
-            onClick={() => void suggest(rearrange)}
-          >
-            {phase.kind === "working" ? "Working it out" : phase.kind === "applying" ? "Saving" : "Suggest cheapest roster"}
-          </button>
-        </div>
-        {message && (
-          <p className="bannerNotice rosterFillDone" role="status">
-            {message}
-          </p>
-        )}
+        <button type="button" className="secondaryButton" disabled={busy || phase.kind !== "idle"} onClick={() => void suggest(rearrange)}>
+          {phase.kind === "working" ? "Working it out" : phase.kind === "applying" ? "Saving" : "Suggest cheapest roster"}
+        </button>
+        <p className={message || phase.kind === "applying" ? "weekPanel" : "visuallyHidden"} role="status">
+          {phase.kind === "applying"
+            ? `Saving ${Math.min(phase.done + 1, phase.total)} of ${phase.total} changes`
+            : phase.kind === "working"
+              ? "Working out the cheapest roster"
+              : message}
+        </p>
       </>
     );
   }
@@ -237,6 +230,7 @@ export function RosterSuggest(props: RosterSuggestProps) {
         <p>{statusWords}</p>
       ) : (
         <>
+          <p>The cheapest people who are free, for this week's cover gaps. Nothing is saved until you press Apply.</p>
           <dl className="rosterSuggestMoney">
             <div>
               <dt>Now</dt>

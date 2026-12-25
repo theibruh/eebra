@@ -4,6 +4,7 @@ import type { EmploymentType, OpeningHours, RosterStatus, WeekdayKey } from "./t
 import { measureShift } from "./shift-math.ts";
 import { addDays, isWithinWeek, isoWeekday, weekDates, weekStartFor } from "./roster-week.ts";
 import { checkDayCover, type CoverGap } from "./cover-check.ts";
+import { groupSameGaps, type DayGaps } from "./cover-words.ts";
 import type { AwardCode } from "./awards/award-types.ts";
 import { partTimeAgreedHoursMatter } from "./store-wage-settings.ts";
 import { availabilityConflicts, type AvailabilityPattern } from "./staff-availability.ts";
@@ -91,8 +92,9 @@ export interface AttentionWeekStatus {
 }
 
 export type AttentionItem =
-  // One per open day with a problem. level is "none" when anyone is missing at some point, else "short".
-  | { kind: "cover"; date: string; weekStart: string; level: "none" | "short"; minStaff: number; gaps: CoverGap[] }
+  // One per problem, with every open day of the week that has exactly the same gaps, in date order.
+  // level is "none" when nobody is on at some point, else "short".
+  | { kind: "cover"; dates: string[]; weekStart: string; level: "none" | "short"; minStaff: number; gaps: CoverGap[] }
   | {
       kind: "overHours";
       weekStart: string;
@@ -177,6 +179,7 @@ function weekItems(
 
   // Days already past can't be fixed, so they are skipped
   if (store.openingHours) {
+    const problemDays: DayGaps[] = [];
     for (const date of weekDates(weekStart)) {
       if (date < today) continue;
       const hours = store.openingHours[String(isoWeekday(date)) as WeekdayKey];
@@ -187,15 +190,12 @@ function weekItems(
         workedShifts.filter((shift) => shift.date === previousDate),
       );
       if (cover.status === "uncovered" || cover.status === "short") {
-        items.push({
-          kind: "cover",
-          date,
-          weekStart,
-          level: cover.status === "uncovered" ? "none" : "short",
-          minStaff: cover.minStaff,
-          gaps: cover.gaps,
-        });
+        problemDays.push({ date, minStaff: cover.minStaff, gaps: cover.gaps });
       }
+    }
+    for (const { dates, minStaff, gaps } of groupSameGaps(problemDays)) {
+      const level = gaps.some((gap) => gap.level === "none") ? "none" : "short";
+      items.push({ kind: "cover", dates, weekStart, level, minStaff, gaps });
     }
   }
 

@@ -428,10 +428,6 @@
   scroll-margin: 24px;
 }
 
-.rosterTickHint {
-  margin: 0;
-}
-
 .rosterChipButton::before {
   content: "";
   position: absolute;
@@ -603,38 +599,6 @@
   font-weight: 600;
 }
 
-.rosterCoverAllGood {
-  margin: 0;
-  color: var(--success);
-  font-weight: 500;
-}
-
-.rosterCoverBanner {
-  padding: 8px 12px;
-  background: #ffffff;
-  border: 1px solid var(--border-cool);
-  border-left: var(--strip-width) solid #e8a33d;
-  border-radius: 4px;
-}
-
-.rosterCoverBannerBad {
-  border-left-color: var(--danger);
-}
-
-.rosterCoverTitle {
-  margin: 0;
-  font-weight: 600;
-}
-
-.rosterCoverList {
-  margin: 4px 0 0;
-  padding-left: 18px;
-}
-
-.rosterCoverList li {
-  overflow-wrap: anywhere;
-}
-
 .rosterCoverDay {
   font-weight: 600;
 }
@@ -782,28 +746,139 @@
   flex: 0 0 150px;
 }
 
-/* Offer to copy standing shifts into the week, and the result line after a fill */
-.rosterFillBanner {
+/* Above the grid: what to check this week as pills, what Eebra can do for you as buttons, and one panel under them */
+.weekStrip {
   display: flex;
-  align-items: center;
   flex-wrap: wrap;
-  gap: var(--gap-sm) var(--gap-md);
-  padding: 10px 12px;
+  align-items: center;
+  gap: var(--gap-sm);
+}
+
+.weekStripGood {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 var(--gap-sm) 0 0;
+  color: var(--success);
+  font-weight: 500;
+}
+
+.weekStripPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--touch-min);
+  padding: 8px 14px;
+  background: #ffffff;
+  border: 1px solid var(--border-input);
+  border-radius: 999px;
+  color: var(--text-primary);
+  font: inherit;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+
+.weekStripPill:hover,
+.weekStripPill[aria-expanded="true"] {
+  background: var(--cream-pale);
+  border-color: var(--teal);
+}
+
+.weekStripPill:focus-visible {
+  outline: 2px solid var(--teal);
+  outline-offset: 2px;
+}
+
+/* Which way it opens */
+.weekStripPill::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  margin: -4px 2px 0;
+  border: solid var(--teal);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+
+.weekStripPill[aria-expanded="true"]::after {
+  margin-top: 4px;
+  transform: rotate(-135deg);
+}
+
+.weekStripDot {
+  flex: 0 0 auto;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+
+.weekStripDotGood { background: var(--success); }
+.weekStripDot-red { background: var(--danger); }
+.weekStripDot-amber { background: var(--warning); }
+.weekStripDot-teal { background: #ffffff; border: 2px solid var(--teal); }
+
+/* The buttons sit at the right; whatever they open takes a full line of the strip */
+.weekStripActions {
+  display: contents;
+}
+
+.weekStripActions > button:first-child {
+  margin-left: auto;
+}
+
+.weekPanel,
+.weekStrip .rosterSuggestCard {
+  order: 1;
+  flex: 1 1 100%;
+  min-width: 0;
+}
+
+.weekPanel {
+  margin: 0;
+  padding: 12px 14px;
   background: #ffffff;
   border: 1px solid var(--border-cool);
   border-left: var(--strip-width) solid var(--teal);
   border-radius: 4px;
 }
 
-.rosterFillBanner p {
-  flex: 1 1 240px;
+.weekPanel[hidden] {
+  display: none;
+}
+
+.weekPanel p {
   margin: 0;
 }
 
-/* Nothing to fill: the same box, greyed, so the Fill button is always findable */
-.rosterFillQuiet {
-  border-left-color: var(--border-cool);
-  color: var(--text-muted);
+.weekPanel p + p {
+  margin-top: 8px;
+}
+
+.weekPanel .rosterNotesList {
+  margin-top: 0;
+}
+
+.weekPanelList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.weekPanelList li {
+  padding: 3px 0;
+  overflow-wrap: anywhere;
+}
+
+.weekPanelFill {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gap-sm) var(--gap-md);
+}
+
+.weekPanelFill > p {
+  flex: 1 1 240px;
 }
 
 .rosterFillDone {
@@ -987,12 +1062,35 @@
   }
 
   .rosterWeekLabel {
-    flex: 1;
+    flex: 1 1 0;
     min-width: 0;
   }
 
-  .rosterFillBanner .primaryButton {
-    width: 100%;
+  /* The dates keep the first line with their arrows on a phone when This week is there too; the rest drops under them */
+  @media (max-width: 560px) {
+    .rosterWeekBar:has(.rosterThisWeek) .rosterWeekLabel {
+      flex-basis: calc(100% - 2 * var(--touch-min) - 3 * var(--gap-sm));
+      max-width: calc(100% - 2 * var(--touch-min) - 2 * var(--gap-sm));
+    }
+  }
+
+  .weekPanelFill .primaryButton {
+    flex: 1 1 100%;
+  }
+
+  /* On their own line, side by side when both fit */
+  .weekStripActions {
+    display: flex;
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+    gap: var(--gap-sm);
+  }
+
+  .weekStripActions > button,
+  .weekStripActions > button:first-child {
+    flex: 1 1 auto;
+    margin-left: 0;
+    padding-inline: 12px;
   }
 
   /* The week cost runs the full width of the band on a phone */

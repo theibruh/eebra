@@ -3,7 +3,8 @@ import { Link, useSearchParams } from "react-router-dom";
 import { formatClockTime, formatDuration, minuteOfDay } from "@eebra/core/shift-math";
 import { addDays, isCalendarDate, isoWeekday, weekDates, weekStartFor } from "@eebra/core/roster-week";
 import type { DayOpeningHours, OpeningHours, WeekdayKey } from "@eebra/core/types";
-import { checkDayCover, type CoverGap, type DayCover } from "@eebra/core/cover-check";
+import { checkDayCover, type DayCover } from "@eebra/core/cover-check";
+import { dayListWords, describeGap, groupSameGaps, minuteClock } from "@eebra/core/cover-words";
 import { fillSkipCounts, fillSkipWords, fillSkipsToName, planStandingFill, type SkippedShift } from "@eebra/core/standing-shifts";
 import { dayOffPatternThatCounts, isDayOffOn } from "@eebra/core/staff-wage-settings";
 import {
@@ -225,19 +226,6 @@ function hoursForDay(hours: OpeningHours, calendarDate: string): DayOpeningHours
   return hours[String(isoWeekday(calendarDate)) as WeekdayKey];
 }
 
-// Turns minutes from midnight into 2:00pm, with 1440 read as midnight
-function minuteClock(minute: number): string {
-  if (minute >= 24 * 60) return "midnight";
-  const hourPart = String(Math.floor(minute / 60)).padStart(2, "0");
-  const minutePart = String(minute % 60).padStart(2, "0");
-  return formatClockTime(`${hourPart}:${minutePart}`);
-}
-
-function describeGap(gap: CoverGap, minStaff: number): string {
-  const span = `${minuteClock(gap.startMinute)} to ${minuteClock(gap.endMinute)}`;
-  return gap.level === "none" ? `Nobody on ${span}` : `Only ${gap.fewestOn} on ${span} (need ${minStaff})`;
-}
-
 // Keeps the header short. The week banner lists every gap in full.
 const HEADER_GAP_LIMIT = 2;
 
@@ -314,8 +302,8 @@ function notCostedReason(name: string, entry: PersonCost): string {
   return name;
 }
 
-// Cost notes start folded when there are more than this many
-const NOTES_OPEN_UP_TO = 4;
+// What the row of pills above the grid can open
+type WeekPanel = "cover" | "rules" | "costs" | "ticks" | "fill";
 
 // A roster rule warning with the person's name, for the lists above the grid and under the phone day list
 type RosterRuleLine = RosterWarning & { fullName: string };
@@ -408,6 +396,8 @@ export function RosterPage() {
   const [busyCells, setBusyCells] = useState<string[]>([]);
   const [saveProblem, setSaveProblem] = useState("");
   const [filling, setFilling] = useState(false);
+  // Which pill above the grid is open
+  const [weekPanel, setWeekPanel] = useState<WeekPanel | null>(null);
   // Remembers the week it was for, so the line disappears when the week changes
   const [fillResult, setFillResult] = useState<{ key: string; text: string } | null>(null);
   // The shift whose tick box is open under the desktop grid, remembered with its week so it closes on a week change
@@ -1343,7 +1333,7 @@ export function RosterPage() {
     );
   }
 
-  // What "Fill from standing shifts" would add, worked out with the same rules the server uses
+  // What "Fill standing shifts" would add, worked out with the same rules the server uses
   const fillPlan = useMemo(
     () =>
       ready
@@ -1555,6 +1545,7 @@ export function RosterPage() {
   } else if (days.every((date) => date <= today)) {
     suggestBlocked = { text: "Every day this week has started or passed, so there is nothing left to suggest.", linkTo: null, linkText: "" };
   }
+
   const suggestUseful = !suggestBlocked && problemDays.some((date) => date > today);
 
   // The cream band's wage cost card, and an amber box when the store or someone can't be costed
@@ -1579,12 +1570,20 @@ export function RosterPage() {
     } else if (rosterCost) {
       const shownReasons = notCosted.slice(0, NOT_COSTED_SHOWN);
       const hiddenCount = notCosted.length - shownReasons.length;
+      // Paid whether or not they are rostered, so a week with few shifts can still cost money
+      const unrosteredCents = rosterCost.people.reduce(
+        (sum, person) => sum + (person.status === "costed" ? (person.result.guaranteedHoursShortfall?.cents ?? 0) : 0),
+        0,
+      );
       bandAside = (
         <>
           <div className="rosterCostCard">
             <p className="rosterCostCardLabel">Estimated wage cost</p>
             <p className="rosterCostCardTotal">{formatCents(rosterCost.weekCents)}</p>
             <p className="rosterCostCardSuper">Plus super {formatCents(rosterCost.superCents)}</p>
+            {unrosteredCents > 0 && (
+              <p className="rosterCostCardSuper">Includes {formatCents(unrosteredCents)} for guaranteed hours not on the roster</p>
+            )}
           </div>
           {notCosted.length > 0 && (
             <div className="rosterCostWarn" role="status">
@@ -1628,6 +1627,35 @@ export function RosterPage() {
   }, 0);
   // First time tips, one at a time, in the order a new manager meets them
   const phoneLayout = usePhoneLayout();
+
+  // Shifts this week that fall on someone's rostered day off and still cost double time
+  const dayOffShiftCount = shifts.filter((shift) => {
+    if (shift.dayOffMoved) return false;
+    const member = team.staff.find((row) => row.staffId === shift.staffId);
+    return !!member && offersFor(member, shift)?.rosteredDayOff != null;
+  }).length;
+
+  // What to check this week, one pill each: a count and a colour, opened one at a time. The grid stays near the top.
+  const weekPills: { id: WeekPanel; tone: "red" | "amber" | "teal"; words: string }[] = [];
+  if (problemDays.length > 0) {
+    weekPills.push({ id: "cover", tone: anyNobodyOn ? "red" : "amber", words: problemDays.length === 1 ? "1 day needs cover" : `${problemDays.length} days need cover` });
+  }
+  if (ruleWarnings.length > 0) {
+    weekPills.push({
+      id: "rules",
+      tone: ruleWarnings.some((warning) => warning.severity === "mustFix") ? "red" : "amber",
+      words: ruleWarnings.length === 1 ? "1 roster rule to check" : `${ruleWarnings.length} roster rules to check`,
+    });
+  }
+  if (notices.length > 0) weekPills.push({ id: "costs", tone: "teal", words: notices.length === 1 ? "1 cost note" : `${notices.length} cost notes` });
+  if (dayOffShiftCount + weekTickCount > 0) weekPills.push({ id: "ticks", tone: "teal", words: "Boxes you can tick" });
+  // A pill that has nothing left to say closes itself
+  const shownPanel = weekPanel !== null && ((weekPanel === "fill" && !weekLocked) || weekPills.some((pill) => pill.id === weekPanel)) ? weekPanel : null;
+  // Closed for good, so it doesn't spring open again when the next gap appears
+  useEffect(() => {
+    if (ready && weekPanel !== null && shownPanel === null) setWeekPanel(null);
+  }, [ready, weekPanel, shownPanel]);
+
   const canEditWeek = ready && hasTeam && !weekLocked;
   const tip = usePageTip(canManage ? profile : null, [
     { id: "rosterTapShift", when: canEditWeek },
@@ -1642,20 +1670,13 @@ export function RosterPage() {
     rosterTapShift: phoneLayout
       ? "Pick a shift beside each person to put them on, or pick another to change it"
       : "Click an empty box to add a shift, or click a shift to change it, clear it or record a sick call",
-    rosterFill: "Fill from standing shifts puts everyone's usual shifts into the empty boxes in one tap, from tomorrow on. It leaves out anyone who is away or can't work, and nothing already on the roster is replaced",
+    rosterFill: "Fill standing shifts puts everyone's usual shifts into the empty boxes, from tomorrow on. It leaves out anyone who is away or can't work, and nothing already on the roster is replaced",
     rosterSuggest:
       "Gaps in cover? Suggest cheapest roster fills them with the cheapest people who are free. You see every change, and the cost, before anything is saved",
     rosterPublish: "Staff only see this roster once you press Publish. Changes after that wait for Publish changes",
     rosterSickCall: `Someone can't come in? Tap their shift and pick "Called in sick"`,
     rosterCostChip: "A chip with an arrow on a shift opens a box under the grid, for things only you know, like extra hours agreed in writing",
   };
-
-  // Shifts this week that fall on someone's rostered day off and still cost double time
-  const dayOffShiftCount = shifts.filter((shift) => {
-    if (shift.dayOffMoved) return false;
-    const member = team.staff.find((row) => row.staffId === shift.staffId);
-    return !!member && offersFor(member, shift)?.rosteredDayOff != null;
-  }).length;
 
   // Phone: every tick box for the chosen day sits under the list, no tap needed
   // Shifts on someone's rostered day off share one short box
@@ -1670,8 +1691,9 @@ export function RosterPage() {
     const offers = shift ? offersFor(member, shift) : null;
     return shift && offers?.rosteredDayOff ? [{ member, shift, minimumHours: offers.rosteredDayOff.minimumHours }] : [];
   });
-  const dayNotices = notices.filter((notice) => notice.date === day || notice.date === null);
-  const dayRuleWarnings = ruleWarnings.filter((warning) => warning.date === day || warning.date === null);
+  // Notes about the whole week are in the pills at the top
+  const dayNotices = notices.filter((notice) => notice.date === day);
+  const dayRuleWarnings = ruleWarnings.filter((warning) => warning.date === day);
 
   function renderNoticeList(shown: typeof notices, withDates: boolean) {
     return (
@@ -1831,27 +1853,29 @@ export function RosterPage() {
 
       {phase === "ready" && canManage && stores.length > 0 && (
         <>
-          <StorePicker fieldId="rosterStoreSelect" stores={stores} value={selectedStoreId} onChange={chooseStore} />
+          <div className="pageToolbar">
+            <StorePicker fieldId="rosterStoreSelect" stores={stores} value={selectedStoreId} onChange={chooseStore} />
 
-          <div className="rosterWeekBar">
-            <button type="button" className="secondaryButton" aria-label="Previous week" onClick={() => moveWeek(-1)}>
-              ‹
-            </button>
-            <p className="rosterWeekLabel" aria-live="polite">
-              {formatDay(weekStart, { day: "numeric", month: "short" })} to{" "}
-              {formatDay(addDays(weekStart, 6), { day: "numeric", month: "short", year: "numeric" })}
-            </p>
-            <button type="button" className="secondaryButton" aria-label="Next week" onClick={() => moveWeek(1)}>
-              ›
-            </button>
-            {weekOffset !== 0 && (
-              <button type="button" className="secondaryButton" onClick={() => moveWeek(-weekOffset)}>
-                This week
+            <div className="rosterWeekBar">
+              <button type="button" className="secondaryButton" aria-label="Previous week" onClick={() => moveWeek(-1)}>
+                ‹
               </button>
-            )}
-            <Link className="linkButton" to={`/times?store=${selectedStoreId}&week=${weekStart}`}>
-              Clock times
-            </Link>
+              <p className="rosterWeekLabel" aria-live="polite">
+                {formatDay(weekStart, { day: "numeric", month: "short" })} to{" "}
+                {formatDay(addDays(weekStart, 6), { day: "numeric", month: "short", year: "numeric" })}
+              </p>
+              <button type="button" className="secondaryButton" aria-label="Next week" onClick={() => moveWeek(1)}>
+                ›
+              </button>
+              {weekOffset !== 0 && (
+                <button type="button" className="secondaryButton rosterThisWeek" onClick={() => moveWeek(-weekOffset)}>
+                  This week
+                </button>
+              )}
+              <Link className="linkButton" to={`/times?store=${selectedStoreId}&week=${weekStart}`}>
+                Clock times
+              </Link>
+            </div>
           </div>
 
           {teamPhase !== "failed" && weekPhase !== "failed" && !ready && <p>Loading your roster</p>}
@@ -1939,43 +1963,118 @@ export function RosterPage() {
             />
           )}
 
-          {ready && hasTeam && !weekLocked && fillPlan.add.length > 0 && (
-            <div className="rosterFillBanner">
-              <p>
-                Standing shifts can fill{" "}
-                <strong>
-                  {fillPlan.add.length === 1 ? "1 empty cell" : `${fillPlan.add.length} empty cells`}
-                </strong>{" "}
-                this week for {fillPeople === 1 ? "1 person" : `${fillPeople} people`}.
-                {fillSkipsToMention.length > 0 && ` It will skip ${fillSkipCounts(fillSkipsToMention)}.`}
-              </p>
-              <button type="button" className="primaryButton" disabled={filling} onClick={() => void fillFromStanding()}>
-                {filling ? "Filling" : "Fill from standing shifts"}
-              </button>
-              <FillSkipList skips={fillSkipsToMention} names={staffNames} />
-            </div>
-          )}
-
-          {/* Always there, greyed, so managers know the fill exists even when it has nothing to add */}
-          {ready && hasTeam && !weekLocked && fillPlan.add.length === 0 && (
-            <div className="rosterFillBanner rosterFillQuiet">
-              <p>
-                {anyStandingShifts ? (
+          {ready && hasTeam && (
+            <div className="weekStrip">
+              {openingHours && problemDays.length === 0 && (
+                <p className="weekStripGood">
+                  <span className="weekStripDot weekStripDotGood" aria-hidden="true" />
+                  Every open hour has enough staff
+                </p>
+              )}
+              {weekPills.map((pill) => (
+                <button
+                  key={pill.id}
+                  type="button"
+                  className="weekStripPill"
+                  aria-expanded={shownPanel === pill.id}
+                  aria-controls="rosterWeekPanel"
+                  onClick={() => setWeekPanel(shownPanel === pill.id ? null : pill.id)}
+                >
+                  <span className={`weekStripDot weekStripDot-${pill.tone}`} aria-hidden="true" />
+                  {pill.words}
+                </button>
+              ))}
+              {!weekLocked && (
+                <div className="weekStripActions">
+                  <button
+                    type="button"
+                    className="secondaryButton"
+                    aria-expanded={shownPanel === "fill"}
+                    aria-controls="rosterWeekPanel"
+                    onClick={() => setWeekPanel(shownPanel === "fill" ? null : "fill")}
+                  >
+                    {fillPlan.add.length > 0 ? `Fill standing shifts (${fillPlan.add.length})` : "Fill standing shifts"}
+                  </button>
+                  <RosterSuggest
+                    key={`suggest|${weekKey}`}
+                    shiftsSignature={shiftsSignature}
+                    buildInput={optimiserInputFor}
+                    published={week.lifecycle.status === "published"}
+                    blocked={suggestBlocked}
+                    staffNames={staffNames}
+                    templates={team.templates}
+                    describeCover={(cover) => cover.gaps.map((gap) => describeGap(gap, cover.minStaff)).join(", ")}
+                    busy={filling || busyCells.length > 0}
+                    onApply={applySuggestion}
+                  />
+                </div>
+              )}
+              <div id="rosterWeekPanel" className="weekPanel" hidden={shownPanel === null}>
+                {shownPanel === "cover" && (
+                  <ul className="weekPanelList">
+                    {groupSameGaps(
+                      problemDays.flatMap((date) => {
+                        const cover = coverByDate.get(date)?.cover;
+                        return cover ? [{ date, minStaff: cover.minStaff, gaps: cover.gaps }] : [];
+                      }),
+                    ).map((group) => (
+                      <li key={group.text}>
+                        <span className="rosterCoverDay">{dayListWords(group.dates)}</span> {group.text}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {shownPanel === "rules" && renderRuleList(ruleWarnings, true)}
+                {shownPanel === "costs" && renderNoticeList(notices, true)}
+                {shownPanel === "ticks" && (
                   <>
-                    Standing shifts have nothing to fill this week
-                    {fillSkipsToMention.length > 0 ? ` (${fillSkipCounts(fillSkipsToMention)})` : ""}.
-                  </>
-                ) : (
-                  <>
-                    Nobody has standing shifts yet, so there is nothing to fill.{" "}
-                    <Link to={`/staff?store=${encodeURIComponent(selectedStoreId)}&tab=standing`}>Set standing shifts</Link>
+                    {dayOffShiftCount > 0 && (
+                      <p>
+                        {dayOffShiftCount === 1 ? "1 shift falls" : `${dayOffShiftCount} shifts fall`} on someone's rostered day
+                        off and {dayOffShiftCount === 1 ? "costs" : "cost"} double time. If they agreed to move it,{" "}
+                        {phoneLayout ? "open that day and tick the box under the list" : 'click "Their day off" on the shift'}.
+                      </p>
+                    )}
+                    {weekTickCount > 0 && (
+                      <p>
+                        {weekTickCount === 1 ? "1 shift has" : `${weekTickCount} shifts have`} a box to tick, for extra hours
+                        agreed in writing or no school today.{" "}
+                        {phoneLayout ? "It's under the list on that day" : "Click the chip with an arrow on the shift to open it"}.
+                      </p>
+                    )}
                   </>
                 )}
-              </p>
-              <button type="button" className="primaryButton" disabled>
-                Nothing to fill
-              </button>
-              <FillSkipList skips={fillSkipsToMention} names={staffNames} />
+                {shownPanel === "fill" && (
+                  <div className="weekPanelFill">
+                    <p>
+                      {fillPlan.add.length > 0 ? (
+                        <>
+                          Puts people's usual shifts into{" "}
+                          <strong>{fillPlan.add.length === 1 ? "1 empty box" : `${fillPlan.add.length} empty boxes`}</strong> for{" "}
+                          {fillPeople === 1 ? "1 person" : `${fillPeople} people`}. Nothing already on the roster changes.
+                          {fillSkipsToMention.length > 0 && ` It will skip ${fillSkipCounts(fillSkipsToMention)}.`}
+                        </>
+                      ) : anyStandingShifts ? (
+                        <>
+                          Standing shifts have nothing to fill this week
+                          {fillSkipsToMention.length > 0 ? ` (${fillSkipCounts(fillSkipsToMention)})` : ""}.
+                        </>
+                      ) : (
+                        <>
+                          Standing shifts are the shifts someone works every week. Nobody has any yet.{" "}
+                          <Link to={`/staff?store=${encodeURIComponent(selectedStoreId)}&tab=standing`}>Set standing shifts</Link>
+                        </>
+                      )}
+                    </p>
+                    {fillPlan.add.length > 0 && (
+                      <button type="button" className="primaryButton" disabled={filling} onClick={() => void fillFromStanding()}>
+                        {filling ? "Filling" : fillPlan.add.length === 1 ? "Fill 1 shift" : `Fill ${fillPlan.add.length} shifts`}
+                      </button>
+                    )}
+                    <FillSkipList skips={fillSkipsToMention} names={staffNames} />
+                  </div>
+                )}
+              </div>
             </div>
           )}
 
@@ -1983,21 +2082,6 @@ export function RosterPage() {
             <div className="bannerNotice rosterFillDone">
               <p role="status">{fillResult.text}</p>
             </div>
-          )}
-
-          {ready && hasTeam && !weekLocked && (
-            <RosterSuggest
-              key={`suggest|${weekKey}`}
-              shiftsSignature={shiftsSignature}
-              buildInput={optimiserInputFor}
-              published={week.lifecycle.status === "published"}
-              blocked={suggestBlocked}
-              staffNames={staffNames}
-              templates={team.templates}
-              describeCover={(cover) => cover.gaps.map((gap) => describeGap(gap, cover.minStaff)).join(", ")}
-              busy={filling || busyCells.length > 0}
-              onApply={applySuggestion}
-            />
           )}
 
           {ready && hasTeam && !openingHours && (
@@ -2013,67 +2097,7 @@ export function RosterPage() {
             </p>
           )}
 
-          {ready && hasTeam && openingHours && problemDays.length === 0 && (
-            <p className="rosterCoverAllGood">Every open hour this week has enough staff</p>
-          )}
-
-          {ready && hasTeam && openingHours && problemDays.length > 0 && (
-            <div className={`rosterCoverBanner${anyNobodyOn ? " rosterCoverBannerBad" : ""}`} role="status">
-              <p className="rosterCoverTitle">
-                {problemDays.length === 1 ? "1 day needs" : `${problemDays.length} days need`} more cover
-              </p>
-              <ul className="rosterCoverList">
-                {problemDays.map((date) => {
-                  const cover = coverByDate.get(date)?.cover;
-                  if (!cover) return null;
-                  return (
-                    <li key={date}>
-                      <span className="rosterCoverDay">{formatDay(date, { weekday: "short", day: "numeric" })}</span>{" "}
-                      {cover.gaps.map((gap) => describeGap(gap, cover.minStaff)).join(", ")}
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-          )}
-
           {tip.tipId && <FirstTimeTip again={tip.again} onDismiss={tip.dismiss}>{tipWords[tip.tipId]}</FirstTimeTip>}
-
-          {ready && hasTeam && ruleWarnings.length > 0 && (
-            <details
-              className={`rosterNotes rosterRules${ruleWarnings.some((warning) => warning.severity === "mustFix") ? " rosterRulesMust" : ""}`}
-              open={ruleWarnings.length <= NOTES_OPEN_UP_TO}
-            >
-              <summary>
-                {ruleWarnings.length === 1 ? "1 roster rule to check" : `${ruleWarnings.length} roster rules to check`} this week
-              </summary>
-              {renderRuleList(ruleWarnings, true)}
-            </details>
-          )}
-
-          {ready && hasTeam && notices.length > 0 && (
-            <details className="rosterWide rosterNotes" open={notices.length <= NOTES_OPEN_UP_TO}>
-              <summary>
-                {notices.length === 1 ? "1 cost note" : `${notices.length} cost notes`} this week
-              </summary>
-              {renderNoticeList(notices, true)}
-            </details>
-          )}
-
-          {ready && hasTeam && dayOffShiftCount > 0 && (
-            <p className="rosterWide bannerNotice rosterTickHint">
-              {dayOffShiftCount === 1 ? "1 shift falls" : `${dayOffShiftCount} shifts fall`} on someone's rostered day off
-              and {dayOffShiftCount === 1 ? "costs" : "cost"} double time. If they agreed to move it, click "Their day off"
-              on the shift.
-            </p>
-          )}
-
-          {ready && hasTeam && weekTickCount > 0 && (
-            <p className="rosterWide bannerNotice rosterTickHint">
-              {weekTickCount === 1 ? "1 shift has" : `${weekTickCount} shifts have`} a box to tick, for extra hours agreed in
-              writing or no school today. Click the chip with an arrow on the shift to open it.
-            </p>
-          )}
 
           {ready && hasTeam && (
             <>

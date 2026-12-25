@@ -16,7 +16,7 @@
 }
 
 .staffTable {
-  min-width: 1000px;
+  min-width: 820px;
 }
 
 .staffContactCell {
@@ -104,7 +104,60 @@
   max-width: 640px;
 }
 
-/* Phones (option B): a short list, tap a person for their own page. Desktop keeps the table. */
+/* Desktop table: the row opens the person */
+.staffRow { cursor: pointer; }
+.staffRow:hover { background: var(--cream-pale); }
+.staffRow .staffRowName {
+  display: block;
+  min-height: 0;
+  padding: 0;
+  color: var(--text-primary);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.staffRow:hover .staffRowName { color: var(--teal); text-decoration: underline; }
+.staffRowUnder {
+  display: block;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.staffRow .staffAgreedLink,
+.staffRow .staffSignInAction {
+  display: block;
+  min-height: 24px;
+}
+.staffRow .staffSignInCell,
+.staffRow .staffPinCell {
+  min-width: 0;
+  gap: 2px;
+}
+.staffRowArrow { color: var(--teal); text-align: right; }
+
+/* One person's own page, on every screen */
+.staffPerson {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-md);
+}
+.staffPersonHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap-sm) var(--gap-md);
+  max-width: 1000px;
+}
+.staffPersonCard .cardTitle { margin-top: 0; }
+.staffPersonCards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  align-items: start;
+  gap: var(--gap-md);
+  max-width: 1000px;
+}
+.staffPersonSide { display: grid; gap: var(--gap-md); }
+
+/* Phones (option B): a short list, tap a person for their own page. Desktop has the table. */
 .staffPhoneOnly {
   display: none;
 }
@@ -173,6 +226,7 @@
   padding: 0;
 }
 
+.staffPersonName:focus { outline: none; }
 .staffPersonName {
   font-size: 24px;
   overflow-wrap: anywhere;

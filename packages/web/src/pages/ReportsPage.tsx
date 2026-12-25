@@ -189,11 +189,14 @@ export function ReportsPage() {
   const shown = period ? (allClocked ? period.clocked : period.rostered) : null;
   const bandAside =
     ready && period && storeCostable && shown ? (
-      <div className="readCard reportsCostCard">
-        <p className="reportsCostLabel">{allClocked ? "Estimated wage cost, clocked" : "Estimated wage cost, rostered"}</p>
-        <p className="reportsCostValue">{formatCents(shown.cents)}</p>
-        <p className="reportsCostLine">Plus super {formatCents(shown.superCents)}</p>
-        {allClocked && <p className="reportsCostLine">Rostered {formatCents(period.rostered.cents)}</p>}
+      <div className="rosterCostCard">
+        <p className="rosterCostCardLabel">{allClocked ? "Estimated wage cost, clocked" : "Estimated wage cost, rostered"}</p>
+        <p className="rosterCostCardTotal">{formatCents(shown.cents)}</p>
+        <p className="rosterCostCardSuper">Plus super {formatCents(shown.superCents)}</p>
+        {allClocked && <p className="rosterCostCardSuper">Rostered {formatCents(period.rostered.cents)}</p>}
+        {allClocked && period.clocked && period.clocked.mealBreakCents > 0 && (
+          <p className="rosterCostCardSuper">Includes {formatCents(period.clocked.mealBreakCents)} for meal breaks missed or late</p>
+        )}
       </div>
     ) : undefined;
 
@@ -249,39 +252,41 @@ export function ReportsPage() {
               Pick a week or a month. Rostered is what the roster costs, clocked is what people actually worked. The worked hours file is for your payroll provider
             </FirstTimeTip>
           )}
-          <StorePicker fieldId="reportsStoreSelect" stores={stores} value={selectedStoreId} onChange={pickStore} />
+          <div className="pageToolbar">
+            <StorePicker fieldId="reportsStoreSelect" stores={stores} value={selectedStoreId} onChange={pickStore} />
 
-          <div className="rosterWeekBar">
-            <div className="reportsMode" role="group" aria-label="Report period">
-              {(["week", "month"] as const).map((option) => (
-                <button
-                  key={option}
-                  type="button"
-                  className={mode === option ? "primaryButton" : "secondaryButton"}
-                  aria-pressed={mode === option}
-                  onClick={() => {
-                    setMode(option);
-                    setOffset(0);
-                  }}
-                >
-                  {option === "week" ? "Week" : "Month"}
-                </button>
-              ))}
-            </div>
-            <button type="button" className="secondaryButton" aria-label={`Previous ${mode}`} onClick={() => setOffset((current) => current - 1)}>
-              {"\u2039"}
-            </button>
-            <p className="rosterWeekLabel" aria-live="polite">
-              {periodLabel}
-            </p>
-            <button type="button" className="secondaryButton" aria-label={`Next ${mode}`} onClick={() => setOffset((current) => current + 1)}>
-              {"\u203a"}
-            </button>
-            {offset !== 0 && (
-              <button type="button" className="secondaryButton" onClick={() => setOffset(0)}>
-                {mode === "week" ? "This week" : "This month"}
+            <div className="rosterWeekBar">
+              <div className="reportsMode" role="group" aria-label="Report period">
+                {(["week", "month"] as const).map((option) => (
+                  <button
+                    key={option}
+                    type="button"
+                    className={mode === option ? "primaryButton" : "secondaryButton"}
+                    aria-pressed={mode === option}
+                    onClick={() => {
+                      setMode(option);
+                      setOffset(0);
+                    }}
+                  >
+                    {option === "week" ? "Week" : "Month"}
+                  </button>
+                ))}
+              </div>
+              <button type="button" className="secondaryButton" aria-label={`Previous ${mode}`} onClick={() => setOffset((current) => current - 1)}>
+                {"\u2039"}
               </button>
-            )}
+              <p className="rosterWeekLabel" aria-live="polite">
+                {periodLabel}
+              </p>
+              <button type="button" className="secondaryButton" aria-label={`Next ${mode}`} onClick={() => setOffset((current) => current + 1)}>
+                {"\u203a"}
+              </button>
+              {offset !== 0 && (
+                <button type="button" className="secondaryButton rosterThisWeek" onClick={() => setOffset(0)}>
+                  {mode === "week" ? "This week" : "This month"}
+                </button>
+              )}
+            </div>
           </div>
 
           {load.key === key && load.phase === "failed" && (
@@ -298,20 +303,17 @@ export function ReportsPage() {
           {ready && period && (
             <>
               {!storeCostable && <p className="bannerNotice">Set this store's award and state on the Stores page to see wage estimates. Hours still show.</p>}
-              <div className="reportsNotes">
-                <p className="reportsQuiet">
-                  Estimated wage cost, not payroll. {period.rosterUsed}{" "}
-                  {clockedShown
-                    ? `Clocked: ${period.weeksWithClockTimes} of ${period.weekCount} ${period.weekCount === 1 ? "week has" : "weeks have"} clock times.`
-                    : "No clock times in this period yet."}
-                  {clockedShown && period.weeksWithClockTimes < period.weekCount && " Clocked figures and the difference cover only the weeks with clock times."}
-                  {mode === "month" && " A week that runs into the next month is costed as a whole week, then cut to this month's days."}
+              {/* Only what changes how the totals below read. The rest is under How these are worked out. */}
+              {clockedShown && period.weeksWithClockTimes < period.weekCount && (
+                <p className="bannerNotice">
+                  {period.weeksWithClockTimes} of {period.weekCount} weeks have clock times. Clocked figures and the difference cover only those weeks.
                 </p>
-                {period.clocked && period.clocked.mealBreakCents > 0 && (
-                  <p className="reportsQuiet">Clocked cost includes {formatCents(period.clocked.mealBreakCents)} extra for meal breaks that were missed or came late.</p>
-                )}
-                {period.clockedUsesRoster && <p className="reportsQuiet">Days not clocked yet use the roster in the clocked estimate.</p>}
-              </div>
+              )}
+              {people.some((person) => !person.costed) && (
+                <p className="bannerNotice">
+                  Totals are for people Eebra can cost. Others show their hours only. <Link to={`/staff?store=${encodeURIComponent(selectedStoreId)}`}>Fix their pay details</Link>
+                </p>
+              )}
               {period.waitingRecords > 0 && (
                 <p className="bannerNotice">
                   {period.waitingRecords === 1 ? "1 clock time waits" : `${period.waitingRecords} clock times wait`} for a decision and {period.waitingRecords === 1 ? "costs" : "cost"} nothing until then.{" "}
@@ -329,7 +331,7 @@ export function ReportsPage() {
                   <table className="storeTable reportsTable">
                     <thead>
                       <tr>
-                        <th scope="col">Person</th>
+                        <th scope="col">Person (press for each shift)</th>
                         <th scope="col">Rostered hours</th>
                         <th scope="col">Rostered cost</th>
                         {clockedShown && (
@@ -424,11 +426,19 @@ export function ReportsPage() {
                   </table>
                 </div>
               )}
-              {people.length > 0 && <p className="reportsQuiet">Press a name to see each shift and why it costs what it does.</p>}
-              <p className="reportsQuiet">Hours are hours worked. Pay for minimum shift top ups is in the cost and in the worked hours file.</p>
-              {people.some((person) => !person.costed) && (
-                <p className="reportsQuiet">Totals are for people Eebra can cost. Others show their hours only; fix their pay details on the Staff page.</p>
-              )}
+              <details className="howBlock">
+                <summary>How these are worked out</summary>
+                <ul>
+                  <li>This is an estimated wage cost, not payroll. {period.rosterUsed}</li>
+                  <li>{clockedShown ? "Clocked is what people really worked, after your answers." : "There are no clock times in this period yet."}</li>
+                  {period.clockedUsesRoster && <li>Days not clocked yet use the roster in the clocked estimate.</li>}
+                  {mode === "month" && <li>A week that runs into the next month is costed as a whole week, then cut to this month's days.</li>}
+                  {period.clocked && period.clocked.mealBreakCents > 0 && (
+                    <li>Clocked cost includes {formatCents(period.clocked.mealBreakCents)} extra for meal breaks that were missed or came late.</li>
+                  )}
+                  <li>Hours are hours worked. Pay for minimum shift top ups is in the cost and in the worked hours file.</li>
+                </ul>
+              </details>
 
               <section className="readCard reportsExport">
                 <h2 className="cardTitle">Downloads</h2>

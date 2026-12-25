@@ -73,7 +73,7 @@ export const HELP_GROUPS: HelpGroup[] = [
         question: "Someone works the same shifts every week. Do I add them each time?",
         answer: [
           "No. Set their usual week once, on the Standing shifts tab of the Staff page.",
-          "Then press Fill from standing shifts on the Roster page. It only fills empty boxes, and says who it skipped and why.",
+          "Then press Fill standing shifts on the Roster page, check what it will add, and press Fill. It only fills empty boxes, and says who it skipped and why.",
         ],
         link: { to: "/staff", label: "Open Staff" },
         also: "standing repeat copy recurring regular",
@@ -124,7 +124,7 @@ export const HELP_GROUPS: HelpGroup[] = [
       {
         id: "invite",
         question: "How do staff get their own sign in?",
-        answer: ["On the Staff page, press Invite to Eebra beside their name and check their email.", "They get an email with a temporary password that lasts 7 days. Press Resend invite if it ran out.", "They can then see their shifts, ask for time off and set when they can work."],
+        answer: ["On the Staff page, open the person, press Invite to Eebra and check their email.", "They get an email with a temporary password that lasts 7 days. Press Resend invite if it ran out.", "They can then see their shifts, ask for time off and set when they can work."],
         link: { to: "/staff", label: "Open Staff" },
         also: "login account email password access",
       },
@@ -186,21 +186,21 @@ export const HELP_GROUPS: HelpGroup[] = [
       {
         id: "forgot-pin",
         question: "Someone forgot their PIN",
-        answer: ["On the Staff page, press Reset PIN beside their name and tell them the new one.", "After 5 wrong tries they have to wait 15 minutes. A new PIN lets them in straight away, and is the only way in if it keeps happening."],
+        answer: ["On the Staff page, open the person, press Reset PIN and tell them the new one.", "After 5 wrong tries they have to wait 15 minutes. A new PIN lets them in straight away, and is the only way in if it keeps happening."],
         link: { to: "/staff", label: "Open Staff" },
         also: "locked out reset",
       },
       {
         id: "forgot-clock",
         question: "Someone forgot to clock in or out",
-        answer: ["Open Clock times. Press Add missing times for a missed clock in.", "For a wrong or missing finish, press Edit times or answer the question beside it.", "Give a reason. The old times are always kept under History."],
+        answer: ["Open Clock times. Press Add missing times for a missed clock in.", "For a wrong or missing finish, answer the question at the top, or tap the person's row and press Edit times.", "Give a reason. The old times are always kept under History."],
         link: { to: "/times", label: "Open Clock times" },
         also: "missed wrong edit fix punch",
       },
       {
         id: "short-clock-in",
         question: "Why does a two minute clock in cost hours of pay?",
-        answer: ["Awards set a shortest shift. A casual who starts work is usually paid at least 2 or 3 hours, even if they leave straight away.", "If it was a mistake and they did no work, press Mark as not worked on Clock times. Then it costs nothing."],
+        answer: ["Awards set a shortest shift. A casual who starts work is usually paid at least 2 or 3 hours, even if they leave straight away.", "If it was a mistake and they did no work, tap their row on Clock times and press Mark as not worked. Then it costs nothing."],
         link: { to: "/times", label: "Open Clock times" },
         also: "minimum engagement test tap mistake",
       },

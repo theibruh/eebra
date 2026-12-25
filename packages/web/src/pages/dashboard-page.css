@@ -6,6 +6,16 @@
   max-width: 760px;
 }
 
+/* Two stores side by side once each still has room for a full line */
+@media (min-width: 1280px) and (pointer: fine) {
+  .attentionList:has(> :nth-child(2)) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    max-width: 1540px;
+  }
+}
+
 .attentionCard {
   background: #ffffff;
   border: 1px solid var(--border);

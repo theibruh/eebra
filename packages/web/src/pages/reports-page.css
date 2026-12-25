@@ -33,8 +33,6 @@
 .reportsLineCents { flex: 0 0 auto; font-weight: 500; font-variant-numeric: tabular-nums; }
 .reportsReason { display: block; font-weight: 400; font-size: 13px; color: var(--text-secondary); }
 .reportsOver { color: var(--danger-text); }
-/* One block, so the page's own gap doesn't spread the notes apart */
-.reportsNotes .reportsQuiet { margin: 0 0 4px; }
 .reportsQuiet { margin: var(--gap-sm) 0; color: var(--text-secondary); }
 .reportsExport { margin-top: var(--gap-md); display: grid; gap: var(--gap-sm); }
 .reportsExport .storeFormActions button { min-height: 44px; }
@@ -49,7 +47,4 @@
 }
 .reportsFileTitle { margin: 0; font-size: 16px; }
 .reportsFile .storeFormActions { margin: 0; }
-.reportsCostCard { text-align: right; }
-.reportsCostLabel { margin: 0; font-size: 13px; color: var(--text-secondary); }
-.reportsCostValue { margin: 2px 0; font-size: 24px; font-weight: 700; font-family: var(--font-brand); }
-.reportsCostLine { margin: 0; font-size: 13px; color: var(--text-secondary); }
+
