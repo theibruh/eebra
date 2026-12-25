@@ -324,7 +324,7 @@ export function noteWords(note: Pick<ClockNoteRecord, "kind" | "fullName" | "tim
   if (note.kind === "personHeld") {
     return {
       title: `${name} was locked out of the kiosk`,
-      detail: `Too many wrong PINs on ${dayWords(localMomentIn(zone, Date.parse(note.createdAt)).date)}. Set a new PIN for them on the Staff page`,
+      detail: `Too many wrong PINs on ${dayWords(localMomentIn(zone, Date.parse(note.createdAt)).date)}. If they still can't clock in, set a new PIN for them on the Staff page. They may have chosen a new one already, in their own Settings`,
       question: null,
       hint: null,
       choices: [],

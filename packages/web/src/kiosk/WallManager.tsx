@@ -30,7 +30,7 @@ export function WallHelp({ me, zone, offset, wakeLockHeld, onClose, onLeave }: W
         </button>
       </div>
       <p>
-        This tablet is "{me.label}" at {me.storeName}. Tap your name, type your PIN, then tap what you're doing. Forgot your PIN? Ask your manager for a new one.
+        This tablet is "{me.label}" at {me.storeName}. Tap your name, type your PIN, then tap what you're doing. Forgot your PIN? Ask your manager for a new one. If you sign in to Eebra on your phone, you can choose one there under Settings.
       </p>
       {zone && tabletDiffers && (
         <p className="wallNotice wallNotice-amber">

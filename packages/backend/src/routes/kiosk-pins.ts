@@ -3,6 +3,7 @@ import { DynamoDBClient, TransactionCanceledException } from "@aws-sdk/client-dy
 import { DynamoDBDocumentClient, GetCommand } from "@aws-sdk/lib-dynamodb";
 import { EMPTY_LOCKOUT, pinProblem, type LockoutState } from "@eebra/core/kiosk";
 import { activityOf } from "@eebra/core/activity";
+import type { AuthenticatedContext } from "@eebra/core/types";
 import { activityPut, saveTogether } from "../activity-log";
 import { requireStoreAccess, readGatedStore, readGatedStoreId } from "../middleware/store-gate";
 import { generatePin, hashPin } from "../kiosk-secrets";
@@ -38,6 +39,58 @@ kioskPinsRouter.use(requireStoreAccess);
 
 function toPinView(record: KioskPinRecord) {
   return { staffId: record.staffId, setAt: record.setAt, setByEmail: record.setByEmail };
+}
+
+export const PIN_CLASH_MESSAGE = "Something else changed at the same moment. Try again";
+
+// Saves a person's new PIN with its line in the activity history. "gone" when they left the Staff list meanwhile, or
+// when ownUserId is given and the entry no longer belongs to that login.
+export async function writePin(
+  caller: AuthenticatedContext,
+  store: { storeId: string; name: string },
+  person: { staffId: string; name: string },
+  pin: string,
+  ownUserId?: string,
+): Promise<KioskPinRecord | "gone" | "clash"> {
+  const { storeId } = store;
+  const { staffId } = person;
+  const record: KioskPinRecord = {
+    PK: `STORE#${storeId}`,
+    SK: `PIN#${staffId}`,
+    orgId: caller.orgId,
+    storeId,
+    staffId,
+    ...(await hashPin(pin)),
+    setAt: new Date().toISOString(),
+    setByUserId: caller.userId,
+    setByEmail: caller.email,
+    // A new PIN also lifts a lockout, which is how someone locked out gets back in: whoever was guessing the old one
+    // has to start again
+    pinLockout: EMPTY_LOCKOUT,
+    // A fresh version, so a wrong PIN counted at this same moment can't write its old count over the reset
+    pinLockVersion: Date.now(),
+  };
+  try {
+    // Saved only while the person is still on the Staff list, so a PIN is never left for someone deleted
+    await saveTogether([
+      {
+        ConditionCheck: {
+          TableName: pinTableName,
+          Key: { PK: `STORE#${storeId}`, SK: `STAFF#${staffId}` },
+          ...(ownUserId === undefined
+            ? { ConditionExpression: "attribute_exists(PK)" }
+            : { ConditionExpression: "userId = :own", ExpressionAttributeValues: { ":own": ownUserId } }),
+        },
+      },
+      { Put: { TableName: pinTableName, Item: record } },
+      // Says a PIN was set, never the PIN
+      activityPut(caller, store, activityOf.pinSet(person), record.setAt),
+    ]);
+    return record;
+  } catch (caught) {
+    if (!(caught instanceof TransactionCanceledException)) throw caught;
+    return caught.CancellationReasons?.[0]?.Code === "ConditionalCheckFailed" ? "gone" : "clash";
+  }
 }
 
 export async function readStorePins(storeId: string): Promise<KioskPinRecord[]> {
@@ -98,46 +151,14 @@ kioskPinsRouter.put("/:staffId", async (req, res) => {
     return;
   }
 
-  const caller = req.auth!;
-  const record: KioskPinRecord = {
-    PK: `STORE#${storeId}`,
-    SK: `PIN#${staffId}`,
-    orgId: caller.orgId,
-    storeId,
-    staffId,
-    ...(await hashPin(pin)),
-    setAt: new Date().toISOString(),
-    setByUserId: caller.userId,
-    setByEmail: caller.email,
-    // A new PIN also lifts a lockout, which is how a manager lets a locked out person back in
-    pinLockout: EMPTY_LOCKOUT,
-    // A fresh version, so a wrong PIN counted at this same moment can't write its old count over the reset
-    pinLockVersion: Date.now(),
-  };
-  try {
-    // Saved only while the person is still on the Staff list, so a PIN is never left for someone deleted
-    await saveTogether([
-      {
-        ConditionCheck: {
-          TableName: pinTableName,
-          Key: { PK: `STORE#${storeId}`, SK: `STAFF#${staffId}` },
-          ConditionExpression: "attribute_exists(PK)",
-        },
-      },
-      { Put: { TableName: pinTableName, Item: record } },
-      // Says a PIN was set, never the PIN
-      activityPut(caller, readGatedStore(res), activityOf.pinSet({ staffId, name }), record.setAt),
-    ]);
-  } catch (caught) {
-    if (caught instanceof TransactionCanceledException) {
-      if (caught.CancellationReasons?.[0]?.Code !== "ConditionalCheckFailed") {
-        res.status(409).json({ error: "Something else changed at the same moment. Try again" });
-        return;
-      }
-      res.status(404).json({ error: "Staff member not found" });
-      return;
-    }
-    throw caught;
+  const record = await writePin(req.auth!, readGatedStore(res), { staffId, name }, pin);
+  if (record === "gone") {
+    res.status(404).json({ error: "Staff member not found" });
+    return;
+  }
+  if (record === "clash") {
+    res.status(409).json({ error: PIN_CLASH_MESSAGE });
+    return;
   }
   // A PIN the manager typed is never sent back. A made one is shown this once, to tell the person.
   res.set("Cache-Control", "no-store");

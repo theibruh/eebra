@@ -125,7 +125,7 @@ function SupportCard({ isStaff }: { isStaff: boolean }) {
       <p>
         Email <strong>{SUPPORT_EMAIL}</strong> and say which page you were on and what happened. A screenshot helps. Never send your password or PIN.
       </p>
-      {isStaff && <p>For your shifts, pay or PIN, ask your manager first. Eebra support can't change those.</p>}
+      {isStaff && <p>For your shifts or pay, ask your manager first. Eebra support can't change those.</p>}
       <div className="storeFormActions">
         <a className="primaryButton" href={`mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent("Help with Eebra")}`}>
           Email support

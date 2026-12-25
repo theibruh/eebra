@@ -1345,6 +1345,21 @@ export function fetchCostReport(storeId: string, from: string, weeks: number): P
   return callApi<CostReportView>(`/stores/${encodeURIComponent(storeId)}/reports/costs?from=${encodeURIComponent(from)}&weeks=${weeks}`);
 }
 
+// The caller's own kiosk PIN at each store they work at. Never the PIN itself.
+export interface MyPinPlace {
+  storeId: string;
+  storeName: string;
+  pin: { setAt: string; setByYou: boolean; setByEmail: string } | null;
+}
+
+export async function fetchMyPins(): Promise<MyPinPlace[]> {
+  return (await callApi<{ places: MyPinPlace[] }>("/my/pins")).places;
+}
+
+export function saveMyPin(storeId: string, pin: string): Promise<MyPinPlace> {
+  return callApi<MyPinPlace>(`/my/pins/${encodeURIComponent(storeId)}`, "PUT", { pin });
+}
+
 // What this store's pay types and people are called in MYOB. updatedAt is null until someone saves it.
 export interface PayrollMatchView {
   match: PayrollMatch;

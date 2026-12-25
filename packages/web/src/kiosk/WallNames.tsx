@@ -90,9 +90,9 @@ export function WallNames({ staff, offline, onPick }: { staff: Person[]; offline
         </div>
       )}
       {staff.length === 0 ? (
-        <p className="wallNotice">Nobody has a PIN yet. A manager gives each person one on the Staff page, then their name shows here</p>
+        <p className="wallNotice">Nobody has a PIN yet. A manager gives each person one on the Staff page, or they choose their own in their Settings. Then their name shows here</p>
       ) : shown.length === 0 ? (
-        <p className="wallNotice">No name matches that. If yours is missing, ask your manager to give you a PIN</p>
+        <p className="wallNotice">No name matches that. If yours is missing, you don't have a PIN yet. Ask your manager for one. If you sign in to Eebra, you can choose one under Settings</p>
       ) : (
         <ul className={roomy ? "wallNames wallNames-roomy" : "wallNames"} style={roomy ? ({ "--wall-rows": Math.ceil(staff.length / 2) } as CSSProperties) : undefined}>
           {shown.map((person) => (
