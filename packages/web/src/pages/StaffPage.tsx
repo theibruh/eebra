@@ -476,7 +476,8 @@ export function StaffPage() {
     lastPersonRef.current = openPersonId;
     if (!left || openPersonId) return;
     if (formTarget.kind === "editing") closeForm();
-    document.querySelector<HTMLElement>(`[data-open="${left}"]`)?.focus({ preventScroll: true });
+    // After the next paint, since an open form was hiding the list
+    requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-open="${left}"]`)?.focus({ preventScroll: true }));
   }, [openPersonId]);
 
   // A part timer's agreed or guaranteed shifts, in the words the Type column uses
