@@ -437,8 +437,11 @@
 .pageToolbar .storePicker { flex: 0 1 280px; }
 .pageToolbar .rosterWeekBar { flex: 1 1 420px; }
 .pageToolbarEnd { margin-left: auto; }
+.pageToolbarActions { display: flex; gap: var(--gap-md); margin-left: auto; }
 @media (max-width: 560px) {
-  .pageToolbarEnd { flex: 1 1 100%; }
+  .pageToolbarEnd,
+  .pageToolbarActions { flex: 1 1 100%; }
+  .pageToolbarActions > * { flex: 1; }
 }
 /* Folded away: how a page's numbers come about */
 .howBlock { max-width: 1360px; }

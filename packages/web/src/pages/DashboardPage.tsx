@@ -85,7 +85,7 @@ function toLine(storeId: string, item: AttentionItem, isOwner: boolean): Attenti
         text: "Opening hours aren't set, so cover can't be checked",
         // Only owners can edit stores
         detail: isOwner ? "" : "to set them",
-        to: isOwner ? "/stores" : null,
+        to: isOwner ? `/stores?store=${encodeURIComponent(storeId)}` : null,
         goWords: "Set hours",
       };
     case "noEmploymentType":
@@ -105,7 +105,7 @@ function toLine(storeId: string, item: AttentionItem, isOwner: boolean): Attenti
         text: "Award and state aren't set, so wages can't be worked out",
         // Only owners can edit stores
         detail: isOwner ? "" : "to set them",
-        to: isOwner ? "/stores" : null,
+        to: isOwner ? `/stores?store=${encodeURIComponent(storeId)}` : null,
         goWords: "Set award",
       };
     case "noClassification":

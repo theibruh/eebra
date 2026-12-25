@@ -59,8 +59,6 @@
   border-left: 4px solid #2f5d8a;
 }
 
-.shiftIntro {
-  margin: 0;
-  max-width: 560px;
-  color: var(--text-secondary);
-}
+/* On a phone the row opens the form, so Delete lives at the end of it, away from Save */
+.shiftFormDelete { display: grid; gap: var(--gap-sm); padding-top: var(--gap-md); border-top: 1px solid var(--border-hairline); }
+.shiftFormDelete .storeRowActions { justify-content: flex-start; }

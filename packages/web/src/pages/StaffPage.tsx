@@ -7,6 +7,7 @@ import { StandingShiftsGrid } from "../components/StandingShiftsGrid";
 import { StaffPinCell } from "../components/StaffPinBox";
 import { StaffInviteCard, StaffSignInCell, inviteNotice } from "../components/StaffSignIn";
 import { StaffPhoneList, StaffPerson } from "../components/StaffPhoneList";
+import { useBackToRow } from "../components/TapList";
 import {
   StaffPayFields,
   findPayProblem,
@@ -388,6 +389,7 @@ export function StaffPage() {
       contactPhone: textOrNull(draft.contactPhone),
     };
 
+    const target = formTarget;
     setSaving(true);
     setFormProblem("");
     try {
@@ -406,9 +408,10 @@ export function StaffPage() {
         });
         setStaffRows((current) => sortByFullName([...current, made]));
       }
-      closeForm();
+      if (formOnScreen.current === target) closeForm();
     } catch (caught) {
-      setFormProblem(describeFailure(caught));
+      if (formOnScreen.current === target) setFormProblem(describeFailure(caught));
+      else setRowProblem(`Your changes to ${cleanName} weren't saved. ${describeFailure(caught)}`);
     } finally {
       setSaving(false);
     }
@@ -450,6 +453,9 @@ export function StaffPage() {
   }
 
   const formIsOpen = formTarget.kind !== "closed";
+  // The form on screen now, for a save that lands after someone has gone back
+  const formOnScreen = useRef(formTarget);
+  formOnScreen.current = formTarget;
   const inviteRow = staffRows.find((row) => row.staffId === inviteStaffId);
   const openPersonRow = staffPhase === "ready" ? staffRows.find((row) => row.staffId === openPersonId) : undefined;
 
@@ -468,17 +474,10 @@ export function StaffPage() {
     }
   }, [staffPhase, openPersonId, staffRows, setSearchParams]);
 
-  // Back to the list: the browser's back button also closes the person's edit form, and the keyboard carries on
-  // from the person who was open
-  const lastPersonRef = useRef<string | null>(null);
-  useEffect(() => {
-    const left = lastPersonRef.current;
-    lastPersonRef.current = openPersonId;
-    if (!left || openPersonId) return;
+  // The browser's back button also closes the person's edit form
+  useBackToRow(openPersonId, () => {
     if (formTarget.kind === "editing") closeForm();
-    // After the next paint, since an open form was hiding the list
-    requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-open="${left}"]`)?.focus({ preventScroll: true }));
-  }, [openPersonId]);
+  });
 
   // A part timer's agreed or guaranteed shifts, in the words the Type column uses
   function agreedText(row: StaffView): string | null {
@@ -598,7 +597,7 @@ export function StaffPage() {
               <h2 className="cardTitle">Add shifts first</h2>
               <p>Standing shifts use this store's shift patterns, so add those first.</p>
               <p>
-                <Link className="primaryButton" to="/shifts">
+                <Link className="primaryButton" to={`/shifts?store=${selectedStoreId}`}>
                   Go to shifts
                 </Link>
               </p>
@@ -713,6 +712,7 @@ export function StaffPage() {
                     />
                   </div>
                   <StaffPayFields
+                    storeId={selectedStoreId}
                     draft={payDraft}
                     onChange={setPayDraft}
                     disabled={saving}

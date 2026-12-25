@@ -40,7 +40,7 @@ export function KioskTurnOn({ store, isOwner, ownerEmail }: KioskTurnOnProps) {
     return (
       <p className="kioskWarning">
         {store.name} has no state set, so a kiosk couldn't tell the time there and nobody could clock in.{" "}
-        {isOwner ? <Link to="/stores">Set the state on the Stores page first</Link> : <OwnerContact ownerEmail={ownerEmail} task="to set the store's state first" />}
+        {isOwner ? <Link to={`/stores?store=${store.storeId}`}>Set the state on the Stores page first</Link> : <OwnerContact ownerEmail={ownerEmail} task="to set the store's state first" />}
       </p>
     );
   }

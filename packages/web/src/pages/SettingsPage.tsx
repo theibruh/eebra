@@ -59,7 +59,7 @@ export function SettingsPage() {
             <section className="settingsCard">
               <h2 className="cardTitle">Store settings</h2>
               <p>Each store keeps its own, on the Stores page.</p>
-              <SettingsRow title="Opening hours, award, notice days and clock in rules" hint={profile.role === "owner" ? "Press Edit on a store to change them" : "Only the owner can change these"}>
+              <SettingsRow title="Opening hours, award, notice days and clock in rules" hint={profile.role === "owner" ? "Find the store there and press Edit to change them" : "Only the owner can change these"}>
                 <Link className="secondaryButton" to="/stores">
                   Open Stores
                 </Link>

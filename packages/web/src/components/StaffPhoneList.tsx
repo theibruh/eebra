@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { StaffSignInCell } from "./StaffSignIn";
 import { EMPLOYMENT_TYPE_LABELS } from "../employment-labels";
 import { StaffPinCell } from "./StaffPinBox";
+import { BackLink, DetailLine, OpenedHeading, TapList } from "./TapList";
 import type { PinInfo, StaffView } from "../api-client";
 
 // The Staff page on phones (option B, agreed 20 Dec 2026): a short list of people. Opening one, here or from the
@@ -23,32 +24,15 @@ interface StaffPhoneListProps {
 export function StaffPhoneList({ rows, onOpen }: StaffPhoneListProps) {
   return (
     <div className="staffPhoneOnly staffPhoneList">
-      <ul className="staffPhoneRows">
-        {rows.map((row) => (
-          <li key={row.staffId}>
-            <button type="button" className="staffPhoneRow" onClick={() => onOpen(row)}>
-              <span className="staffPhoneRowText">
-                <span className="staffPhoneName">{row.fullName}</span>
-                <span className="staffPhoneSummary">{summaryLine(row)}</span>
-              </span>
-              <span className={`statusPill statusPill-${row.access.status}`}>{PILL_LABELS[row.access.status]}</span>
-              <svg
-                width="18"
-                height="18"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                aria-hidden="true"
-                focusable="false"
-              >
-                <polyline points="9 6 15 12 9 18" />
-              </svg>
-            </button>
-          </li>
-        ))}
-      </ul>
+      <TapList
+        rows={rows.map((row) => ({
+          key: row.staffId,
+          title: row.fullName,
+          summary: summaryLine(row),
+          aside: <span className={`statusPill statusPill-${row.access.status}`}>{PILL_LABELS[row.access.status]}</span>,
+          onOpen: () => onOpen(row),
+        }))}
+      />
     </div>
   );
 }
@@ -73,43 +57,19 @@ interface StaffPersonProps {
   onProblem: (message: string) => void;
 }
 
-function DetailRow({ label, value, muted }: { label: string; value: string; muted?: boolean }) {
-  return (
-    <div className="staffDetailRow">
-      <span className="staffDetailLabel">{label}</span>
-      <span className={muted ? "storeMutedCell" : undefined}>{value}</span>
-    </div>
-  );
+function Muted({ words }: { words: string }) {
+  return <span className="storeMutedCell">{words}</span>;
 }
 
 export function StaffPerson(props: StaffPersonProps) {
   const { storeId, row, age, levelText, agreedText, deleting } = props;
   const [confirmingDelete, setConfirmingDelete] = useState(false);
-  // The list this came from is gone, so the keyboard and screen reader start at the name
-  const headingRef = useRef<HTMLHeadingElement>(null);
-  useEffect(() => headingRef.current?.focus({ preventScroll: true }), []);
-  const typeLabel = row.employmentType ? EMPLOYMENT_TYPE_LABELS[row.employmentType] : "Not set";
 
   return (
     <div className="staffPerson">
-      <button type="button" className="linkButton staffBackLink" onClick={props.onBack}>
-        <svg
-          width="16"
-          height="16"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-          strokeLinecap="round"
-          aria-hidden="true"
-          focusable="false"
-        >
-          <polyline points="15 6 9 12 15 18" />
-        </svg>
-        All staff
-      </button>
+      <BackLink words="All staff" onBack={props.onBack} />
       <div className="staffPersonHead">
-        <h2 ref={headingRef} tabIndex={-1} className="staffPersonName">{row.fullName}</h2>
+        <OpenedHeading className="staffPersonName">{row.fullName}</OpenedHeading>
         <button type="button" className="primaryButton" onClick={() => props.onEdit(row)}>
           Edit details
         </button>
@@ -143,28 +103,20 @@ export function StaffPerson(props: StaffPersonProps) {
 
         <section className="readCard staffPersonCard">
           <h3 className="cardTitle">Details</h3>
-          <div className="staffDetailRow">
-            <span className="staffDetailLabel">Type</span>
-            <span className={row.employmentType ? undefined : "storeMutedCell"}>{typeLabel}</span>
-          </div>
+          <DetailLine label="Type">{row.employmentType ? EMPLOYMENT_TYPE_LABELS[row.employmentType] : <Muted words="Not set" />}</DetailLine>
           {agreedText && (
-            <div className="staffDetailRow">
-              <span className="staffDetailLabel">Agreed shifts</span>
+            <DetailLine label="Agreed shifts">
               <button type="button" className="linkButton staffAgreedLink" onClick={props.onOpenStanding}>
                 {agreedText}
               </button>
-            </div>
+            </DetailLine>
           )}
-          <DetailRow label="Position" value={row.positionTitle ?? "Not set"} muted={!row.positionTitle} />
-          <DetailRow label="Level" value={levelText ?? "Not set"} muted={!levelText} />
-          <DetailRow label="Age" value={String(age)} />
-          <DetailRow
-            label="Max hours"
-            value={row.maxWeeklyHours === null ? "No cap" : String(row.maxWeeklyHours)}
-            muted={row.maxWeeklyHours === null}
-          />
-          <DetailRow label="Email" value={row.contactEmail ?? "Not set"} muted={!row.contactEmail} />
-          <DetailRow label="Phone" value={row.contactPhone ?? "Not set"} muted={!row.contactPhone} />
+          <DetailLine label="Position">{row.positionTitle ?? <Muted words="Not set" />}</DetailLine>
+          <DetailLine label="Level">{levelText ?? <Muted words="Not set" />}</DetailLine>
+          <DetailLine label="Age">{age}</DetailLine>
+          <DetailLine label="Max hours">{row.maxWeeklyHours ?? <Muted words="No cap" />}</DetailLine>
+          <DetailLine label="Email">{row.contactEmail ?? <Muted words="Not set" />}</DetailLine>
+          <DetailLine label="Phone">{row.contactPhone ?? <Muted words="Not set" />}</DetailLine>
         </section>
       </div>
 
