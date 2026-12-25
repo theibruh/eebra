@@ -171,12 +171,12 @@ function lockedAnswer(state: LockoutState, seconds: number, who: "person" | "kio
     return {
       ok: false,
       status: 423,
-      body: { error: "Too many wrong PINs today. Choose a new PIN in Eebra, under Settings, or ask a manager to set one", reason: "personHeld", retryAfterSeconds: seconds },
+      body: { error: "Too many wrong PINs today. Ask a manager for a new PIN. If you sign in to Eebra, you can choose one under Settings", reason: "personHeld", retryAfterSeconds: seconds },
     };
   }
   const error =
     who === "person"
-      ? `Too many wrong PINs. Try again in ${wait} or set a new PIN in Eebra, under Settings. A manager can do it too`
+      ? `Too many wrong PINs. Try again in ${wait}, or ask a manager for a new PIN. If you sign in to Eebra, you can choose one under Settings`
       : `This kiosk is paused after too many wrong PINs. Try again in ${wait}`;
   return { ok: false, status: 423, body: { error, reason: who === "person" ? "personLocked" : "kioskLocked", retryAfterSeconds: seconds } };
 }
@@ -185,7 +185,7 @@ const BUSY: PinCheck = { ok: false, status: 409, body: { error: "The kiosk is bu
 const NO_PIN: PinCheck = {
   ok: false,
   status: 404,
-  body: { error: "You don't have a kiosk PIN yet. Choose one in Eebra, under Settings, or ask a manager to set one", reason: "noPin" },
+  body: { error: "You don't have a PIN yet. Ask a manager for one. If you sign in to Eebra, you can choose one under Settings", reason: "noPin" },
 };
 
 // Checks one person's PIN on this kiosk, counting wrong tries per person and per kiosk.
