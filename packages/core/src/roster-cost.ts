@@ -95,6 +95,9 @@ export interface RosterCostShift {
   // Only when the times above are clocked times: the breaks really taken, so Restaurant and Hospitality stores can
   // cost the extra for a late or missed meal break. Missing on every roster shift.
   mealBreaks?: MealBreaksInput | null;
+  // Only when the times above are clocked times and part of the roster's unpaid break was worked: how much, and the
+  // shift's paid and unpaid minutes on the roster
+  workedBreak?: { minutes: number; plannedMinutes: number; rosteredPaidMinutes: number };
 }
 
 export interface RosterCostInput {
@@ -275,6 +278,9 @@ function toEngineShift(shift: RosterCostShift, person: RosterCostPerson): WeekSh
       ? { rosteredStartTime: shift.rosteredStartTime, rosteredEndTime: shift.rosteredEndTime }
       : {}),
     ...(shift.mealBreaks ? { mealBreaks: shift.mealBreaks } : {}),
+    ...(shift.workedBreak
+      ? { workedBreak: { rosteredPaidHours: hours(shift.workedBreak.rosteredPaidMinutes), hours: hours(shift.workedBreak.minutes) } }
+      : {}),
   };
 }
 

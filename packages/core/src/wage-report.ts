@@ -14,7 +14,7 @@
 // and people Eebra can't cost go as plain hours with the reason. The same rows are what a later Xero export sends.
 
 import type { WeekShiftCost } from "./awards/week-cost.ts";
-import { costClockedWeek, mealBreakExtraWords, recordPay, type ClockedShift, type ClockedWeekCost, type PayClockRecord, type PayDecision, type RecordPayStatus, type RosterTicks } from "./clock-pay.ts";
+import { costClockedWeek, mealBreakExtraWords, recordPay, workedBreakOf, workedBreakWords, type ClockedShift, type ClockedWeekCost, type PayClockRecord, type PayDecision, type RecordPayStatus, type RosterTicks, type WorkedBreak } from "./clock-pay.ts";
 import { localMomentIn, type StoreTimeZone } from "./kiosk.ts";
 import { costRosterWeek, shiftKey, type PersonCost, type RosterCost, type RosterCostInput, type RosterCostShift } from "./roster-cost.ts";
 import { addDays, isCalendarDate, isWithinWeek, weekStartFor } from "./roster-week.ts";
@@ -355,7 +355,7 @@ export function payTypeWords(label: string): string {
     });
 }
 
-function whyOf(shift: WeekShiftCost): string[] {
+function whyOf(shift: WeekShiftCost, broken: WorkedBreak | null): string[] {
   const why: string[] = [];
   // Fast Food's Sunday overtime minimum is counted in the overtime hours, the shortest shift top up is not
   const sundayTopUp = shift.segments.reduce((sum, segment) => (segment.bandId === SUNDAY_MINIMUM_BAND ? sum + segment.hours : sum), 0);
@@ -370,6 +370,7 @@ function whyOf(shift: WeekShiftCost): string[] {
     if (segment.hours > 0 && !segment.bandId?.startsWith("minimum-engagement") && segment.bandId !== SUNDAY_MINIMUM_BAND) rates.add(`${payTypeWords(segment.bandLabel)} ${segment.percent}%`);
   }
   if (rates.size > 0) why.push([...rates].join(", "));
+  if (broken) why.push(workedBreakWords(broken));
   if (shift.mealBreakPenalty && shift.mealBreakPenalty.cents > 0) why.push(mealBreakExtraWords(shift.mealBreakPenalty));
   return why;
 }
@@ -398,13 +399,17 @@ export function personLines(weeks: readonly ReportWeek[], input: Pick<ReportInpu
       return spanOf({ startTime: shift.startTime, endTime: roundedUp === shift.endTime ? localMomentIn(input.zone, out).time : shift.endTime });
     };
     const sourceOf = (date: string, startTime: string): PersonLine["source"] => (clocked.has(`${date}|${startTime}`) ? "clocked" : "roster");
+    const brokenOf = (date: string, startTime: string) => {
+      const timeId = clocked.get(`${date}|${startTime}`)?.timeIds.at(-1);
+      return timeId ? workedBreakOf(week.clocked!, timeId) : null;
+    };
     const costed = cost.people.find((candidate) => candidate.staffId === staffId);
     if (costed?.status === "costed") {
       costed.result.shifts.forEach((shift, index) => {
         const { shiftDate, startTime } = shift.shift;
         if (!inRange(shiftDate)) return;
         const source = sourceOf(shiftDate, startTime);
-        lines.push({ key: `${week.weekStart}|${index}`, date: shiftDate, title: titleOf(shift.shift, shiftDate), source, hours: shift.ordinaryHours + shift.overtimeHours, cents: shift.totalCents, why: whyOf(shift) });
+        lines.push({ key: `${week.weekStart}|${index}`, date: shiftDate, title: titleOf(shift.shift, shiftDate), source, hours: shift.ordinaryHours + shift.overtimeHours, cents: shift.totalCents, why: whyOf(shift, brokenOf(shiftDate, startTime)) });
       });
     } else {
       shifts.forEach((shift, index) => {

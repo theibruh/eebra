@@ -167,6 +167,9 @@ export type OvertimeTrigger =
   | { kind: "outsideRosterConditions" }
   | { kind: "beforeRosteredStart" }
   | { kind: "afterRosteredFinish" }
+  // Working through a planned unpaid break: hours past the shift's rostered
+  // paid hours, up to the break time worked (see workedBreak in week-cost.ts)
+  | { kind: "workedThroughBreak" }
   | { kind: "outsideOrdinaryHours" }
   // Hospitality full time (28.2(a)): past the day length of their agreed 15.1
   // arrangement, set on the staff record. defaultHours when not set, never

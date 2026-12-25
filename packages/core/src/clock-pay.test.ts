@@ -7,6 +7,8 @@ import {
   costClockedWeek,
   recordPay,
   workOfTimes,
+  workedBreakOf,
+  workedBreakWords,
   shiftsWithNoClockIn,
   type ClockedWeekInput,
   type PayClockRecord,
@@ -449,4 +451,83 @@ test("a shift clocked in just before midnight for the first day of the next week
 test("the edit form's sum rounds like the pay: seconds never cost anyone a minute", () => {
   const times = { inAt: "2027-03-08T22:00:10.000Z", outAt: "2027-03-09T05:59:50.000Z", breaks: [{ startAt: "2027-03-09T01:00:00.000Z", endAt: "2027-03-09T01:30:00.000Z", kind: "meal" as const }] };
   assert.deepEqual(workOfTimes(times), { spanMinutes: 480, unpaidMinutes: 30, workMinutes: 450 });
+});
+
+// Working through the roster's unpaid break (sources.md "Working through an unpaid break")
+
+const LUNCH_ROSTER = { date: TUESDAY, startTime: "09:00", endTime: "17:00", unpaidBreakMinutes: 30, startAt: at(TUESDAY, "09:00"), endAt: at(TUESDAY, "17:00") };
+const meal = (from: string, to: string, fromSeconds = 0, toSeconds = 0) => ({ kind: "meal" as const, startAt: at(TUESDAY, from, fromSeconds), endAt: at(TUESDAY, to, toSeconds) });
+function lunchWeek(changes: Partial<PayClockRecord>, employmentType: "fullTime" | "partTime" | "casual" = "fullTime", more: Partial<ClockedWeekInput> = {}): ClockedWeekInput {
+  return weekInput({
+    people: [person({ employmentType })],
+    shifts: [rosterShift(TUESDAY, "09:00", "17:00", { unpaidBreakMinutes: 30 })],
+    records: [record({ outAt: at(TUESDAY, "17:00"), rostered: LUNCH_ROSTER, ...changes })],
+    ...more,
+  });
+}
+
+test("a worked through break is overtime for a full timer and normal hours for a casual, and the words say which", () => {
+  const full = workedBreakOf(costClockedWeek(lunchWeek({})), "T1")!;
+  assert.deepEqual(full, { minutes: 30, plannedMinutes: 30, overtimeMinutes: 30 });
+  assert.equal(workedBreakWords(full), "Worked through their 30m unpaid break. Those minutes are paid as overtime");
+  assert.equal(workedBreakWords(full, true), "Their 30m unpaid break wasn't clocked. Those minutes are paid as overtime");
+  const casual = workedBreakOf(costClockedWeek(lunchWeek({}, "casual")), "T1")!;
+  assert.equal(casual.overtimeMinutes, 0);
+  assert.equal(workedBreakWords(casual), "Worked through their 30m unpaid break. Those minutes are paid as normal hours");
+});
+
+test("a break that was taken changes nothing, even when seconds make it look a minute short", () => {
+  assert.equal(workedBreakOf(costClockedWeek(lunchWeek({ breaks: [meal("12:00", "12:30")] })), "T1"), null);
+  assert.equal(workedBreakOf(costClockedWeek(lunchWeek({ breaks: [meal("12:00", "12:30", 20, 5)] })), "T1"), null);
+});
+
+test("a break cut short counts only the minutes worked", () => {
+  const short = workedBreakOf(costClockedWeek(lunchWeek({ breaks: [meal("12:00", "12:18")] })), "T1")!;
+  assert.deepEqual(short, { minutes: 12, plannedMinutes: 30, overtimeMinutes: 12 });
+  assert.equal(workedBreakWords(short), "Took 18m of their 30m unpaid break and worked the other 12m. Those minutes are paid as overtime");
+});
+
+test("starting late uses up a worked through break: nothing went past the rostered hours", () => {
+  const late = workedBreakOf(costClockedWeek(lunchWeek({ inAt: at(TUESDAY, "09:30") })), "T1")!;
+  assert.equal(late.overtimeMinutes, 0);
+  const partly = workedBreakOf(costClockedWeek(lunchWeek({ inAt: at(TUESDAY, "09:20") })), "T1")!;
+  assert.equal(partly.overtimeMinutes, 10);
+  assert.match(workedBreakWords(partly), /10m of that is paid as overtime$/);
+});
+
+test("a long rest break under the wrong button is not a worked through break", () => {
+  const rest = { kind: "rest" as const, startAt: at(TUESDAY, "12:00"), endAt: at(TUESDAY, "12:30") };
+  assert.equal(workedBreakOf(costClockedWeek(lunchWeek({ breaks: [rest] })), "T1"), null);
+  // An ordinary 10 minute rest break is not their meal break
+  const short = { ...rest, endAt: at(TUESDAY, "12:10") };
+  assert.equal(workedBreakOf(costClockedWeek(lunchWeek({ breaks: [short] })), "T1")!.minutes, 30);
+});
+
+test("clocking out for lunch instead of pressing Meal break counts as the break", () => {
+  const morning = record({ outAt: at(TUESDAY, "12:00"), rostered: LUNCH_ROSTER });
+  const afternoon = (from: string) => record({ timeId: "T2", inAt: at(TUESDAY, from), outAt: at(TUESDAY, "17:00"), rostered: LUNCH_ROSTER });
+  const base = lunchWeek({});
+  // Half an hour away, and two hours away (two separate shifts for the engine)
+  for (const from of ["12:30", "14:00"]) {
+    const week = costClockedWeek({ ...base, records: [morning, afternoon(from)] });
+    assert.deepEqual([workedBreakOf(week, "T1"), workedBreakOf(week, "T2")], [null, null], from);
+  }
+});
+
+test("a Fast Food part timer past their agreed day is told the same way", () => {
+  const usual = { ...emptyStandingShifts(), "2": "T8" as string | null };
+  const more = { people: [person({ employmentType: "partTime", standingShifts: usual })], templatePaidMinutes: new Map([["T8", 450]]) };
+  assert.equal(workedBreakOf(costClockedWeek(lunchWeek({}, "partTime", more)), "T1")!.overtimeMinutes, 30);
+});
+
+test("working more of the break never costs less", () => {
+  for (const employmentType of ["fullTime", "partTime", "casual"] as const) {
+    let last = 0;
+    for (let taken = 30; taken >= 0; taken -= 1) {
+      const breaks = taken === 0 ? [] : [meal("12:00", `12:${String(taken).padStart(2, "0")}`)];
+      const cents = weekCents(lunchWeek({ breaks }, employmentType));
+      assert.ok(cents >= last, `${employmentType} with ${taken} minutes taken: ${cents} after ${last}`);
+      last = cents;
+    }
+  }
 });

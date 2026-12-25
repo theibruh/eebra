@@ -36,6 +36,11 @@
 //   - Fast Food time before the rostered start or after the rostered finish
 //     (rosteredStartTime and rosteredEndTime on a shift, once actual hours
 //     exist from the kiosk in Ticket 8)
+//   - working through a planned unpaid break (workedBreak on a shift, from the
+//     kiosk's clock times): full time in every award, and part time in
+//     Restaurant and Hospitality, are paid overtime for the break time that
+//     took the shift past its rostered paid hours. Retail and Fast Food part
+//     timers get the same from their agreed hours, casuals only past a cap.
 //   - a short rest from last week's final shift (previousWeekShifts)
 //   - 38 hours averaged over a roster cycle (rosterCycle)
 // Overtime from the span or rostered times is placed at the hours it covers;
@@ -172,6 +177,10 @@ export interface WeekShiftInput {
   // means the next day. Leave both out when costing the roster itself.
   rosteredStartTime?: ClockTime;
   rosteredEndTime?: ClockTime;
+  // Only when the times above were really worked and part of a planned unpaid
+  // break was too: how much of it, and the shift's paid hours on the roster.
+  // Leave it out when the whole break was taken, or when costing a roster.
+  workedBreak?: { rosteredPaidHours: number; hours: number };
   // True when the person must attend school that day. Only read for the
   // Retail school student minimum (clause 11.3). Missing means not known, and
   // the normal 3 hour minimum is used so the cost is never understated.
@@ -353,6 +362,9 @@ export interface WeekShiftCost {
   minimumEngagementHours: number;
   // Extra pay for higher duties, already inside ordinaryCents and overtimeCents
   higherDutiesCents: number;
+  // Hours of a planned unpaid break that were worked and paid as overtime,
+  // already inside overtimeHours. Whichever rule made them overtime.
+  workedBreakOvertimeHours: number;
   // Late or missed meal break extra, in totalCents but not in ordinaryCents or
   // overtimeCents. Null when none is owed or breaks are not known.
   mealBreakPenalty: MealBreakPenalty | null;
@@ -1448,6 +1460,17 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
     return startMs - previousEndMs > award.breaks.mealBreakMaxMinutes * 60_000;
   });
 
+  // Hours worked past the shift's rostered paid hours because a planned unpaid
+  // break was worked. Time outside the rostered times is left out where the
+  // award already pays that as overtime, so nothing is counted twice, and
+  // starting late or leaving early uses the extra up.
+  function pastRosteredByBreak(shift: WeekShiftInput, kind: ShiftworkKind | null, paidHours: number): number {
+    if (shift.workedBreak == null || breaksPaid) return 0;
+    const outside = Math.min(windowsHours(overtimeWindowsFor(shift, kind).rosterWindows, input.jurisdiction), paidHours);
+    return Math.max(0, Math.min(shift.workedBreak.hours, paidHours - outside - shift.workedBreak.rosteredPaidHours));
+  }
+  const breakTriggerApplies = typeTriggers.some(t => t.kind === "workedThroughBreak");
+
   // Retail clause 15.5: the employer may roster up to 11 ordinary hours on one
   // day a week, no agreement needed (Table 10 gives casuals the same). The day
   // where it turns the most hours from overtime into ordinary is that day;
@@ -1464,7 +1487,8 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
     if (separateBlock[i] || isAllOvertimeDay(shift.shiftDate)) continue;
     const paid = shiftResults[i]!.paidHours;
     const windowHours = Math.min(windowsHours(overtimeWindowsFor(shift, kinds[i] ?? null).merged, input.jurisdiction), paid);
-    dailyOrdinaryEligible.set(shift.shiftDate, (dailyOrdinaryEligible.get(shift.shiftDate) ?? 0) + paid - windowHours);
+    const breakHours = breakTriggerApplies ? pastRosteredByBreak(shift, kinds[i] ?? null, paid) : 0;
+    dailyOrdinaryEligible.set(shift.shiftDate, (dailyOrdinaryEligible.get(shift.shiftDate) ?? 0) + Math.max(0, paid - windowHours - breakHours));
   }
   let longDayDate: CalendarDate | null = null;
   if (longDayRule != null) {
@@ -1568,6 +1592,7 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
     const outsideRosterHours = Math.min(windowsHours(rosterWindows, input.jurisdiction), paidHours);
     const windowPaidHours = Math.min(windowsHours(overtimeWindows, input.jurisdiction), paidHours);
     const insideSpanPaidHours = paidHours - windowPaidHours;
+    const breakPastRoster = pastRosteredByBreak(shift, kind, paidHours);
     let ordinaryHours: number;
     if (allOvertime) {
       // Every hour of this shift is overtime: the employee is past the award's
@@ -1593,9 +1618,11 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
       const shiftAgreedCap = agreedShiftCapApplies && shift.agreedShiftHours != null
         ? shift.agreedShiftHours
         : Infinity;
-      ordinaryHours = Math.min(insideSpanPaidHours, dayRemaining, weekRemaining, shiftAgreedCap);
+      const breakOvertime = breakTriggerApplies ? breakPastRoster : 0;
+      ordinaryHours = Math.min(Math.max(0, insideSpanPaidHours - breakOvertime), dayRemaining, weekRemaining, shiftAgreedCap);
     }
     const overtimeHours = paidHours - ordinaryHours;
+    const workedBreakOvertimeHours = Math.max(0, Math.min(breakPastRoster, overtimeHours - (allOvertime ? 0 : windowPaidHours)));
 
     if (outsideSpanHours > 1e-9) {
       flags.push({
@@ -1710,6 +1737,7 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
       shiftworkKind: kind,
       minimumEngagementHours: 0,
       higherDutiesCents: 0,
+      workedBreakOvertimeHours,
       mealBreakPenalty: null,
     });
   }

@@ -11,6 +11,7 @@ import { test } from "node:test";
 import { AUDIT_3B_EXPECTED, AUDIT_3B_SCENARIOS } from "./oracle-audit-3b-scenarios.ts";
 import { AUDIT_EXPECTED, AUDIT_SCENARIOS } from "./oracle-audit-scenarios.ts";
 import { MEAL_BREAK_SCENARIOS } from "./oracle-meal-break-scenarios.ts";
+import { WORKED_BREAK_SCENARIOS } from "./oracle-worked-break-scenarios.ts";
 import { costWeek, type WeekCostInput, type WeekShiftInput } from "./week-cost.ts";
 
 type Scenario = {
@@ -158,5 +159,24 @@ for (const sc of MEAL_BREAK_SCENARIOS) {
     assert.equal(without.mealBreakPenaltyCentsTotal, 0);
     assert.equal(without.grandTotalCents, r.grandTotalCents - r.mealBreakPenaltyCentsTotal);
     assert.deepEqual(without.shifts.map(shift => shift.segments), r.shifts.map(shift => shift.segments));
+  });
+}
+
+// Working through a planned unpaid break: within 3 cents of the hand costing on every line, hours exact, and
+// leaving the new input out never costs more.
+for (const sc of WORKED_BREAK_SCENARIOS) {
+  test(`Worked break ${sc.id}: ${sc.text}`, () => {
+    const r = costWeek(sc.input);
+    const near = (engineCents: number, handDollars: number, what: string) => assert.ok(
+      Math.abs(engineCents - handDollars * 100) <= 3,
+      `${what}: engine ${engineCents} cents, hand ${(handDollars * 100).toFixed(2)} cents`,
+    );
+    assert.ok(Math.abs(r.ordinaryHoursTotal - sc.hand.ordinaryHours) < 1e-5, `ordinary ${r.ordinaryHoursTotal}`);
+    assert.ok(Math.abs(r.overtimeHoursTotal - sc.hand.overtimeHours) < 1e-5, `overtime ${r.overtimeHoursTotal}`);
+    near(r.ordinaryCentsTotal + r.overtimeCentsTotal, sc.hand.wages, "wages");
+    near(r.mealBreakPenaltyCentsTotal, sc.hand.extra, "meal break extra");
+    near(r.superCents, sc.hand.super, "super");
+    const without = costWeek({ ...sc.input, shifts: sc.input.shifts.map(shift => ({ ...shift, workedBreak: undefined })) });
+    assert.ok(without.grandTotalCents <= r.grandTotalCents);
   });
 }

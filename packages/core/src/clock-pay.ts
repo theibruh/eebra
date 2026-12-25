@@ -33,6 +33,9 @@ import type { MealBreakPenalty, WeekShiftCost } from "./awards/week-cost.ts";
 // 9. The engine is given the roster's start and finish as saved on the record at clock in, so awards that pay work
 //    before the rostered start or after the rostered finish as overtime do so (Fast Food, Restaurant and
 //    Hospitality; the award data says who). A later roster change never moves that.
+// 10. Working through part of the roster's unpaid break is told to the engine too, which pays it as overtime once it
+//    takes a full or part timer past their rostered (or agreed) paid hours. No award gives a few minutes' grace, so
+//    every whole minute counts. Seconds don't: a break of 29 minutes 40 on the clock is a full 30 minute break.
 
 export { PAID_BREAK_UNDER_MINUTES };
 // Records of one rostered shift further apart than this are separate shifts (the longest meal break any award allows)
@@ -224,6 +227,17 @@ function breaksTaken(zone: StoreTimeZone, piece: PaidPiece): { startTime: string
   });
 }
 
+// Time inside one piece they were not working, in milliseconds: unpaid breaks, and a rest break long enough to have
+// been their meal break under the wrong button (paid in full, but nobody worked through it)
+function offWorkMillis(piece: PaidPiece): number {
+  return piece.record.breaks.reduce((sum, one) => {
+    const from = Math.max(Date.parse(one.startAt), piece.start);
+    const to = Math.min(one.endAt ? Date.parse(one.endAt) : piece.end, piece.end);
+    const long = to - from >= PAID_BREAK_UNDER_MINUTES * MINUTE;
+    return to > from && (long || isUnpaidBreak(one, to)) ? sum + to - from : sum;
+  }, 0);
+}
+
 interface PaidPiece {
   record: PayClockRecord;
   start: number;
@@ -267,6 +281,11 @@ export function clockedShifts(
     }
     if (run.length > 0) runs.push(run);
   }
+
+  // A rostered shift worked in pieces too far apart to be one shift had its break in between
+  const runsOf = new Map<string, number>();
+  const rosteredKey = (record: PayClockRecord) => `${record.staffId}|${record.rostered?.startAt}`;
+  for (const run of runs) runsOf.set(rosteredKey(run[0]!.record), (runsOf.get(rosteredKey(run[0]!.record)) ?? 0) + 1);
 
   const shifts: ClockedShift[] = [];
   const problems: ClockedProblem[] = [];
@@ -327,6 +346,12 @@ export function clockedShifts(
         shift.extraHoursAgreed = true;
         // What was agreed in writing is the rostered shift, never whatever was clocked
         shift.agreedPaidMinutes = measureShift(rostered.startTime, rostered.endTime, rostered.unpaidBreakMinutes).paidMinutes;
+      }
+      const planned = rostered.unpaidBreakMinutes;
+      const offWork = run.reduce((sum, piece) => sum + offWorkMillis(piece), 0) / MINUTE + gaps.reduce((sum, gap) => sum + gap.minutes, 0);
+      const worked = planned - Math.ceil(offWork);
+      if (worked > 0 && runsOf.get(rosteredKey(first.record)) === 1) {
+        shift.workedBreak = { minutes: worked, plannedMinutes: planned, rosteredPaidMinutes: measureShift(rostered.startTime, rostered.endTime, planned).paidMinutes };
       }
       if (ticks?.noSchoolToday) shift.noSchoolToday = true;
       if (ticks?.dayOffMoved) shift.dayOffMoved = true;
@@ -431,6 +456,35 @@ export function mealBreakExtraOf(week: ClockedWeekCost, timeId: string): MealBre
 export function mealBreakExtraWords(extra: Pick<MealBreakPenalty, "reason" | "percent" | "fromTime" | "toTime" | "minutes">): string {
   const why = { late: "Meal break came late", notTaken: "No meal break", tooShort: "No meal break of 30 minutes or more", tooEarly: "The meal break was too early in the shift to count" }[extra.reason];
   return `${why}: ${extra.percent}% extra from ${formatClockTime(extra.fromTime)} to ${formatClockTime(extra.toTime)} (${formatDuration(extra.minutes)})`;
+}
+
+export interface WorkedBreak {
+  // How much of the roster's unpaid break they worked, how long it was, and how much of it is paid as overtime
+  minutes: number;
+  plannedMinutes: number;
+  overtimeMinutes: number;
+}
+
+// The roster's unpaid break they worked through on that shift, or null when they took it (or can't be costed)
+export function workedBreakOf(week: ClockedWeekCost, timeId: string): WorkedBreak | null {
+  const shift = week.shifts.find((candidate) => candidate.timeIds[candidate.timeIds.length - 1] === timeId);
+  const cost = clockedShiftCostOf(week, timeId);
+  if (!shift?.workedBreak || !cost) return null;
+  return { minutes: shift.workedBreak.minutes, plannedMinutes: shift.workedBreak.plannedMinutes, overtimeMinutes: Math.round(cost.workedBreakOvertimeHours * 60) };
+}
+
+// "Worked through their 30m unpaid break. Those minutes are paid as overtime". asking: nobody has said yet whether they
+// had a break, so it only says none was clocked
+export function workedBreakWords(broken: WorkedBreak, asking = false): string {
+  const { minutes, plannedMinutes, overtimeMinutes } = broken;
+  const what = asking && minutes >= plannedMinutes
+    ? `Their ${formatDuration(plannedMinutes)} unpaid break wasn't clocked`
+    : minutes >= plannedMinutes
+    ? `Worked through their ${formatDuration(plannedMinutes)} unpaid break`
+    : `Took ${formatDuration(plannedMinutes - minutes)} of their ${formatDuration(plannedMinutes)} unpaid break and worked the other ${formatDuration(minutes)}`;
+  if (overtimeMinutes <= 0) return `${what}. Those minutes are paid as normal hours`;
+  if (overtimeMinutes >= minutes) return `${what}. Those minutes are paid as overtime`;
+  return `${what}. ${formatDuration(overtimeMinutes)} of that is paid as overtime`;
 }
 
 // Rostered shifts on days already past (or today, already started) that nobody clocked in for
