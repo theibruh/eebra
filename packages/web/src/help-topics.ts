@@ -186,7 +186,7 @@ export const HELP_GROUPS: HelpGroup[] = [
       {
         id: "forgot-pin",
         question: "Someone forgot their PIN",
-        answer: ["On the Staff page, open the person, press Reset PIN and tell them the new one.", "After 5 wrong tries they have to wait 15 minutes. A new PIN lets them in straight away, and is the only way in if it keeps happening."],
+        answer: ["If they sign in to Eebra, they can choose a new one themselves on the Settings page.", "Or on the Staff page, open the person, press Reset PIN and tell them the new one.", "After 5 wrong tries they have to wait 15 minutes. A new PIN lets them in straight away, and is the only way in if it keeps happening."],
         link: { to: "/staff", label: "Open Staff" },
         also: "locked out reset",
       },
@@ -343,8 +343,9 @@ export const HELP_GROUPS: HelpGroup[] = [
       {
         id: "my-pin",
         question: "I forgot my PIN",
-        answer: ["Ask your manager for a new one. Nobody can look up the old one.", "After 5 wrong tries you have to wait 15 minutes. A new PIN from your manager works straight away."],
-        also: "locked",
+        answer: ["Choose a new one on the Settings page, under Your clock in PIN. Nobody can look up the old one.", "It works straight away, even if you're locked out after 5 wrong tries.", "No phone on you? Your manager can give you a new one too."],
+        link: { to: "/settings", label: "Open Settings" },
+        also: "locked change choose own new",
       },
     ],
   },

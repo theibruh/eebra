@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { fetchAuthSession, updatePassword } from "aws-amplify/auth";
 import { saveMySettings, type MySettings } from "../api-client";
 import { AppFrame } from "../components/AppFrame";
+import { MyPins } from "../components/MyPins";
 import { PasswordField } from "../components/PasswordField";
 import { forgetTips } from "../hooks/use-first-tip";
 import { useOwnerStores } from "../hooks/use-owner-stores";
@@ -54,6 +55,7 @@ export function SettingsPage() {
             start={{ showTips: profile.showTips !== false, homeStoreId: profile.homeStoreId ?? null, seenTips: profile.seenTips ?? [] }}
             stores={canManage && stores.length > 1 ? stores : []}
           />
+          {profile.staffPlaces.length > 0 && <MyPins />}
           <SignInCard email={profile.email} role={ROLE_WORDS[profile.role] ?? profile.role} />
           {canManage && (
             <section className="settingsCard">
