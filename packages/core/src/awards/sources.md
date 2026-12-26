@@ -1628,6 +1628,7 @@ Clocked hours into the wage estimate (Ticket 8 part D, 24 Dec 2026, `@eebra/core
 - Older clocked breaks with no kind: under 30 minutes are paid (rest breaks are paid: 10 minutes, 20 under Restaurant and Hospitality; every award's unpaid meal break is at least 30 minutes). A short meal break taken unpaid is therefore costed as paid, which may overstate.
 - An approved clock in with no rostered shift is all outside the roster, so overtime wherever the award pays work outside the roster as overtime (above); ordinary for casuals and Retail.
 - Records of one rostered shift more than an hour apart (the longest meal break any award allows) are separate shifts, so minimum engagement, split shift and separate block overtime rules see them.
+- A forgotten clock out whose finish a manager set counts as a worked part of the shift, so clocking back in on the same shift never adds the rostered hours again (27 Dec 2026).
 - Known gaps, not costed yet: being sent home early; a clock in just before midnight for a shift starting after it loses the outside roster overtime for those minutes (flagged on the page); the night the clocks go back the engine reads local times, so a shift ending in the repeated hour may be out by an hour (flagged on the page).
 
 ## Late or missed meal breaks (24 Dec 2026)
@@ -1684,7 +1685,8 @@ How Eebra applies it (`workedBreak` on a shift in `week-cost.ts`, the `workedThr
 - **Restaurant 23.2(c).** The overtime sits at the end of the shift, so a next start within 8 hours is all overtime. Read strictly, a break worked mid shift need not trigger that. Never underpays.
 - **Guaranteed hours.** Overtime never counts toward a full timer's 38 or a part timer's guaranteed hours, the same as other overtime.
 - Shiftworkers' breaks are paid already, so nothing changes for them.
-- **Known gap, the night the clocks go forward.** The rostered paid hours are read off the clock face, so a shift across the change has an hour less of real work than they say and a worked break that night is ordinary. Clock times warns that such a shift can be out by up to an hour.
+- **The nights the clocks change (gap closed 27 Dec 2026).** Rostered paid hours are real hours, the same as worked hours: 10pm to 6am with 30 minutes unpaid is 6.5 hours in October and 8.5 in April. No award mentions daylight saving. Eight shifts (CC1 to CC8 in `clock-pay.test.ts`) were each hand costed by two agents that never saw the code. All three agree on seven. On CC5 (Restaurant full time, break worked, left 30 minutes early, so exactly the rostered hours) one agent gave no overtime, as Eebra does, and the other half an hour ($6.99 more) because 23.1(a) looks at when the work is done; it also gave ours as a fair reading. Kept as "leaving early uses it up" above, the rule for every other night. CC6 is checked with an agreed day of 8.5 hours; on the usual 7.6 Eebra counts more overtime.
+- **Agreed hours on those nights.** A part timer's standing shift is still read off the clock face, so the extra April hour is overtime unless agreed in writing. That never underpays. The Roster shows clock face hours; the cost uses real ones.
 
 **Audit gate.** 25 scenarios (`oracle-worked-break-scenarios.ts`, WR, WF, WS and WH) each hand costed by two agents that never saw the code (`worked-through-break\audit\`). They agreed on all 25, and the engine is within 3 cents on wages, the extra and super, with hours exact. Without the new input nothing changes, and every earlier audit figure still holds.
 
