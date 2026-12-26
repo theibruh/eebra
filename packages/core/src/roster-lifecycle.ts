@@ -1,6 +1,7 @@
 import type { EmploymentType, PublishedShift } from "./types.ts";
 import type { AwardCode } from "./awards/award-types.ts";
 import { addDays } from "./roster-week.ts";
+import { copiedBreaks, sameBreaks } from "./shift-breaks.ts";
 
 // The awards ask for 7 days' notice of a roster change, unless the person agrees
 // (Retail 10.10 and 15.9(e), Restaurant 15.3(d), Hospitality 15.5(d) and 15.6(a))
@@ -23,13 +24,24 @@ function cellKey(shift: { date: string; staffId: string }): string {
   return `${shift.date}|${shift.staffId}`;
 }
 
-function sameShift(left: PublishedShift, right: PublishedShift): boolean {
+// The same shift, whatever its breaks are timed for
+export function sameWork(left: PublishedShift, right: PublishedShift): boolean {
   return (
     left.templateName === right.templateName &&
     left.startTime === right.startTime &&
     left.endTime === right.endTime &&
     left.unpaidBreakMinutes === right.unpaidBreakMinutes
   );
+}
+
+function sameShift(left: PublishedShift, right: PublishedShift): boolean {
+  return sameWork(left, right) && sameBreaks(left, right);
+}
+
+// A change of break times only: the same shift and the same unpaid minutes. Staff see it, but it changes no hours and no
+// pay, so it needs no notice and no agreement.
+export function isSmallChange(change: Pick<PublishedChange, "before" | "after">): boolean {
+  return change.before !== undefined && change.after !== undefined && sameWork(change.before, change.after);
 }
 
 // Keeps only the fields staff see, so extra fields on a record never count as a change
@@ -41,6 +53,7 @@ export function toPublishedShift(shift: PublishedShift): PublishedShift {
     startTime: shift.startTime,
     endTime: shift.endTime,
     unpaidBreakMinutes: shift.unpaidBreakMinutes,
+    ...copiedBreaks(shift),
   };
 }
 
@@ -117,7 +130,7 @@ export function changesNeedingNotice(
   const firstFullNoticeDay = addDays(today, ROSTER_CHANGE_NOTICE_DAYS);
   const needed: NoticeNeeded[] = [];
   for (const change of changes) {
-    if (change.date < today) continue;
+    if (change.date < today || isSmallChange(change)) continue;
     const rule = ruleFor(change.staffId);
     if (rule === null) continue;
     if (rule === "fastFoodPartTime" || change.date < firstFullNoticeDay) needed.push({ change, rule });
@@ -126,10 +139,16 @@ export function changesNeedingNotice(
 }
 
 // A history record keeps at most this many changes, so it always fits in one DynamoDB item (400 KB cap).
-// At most about 610 bytes a change with the longest names allowed, so 300 stays under 190 KB, and a page
-// of history stays well inside Lambda's 6 MB reply. More than 300 changes in one publish is a whole roster
+// A change with six breaks on each side can be long, so the list also stops at a size, and a page of history stays
+// well inside Lambda's 6 MB reply. More than 300 changes in one publish is a whole roster
 // rewritten, and the count still says how many there were.
 export const PUBLISH_HISTORY_CHANGE_CEILING = 300;
+export const PUBLISH_HISTORY_BYTE_CEILING = 250_000;
+
+// About how much room something takes when saved. Text is counted in bytes, so names in any alphabet are right.
+export function savedBytes(value: unknown): number {
+  return new TextEncoder().encode(JSON.stringify(value)).length;
+}
 
 // How many publishes one history request returns, newest first. Older ones load on request.
 export const PUBLISH_HISTORY_PAGE_SIZE = 10;
@@ -145,7 +164,7 @@ export interface PublishHistoryEntry {
   shiftCount: number;
   // Every change since the last publish, even ones past the ceiling
   changeCount: number;
-  // The first PUBLISH_HISTORY_CHANGE_CEILING changes, sorted by date then person
+  // The first changes, up to the two ceilings, sorted by date then person
   changes: PublishedChange[];
   // Names at publish time of the people in the changes, so a person removed later still reads by name
   names: Record<string, string>;
@@ -167,7 +186,13 @@ export interface PublishHistoryInput {
 export function buildPublishHistoryEntry(input: PublishHistoryInput): PublishHistoryEntry {
   const firstPublish = input.previous === null;
   const allChanges = firstPublish ? [] : publishedChanges(input.previous!, input.current);
-  const changes = allChanges.slice(0, PUBLISH_HISTORY_CHANGE_CEILING);
+  const changes: PublishedChange[] = [];
+  let bytes = 0;
+  for (const change of allChanges.slice(0, PUBLISH_HISTORY_CHANGE_CEILING)) {
+    bytes += savedBytes(change);
+    if (bytes > PUBLISH_HISTORY_BYTE_CEILING) break;
+    changes.push(change);
+  }
   const names: Record<string, string> = {};
   for (const change of changes) {
     if (change.staffId in names) continue;

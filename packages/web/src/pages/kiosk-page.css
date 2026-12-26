@@ -299,6 +299,7 @@ li:nth-child(3n) .wallFace { background: var(--cream-warm); color: var(--charcoa
 .wallBar-worked { background: var(--teal); }
 .wallBar-meal { background: #f0b45c; }
 .wallBar-rest { background: #8cc9c1; }
+.wallPlanned { margin: 0; font-size: 15px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
 .wallBarEnds { display: flex; justify-content: space-between; margin-top: 6px !important; font-size: 15px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
 
 /* The four slots: start on the left, breaks in the middle, finish on the right, always in the same place */

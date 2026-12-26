@@ -1,3 +1,4 @@
+import type { PlannedBreak } from "./shift-breaks.ts";
 import type { SavedStorePolicies } from "./store-policies.ts";
 import type { SavedKioskSettings } from "./clock-times.ts";
 import type { EebraAccessTier } from "./constants.ts";
@@ -219,7 +220,10 @@ export interface ShiftTemplateRecord {
   // 24 hour clock times as HH:MM. An end time earlier than the start means the shift runs past midnight.
   startTime: string;
   endTime: string;
+  // Always the sum of the meal breaks
   unpaidBreakMinutes: number;
+  // Missing on records saved before breaks had kinds and times
+  breaks?: PlannedBreak[];
   createdAt: string;
   updatedAt: string;
 }
@@ -229,7 +233,10 @@ export interface ShiftTemplateDraft {
   name: string;
   startTime: string;
   endTime: string;
+  // Always the sum of the meal breaks
   unpaidBreakMinutes: number;
+  // Missing on records saved before breaks had kinds and times
+  breaks?: PlannedBreak[];
 }
 
 // Draft: staff never see it. Published: staff see the published copy, edits wait for "Publish changes".
@@ -243,7 +250,10 @@ export interface PublishedShift {
   templateName: string;
   startTime: string;
   endTime: string;
+  // Always the sum of the meal breaks
   unpaidBreakMinutes: number;
+  // Missing on records saved before breaks had kinds and times
+  breaks?: PlannedBreak[] | null;
 }
 
 // Saved on the week header each time it is published
@@ -298,7 +308,10 @@ export interface RosterShiftRecord {
   templateName: string;
   startTime: string;
   endTime: string;
+  // Always the sum of the meal breaks
   unpaidBreakMinutes: number;
+  // Missing on records saved before breaks had kinds and times
+  breaks?: PlannedBreak[];
   // Ticks used by the wage estimate, missing means false. A new assign writes a fresh record, so they clear.
   // Part time: the hours past this day's agreed shift were agreed in writing.
   extraHoursAgreed?: boolean;

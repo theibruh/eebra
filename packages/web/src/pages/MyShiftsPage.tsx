@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { formatClockTime, formatDuration } from "@eebra/core/shift-math";
+import { breakLines, breaksInWords } from "@eebra/core/shift-breaks";
 import { addDays } from "@eebra/core/roster-week";
 import { MY_ROSTER_WEEKS_BACK } from "@eebra/core/my-roster";
 import { AppFrame } from "../components/AppFrame";
@@ -41,8 +42,7 @@ function shiftTimes(shift: MyShiftView): string {
 
 function shiftDetail(shift: MyShiftView): string {
   // The hours never split over two lines on a small phone
-  const breakPart = shift.unpaidBreakMinutes > 0 ? ` · ${shift.unpaidBreakMinutes}m break` : "";
-  return `${shiftTimes(shift)}${breakPart} · ${formatDuration(shift.paidMinutes).replace(" ", "\u00a0")}`;
+  return `${shiftTimes(shift)} · ${formatDuration(shift.paidMinutes).replace(" ", "\u00a0")}`;
 }
 
 // "21 to 27 Dec", or "28 Dec to 3 Jan" across a month
@@ -86,6 +86,7 @@ function changeWords(change: MyRosterChange): { now: string; was: string | null 
     if (before.unpaidBreakMinutes !== after.unpaidBreakMinutes) {
       return { now: `Break now ${after.unpaidBreakMinutes} minutes`, was: `Was ${before.unpaidBreakMinutes} minutes` };
     }
+    if (before.templateName === after.templateName) return { now: `Breaks now ${breaksInWords(after)}`, was: `Were ${breaksInWords(before)}` };
     return { now: `Now ${after.templateName}`, was: `Was ${before.templateName}` };
   }
   return { now: `Now ${shiftTimes(after)}`, was: `Was ${shiftTimes(before)}` };
@@ -104,6 +105,7 @@ function ShiftCard({ shift, today }: { shift: MyShiftView; today: string }) {
         {shift.date === today && <span className="myShiftToday">Today</span>}
       </p>
       <p className="myShiftTimes">{shiftDetail(shift)}</p>
+      {!shift.away && breakLines(shift).map((line, index) => <p key={index} className="myShiftBreak">{line}</p>)}
       {shift.away && <p className="myShiftAwayWords">{shift.date < today ? "You were marked as not working" : "You're marked as not working this shift. If that's wrong, tell your manager"}</p>}
     </li>
   );

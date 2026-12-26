@@ -1,3 +1,4 @@
+import { breaksInWords } from "@eebra/core/shift-breaks";
 import { useRef, useState } from "react";
 import { formatClockTime } from "@eebra/core/shift-math";
 import {
@@ -99,6 +100,7 @@ function describeChange(change: PublishedChange, staffNames: Map<string, string>
   if (sameTimes && before.unpaidBreakMinutes !== after.unpaidBreakMinutes) {
     return `${name}: ${day} break now ${after.unpaidBreakMinutes} minutes (was ${before.unpaidBreakMinutes})`;
   }
+  if (sameTimes && before.templateName === after.templateName) return `${name}: ${day} breaks now ${breaksInWords(after)} (was ${breaksInWords(before)})`;
   if (sameTimes) return `${name}: ${day} now ${after.templateName} (was ${before.templateName})`;
   return `${name}: ${day} now ${times(after)} (was ${times(before)})`;
 }

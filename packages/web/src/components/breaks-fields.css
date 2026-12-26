@@ -1,0 +1,20 @@
+.breaksFields { display: grid; gap: var(--gap-sm); min-width: 0; margin: 0; padding: 0; border: 0; }
+.breaksFields .fieldHint { margin: 0; }
+.breaksRows { display: grid; gap: var(--gap-sm); margin: 0; padding: 0; list-style: none; }
+.breaksRows li { display: grid; grid-template-columns: minmax(130px, 1.3fr) minmax(76px, 0.7fr) minmax(120px, 1fr) auto; align-items: end; gap: var(--gap-sm); }
+.breaksRows label { display: grid; gap: 2px; min-width: 0; }
+.breaksRows label > span { font-size: 13px; color: var(--text-secondary); }
+.breaksRows .textField { width: 100%; min-width: 0; }
+.breaksRemove { min-height: var(--touch-min); }
+.breaksActions { display: flex; flex-wrap: wrap; gap: var(--gap-sm); }
+.breaksChecks { display: grid; gap: 4px; margin: 0; padding: 10px 12px 10px 28px; background: #fff6df; border: 1px solid #e6c873; border-radius: var(--radius-sm); color: #6b4e00; }
+
+/* Two lines a break on a phone, with Remove beside the kind */
+@media (max-width: 1024px), (pointer: coarse) and (max-width: 1400px) {
+  .breaksRows li { grid-template-columns: 1fr 1fr; padding-bottom: var(--gap-sm); border-bottom: 1px solid var(--border-hairline); }
+  .breaksRows li > :nth-child(1) { order: 1; }
+  .breaksRows li > :nth-child(4) { order: 2; justify-self: end; }
+  .breaksRows li > :nth-child(2) { order: 3; }
+  .breaksRows li > :nth-child(3) { order: 4; }
+}
+.breaksFields legend { padding: 0; }

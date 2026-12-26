@@ -20,6 +20,8 @@
   .rosterPrint thead th { padding: 2mm 1mm; background: #e8e8e8; font-weight: 700; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
   .rosterPrint th:first-child { width: 17%; text-align: left; font-weight: 700; }
   .rosterPrint tr { break-inside: avoid; }
+  .rosterPrint td small { display: block; white-space: normal; font-size: 8pt; line-height: 1.15; color: #444444; }
+  .rosterPrint-tight td small { font-size: 7pt; line-height: 1.05; }
   .rosterPrint td span { color: #666666; }
   .rosterPrint-snug tbody th, .rosterPrint-snug tbody td { padding: 1mm 0.5mm; font-size: 10pt; }
   .rosterPrint-tight tbody th, .rosterPrint-tight tbody td { padding: 0.4mm 0.5mm; font-size: 8.5pt; }

@@ -134,3 +134,13 @@ test("changes still waiting come first and are never cut off by many newer settl
   assert.equal(kept[0], waiting);
   for (let index = 2; index < kept.length; index++) assert.ok(kept[index - 1]!.publishAt >= kept[index]!.publishAt);
 });
+
+test("a moved break doesn't undo a change of hours, but an older moved break is old news once it moves again", () => {
+  const lunch = (startTime: string) => shift("2026-12-23", "A", { breaks: [{ kind: "meal", minutes: 30, startTime }] });
+  const [first, second, third] = [lunch("12:00"), lunch("12:30"), lunch("13:00")];
+  const moves = [history("2026-12-20T01:00:00.000Z", [first], [second]), history("2026-12-20T02:00:00.000Z", [second], [third])];
+  assert.deepEqual(myChangesFrom("A", moves, new Map([[WEEK, [third]]])).map((one) => one.current), [true, false]);
+  const longer = { ...first, endTime: "18:00" };
+  const hours = [history("2026-12-20T01:00:00.000Z", [first], [longer]), history("2026-12-20T02:00:00.000Z", [longer], [{ ...longer, breaks: third.breaks }])];
+  assert.deepEqual(myChangesFrom("A", hours, new Map([[WEEK, [{ ...longer, breaks: third.breaks }]]])).map((one) => one.current), [true, true]);
+});

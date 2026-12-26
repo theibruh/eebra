@@ -1,7 +1,8 @@
 // A staff member's own roster: the weeks they see, the changes made to their shifts after a week was
 // published, and their agreement to each change. Pure, used by the API and the browser.
 import type { PublishedShift } from "./types.ts";
-import type { PublishedChange, PublishHistoryEntry } from "./roster-lifecycle.ts";
+import { isSmallChange, sameWork, type PublishedChange, type PublishHistoryEntry } from "./roster-lifecycle.ts";
+import { sameBreaks } from "./shift-breaks.ts";
 import { addDays, isWithinWeek, weekStartFor } from "./roster-week.ts";
 
 // Staff see the week holding today, this many weeks before it and this many after it
@@ -45,14 +46,11 @@ export function agreementSortKey(weekStart: string, publishAt: string, date: str
   return `AGREE#${weekStart}#${publishAt}#${date}#${staffId}`;
 }
 
-function sameShift(left: PublishedShift | undefined, right: PublishedShift | undefined): boolean {
+// Only the hours are agreed to, so a break moved since doesn't undo a change of hours. A change that was only about the
+// breaks (breaksToo) is old news once they move again.
+function sameShift(left: PublishedShift | undefined, right: PublishedShift | undefined, breaksToo: boolean): boolean {
   if (left === undefined || right === undefined) return left === right;
-  return (
-    left.templateName === right.templateName &&
-    left.startTime === right.startTime &&
-    left.endTime === right.endTime &&
-    left.unpaidBreakMinutes === right.unpaidBreakMinutes
-  );
+  return sameWork(left, right) && (!breaksToo || sameBreaks(left, right));
 }
 
 // A publish of one week, as read from its history record
@@ -67,13 +65,14 @@ export function isChangeStillCurrent(
   laterPublishes: readonly HistoryForWeek[],
   publishedNow: readonly PublishedShift[] | null,
 ): boolean {
+  const small = isSmallChange(change);
   for (const later of laterPublishes) {
     if (later.at <= publishAt) continue;
-    if (later.changes.some((other) => other.date === change.date && other.staffId === change.staffId)) return false;
+    if (later.changes.some((other) => other.date === change.date && other.staffId === change.staffId && (small || !isSmallChange(other)))) return false;
   }
   if (publishedNow === null) return false;
   const now = publishedNow.find((shift) => shift.date === change.date && shift.staffId === change.staffId);
-  return sameShift(now, change.after);
+  return sameShift(now, change.after, small);
 }
 
 export interface MyChange {
@@ -110,13 +109,15 @@ export function myChangesFrom(
   );
 }
 
-export type AgreeRefusal = "dayPassed" | "replaced";
+// noNeed: only the breaks moved, which staff see but never have to agree to
+export type AgreeRefusal = "dayPassed" | "replaced" | "noNeed";
 
 // Null when the person can agree to this change now. A day already past needs no agreement, and a change a
 // later publish replaced is no longer what they'll work.
 export function agreeRefusal(change: PublishedChange, current: boolean, today: string): AgreeRefusal | null {
   if (change.date < today) return "dayPassed";
   if (!current) return "replaced";
+  if (isSmallChange(change)) return "noNeed";
   return null;
 }
 

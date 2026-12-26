@@ -1497,3 +1497,9 @@
 .rosterBlockHasMore:hover {
   box-shadow: 0 1px 4px rgba(29, 31, 42, 0.18);
 }
+
+/* Planned breaks under a shift's times. Small and quiet, but dark enough to read on every tint. */
+.rosterBreaks { display: block; margin-top: 2px; font-size: 12px; font-weight: 400; line-height: 1.35; color: #5a5546; font-variant-numeric: tabular-nums; }
+.rosterBreaks > span { display: block; }
+.rosterShiftBox { display: grid; gap: var(--gap-sm); max-width: 640px; }
+.rosterShiftBox .fieldHint { margin: 0; }

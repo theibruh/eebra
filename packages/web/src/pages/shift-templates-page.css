@@ -62,3 +62,5 @@
 /* On a phone the row opens the form, so Delete lives at the end of it, away from Save */
 .shiftFormDelete { display: grid; gap: var(--gap-sm); padding-top: var(--gap-md); border-top: 1px solid var(--border-hairline); }
 .shiftFormDelete .storeRowActions { justify-content: flex-start; }
+
+.shiftBreaksCell span { display: block; }

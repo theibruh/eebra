@@ -13,10 +13,18 @@ import type { AwardCode, CalendarDate } from "./awards/award-types.ts";
 import { ageOn } from "./awards/base-rate.ts";
 import { addDays, isoWeekday, isWithinWeek, weekDates } from "./roster-week.ts";
 import { formatDuration, MINUTES_PER_DAY, measureShift } from "./shift-math.ts";
+import { plannedBreakWarnings } from "./break-rules.ts";
+import type { PlannedBreak } from "./shift-breaks.ts";
 import type { EmploymentType } from "./types.ts";
 
 export type RosterRuleKind =
   | "mealBreak"
+  // A planned meal break later, or earlier, than the award allows
+  | "mealBreakTime"
+  // Fewer paid rest breaks planned than the award gives
+  | "restBreak"
+  // A planned break that leaves nobody on while the store is open (shift-breaks.ts works it out)
+  | "breakCover"
   | "juniorLongShift"
   | "restBetweenShifts"
   | "partTimeTwoDaysOff"
@@ -61,6 +69,8 @@ export interface RosterRulesShift {
   startTime: string;
   endTime: string;
   unpaidBreakMinutes: number;
+  // The planned breaks with their kinds and times. Missing on shifts saved before breaks had them.
+  breaks?: PlannedBreak[] | null;
 }
 
 export interface RosterRulesInput {
@@ -90,6 +100,9 @@ interface PlacedShift {
   endAt: number;
   workedMinutes: number;
   unpaidBreakMinutes: number;
+  startTime: string;
+  endTime: string;
+  breaks: PlannedBreak[] | null;
 }
 
 function dayNumber(date: CalendarDate): number {
@@ -105,6 +118,9 @@ function place(shift: RosterRulesShift): PlacedShift {
     endAt: base + span.endMinute,
     workedMinutes: span.paidMinutes,
     unpaidBreakMinutes: shift.unpaidBreakMinutes,
+    startTime: shift.startTime,
+    endTime: shift.endTime,
+    breaks: shift.breaks ?? null,
   };
 }
 
@@ -236,12 +252,15 @@ export function mealBreakNeededFor(awardCode: AwardCode, isShiftworker: boolean,
 function checkMealBreak(awardCode: AwardCode, person: RosterRulesPerson, shift: PlacedShift, add: Add): void {
   const worked = shift.workedMinutes;
   const needed = mealBreakNeededFor(awardCode, person.isShiftworker, worked);
-  if (!needed || shift.unpaidBreakMinutes >= needed.neededMinutes) return;
+  for (const warning of plannedBreakWarnings(awardCode, shift, needed !== null)) add({ date: shift.date, severity: "check", ...warning });
+  // With the breaks written down, only ones of 30 minutes or more are meal breaks, and an hour in one go is one break
+  const mealMinutes = shift.breaks ? shift.breaks.filter((one) => one.kind === "meal" && one.minutes >= 30).length * 30 : shift.unpaidBreakMinutes;
+  if (!needed || mealMinutes >= needed.neededMinutes) return;
   const { neededMinutes, clause } = needed;
 
   let text: string;
   if (neededMinutes === 60) {
-    text = `${hoursText(worked)} shift needs two unpaid meal breaks of at least 30 minutes, and ${shift.unpaidBreakMinutes === 0 ? "none is" : `only ${shift.unpaidBreakMinutes} minutes is`} planned`;
+    text = `${hoursText(worked)} shift needs two unpaid meal breaks of at least 30 minutes, and ${mealMinutes === 0 ? "none is" : shift.breaks ? "only one is" : `only ${shift.unpaidBreakMinutes} minutes is`} planned`;
   } else if (awardCode === RESTAURANT || awardCode === HOSPITALITY) {
     text = `${hoursText(worked)} shift with no 30 minute meal break planned. If it isn't given, the award adds 50% from ${awardCode === HOSPITALITY ? "the 6 hour mark" : "when it was due"}`;
   } else {

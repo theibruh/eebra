@@ -1,3 +1,5 @@
+import type { PlannedBreak } from "@eebra/core/shift-breaks";
+import type { AgreeRefusal } from "@eebra/core/my-roster";
 import type { RecordsEarlierRequests, RecordsRequest, StoreRecordsDays, StoreRecordsStart } from "@eebra/core/store-records";
 import type { PayrollMatch } from "@eebra/core/myob-timesheets";
 import type { ActivityKind } from "@eebra/core/activity";
@@ -119,12 +121,16 @@ export interface ShiftTemplateDetails {
   name: string;
   startTime: string;
   endTime: string;
-  unpaidBreakMinutes: number;
+  // The unpaid total follows from the meal breaks
+  breaks: PlannedBreak[];
 }
 
 export type ShiftTemplateChanges = Partial<ShiftTemplateDetails>;
 
-export interface ShiftTemplateView extends ShiftTemplateDetails {
+export interface ShiftTemplateView extends Omit<ShiftTemplateDetails, "breaks"> {
+  unpaidBreakMinutes: number;
+  // Null on a shift saved before breaks had kinds and times: only the total is known
+  breaks: PlannedBreak[] | null;
   templateId: string;
   storeId: string;
   period: ShiftPeriod;
@@ -496,6 +502,7 @@ export interface RosterShiftView {
   startTime: string;
   endTime: string;
   unpaidBreakMinutes: number;
+  breaks: PlannedBreak[] | null;
   paidMinutes: number;
   crossesMidnight: boolean;
   period: ShiftPeriod;
@@ -517,6 +524,7 @@ export interface NearbyShiftView {
   startTime: string;
   endTime: string;
   unpaidBreakMinutes: number;
+  breaks: PlannedBreak[] | null;
   extraHoursAgreed: boolean;
   noSchoolToday: boolean;
   dayOffMoved: boolean;
@@ -626,6 +634,11 @@ export function tickRosterShift(
   return callApi<RosterShiftView>(rosterShiftRoute(storeId, weekStart, date, staffId), "PATCH", { updatedAt, ...ticks });
 }
 
+// Changes one shift's breaks for that person and day only. Staff see them once the changes are published.
+export function changeShiftBreaks(storeId: string, weekStart: string, shift: Pick<RosterShiftView, "date" | "staffId" | "updatedAt">, breaks: PlannedBreak[]): Promise<RosterShiftView> {
+  return callApi<RosterShiftView>(`${rosterShiftRoute(storeId, weekStart, shift.date, shift.staffId)}/details`, "PATCH", { updatedAt: shift.updatedAt, breaks });
+}
+
 export async function clearRosterShift(
   storeId: string,
   weekStart: string,
@@ -680,6 +693,7 @@ export interface MyShiftView {
   startTime: string;
   endTime: string;
   unpaidBreakMinutes: number;
+  breaks: PlannedBreak[] | null;
   paidMinutes: number;
   crossesMidnight: boolean;
   period: "AM" | "PM";
@@ -715,8 +729,8 @@ export interface MyRosterChange {
   // Still what the published roster says for that day
   current: boolean;
   agreedAt: string | null;
-  // Null when they can still agree; dayPassed or replaced otherwise
-  cannotAgree: "dayPassed" | "replaced" | null;
+  // Null when they can still agree. noNeed: only the break times moved.
+  cannotAgree: AgreeRefusal | null;
 }
 
 export interface MyRosterPayload {
@@ -1030,7 +1044,7 @@ export interface KioskClockSummary {
   breaks: { startAt: string; endAt: string | null; kind?: BreakKind }[];
   outAt: string | null;
   workedMinutes: number;
-  rostered: { date: string; startTime: string; endTime: string; templateName: string } | null;
+  rostered: { date: string; startTime: string; endTime: string; templateName: string; breaks: PlannedBreak[] | null } | null;
   earlyStartMinutes: number | null;
   lateFinishMinutes: number | null;
   needsDecision: string[];
@@ -1042,7 +1056,7 @@ export interface KioskStatus {
   state: KioskClockState;
   allowedActions: KioskClockAction[];
   open: KioskClockSummary | null;
-  shift: { date: string; startTime: string; endTime: string; templateName: string; unpaidBreakMinutes: number; startAt: string; endAt: string } | null;
+  shift: { date: string; startTime: string; endTime: string; templateName: string; unpaidBreakMinutes: number; breaks: PlannedBreak[] | null; startAt: string; endAt: string } | null;
   missedClockOut: string | null;
   serverTime: string;
   timeZone: string;

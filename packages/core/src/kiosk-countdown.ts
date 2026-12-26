@@ -1,5 +1,6 @@
 import type { BreakKind } from "./clock-times.ts";
-import { formatDuration } from "./shift-math.ts";
+import { inShiftOrder, type PlannedBreak } from "./shift-breaks.ts";
+import { formatClockTime, formatDuration, minuteOfDay } from "./shift-math.ts";
 
 // The time left the kiosk shows after a PIN: until the shift starts or ends, and of the break someone is on. Only
 // ever a reminder: nothing here ends a break, clocks anyone out or changes pay.
@@ -43,6 +44,34 @@ export function shiftStartCountdown(startAt: string, nowMillis: number): Countdo
   const left = minutesUntil(Date.parse(startAt), nowMillis);
   if (left > 0) return { words: `Your shift starts in ${formatDuration(left)}`, tone: "calm" };
   return { words: left === 0 ? "Your shift starts now" : `Your shift started ${formatDuration(-left)} ago`, tone: "calm" };
+}
+
+// How long before a planned break the kiosk starts to remind
+export const BREAK_SOON_MINUTES = 60;
+
+// The next planned break someone hasn't had yet, once it is close: "Your 30m meal break is at 12:30pm", red once its time
+// has passed. With several waiting it is the one nearest to now, so a missed rest break never hides the meal break coming
+// up. Breaks of a kind are had in order, so two meal breaks clocked means the first two planned are done.
+export function plannedBreakReminder(
+  shift: { startAt: string; startTime: string; breaks?: readonly PlannedBreak[] | null },
+  had: { meal: number; rest: number },
+  nowMillis: number,
+): Countdown | null {
+  const seen = { meal: 0, rest: 0 };
+  const waiting: { one: PlannedBreak; at: number }[] = [];
+  for (const one of inShiftOrder(shift.startTime, shift.breaks ?? [])) {
+    seen[one.kind] += 1;
+    if (seen[one.kind] <= had[one.kind] || one.startTime === null) continue;
+    const minutesIn = (minuteOfDay(one.startTime) - minuteOfDay(shift.startTime) + 1440) % 1440;
+    waiting.push({ one, at: Date.parse(shift.startAt) + minutesIn * MINUTE });
+  }
+  const next = waiting.sort((left, right) => Math.abs(left.at - nowMillis) - Math.abs(right.at - nowMillis) || right.at - left.at)[0];
+  if (!next) return null;
+  const left = minutesUntil(next.at, nowMillis);
+  if (left > BREAK_SOON_MINUTES) return null;
+  const name = `Your ${formatDuration(next.one.minutes)} ${next.one.kind} break`;
+  const time = formatClockTime(next.one.startTime!);
+  return left > 0 ? { words: `${name} is at ${time}, in ${formatDuration(left)}`, tone: "calm" } : { words: `${name} was planned for ${time}`, tone: left === 0 ? "calm" : "near" };
 }
 
 export function breakEndsAt(startAt: string, lengthMinutes: number): string {

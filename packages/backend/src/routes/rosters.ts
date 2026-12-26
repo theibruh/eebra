@@ -25,10 +25,12 @@ import {
   buildPublishHistoryEntry,
   canLockWeek,
   publishedChanges,
+  savedBytes,
   toPublishedShift,
 } from "@eebra/core/roster-lifecycle";
 import { readAbsenceDraft, type AbsenceDraft, type ShiftAbsence } from "@eebra/core/shift-absence";
 import type { ChangeAgreementRecord } from "@eebra/core/my-roster";
+import { breaksProblem, copiedBreaks, readPlannedBreaks, sameBreaks, unpaidMinutesOf } from "@eebra/core/shift-breaks";
 import { activityOf, shiftWords } from "@eebra/core/activity";
 import { UNLOCK_MESSAGE, mayUnlockWeek } from "@eebra/core/manager-access";
 import { ADMIN_GONE_REFUSAL, activityPut, adminAccessCheck, adminAccessGone, saveTogether, type TransactItem } from "../activity-log";
@@ -61,6 +63,7 @@ function rosterShiftKey(weekStart: string, date: string, staffId: string): strin
 
 const LOCKED_MESSAGE = "This week is locked. Ask the owner to unlock it before changing it";
 const CHANGED_MESSAGE = "This week changed since you loaded it. Reload and check it before publishing";
+const SHIFT_CHANGED_MESSAGE = "This shift was just changed somewhere else. Reload and try again";
 const CLASH_MESSAGE = "Someone else changed this week at the same moment. Try again";
 // "status" is a DynamoDB reserved word, so every expression that reads it uses this alias
 const STATUS_NAME = { "#rosterStatus": "status" };
@@ -68,8 +71,10 @@ const STATUS_NAME = { "#rosterStatus": "status" };
 const NOT_LOCKED = "(attribute_not_exists(#rosterStatus) OR #rosterStatus <> :locked)";
 
 // A published copy is saved on the week header, which DynamoDB caps at 400 KB. About 120 bytes a shift,
-// so this leaves plenty of room (over 280 people a day in one store).
+// so this leaves plenty of room (over 280 people a day in one store). Shifts with many breaks are bigger, so the
+// copy is measured too.
 const PUBLISH_SHIFT_CEILING = 2000;
+const PUBLISH_BYTE_CEILING = 350_000;
 
 // Creates the week header on the first shift of a week, and after that only moves its updatedAt.
 // Refused when the week is locked.
@@ -151,6 +156,8 @@ function toShiftView(record: RosterShiftRecord) {
     startTime: record.startTime,
     endTime: record.endTime,
     unpaidBreakMinutes: record.unpaidBreakMinutes,
+    // Null on a shift saved before breaks had kinds and times
+    breaks: record.breaks ?? null,
     // Calculated from the copied times, never stored
     paidMinutes: span.paidMinutes,
     crossesMidnight: span.crossesMidnight,
@@ -303,6 +310,8 @@ function toNearbyShift(record: RosterShiftRecord) {
     startTime: record.startTime,
     endTime: record.endTime,
     unpaidBreakMinutes: record.unpaidBreakMinutes,
+    // For cover across midnight
+    breaks: record.breaks ?? null,
     extraHoursAgreed: record.extraHoursAgreed === true,
     noSchoolToday: record.noSchoolToday === true,
     dayOffMoved: record.dayOffMoved === true,
@@ -496,6 +505,7 @@ rostersRouter.put("/:weekStart/shifts/:date/:staffId", async (req, res) => {
     startTime: template.startTime,
     endTime: template.endTime,
     unpaidBreakMinutes: template.unpaidBreakMinutes,
+    ...copiedBreaks(template),
     ...(coversStaffId !== null ? { coversStaffId } : {}),
     createdAt: stamp,
     updatedAt: stamp,
@@ -653,7 +663,7 @@ rostersRouter.patch("/:weekStart/shifts/:date/:staffId", async (req, res) => {
     const shiftFailure = conditionFailedAt(caught, 0);
     if (shiftFailure) {
       if (shiftFailure.existed) {
-        res.status(409).json({ error: "This shift was just changed somewhere else. Reload and try again" });
+        res.status(409).json({ error: SHIFT_CHANGED_MESSAGE });
         return;
       }
       res.status(404).json({ error: "There is no shift in this cell" });
@@ -669,6 +679,97 @@ rostersRouter.patch("/:weekStart/shifts/:date/:staffId", async (req, res) => {
   // A transaction cannot hand back the new item, so read it once more
   const saved = await rosterDocClient.send(new GetCommand({ TableName: rosterTableName, Key: shiftKey, ConsistentRead: true }));
   res.json(toShiftView(saved.Item as RosterShiftRecord));
+});
+
+// Changes the breaks of one person's shift on one day, whatever its template says. Body { updatedAt, breaks }. Staff see
+// break times, so unlike the ticks this moves the week's updatedAt and waits for "Publish changes". Everything else on
+// the shift stays, except the "extra hours agreed" tick when the paid hours change: that was agreed for other hours.
+rostersRouter.patch("/:weekStart/shifts/:date/:staffId/details", async (req, res) => {
+  const weekStart = checkWeekStart(req.params.weekStart, res);
+  if (!weekStart) return;
+  const shiftPath = checkShiftPath(req.params.date, req.params.staffId, weekStart, res);
+  if (!shiftPath) return;
+  const body: unknown = req.body;
+  if (typeof body !== "object" || body === null || Array.isArray(body)) {
+    res.status(400).json({ error: "Send the shift's updatedAt and its breaks" });
+    return;
+  }
+  const fields = body as Record<string, unknown>;
+  const unknownKey = Object.keys(fields).find((key) => key !== "updatedAt" && key !== "breaks");
+  if (unknownKey !== undefined) {
+    res.status(400).json({ error: `Unknown field: ${unknownKey}` });
+    return;
+  }
+  const seenStamp = fields.updatedAt;
+  if (typeof seenStamp !== "string" || !STAMP_PATTERN.test(seenStamp)) {
+    res.status(400).json({ error: "updatedAt must be the shift's updatedAt" });
+    return;
+  }
+  const reading = readPlannedBreaks(fields.breaks);
+  if (!reading.ok) {
+    res.status(400).json({ error: reading.message });
+    return;
+  }
+
+  const store = readGatedStore(res);
+  const storePartition = `STORE#${store.storeId}`;
+  const { shift, person } = await readCell(storePartition, weekStart, shiftPath.date, shiftPath.staffId);
+  if (!shift) {
+    res.status(404).json({ error: "There is no shift in this cell" });
+    return;
+  }
+  if (shift.updatedAt !== seenStamp) {
+    res.status(409).json({ error: SHIFT_CHANGED_MESSAGE });
+    return;
+  }
+  const problem = breaksProblem(shift.startTime, shift.endTime, reading.breaks);
+  if (problem) {
+    res.status(400).json({ error: problem });
+    return;
+  }
+  const after = { ...shift, breaks: reading.breaks, unpaidBreakMinutes: unpaidMinutesOf(reading.breaks) };
+  // Nothing different, so nothing to publish and no line in the history
+  if (shift.breaks && sameBreaks(shift, after)) {
+    res.json(toShiftView(shift));
+    return;
+  }
+  const clearsAgreement = after.unpaidBreakMinutes !== shift.unpaidBreakMinutes && shift.extraHoursAgreed === true;
+  if (clearsAgreement) delete after.extraHoursAgreed;
+  const stamp = new Date().toISOString();
+  try {
+    await rosterDocClient.send(
+      new TransactWriteCommand({
+        TransactItems: [
+          { Update: headerTouch(storePartition, weekStart, req.auth!.orgId, store.storeId, stamp) },
+          {
+            Update: {
+              TableName: rosterTableName,
+              Key: { PK: storePartition, SK: rosterShiftKey(weekStart, shiftPath.date, shiftPath.staffId) },
+              UpdateExpression: `SET breaks = :breaks, unpaidBreakMinutes = :unpaid, updatedAt = :stamp${clearsAgreement ? " REMOVE extraHoursAgreed" : ""}`,
+              ConditionExpression: "attribute_exists(PK) AND updatedAt = :seenStamp",
+              ExpressionAttributeValues: { ":breaks": after.breaks, ":unpaid": after.unpaidBreakMinutes, ":stamp": stamp, ":seenStamp": seenStamp },
+            },
+          },
+          activityPut(req.auth!, store, activityOf.shiftBreaksChanged(person, shiftPath.date, shift, after, stamp), stamp),
+        ],
+      }),
+    );
+  } catch (caught) {
+    if (conditionFailedAt(caught, 0)) {
+      res.status(409).json({ error: LOCKED_MESSAGE });
+      return;
+    }
+    if (conditionFailedAt(caught, 1)) {
+      res.status(409).json({ error: SHIFT_CHANGED_MESSAGE });
+      return;
+    }
+    if (isTransactionClash(caught)) {
+      res.status(409).json({ error: CLASH_MESSAGE });
+      return;
+    }
+    throw caught;
+  }
+  res.json(toShiftView({ ...after, updatedAt: stamp }));
 });
 
 rostersRouter.delete("/:weekStart/shifts/:date/:staffId", async (req, res) => {
@@ -904,6 +1005,7 @@ rostersRouter.post("/:weekStart/fill", async (req, res) => {
             startTime: template.startTime,
             endTime: template.endTime,
             unpaidBreakMinutes: template.unpaidBreakMinutes,
+            ...copiedBreaks(template),
             createdAt: stamp,
             updatedAt: stamp,
           };
@@ -1016,6 +1118,10 @@ rostersRouter.post("/:weekStart/publish", async (req, res) => {
       .map(toPublishedShift)
       .sort((left, right) => (left.date === right.date ? left.staffId.localeCompare(right.staffId) : left.date.localeCompare(right.date))),
   };
+  if (savedBytes(copy) > PUBLISH_BYTE_CEILING) {
+    res.status(400).json({ error: "This week has too many shifts and breaks to publish at once" });
+    return;
+  }
   // A week with no shifts can be published too (for example a week the store is shut), so the header may be new
   const values: Record<string, unknown> = {
     ":published": "published",

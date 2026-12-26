@@ -1,7 +1,8 @@
 import { useRef, useState } from "react";
 import { BREAK_CEILINGS, longRestBreakMinutes, oddMealBreaks } from "@eebra/core/clock-times";
 import type { StoreTimeZone } from "@eebra/core/kiosk";
-import { breakCountdown, breakEndsAt, shiftEndCountdown, shiftStartCountdown, type Countdown } from "@eebra/core/kiosk-countdown";
+import { breakCountdown, breakEndsAt, plannedBreakReminder, shiftEndCountdown, shiftStartCountdown, type Countdown } from "@eebra/core/kiosk-countdown";
+import { breaksInWords } from "@eebra/core/shift-breaks";
 import { formatClockTime, formatDuration } from "@eebra/core/shift-math";
 import { KioskRejection, sendKioskClock, type KioskClockAction, type KioskClockDone, type KioskClockSummary, type KioskStatus } from "../api-client";
 import { useStillShowing } from "./kiosk-hooks";
@@ -62,6 +63,12 @@ function countdownsFor(status: KioskStatus, now: number): Countdown[] {
   const running = openBreakOf(open);
   const length = breakLengthOf(open, running);
   if (running?.kind && length !== null) lines.push(breakCountdown(running.kind, running.startAt, length, now));
+  // The breaks planned for the shift matched at clock in, once one is close. Not while they're on a break already
+  if (open && !running && shift) {
+    const had = (kind: "meal" | "rest") => open.breaks.filter((piece) => piece.kind === kind).length;
+    const planned = plannedBreakReminder({ ...shift, breaks: open.rostered?.breaks ?? shift.breaks }, { meal: had("meal"), rest: had("rest") }, now);
+    if (planned) lines.push(planned);
+  }
   if (shift) lines.push(open ? shiftEndCountdown(shift.endAt, now) : shiftStartCountdown(shift.startAt, now));
   return lines;
 }
@@ -71,6 +78,7 @@ function DaySoFar({ zone, status, now }: { zone: StoreTimeZone; status: KioskSta
   const { open, shift } = status;
   // The shift matched at clock in is the one being worked, whatever the roster says since
   const words = open ? open.rostered : shift;
+  const plannedWords = words?.breaks && words.breaks.length > 0 ? breaksInWords({ ...words, unpaidBreakMinutes: 0 }) : "";
   const inAt = open ? Date.parse(open.inAt) : null;
   const from = Math.min(shift ? Date.parse(shift.startAt) : (inAt ?? now), inAt ?? Infinity);
   const to = Math.max(shift ? Date.parse(shift.endAt) : now, open ? now : 0);
@@ -94,6 +102,7 @@ function DaySoFar({ zone, status, now }: { zone: StoreTimeZone; status: KioskSta
           </dd>
         </div>
       </dl>
+      {plannedWords !== "" && <p className="wallPlanned">Planned breaks: {plannedWords}</p>}
       {(shift || open) && (
         <div>
           <div className="wallBar" aria-hidden="true">

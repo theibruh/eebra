@@ -80,6 +80,7 @@ export function allRoutes(w: World): Route[] {
     store("GET roster week", "GET", rosters),
     store("PUT shift", "PUT", shift, { templateId: ids.template }),
     store("PATCH shift", "PATCH", shift, { updatedAt: "x", extraHoursAgreed: true }),
+    store("PATCH shift details", "PATCH", `${shift}/details`, { updatedAt: "2026-01-01T00:00:00.000Z", breaks: [] }),
     store("DELETE shift", "DELETE", shift),
     store("POST fill", "POST", `${rosters}/fill`, { today }),
     store("POST publish", "POST", `${rosters}/publish`, { updatedAt: null }),

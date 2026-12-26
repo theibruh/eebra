@@ -1,5 +1,6 @@
 import { localMomentIn, utcFromLocal, type StoreTimeZone } from "./kiosk.ts";
 import { WEEKDAY_NAMES, addDays, isoWeekday } from "./roster-week.ts";
+import { copiedBreaks, type BreakKind, type PlannedBreak } from "./shift-breaks.ts";
 import { formatClockTime, isClockTime, minuteOfDay } from "./shift-math.ts";
 
 // Clocking in and out on a kiosk: the moves a person can make, the rostered shift a clock in belongs to,
@@ -77,7 +78,7 @@ export type ClockAction = (typeof CLOCK_ACTIONS)[number];
 // What a saved tap may say. breakStart is from records made before breaks had a kind, and is never made now.
 export type SavedPunchAction = ClockAction | "breakStart";
 export type ClockState = "out" | "in" | "onBreak";
-export type BreakKind = "meal" | "rest";
+export type { BreakKind };
 // Breaks of each kind in one clock record. One more is refused, which stops a stuck kiosk filling the record.
 // The longest day an award allows has two meal breaks and two rest breaks, so both leave room.
 export const BREAK_CEILINGS: Record<BreakKind, number> = { meal: 3, rest: 4 };
@@ -246,6 +247,7 @@ export interface RosteredCandidate {
   startTime: string;
   endTime: string;
   unpaidBreakMinutes: number;
+  breaks?: PlannedBreak[];
   templateName: string;
   // A shift marked as a sick call (or other absence) is not one they're rostered to work
   absent: boolean;
@@ -256,6 +258,7 @@ interface RosterCellShape {
   startTime: string;
   endTime: string;
   unpaidBreakMinutes: number;
+  breaks?: PlannedBreak[] | null;
   templateName: string;
 }
 
@@ -278,6 +281,7 @@ export function rosterCandidateFor(
     startTime: source.startTime,
     endTime: source.endTime,
     unpaidBreakMinutes: source.unpaidBreakMinutes,
+    ...copiedBreaks(source),
     templateName: source.templateName,
     absent,
   };
@@ -288,6 +292,8 @@ export interface RosteredMatch {
   startTime: string;
   endTime: string;
   unpaidBreakMinutes: number;
+  // When the breaks were planned for, only to remind. What was clocked decides pay.
+  breaks?: PlannedBreak[];
   templateName: string;
   startAt: string;
   endAt: string;
@@ -325,6 +331,7 @@ export function matchRosteredShift(zone: StoreTimeZone, nowMillis: number, candi
         startTime: shift.startTime,
         endTime: shift.endTime,
         unpaidBreakMinutes: shift.unpaidBreakMinutes,
+        ...copiedBreaks(shift),
         templateName: shift.templateName,
         startAt: new Date(startAt).toISOString(),
         endAt: new Date(endAt).toISOString(),
