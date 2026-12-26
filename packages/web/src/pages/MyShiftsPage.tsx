@@ -1,3 +1,4 @@
+import { isNoteOnly } from "@eebra/core/roster-lifecycle";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { formatClockTime, formatDuration } from "@eebra/core/shift-math";
@@ -86,6 +87,7 @@ function changeWords(change: MyRosterChange): { now: string; was: string | null 
     if (before.unpaidBreakMinutes !== after.unpaidBreakMinutes) {
       return { now: `Break now ${after.unpaidBreakMinutes} minutes`, was: `Was ${before.unpaidBreakMinutes} minutes` };
     }
+    if (isNoteOnly(before, after)) return { now: after.staffNote ? `Note: ${after.staffNote}` : "Note taken off", was: before.staffNote ? `Was: ${before.staffNote}` : null };
     if (before.templateName === after.templateName) return { now: `Breaks now ${breaksInWords(after)}`, was: `Were ${breaksInWords(before)}` };
     return { now: `Now ${after.templateName}`, was: `Was ${before.templateName}` };
   }
@@ -106,6 +108,7 @@ function ShiftCard({ shift, today }: { shift: MyShiftView; today: string }) {
       </p>
       <p className="myShiftTimes">{shiftDetail(shift)}</p>
       {!shift.away && breakLines(shift).map((line, index) => <p key={index} className="myShiftBreak">{line}</p>)}
+      {!shift.away && shift.staffNote && <p className="myShiftNote">{shift.staffNote}</p>}
       {shift.away && <p className="myShiftAwayWords">{shift.date < today ? "You were marked as not working" : "You're marked as not working this shift. If that's wrong, tell your manager"}</p>}
     </li>
   );
