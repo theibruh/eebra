@@ -65,6 +65,7 @@
   .reportsTable td[data-label] { display: flex; justify-content: space-between; gap: var(--gap-sm); }
   .reportsTable td[data-label]::before { content: attr(data-label); color: var(--text-secondary); font-weight: 400; }
   .reportsTable td[data-label="Difference"] { grid-column: 1 / -1; }
+  .reportsTable .reportsPerson { overflow-wrap: anywhere; }
   .reportsTable .reportsEmptyCell, .reportsTable td[data-label="Difference"]:empty { display: none; }
   .reportsTable .reportsLinesRow { display: block; border-top: none; padding-top: 0; }
 }

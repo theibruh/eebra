@@ -219,6 +219,8 @@ export function StaffPage() {
   const [staffFailure, setStaffFailure] = useState("");
   const [staffAttempt, setStaffAttempt] = useState(0);
   const [staffRows, setStaffRows] = useState<StaffView[]>([]);
+  // Which store the rows are, since for one moment after another is picked they are still the last one's
+  const [rowsStoreId, setRowsStoreId] = useState("");
   const [templates, setTemplates] = useState<ShiftTemplateView[]>([]);
   const [viewTab, setViewTab] = useState<StaffViewTab>("details");
 
@@ -273,6 +275,7 @@ export function StaffPage() {
         if (abandoned) return;
         setPins(Object.fromEntries(fetchedPins.map((pin) => [pin.staffId, pin])));
         setStaffRows(sortByFullName(fetched));
+        setRowsStoreId(selectedStoreId);
         setTemplates([...fetchedTemplates].sort((left, right) => left.startTime.localeCompare(right.startTime)));
         setStaffPhase("ready");
       })
@@ -492,10 +495,10 @@ export function StaffPage() {
 
   // The open person was deleted, or the address names someone not in this store: back to the list
   useEffect(() => {
-    if (staffPhase === "ready" && openPersonId && !atOtherStore && !staffRows.some((row) => row.staffId === openPersonId)) {
+    if (staffPhase === "ready" && openPersonId && rowsStoreId === selectedStoreId && !atOtherStore && !staffRows.some((row) => row.staffId === openPersonId)) {
       setSearchParams({}, { replace: true });
     }
-  }, [staffPhase, openPersonId, atOtherStore, staffRows, setSearchParams]);
+  }, [staffPhase, openPersonId, rowsStoreId, selectedStoreId, atOtherStore, staffRows, setSearchParams]);
 
   // The browser's back button also closes the person's edit form
   useBackToRow(openPersonId, () => {
