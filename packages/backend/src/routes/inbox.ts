@@ -195,17 +195,27 @@ async function lateBreakCents(store: StoreRecord, notes: readonly ClockNoteRecor
 const FINISH_LOOKUPS_PER_STORE = 40;
 
 // When people waiting for approval finished, by note id: the note was written at clock in, and "Approve these hours?"
-// can't be answered without knowing the hours. Corrections count. Someone still in, or past the ceiling, is left out.
-async function finishesFor(store: StoreRecord, notes: readonly ClockNoteRecord[]): Promise<Map<string, string>> {
+// can't be answered without knowing the hours. Corrections count. One past the ceiling, or that
+// couldn't be read, is left out: the inbox still loads and only says less.
+async function finishesFor(store: StoreRecord, notes: readonly ClockNoteRecord[]): Promise<Map<string, { outAt: string | null; stillIn: boolean }>> {
   const asking = notes
     .filter((note) => note.kind === "unrostered" && note.needsDecision && !note.resolvedAt && note.timeSK)
     .sort((left, right) => right.createdAt.localeCompare(left.createdAt))
     .slice(0, FINISH_LOOKUPS_PER_STORE);
-  const found = await Promise.all(asking.map((note) => readClockEntry(store.storeId, store.orgId, note.timeSK!)));
-  const finishes = new Map<string, string>();
+  const found = await Promise.all(
+    asking.map(async (note) => {
+      try {
+        return await readClockEntry(store.storeId, store.orgId, note.timeSK!);
+      } catch (caught) {
+        console.error("Could not look up a finish for the inbox", caught instanceof Error ? caught.name : "unknown");
+        return undefined;
+      }
+    }),
+  );
+  const finishes = new Map<string, { outAt: string | null; stillIn: boolean }>();
   asking.forEach((note, index) => {
-    const outAt = found[index] ? timesOf(found[index]).outAt : null;
-    if (outAt) finishes.set(note.noteId, outAt);
+    const entry = found[index];
+    if (entry) finishes.set(note.noteId, { outAt: timesOf(entry).outAt, stillIn: entry.record.status === "open" });
   });
   return finishes;
 }
@@ -218,7 +228,7 @@ function resolvedWords(note: ClockNoteRecord): string {
   return `${words}${note.resolvedChanged ? " (changed)" : ""}${note.correctedAt ? ". The times were corrected since" : ""}`;
 }
 
-function noteView(note: ClockNoteRecord, storeName: string, caller: AuthenticatedContext, extraCents: number | null) {
+function noteView(note: ClockNoteRecord & { stillIn?: boolean }, storeName: string, caller: AuthenticatedContext, extraCents: number | null) {
   const waiting = note.needsDecision && !note.resolvedAt;
   return {
     // True when this is about the caller's own clock time and only the owner can decide it
@@ -281,7 +291,7 @@ inboxRouter.get("/", async (req, res) => {
           },
         ];
       });
-      return { notes: notes.map((note) => noteView({ ...note, outAt: finishes.get(note.noteId) ?? note.outAt }, store.name, caller, extras.get(note.noteId) ?? null)), live, waitingCount };
+      return { notes: notes.map((note) => noteView({ ...note, ...finishes.get(note.noteId) }, store.name, caller, extras.get(note.noteId) ?? null)), live, waitingCount };
     }),
   );
   const notes = perStore.flatMap((part) => part.notes).sort((left, right) => right.createdAt.localeCompare(left.createdAt) || right.noteId.localeCompare(left.noteId));

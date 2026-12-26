@@ -313,7 +313,7 @@ describe("clock time inbox and decisions", () => {
     await setPin(world.staffA1);
     assert.equal((await clock(key, "clockIn")).status, 201);
     const detail = async () => (await call("GET", "/inbox", { token: world.managerA1.token })).body.notes[0].words.detail as string;
-    assert.doesNotMatch(await detail(), /, out /);
+    assert.match(await detail(), /, still in$/);
     dynamo.put({ ...timeRecord(), inAt: new Date(Date.now() - 60 * MINUTE).toISOString() });
     assert.equal((await clock(key, "clockOut")).status, 200);
     assert.match(await detail(), /^Clocked in .+, out \d+:\d\d(am|pm)/);
