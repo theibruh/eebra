@@ -12,7 +12,7 @@ export interface SettingWords {
 
 type SavedSettings = Pick<
   StoreRecord,
-  "weekStartDay" | "openingHours" | "awardCode" | "jurisdiction" | "holidayRegion" | "spanException" | "inBrokenHill" | "hospitalityBusiness" | "policies" | "kioskSettings"
+  "weekStartDay" | "openingHours" | "awardCode" | "jurisdiction" | "holidayRegion" | "spanException" | "inBrokenHill" | "hospitalityBusiness" | "policies" | "kioskSettings" | "areas"
 >;
 
 // A store's settings in words, one line each, for the owner's records download. The award and the state have their own
@@ -35,6 +35,7 @@ export function storeSettingWords(store: SavedSettings): SettingWords[] {
         }).join("; ")
       : "Not set",
   });
+  if (store.areas && store.areas.length > 0) lines.push({ label: "Areas", value: store.areas.map((area) => area.name).join(", ") });
   const policies = storePoliciesOf(store);
   for (const key of POLICY_KEYS) lines.push({ label: POLICY_LABELS[key], value: `${policies[key]} ${policies[key] === 1 ? "day" : "days"}` });
   const kiosk = kioskSettingsOf(store);

@@ -1,3 +1,4 @@
+import type { JobArea } from "@eebra/core/job-areas";
 import type { PlannedBreak } from "@eebra/core/shift-breaks";
 import type { AvailabilityPattern } from "@eebra/core/staff-availability";
 import type { TimeOffItem } from "@eebra/core/staff-requests";
@@ -21,6 +22,8 @@ export interface RosterShiftView {
   breaks: PlannedBreak[] | null;
   // A note the person sees too
   staffNote: string | null;
+  // Where in the store they work. The name is from when it was set, areaNameOf gives today's.
+  area: JobArea | null;
   paidMinutes: number;
   crossesMidnight: boolean;
   period: ShiftPeriod;
@@ -99,8 +102,10 @@ export function assignRosterShift(
   templateId: string,
   // The note already in that box, which stays when the person's shift is swapped for another
   staffNote: string | null,
+  // Undefined leaves the area to the saved shift or the person
+  areaId?: string,
 ): Promise<RosterShiftView> {
-  return callApi<RosterShiftView>(rosterShiftRoute(storeId, weekStart, date, staffId), "PUT", { templateId, ...(staffNote === null ? {} : { staffNote }) });
+  return callApi<RosterShiftView>(rosterShiftRoute(storeId, weekStart, date, staffId), "PUT", { templateId, areaId, ...(staffNote === null ? {} : { staffNote }) });
 }
 
 // Gives someone the same shift as a person marked absent that day. The box must still be empty.
@@ -110,6 +115,8 @@ export function assignCoverShift(storeId: string, weekStart: string, date: strin
 
 export interface ShiftDetailsChange {
   times?: { startTime: string; endTime: string; breaks: PlannedBreak[] };
+  // Null takes the area off
+  areaId?: string | null;
   // Null takes the note off
   staffNote?: string | null;
 }

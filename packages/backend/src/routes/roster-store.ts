@@ -114,6 +114,7 @@ export function toShiftView(record: RosterShiftRecord) {
     breaks: record.breaks ?? null,
     // What the manager wants this person to know, which they see too
     staffNote: record.staffNote ?? null,
+    area: record.area ?? null,
     // Calculated from the copied times, never stored
     paidMinutes: span.paidMinutes,
     crossesMidnight: span.crossesMidnight,

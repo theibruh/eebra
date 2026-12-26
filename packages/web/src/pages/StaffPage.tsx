@@ -37,6 +37,7 @@ import {
   type ShiftTemplateView,
   type StaffView,
 } from "../api-client";
+import { StaffAreasField } from "../components/AreaFields";
 import { FormField } from "../components/FormField";
 import "../components/store-picker.css";
 import "./stores-page.css";
@@ -226,6 +227,7 @@ export function StaffPage() {
 
   const [formTarget, setFormTarget] = useState<FormTarget>({ kind: "closed" });
   const [draft, setDraft] = useState<StaffFormDraft>(BLANK_DRAFT);
+  const [pickedAreas, setPickedAreas] = useState<string[]>([]);
   const [payDraft, setPayDraft] = useState<PayDraft>(() => payDraftFromSaved(null));
   const [formProblem, setFormProblem] = useState("");
   const [saving, setSaving] = useState(false);
@@ -317,6 +319,7 @@ export function StaffPage() {
     closeInvite();
     setRowProblem("");
     setDraft(BLANK_DRAFT);
+    setPickedAreas([]);
     setPayDraft(payDraftFromSaved(null));
     setFormProblem("");
     setFormTarget({ kind: "adding" });
@@ -326,6 +329,7 @@ export function StaffPage() {
     closeInvite();
     setRowProblem("");
     setDraft(draftFromStaff(row));
+    setPickedAreas(row.areaIds);
     setPayDraft(payDraftFromSaved(row));
     setFormProblem("");
     setFormTarget({ kind: "editing", staffId: row.staffId });
@@ -404,6 +408,7 @@ export function StaffPage() {
       fullName: cleanName,
       positionTitle: textOrNull(draft.positionTitle),
       maxWeeklyHours: hoursValue,
+      areaIds: pickedAreas,
       contactEmail: textOrNull(draft.contactEmail),
       contactPhone: textOrNull(draft.contactPhone),
     };
@@ -517,6 +522,10 @@ export function StaffPage() {
   useBackToRow(openPersonId, () => {
     if (formTarget.kind === "editing") closeForm();
   });
+
+  function areaNames(row: StaffView): string {
+    return (chosenStore?.areas ?? []).filter((area) => row.areaIds.includes(area.areaId)).map((area) => area.name).join(", ");
+  }
 
   // A part timer's agreed or guaranteed shifts, in the words the Type column uses
   function agreedText(row: StaffView): string | null {
@@ -736,6 +745,7 @@ export function StaffPage() {
                       onChange={(next) => setDraftField("contactPhone", next)}
                     />
                   </div>
+                  <StaffAreasField areas={chosenStore?.areas ?? []} picked={pickedAreas} disabled={saving} onPicked={setPickedAreas} />
                   <StaffPayFields
                     storeId={selectedStoreId}
                     draft={payDraft}
@@ -817,6 +827,7 @@ export function StaffPage() {
                     onPinChange={changePin}
                     age={ageFromBirthDate(openPersonRow.dateOfBirth)}
                     levelText={levelLabel(openPersonRow)}
+                    areaNames={areaNames(openPersonRow)}
                     agreedText={agreedText(openPersonRow)}
                     agreedLabel={agreedHoursMatter ? "Agreed shifts" : "Guaranteed hours"}
                     deleting={removingId === openPersonRow.staffId}
@@ -881,6 +892,7 @@ export function StaffPage() {
                             <span className="staffRowUnder">
                               {row.positionTitle ? `${row.positionTitle}, aged` : "Aged"} {ageFromBirthDate(row.dateOfBirth)}
                             </span>
+                            {areaNames(row) !== "" && <span className="staffRowUnder">{areaNames(row)}</span>}
                           </td>
                           <td>
                             <span className={row.employmentType ? undefined : "storeMutedCell"}>

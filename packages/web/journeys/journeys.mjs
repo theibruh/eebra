@@ -301,6 +301,56 @@ export const journeys = {
     await ann.seesNot("Can't work it? Offer it");
   },
 
+  // Where people work, from the store's list through to what each person sees
+  "job areas": async ({ open, server, step }) => {
+    const { sub, managerSub, staffSub } = await server("/__shop", { today: sydneyDay() });
+    const today = longDay(sydneyDay());
+
+    step("the owner listing the store's areas");
+    const owner = await open("owner", DESK);
+    await owner.signIn(sub);
+    await owner.go("/stores");
+    await owner.click("Edit");
+    await owner.click("Add an area");
+    await owner.fill("Area 1", "Kitchen");
+    await owner.click("Add another area");
+    await owner.fill("Area 2", "Bar");
+    await owner.doubleClick("Save changes");
+    await owner.sees("Kitchen, Bar");
+
+    step("a manager saying who works where");
+    const manager = await open("manager", DESK);
+    await manager.signIn(managerSub);
+    await manager.go("/staff");
+    await manager.click("Ann Nguyen");
+    await manager.click("Edit details");
+    await manager.tick("Bar");
+    await manager.click("Save changes");
+    await manager.sees("Areas");
+
+    step("changing one shift's area and looking at one area");
+    await manager.go("/roster");
+    await manager.choose(`Ann Nguyen, ${today}`, "~Change times");
+    await manager.choose("Area", "Kitchen");
+    await manager.click("Save changes");
+    await manager.sees("Not one of their areas");
+    await manager.choose(`Ann Nguyen, ${today}`, "~Change times");
+    await manager.choose("Area", "Bar");
+    await manager.click("Save changes");
+    await manager.seesNot("Not one of their areas");
+    await manager.click("Publish week");
+    await manager.sees("Publish 1 shift?");
+    await manager.click("Publish week");
+    await manager.sees("History");
+
+    step("the person seeing where to go");
+    const ann = await open("Ann", PHONE);
+    await ann.signIn(staffSub);
+    await ann.go("/my");
+    await ann.sees("Bar");
+    await ann.fits();
+  },
+
   // Each person only reaches what is theirs
   "who can see what": async ({ open, server, step }) => {
     const { otherStoreId, managerSub, staffSub } = await server("/__shop", { today: sydneyDay() });

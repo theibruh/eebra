@@ -1,3 +1,4 @@
+import type { JobArea } from "@eebra/core/job-areas";
 import type { PlannedBreak } from "@eebra/core/shift-breaks";
 import type { AgreeRefusal } from "@eebra/core/my-roster";
 import type { ClockTimes } from "@eebra/core/clock-corrections";
@@ -17,6 +18,8 @@ export interface MyShiftView {
   breaks: PlannedBreak[] | null;
   // From the manager
   staffNote: string | null;
+  // Where in the store they work, null when the shift has no area
+  area: JobArea | null;
   paidMinutes: number;
   crossesMidnight: boolean;
   period: "AM" | "PM";

@@ -57,7 +57,7 @@ export interface KioskStatus {
   state: KioskClockState;
   allowedActions: KioskClockAction[];
   open: KioskClockSummary | null;
-  shift: { date: string; startTime: string; endTime: string; templateName: string; unpaidBreakMinutes: number; breaks: PlannedBreak[] | null; staffNote: string | null; startAt: string; endAt: string } | null;
+  shift: { date: string; startTime: string; endTime: string; templateName: string; unpaidBreakMinutes: number; breaks: PlannedBreak[] | null; staffNote: string | null; areaName?: string | null; startAt: string; endAt: string } | null;
   missedClockOut: string | null;
   serverTime: string;
   timeZone: string;

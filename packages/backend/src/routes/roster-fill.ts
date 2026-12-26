@@ -4,6 +4,8 @@ import type { RosterShiftRecord, ShiftTemplateRecord, StaffRecord } from "@eebra
 import { planStandingFill, planLastWeekCopy, FILL_SOURCES, type FillSource, type SkippedShift } from "@eebra/core/standing-shifts";
 import { staffWageExtrasOf } from "@eebra/core/staff-wage-settings";
 import { copiedBreaks } from "@eebra/core/shift-breaks";
+import { addDays } from "@eebra/core/roster-week";
+import { copiedArea, defaultArea } from "@eebra/core/job-areas";
 import { ONE_OFF_NAME } from "@eebra/core/one-off-shift";
 import { activityOf } from "@eebra/core/activity";
 import { activityPut, saveTogether } from "../activity-log";
@@ -156,6 +158,13 @@ rosterFillRouter.post("/:weekStart/fill", async (req, res) => {
   };
   const plan = from === "standing" ? planStandingFill(planInput) : planLastWeekCopy({ ...planInput, lastWeek: around.otherShifts });
 
+  // A copied week keeps where people worked. Any other shift goes where the saved shift or the person belongs.
+  const lastWeekArea = new Map(from === "lastWeek" ? around.otherShifts.map((shift) => [`${addDays(shift.date, 7)}|${shift.staffId}`, shift.area?.areaId]) : []);
+  const worksIn = new Map(staffItems.map((member) => [member.staffId, member.areaIds]));
+  const areaFor = (planned: { date: string; staffId: string; templateId: string | null }) =>
+    store.areas?.find((area) => area.areaId === lastWeekArea.get(`${planned.date}|${planned.staffId}`)) ??
+    defaultArea(store.areas, templates.get(planned.templateId ?? "")?.areaId, worksIn.get(planned.staffId));
+
   const skipped: SkippedShift[] = [...plan.skipped];
   const added: RosterShiftRecord[] = [];
   // Set when the week is locked part way through a fill, which stops the rest
@@ -202,6 +211,7 @@ rosterFillRouter.post("/:weekStart/fill", async (req, res) => {
             endTime: filling.endTime,
             unpaidBreakMinutes: filling.unpaidBreakMinutes,
             ...copiedBreaks(filling),
+            ...copiedArea({ area: areaFor(planned) }),
             createdAt: stamp,
             updatedAt: stamp,
           };

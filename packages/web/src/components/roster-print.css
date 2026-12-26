@@ -22,7 +22,7 @@
   .rosterPrint tr { break-inside: avoid; }
   .rosterPrint td small { display: block; white-space: normal; font-size: 8pt; line-height: 1.15; color: #444444; }
   .rosterPrint-tight td small { font-size: 7pt; line-height: 1.05; }
-  .rosterPrint td span { color: #666666; }
+  .rosterPrint td span { color: #666666; white-space: normal; overflow-wrap: anywhere; }
   .rosterPrint-snug tbody th, .rosterPrint-snug tbody td { padding: 1mm 0.5mm; font-size: 10pt; }
   .rosterPrint-tight tbody th, .rosterPrint-tight tbody td { padding: 0.4mm 0.5mm; font-size: 8.5pt; }
   .rosterPrintOff { margin: 3mm 0 0; font-size: 10pt; }

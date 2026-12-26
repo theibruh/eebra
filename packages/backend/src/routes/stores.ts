@@ -23,6 +23,7 @@ import {
 } from "@eebra/core/store-wage-settings";
 import { mergeStorePolicies, readStorePoliciesPatch, storePoliciesOf, type SavedStorePolicies } from "@eebra/core/store-policies";
 import { kioskSettingsOf, mergeKioskSettings, readKioskSettingsPatch, type SavedKioskSettings } from "@eebra/core/clock-times";
+import { STORE_AREAS_CEILING, readStoreAreas, type JobArea } from "@eebra/core/job-areas";
 import { storeTimeZone } from "@eebra/core/kiosk";
 import { STORE_CEILING, SUPPORT_EMAIL } from "@eebra/core/constants";
 import { readOffersFrom, storeNow } from "../shift-offer-store";
@@ -56,11 +57,14 @@ interface ParsedStoreFields {
   policies?: SavedStorePolicies;
   // Only the kiosk settings sent; merged into the saved ones
   kioskSettings?: SavedKioskSettings;
+  // The whole list, new ones with their id already
+  areas?: JobArea[];
 }
 
 type ParseOutcome =
   | { ok: true; fields: ParsedStoreFields }
-  | { ok: false; message: string };
+  // changed: someone else saved something newer than this was read from, a 409
+  | { ok: false; message: string; changed?: true };
 
 export function toStoreView(record: StoreRecord) {
   return {
@@ -72,6 +76,7 @@ export function toStoreView(record: StoreRecord) {
     ...storeWageSettingsOf(record),
     policies: storePoliciesOf(record),
     kioskSettings: kioskSettingsOf(record),
+    areas: record.areas ?? [],
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,
   };
@@ -163,11 +168,11 @@ function readOpeningHours(rawHours: unknown): HoursOutcome {
 }
 
 const STORE_FIELDS = [
-  "name", "address", "weekStartDay", "openingHours", "policies", "kioskSettings",
+  "name", "address", "weekStartDay", "openingHours", "policies", "kioskSettings", "areas", "areaIdsSeen",
   "awardCode", "jurisdiction", "holidayRegion", "spanException", "inBrokenHill", "hospitalityBusiness",
 ];
 
-function readStoreFields(rawBody: unknown): ParseOutcome {
+function readStoreFields(rawBody: unknown, saved: Pick<StoreRecord, "areas"> | null): ParseOutcome {
   if (typeof rawBody !== "object" || rawBody === null) {
     return { ok: false, message: "Request body must be a JSON object" };
   }
@@ -245,6 +250,26 @@ function readStoreFields(rawBody: unknown): ParseOutcome {
     fields.kioskSettings = kioskReading.patch;
   }
 
+  // The areas on the list the person was looking at. Someone else's newer area would vanish from an older list otherwise,
+  // and everyone's link to it with it.
+  if (("areas" in body && saved) || "areaIdsSeen" in body) {
+    const seen = body.areaIdsSeen;
+    if (!saved || !("areas" in body) || !Array.isArray(seen) || seen.length > STORE_AREAS_CEILING || seen.some((id) => typeof id !== "string")) {
+      return { ok: false, message: "Send areaIdsSeen, the ids of the areas as they were loaded, with areas" };
+    }
+    if (seen.length !== (saved.areas ?? []).length || !(saved.areas ?? []).every((area) => seen.includes(area.areaId))) {
+      return { ok: false, changed: true, message: "Someone changed this store's areas a moment ago. Reload the page and try again" };
+    }
+  }
+
+  if ("areas" in body) {
+    const areasReading = readStoreAreas(body.areas, saved?.areas ?? [], ulid);
+    if (!areasReading.ok) {
+      return areasReading;
+    }
+    fields.areas = areasReading.areas;
+  }
+
   return { ok: true, fields };
 }
 
@@ -272,7 +297,7 @@ storesRouter.get("/", async (req, res) => {
 });
 
 storesRouter.post("/", ownersOnly, async (req, res) => {
-  const outcome = readStoreFields(req.body);
+  const outcome = readStoreFields(req.body, null);
   if (!outcome.ok) {
     res.status(400).json({ error: outcome.message });
     return;
@@ -318,6 +343,10 @@ storesRouter.post("/", ownersOnly, async (req, res) => {
     freshRecord.kioskSettings = mergeKioskSettings({}, outcome.fields.kioskSettings);
   }
 
+  if (outcome.fields.areas && outcome.fields.areas.length > 0) {
+    freshRecord.areas = outcome.fields.areas;
+  }
+
   await saveTogether([
     { Put: { TableName: storeTableName, Item: freshRecord, ConditionExpression: "attribute_not_exists(PK)" } },
     activityPut(req.auth!, freshRecord, activityOf.storeAdded(freshRecord.name), stamp),
@@ -331,12 +360,12 @@ storesRouter.patch("/:storeId", ownersOnly, requireStoreAccess, async (req, res)
   const current = readGatedStore(res);
   const storeId = current.storeId;
 
-  const outcome = readStoreFields(req.body);
+  const outcome = readStoreFields(req.body, current);
   if (!outcome.ok) {
-    res.status(400).json({ error: outcome.message });
+    res.status(outcome.changed ? 409 : 400).json({ error: outcome.message });
     return;
   }
-  const { name, address, weekStartDay, openingHours, wage, policies, kioskSettings } = outcome.fields;
+  const { name, address, weekStartDay, openingHours, wage, policies, kioskSettings, areas } = outcome.fields;
   const wageSent = hasWageSettings(wage);
   if (
     name === undefined &&
@@ -345,6 +374,7 @@ storesRouter.patch("/:storeId", ownersOnly, requireStoreAccess, async (req, res)
     openingHours === undefined &&
     policies === undefined &&
     kioskSettings === undefined &&
+    areas === undefined &&
     !wageSent
   ) {
     res.status(400).json({ error: "Nothing to update" });
@@ -449,6 +479,15 @@ storesRouter.patch("/:storeId", ownersOnly, requireStoreAccess, async (req, res)
     lockedOnVersion = true;
   }
 
+  // The list was read against the saved one, so an area added meanwhile must not be lost
+  if (areas !== undefined) {
+    setClauses.push("areas = :storeAreas");
+    sent.areas = areas;
+    valueMap[":storeAreas"] = areas;
+    valueMap[":readVersion"] = current.updatedAt;
+    lockedOnVersion = true;
+  }
+
   // "name" is a DynamoDB reserved word, so it needs an alias
   if (name !== undefined) {
     setClauses.push("#storeName = :storeName");
@@ -481,6 +520,7 @@ storesRouter.patch("/:storeId", ownersOnly, requireStoreAccess, async (req, res)
       openingHours: current.openingHours ?? null,
       policies: storePoliciesOf(current),
       kioskSettings: kioskSettingsOf(current),
+      areas: current.areas ?? [],
     },
     sent,
   );

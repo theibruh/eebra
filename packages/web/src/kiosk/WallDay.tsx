@@ -280,6 +280,7 @@ export function WallDay({ kioskKey, zone, offset, pin, status: initialStatus, on
           ))}
         </div>
       )}
+      {status.shift?.areaName && <p className="wallNotice">You're in {status.shift.areaName} today</p>}
       {status.shift?.staffNote && <p className="wallNotice">Note from your manager: {status.shift.staffNote}</p>}
       <DaySoFar zone={zone} status={status} now={now} />
       {status.missedClockOut && <p className="wallNotice wallNotice-amber">{status.missedClockOut}</p>}
