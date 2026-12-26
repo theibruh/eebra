@@ -7,6 +7,7 @@ import { REPORT_MAX_WEEKS } from "@eebra/core/wage-report";
 import { readGatedStore, readGatedStoreId, requireStoreAccess } from "../middleware/store-gate";
 import { readClockEntries } from "../clock-records";
 import { readRosteredWeeks } from "../rostered-weeks";
+import { payDecisionsOf, payRecordsOf } from "../worked-hours";
 
 const reportsDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 const reportsTableName = process.env.EEBRA_TABLE_NAME!;
@@ -68,35 +69,7 @@ reportsRouter.get("/costs", async (req, res) => {
     rosterWeeks: rostered.weeks,
     shifts: rostered.shifts,
     notPublished: rostered.notPublished,
-    // Never the kiosk ids or punch list: the times in force (corrected ones once corrected) and what a manager has to
-    // decide. Who corrected what, and why, stays on the Clock times page.
-    records: entries.map(({ record }) => ({
-        date: record.date,
-        staffId: record.staffId,
-        timeId: record.timeId,
-        // The name at clock in, for someone since removed from the Staff list
-        fullName: record.fullName,
-        inAt: record.inAt,
-        breaks: record.breaks,
-        outAt: record.outAt,
-        status: record.status,
-        rostered: record.rostered
-          ? {
-              date: record.rostered.date,
-              startTime: record.rostered.startTime,
-              endTime: record.rostered.endTime,
-              unpaidBreakMinutes: record.rostered.unpaidBreakMinutes,
-              startAt: record.rostered.startAt,
-              endAt: record.rostered.endAt,
-            }
-          : null,
-        needsDecision: record.needsDecision,
-        notWorked: record.notWorked,
-        added: record.added,
-      })),
-    // What was decided only: no reasons, no who decided
-    decisions: entries
-      .flatMap((entry) => entry.decisions)
-      .map((decision) => ({ timeId: decision.timeId, kind: decision.kind, choice: decision.choice, finishAt: decision.finishAt })),
+    records: payRecordsOf(entries),
+    decisions: payDecisionsOf(entries),
   });
 });

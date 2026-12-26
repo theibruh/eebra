@@ -6,6 +6,11 @@ process.env.EEBRA_TABLE_NAME = "eebra-test-table";
 process.env.USER_POOL_ID = "ap-southeast-2_TESTPOOL";
 process.env.USER_POOL_CLIENT_ID = "testclientid";
 process.env.AWS_REGION = "ap-southeast-2";
+// Xero is switched on for the tests, with made up keys and a pretend Xero, so the sweeps reach its routes too
+process.env.XERO_CLIENT_ID = "TESTXEROID";
+process.env.XERO_CLIENT_SECRET = "TESTXEROSECRET";
+process.env.XERO_RETURN_URL = "http://localhost:5173/xero/return";
+process.env.XERO_TOKEN_KEY = Buffer.alloc(32, 7).toString("base64");
 
 import { localMomentIn } from "@eebra/core/kiosk";
 import { randomUUID } from "node:crypto";
@@ -18,9 +23,12 @@ import { CognitoJwtVerifier } from "aws-jwt-verify";
 import { ulid } from "ulid";
 import { FakeDynamo } from "./fakes/fake-dynamo.ts";
 import { FakeCognito } from "./fakes/fake-cognito.ts";
+import { FakeXero } from "./fakes/xero.ts";
 
 export const dynamo = new FakeDynamo();
 export const cognito = new FakeCognito();
+export const xero = new FakeXero();
+xero.install();
 
 type SendFunction = (command: never) => Promise<unknown>;
 (DynamoDBDocumentClient.prototype as unknown as { send: SendFunction }).send = ((command: never) =>
@@ -74,6 +82,7 @@ export async function stopServer(): Promise<void> {
 export function resetWorld(): void {
   dynamo.reset();
   cognito.reset();
+  xero.reset();
   takeErrors();
 }
 
