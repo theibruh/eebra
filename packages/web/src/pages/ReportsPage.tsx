@@ -293,7 +293,7 @@ export function ReportsPage() {
               )}
               {period.stillInNotCounted > 0 && (
                 <p className="bannerNotice">
-                  {period.stillInNotCounted === 1 ? "1 person is still clocked in with no rostered shift and costs" : `${period.stillInNotCounted} people are still clocked in with no rostered shift and cost`} nothing here yet.
+                  {period.stillInNotCounted === 1 ? "1 person is" : `${period.stillInNotCounted} people are`} still clocked in with no rostered shift, so they aren't in the clocked cost yet.
                 </p>
               )}
               {period.waitingRecords > 0 && (
@@ -305,8 +305,10 @@ export function ReportsPage() {
 
               {people.length === 0 ? (
                 <section className="readCard">
-                  <h2 className="cardTitle">Nothing to cost</h2>
-                  <p>Nobody is rostered or clocked in for {mode === "week" ? "this week" : "this month"}.</p>
+                  <h2 className="cardTitle">{period.stillInNotCounted + period.waitingRecords > 0 ? "Nothing to cost yet" : "Nothing to cost"}</h2>
+                  <p>
+                    Nobody is rostered{period.stillInNotCounted + period.waitingRecords > 0 ? "" : " or clocked in"} for {mode === "week" ? "this week" : "this month"}.
+                  </p>
                 </section>
               ) : (
                 <div className="storeTableScroller">
