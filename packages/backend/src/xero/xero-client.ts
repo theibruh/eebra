@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import {
   readXeroCalendars,
   readXeroPayItems,
@@ -30,6 +31,8 @@ export type XeroTrouble =
   | { kind: "busy"; seconds: number; day: boolean }
   // The sign in no longer works, or was taken back in Xero
   | { kind: "access" }
+  // The sign in works, but this login may not see this business's payroll
+  | { kind: "noPayroll" }
   // Xero answered and said no, in its own words
   | { kind: "refused"; words: string }
   // No answer, or one that doesn't say. Whether Xero did it isn't known.
@@ -53,6 +56,16 @@ export function useFakeXero(fake: Fetch, fakeLogin = XERO_LOGIN): void {
   loginPage = fakeLogin;
 }
 
+// One request to Eebra may take 20 seconds, whatever Xero does. Every call inside work gets only the time that is left, and
+// one there is no time for isn't made at all. leaveMs: what a call must have, so a token swap is never cut off half way.
+const deadline = new AsyncLocalStorage<number>();
+export const finishBy = <Result>(until: number, work: () => Promise<Result>): Promise<Result> => deadline.run(until, work);
+function timeFor(leaveMs: number): number {
+  const left = (deadline.getStore() ?? Infinity) - Date.now();
+  if (left < leaveMs) throw new XeroError({ kind: "noAnswer" });
+  return Math.min(TIMEOUT_MS, left);
+}
+
 function wordsFrom(body: unknown): string {
   if (typeof body !== "object" || body === null) return "";
   const { Message, ValidationErrors, Timesheets, detail, Detail } = body as Record<string, unknown>;
@@ -62,11 +75,12 @@ function wordsFrom(body: unknown): string {
   return typeof words === "string" ? words.replace(/\p{Cc}+/gu, " ").trim().slice(0, 300) : "";
 }
 
-async function call(url: string, init: RequestInit): Promise<unknown> {
+async function call(url: string, init: RequestInit, leaveMs = 1000): Promise<unknown> {
+  const timeout = timeFor(leaveMs);
   let reply: Response;
   let text: string;
   try {
-    reply = await ask(url, { ...init, redirect: "error", signal: AbortSignal.timeout(TIMEOUT_MS) });
+    reply = await ask(url, { ...init, redirect: "error", signal: AbortSignal.timeout(timeout) });
     text = await reply.text();
   } catch {
     throw new XeroError({ kind: "noAnswer" });
@@ -85,7 +99,9 @@ async function call(url: string, init: RequestInit): Promise<unknown> {
     // As long as Xero says. Without a time, a minute, which is how long its short limit lasts.
     throw new XeroError({ kind: "busy", seconds: Number.isFinite(seconds) && seconds > 0 ? Math.min(Math.ceil(seconds), 86_400) : 60, day: day || seconds > 3600 });
   }
-  if (reply.status === 401 || reply.status === 403) throw new XeroError({ kind: "access" });
+  if (reply.status === 401) throw new XeroError({ kind: "access" });
+  // Told apart from a business that was disconnected by throughTheDoor
+  if (reply.status === 403) throw new XeroError({ kind: "noPayroll" });
   if (reply.status >= 400 && reply.status < 500 && reply.status !== 408) throw new XeroError({ kind: "refused", words: wordsFrom(body) });
   throw new XeroError({ kind: "noAnswer" });
 }
@@ -121,7 +137,7 @@ async function tokensFor(settings: XeroSettings, fields: Record<string, string>)
       accept: "application/json",
     },
     body: new URLSearchParams(fields).toString(),
-  })) as Record<string, unknown> | null;
+  }, TIMEOUT_MS)) as Record<string, unknown> | null;
   const { access_token: access, refresh_token: refresh, expires_in: seconds } = body ?? {};
   if (typeof access !== "string" || typeof refresh !== "string") throw new XeroError({ kind: "noAnswer" });
   return { access, refresh, accessUntil: Date.now() + (typeof seconds === "number" && seconds > 0 ? seconds : 1800) * 1000 };
@@ -206,8 +222,8 @@ export async function readTimesheets(door: XeroDoor, period: XeroPeriod): Promis
     "/Timesheets?order=StartDate%20DESC",
     (body) => ({ raw: rowsOf(body.Timesheets).length, items: readXeroTimesheets(body.Timesheets) }),
     (one) => one.id,
-    // A pay period is a month at most, so anything starting this far back has ended before it
-    (soFar) => soFar.every((sheet, index) => index === 0 || soFar[index - 1]!.from >= sheet.from) && soFar[soFar.length - 1]!.from < daysBefore(period.from, 100),
+    // The pay periods Eebra sends for are a month at most, so anything starting this far back has ended before it
+    (soFar) => soFar.every((sheet, index) => index === 0 || soFar[index - 1]!.from >= sheet.from) && soFar[soFar.length - 1]!.from < daysBefore(period.from, 35),
   );
   return all.filter((sheet) => sheet.from <= period.to && sheet.to >= period.from);
 }

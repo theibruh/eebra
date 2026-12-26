@@ -167,12 +167,26 @@ describe("Xero", () => {
       const choosing = ok(await connect(id));
       if (choosing.status === "choosing") ok(await post("/choose", { tenantId: fresh.tenantId }, org.owner.token, id));
     }
-    const sixth = shop(org, "Sixth");
-    assert.equal(ok(await get("", org.owner.token, sixth)).hasRoom, false);
-    assert.equal((await post("/connect", {}, org.owner.token, sixth)).status, 409);
+    // Someone else's shop has no way to share one of these
+    const others = seedOrg();
+    const sixth = shop(others, "Sixth");
+    assert.equal(ok(await get("", others.owner.token, sixth)).hasRoom, false);
+    assert.equal((await post("/connect", {}, others.owner.token, sixth)).status, 409);
+    // Another store of ours may be paid from a business already connected, so it can try, and only a new business is refused
+    const mall = shop(org, "Mall");
+    assert.equal(ok(await get("", org.owner.token, mall)).hasRoom, true);
+    assert.equal(ok(await connect(mall)).status, "choosing");
+    assert.equal(ok(await post("/choose", { tenantId: xero.businesses[1]!.tenantId }, org.owner.token, mall)).status, "connected");
+    const extra = xero.addBusiness("One too many");
+    const last = shop(org, "Last");
+    ok(await connect(last));
+    assert.equal((await post("/choose", { tenantId: extra.tenantId }, org.owner.token, last)).status, 409);
+    assert.equal(extra.connected, false);
+    ok(await post("/disconnect", {}, org.owner.token, last));
+    assert.equal(xero.businesses.filter((one) => one.connected).length, 5);
     ok(await post("/disconnect", {}, org.owner.token, stores[2]));
     assert.equal(xero.businesses[2]!.connected, false);
-    assert.equal(ok(await get("", org.owner.token, sixth)).hasRoom, true);
+    assert.equal(ok(await get("", others.owner.token, sixth)).hasRoom, true);
   });
 
   it("two stores of one business count once, and one leaving doesn't cut off the other", async () => {
@@ -186,6 +200,106 @@ describe("Xero", () => {
     ok(await post("/disconnect", {}, org.owner.token, second));
     assert.equal(business.connected, false);
     assert.equal(ok(await post("/disconnect", {}, org.owner.token, second)).status, "none");
+  });
+
+  it("cancelling while picking lets go of every business ticked in Xero", async () => {
+    const both = [xero.addBusiness("One Pty Ltd"), xero.addBusiness("Two Pty Ltd")];
+    ok(await connect());
+    ok(await post("/disconnect"));
+    assert.deepEqual(both.map((one) => one.connected), [false, false]);
+  });
+
+  it("says to look in Xero when the sign in had ended before disconnecting", async () => {
+    await ready(["Alex Alpha"]);
+    xero.withdraw();
+    dynamo.put({ ...dynamo.get(`STORE#${storeId}`, "XERO#CONNECTION")!, accessUntil: 0 });
+    assert.equal(ok(await post("/disconnect")).endInXero, true);
+    assert.equal(ok(await get("")).status, "none");
+  });
+
+  it("two customers connecting in the same second both get in", async () => {
+    const others = seedOrg();
+    const theirs = shop(others, "Elsewhere");
+    xero.addBusiness("Shared Pty Ltd");
+    const replies = await Promise.all([connect(), connect(theirs, others.owner.token)]);
+    assert.deepEqual(replies.map((reply) => ok(reply).status), ["connected", "connected"]);
+  });
+
+  it("a login that can't see payroll is told so, not sent round to sign in again", async () => {
+    await ready(["Alex Alpha"]);
+    dynamo.put({ ...dynamo.get(`STORE#${storeId}`, "XERO#LISTS")!, readAt: "2026-01-01T00:00:00.000Z" });
+    xero.trouble(/^GET \/Employees/, { how: "noPayroll" });
+    const reply = await post("/lists");
+    assert.equal(reply.status, 409);
+    assert.equal(reply.body.xero, "noPayroll");
+    assert.equal(ok(await get("")).status, "connected");
+    // Disconnected inside Xero gives the same answer from Xero, and is told apart
+    business.connected = false;
+    assert.equal((await post("/lists")).body.xero, "reconnect");
+    assert.equal(ok(await get("")).status, "reconnect");
+  });
+
+  // ---------------------------------------------------------------- two stores, one Xero
+
+  // Alex works in both stores and both are paid from the same Xero
+  async function twoStores() {
+    const corner = await ready(["Alex Alpha"]);
+    const mall = shop(org, "Mall");
+    const alex = worker("Alex Alpha", mall);
+    worked(alex, {}, mall, addDaysTo(FROM, 2));
+    ok(await connect(mall));
+    ok(await post("/lists", {}, org.owner.token, mall));
+    const path = `/period?calendarId=${corner.calendarId}&date=${FROM}`;
+    const keys = ok(await get(path, org.owner.token, mall)).payTypes.map((one: { key: string }) => one.key);
+    ok(await call("PUT", `${base(mall)}/match`, { token: org.owner.token, body: { match: { payItems: Object.fromEntries(keys.map((key: string) => [key, business.payItems[0]!.id])), people: { [alex]: business.employees[0]!.id } }, expectUpdatedAt: null } }));
+    const state = ok(await get(path, org.owner.token, mall));
+    const sendMall = (tryAgainBefore: string | null = null) => post("/send", { calendarId: corner.calendarId, date: FROM, seen: state.seen, tryAgainBefore }, org.owner.token, mall);
+    return { ...corner, mall, sendMall };
+  }
+
+  it("someone paid from one Xero by two stores: the second store is told which one sent, never to delete it", async () => {
+    const { calendarId, seen, sendMall } = await twoStores();
+    ok(await send(calendarId, seen));
+    const second = ok(await sendMall());
+    assert.deepEqual(statesOf(second), ["failed"]);
+    assert.match(second.people[0].reason, /^Corner already sent/);
+    assert.doesNotMatch(second.people[0].reason, /delete/i);
+    assert.equal(business.timesheets.length, 1);
+  });
+
+  it("two stores sending to the same person at once: only one timesheet is ever asked for", async () => {
+    const { calendarId, seen, sendMall } = await twoStores();
+    // Both have read Xero before either writes to it
+    const real = xero.fetch.bind(xero);
+    let reading = 0;
+    let release: () => void = () => undefined;
+    const both = new Promise<void>((resolve) => (release = resolve));
+    xero.fetch = async (url, init) => {
+      const reply = await real(url, init);
+      if ((init.method ?? "GET") === "GET" && url.includes("/Timesheets")) {
+        reading += 1;
+        if (reading === 2) release();
+        await both;
+      }
+      return reply;
+    };
+    try {
+      for (const reply of await Promise.all([send(calendarId, seen), sendMall()])) ok(reply);
+    } finally {
+      xero.fetch = real;
+    }
+    assert.equal(posts(), 1);
+    assert.equal(business.timesheets.length, 1);
+  });
+
+  it("the other store may send once the first one's timesheet is gone from Xero", async () => {
+    const { calendarId, seen, sendMall } = await twoStores();
+    ok(await send(calendarId, seen));
+    const refused = ok(await sendMall());
+    business.timesheets.length = 0;
+    ok(await post("/check", { calendarId, date: FROM }));
+    dynamo.all().filter((item) => /^SENDTO/.test(String(item.PK))).forEach((item) => dynamo.put({ ...item, at: Number(item.at) - 60_000 }));
+    assert.deepEqual(statesOf(ok(await sendMall(refused.serverTime))), ["sent"]);
   });
 
   it("removing a store ends its connection", async () => {
@@ -378,6 +492,34 @@ describe("Xero", () => {
     assert.deepEqual(statesOf(reply), ["failed"]);
     assert.match(reply.people[0].reason, /already has a timesheet/);
     assert.equal(posts(), 0);
+  });
+
+  it("says so when someone was matched to the wrong person and it was fixed after sending", async () => {
+    const { calendarId, seen, staff } = await ready(["Alex Alpha", "Bo Beta"]);
+    ok(await send(calendarId, seen));
+    const before = await period(calendarId);
+    assert.deepEqual(before.people.map((one: { sentToOther: string | null }) => one.sentToOther), [null, null]);
+    await match(before.payTypes.map((one: { key: string }) => one.key), [...staff].reverse());
+    const after = await period(calendarId);
+    const alex = after.people.find((one: { staffId: string }) => one.staffId === staff[0]);
+    assert.equal(alex.sentToOther, "Alex Alpha");
+    assert.equal(posts(), 2);
+  });
+
+  it("someone Xero refused and then marked as not in Xero leaves nothing to try again", async () => {
+    const { calendarId, seen, staff } = await ready(["Alex Alpha", "Bo Beta"]);
+    business.employees[0]!.bad = "No tax file number";
+    assert.deepEqual(statesOf(ok(await send(calendarId, seen))), ["failed", "sent"]);
+    const { match: saved, matchUpdatedAt } = ok(await get(""));
+    ok(await call("PUT", `${base()}/match`, { token: org.owner.token, body: { match: { ...saved, people: { ...saved.people, [staff[0]!]: "none" } }, expectUpdatedAt: matchUpdatedAt } }));
+    assert.deepEqual(statesOf(await period(calendarId)), ["sent"]);
+  });
+
+  it("the history says how many went, not how many were meant to", async () => {
+    const { calendarId, seen } = await ready(["Alex Alpha", "Bo Beta", "Cy Gamma"]);
+    xero.trouble(/^POST \/Timesheets/, { how: "busy", seconds: 45 }, 1);
+    ok(await send(calendarId, seen));
+    assert.deepEqual(history().filter((item) => item.action === "xero.send").map((item) => /sent (\d+)/.exec(String(item.what))![1]), ["1"]);
   });
 
   it("checking shows different hours in Xero, and lets a deleted one go again", async () => {

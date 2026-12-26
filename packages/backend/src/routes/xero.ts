@@ -6,10 +6,11 @@ import { isCalendarDate } from "@eebra/core/roster-week";
 import type { StoreRecord } from "@eebra/core/types";
 import { EMPTY_XERO_MATCH, NOT_IN_XERO, XERO_ID_PATTERN, readXeroMatch, xeroPeriodOf, type XeroMatch, type XeroPeriod } from "@eebra/core/xero-timesheets";
 import { activityPut, saveTogether } from "../activity-log";
+import { listStoresEvenRemoved } from "../live-stores";
 import { readGatedStore, requireStoreAccess } from "../middleware/store-gate";
 import { readBody } from "../route-helpers";
 import { secretText, sha256, xeroSettings, type XeroSettings } from "../xero/settings";
-import { XeroError, loginAddress, readBusinesses, readLists, tokensFromCode, type XeroTrouble } from "../xero/xero-client";
+import { XeroError, finishBy, loginAddress, readBusinesses, readLists, tokensFromCode, type XeroTrouble } from "../xero/xero-client";
 import {
   connectTo,
   connectionPut,
@@ -40,6 +41,9 @@ const FULL_MESSAGE = "Eebra can't connect another Xero business right now. Conta
 const CHANGED_MESSAGE = "Something about the Xero connection just changed. Reload the page and try again";
 const NOT_CONNECTED_MESSAGE = "This store isn't connected to Xero";
 const LISTS_EVERY_MS = 10_000;
+// Eebra itself gets 20 seconds for one request, and needs a moment at the end to save how it went
+const ANSWER_WITHIN_MS = 17_000;
+const NO_PAYROLL_MESSAGE = "The Xero login that connected can't see payroll. In Xero, give that person payroll admin access, then try again";
 
 const settingsOf = (res: Response) => res.locals.xero as XeroSettings;
 const isOwner = (req: Request) => req.auth!.role === "owner";
@@ -56,6 +60,8 @@ function answerTrouble(res: Response, trouble: XeroTrouble): void {
     res.status(409).json({ error: busyWords(trouble), xero: "busy", waitSeconds: trouble.seconds, day: trouble.day });
   } else if (trouble.kind === "access") {
     res.status(409).json({ error: "Xero no longer lets Eebra in. The owner needs to connect Xero again", xero: "reconnect" });
+  } else if (trouble.kind === "noPayroll") {
+    res.status(409).json({ error: NO_PAYROLL_MESSAGE, xero: "noPayroll" });
   } else if (trouble.kind === "refused") {
     res.status(409).json({ error: trouble.words ? `Xero said: ${trouble.words}` : "Xero said no without saying why", xero: "refused" });
   } else {
@@ -68,19 +74,21 @@ const busyWords = (trouble: { day: boolean }) =>
 // Runs a route, and turns a trouble with Xero into its answer
 const withXero = (work: (req: Request, res: Response) => Promise<void>) => async (req: Request, res: Response): Promise<void> => {
   try {
-    await work(req, res);
+    await finishBy(Date.now() + ANSWER_WITHIN_MS, () => work(req, res));
   } catch (caught) {
     if (!(caught instanceof XeroError)) throw caught;
     answerTrouble(res, caught.trouble);
   }
 };
 
+const roomFor = async (store: StoreRecord) => roomForAnother((await listStoresEvenRemoved(store.orgId)).map((one) => one.storeId));
+
 async function stateFor(req: Request, res: Response) {
   const store = readGatedStore(res);
   const connection = await readConnection(store.storeId, store.orgId);
   const may = maySend(req, connection);
   const base = { available: true as const, isOwner: isOwner(req), maySend: may };
-  if (!connection) return { ...base, status: "none" as const, hasRoom: isOwner(req) ? await roomForAnother() : null };
+  if (!connection) return { ...base, status: "none" as const, hasRoom: isOwner(req) ? await roomFor(store) : null };
   const { business, status } = connection;
   const view = {
     ...base,
@@ -127,7 +135,7 @@ xeroRouter.post("/connect", ownerOnly, async (req, res) => {
     res.status(409).json({ error: "This store is already connected to Xero. Disconnect it first to use another one" });
     return;
   }
-  if (!connection?.business && !(await roomForAnother())) {
+  if (!connection?.business && !(await roomFor(store))) {
     res.status(409).json({ error: FULL_MESSAGE });
     return;
   }
@@ -161,7 +169,7 @@ xeroRouter.post(
       tokens = await tokensFromCode(settings, code, verifier);
     } catch (caught) {
       // Nothing is connected yet, so there is nothing to connect again
-      if (caught instanceof XeroError && (caught.trouble.kind === "refused" || caught.trouble.kind === "access")) {
+      if (caught instanceof XeroError && caught.trouble.kind !== "noAnswer" && caught.trouble.kind !== "busy") {
         res.status(409).json({ error: "Xero didn't accept the sign in. Press Connect Xero to try again" });
         return;
       }
@@ -209,7 +217,7 @@ async function finishWith(req: Request, res: Response, record: XeroConnectionRec
   const store = readGatedStore(res);
   const business = businesses.find((one) => one.tenantId === tenantId)!;
   const outcome = await connectTo(record, seen, business, activityPut(req.auth!, store, activityOf.xeroConnected(business.name), new Date().toISOString()));
-  if (outcome !== "changed") await endUnused(settingsOf(res), record, businesses);
+  await endUnused(settingsOf(res), record, businesses);
   if (outcome !== "connected") {
     res.status(409).json({ error: outcome === "full" ? FULL_MESSAGE : CHANGED_MESSAGE });
     return;
@@ -225,8 +233,8 @@ xeroRouter.post(
     const store = readGatedStore(res);
     const connection = await readConnection(store.storeId, store.orgId);
     // Pressed twice: already done
-    if (connection) await disconnect(settingsOf(res), connection, activityPut(req.auth!, store, activityOf.xeroDisconnected(connection.business?.name ?? "that was being picked"), new Date().toISOString()));
-    res.json(await stateFor(req, res));
+    const done = connection && (await disconnect(settingsOf(res), connection, activityPut(req.auth!, store, activityOf.xeroDisconnected(connection.business?.name ?? "that was being picked"), new Date().toISOString())));
+    res.json({ ...(await stateFor(req, res)), ...(done?.endInXero ? { endInXero: true } : {}) });
   }),
 );
 
@@ -434,24 +442,23 @@ xeroRouter.post(
       tryAgainBefore,
       byEmail: req.auth!.email,
       startedAt,
-      onFirst: (people) => {
+      onDone: ({ sent, notConfirmed }) => {
         const at = new Date().toISOString();
-        const hours = Math.round(people.reduce((sum, person) => sum + person.hours, 0) * 100) / 100;
-        return saveTogether([activityPut(req.auth!, store, activityOf.xeroSending(state.period, people.length, hours, tryAgainBefore !== null, at), at)]);
+        const hours = Math.round(sent.reduce((sum, person) => sum + person.hours, 0) * 100) / 100;
+        return saveTogether([
+          ...(sent.length > 0 ? [activityPut(req.auth!, store, activityOf.xeroSending(state.period, sent.length, hours, tryAgainBefore !== null, at), at)] : []),
+          ...(notConfirmed.length > 0 ? [activityPut(req.auth!, store, activityOf.xeroNotSent(state.period, notConfirmed.map((staffId) => names.get(staffId) ?? "someone"), at), at)] : []),
+        ]);
       },
     });
-    if (batch.notConfirmed.length > 0) {
-      const at = new Date().toISOString();
-      await saveTogether([activityPut(req.auth!, store, activityOf.xeroNotSent(state.period, batch.notConfirmed.map((staffId) => names.get(staffId) ?? "someone"), at), at)]);
-    }
-    if (batch.trouble && batch.trouble.kind !== "busy" && batch.tried.length === 0) {
+    if (batch.trouble && batch.trouble.kind !== "busy" && !batch.tried) {
       answerTrouble(res, batch.trouble);
       return;
     }
     res.json({
       ...periodView(req, asked, tryAgainBefore),
       someoneElse: batch.someoneElse,
-      ...(batch.trouble ? { trouble: batch.trouble.kind, busySeconds: batch.trouble.kind === "busy" ? batch.trouble.seconds : 0, busyDay: batch.trouble.kind === "busy" && batch.trouble.day } : {}),
+      ...(batch.trouble ? { trouble: batch.trouble.kind, ...(batch.trouble.kind === "noPayroll" ? { troubleWords: NO_PAYROLL_MESSAGE } : {}), busySeconds: batch.trouble.kind === "busy" ? batch.trouble.seconds : 0, busyDay: batch.trouble.kind === "busy" && batch.trouble.day } : {}),
     });
   }),
 );

@@ -1,5 +1,5 @@
 import { ConditionalCheckFailedException, DynamoDBClient } from "@aws-sdk/client-dynamodb";
-import { DynamoDBDocumentClient, PutCommand } from "@aws-sdk/lib-dynamodb";
+import { DynamoDBDocumentClient, GetCommand, PutCommand } from "@aws-sdk/lib-dynamodb";
 import { queryAllPages } from "./query-pages";
 
 // What was sent to a payroll product, one item for each person and pay period, whatever the product is. Nothing here knows
@@ -104,3 +104,68 @@ export async function saveSendRecord<Lines>(record: SendRecord<Lines>, change: S
 }
 
 export const claimEnd = () => Date.now() + CLAIM_MS;
+
+// ---------------------------------------------------------------- one sender for each person over there
+
+// Two stores can be paid from the same business in that product, and someone can work in both. So before a timesheet goes to
+// a person there, who sends it is written down once for everybody: PK SENDTO#<product>#<accountId>, SK <theirId>#<from>.
+// It never needs clearing: it only counts while the sender's own item (above) says the timesheet went, is going, or may have.
+interface SenderRecord {
+  PK: string;
+  SK: string;
+  orgId: string;
+  storeId: string;
+  storeName: string;
+  staffId: string;
+  at: number;
+}
+
+export interface Sender {
+  orgId: string;
+  storeId: string;
+  storeName: string;
+  staffId: string;
+}
+
+// mine: this store may send for this person. busy: someone else is starting right now. Otherwise who already did.
+export type SenderAnswer = "mine" | "busy" | Sender;
+
+const senderKey = (record: Pick<SendRecord<unknown>, "from">, product: string, accountId: string, theirId: string) => ({ PK: `SENDTO#${product}#${accountId}`, SK: `${theirId.toLowerCase()}#${record.from}` });
+
+async function readSender(product: string, accountId: string, theirId: string, from: string): Promise<{ saved: SenderRecord | undefined; counts: boolean }> {
+  const saved = (await sendDocClient.send(new GetCommand({ TableName: sendTableName, Key: senderKey({ from }, product, accountId, theirId), ConsistentRead: true }))).Item as SenderRecord | undefined;
+  if (!saved) return { saved, counts: false };
+  const key = { PK: `STORE#${saved.storeId}`, SK: `${prefixOf(product, accountId, from)}${saved.staffId}` };
+  const theirs = (await sendDocClient.send(new GetCommand({ TableName: sendTableName, Key: key, ConsistentRead: true }))).Item as SendRecord<unknown> | undefined;
+  const went = theirs !== undefined && theirs.theirId.toLowerCase() === theirId.toLowerCase() && ["sending", "sent", "unsure"].includes(stateNow(theirs));
+  return { saved, counts: went };
+}
+
+// Who else sent this person's timesheet for the period, if anyone did
+export async function otherSender(product: string, accountId: string, theirId: string, from: string, me: Pick<Sender, "storeId" | "staffId">): Promise<Sender | null> {
+  const { saved, counts } = await readSender(product, accountId, theirId, from);
+  return saved && counts && (saved.storeId !== me.storeId || saved.staffId !== me.staffId) ? saved : null;
+}
+
+export async function claimSender(product: string, accountId: string, theirId: string, from: string, me: Sender): Promise<SenderAnswer> {
+  const { saved, counts } = await readSender(product, accountId, theirId, from);
+  if (saved && (saved.storeId !== me.storeId || saved.staffId !== me.staffId)) {
+    if (counts) return saved;
+    // Written down a moment ago, and their own item comes next
+    if (Date.now() - saved.at < CLAIM_MS) return "busy";
+  }
+  const item: SenderRecord = { ...senderKey({ from }, product, accountId, theirId), ...me, at: Math.max(Date.now(), (saved?.at ?? 0) + 1) };
+  try {
+    await sendDocClient.send(
+      new PutCommand({
+        TableName: sendTableName,
+        Item: item,
+        ...(saved ? { ConditionExpression: "#at = :seen", ExpressionAttributeNames: { "#at": "at" }, ExpressionAttributeValues: { ":seen": saved.at } } : { ConditionExpression: "attribute_not_exists(PK)" }),
+      }),
+    );
+    return "mine";
+  } catch (caught) {
+    if (caught instanceof ConditionalCheckFailedException) return "busy";
+    throw caught;
+  }
+}

@@ -3,7 +3,7 @@ import { DeleteCommand, DynamoDBDocumentClient, GetCommand, PutCommand, UpdateCo
 import { XERO_CONNECTIONS_CEILING, type XeroLists, type XeroMatch } from "@eebra/core/xero-timesheets";
 import { saveTogether, type TransactItem } from "../activity-log";
 import { seal, sha256, unseal, xeroSettings, type XeroSettings } from "./settings";
-import { XeroError, endConnection, tokensFromRefresh, type XeroBusiness, type XeroTokens } from "./xero-client";
+import { XeroError, endConnection, readBusinesses, tokensFromRefresh, type XeroBusiness, type XeroTokens } from "./xero-client";
 
 // A store's connection to Xero, in the store partition: XERO#CONNECTION (the sign in, locked), XERO#STATE (a connect under
 // way), XERO#LISTS (names, ids and pay types read from Xero) and XERO#MATCH (which is which). Xero's free plan allows five
@@ -154,12 +154,25 @@ function withoutStore(businesses: Record<string, string[]>, storeId: string): Re
   return Object.fromEntries(Object.entries(businesses).map(([id, stores]) => [id, stores.filter((one) => one !== storeId)]).filter(([, stores]) => stores!.length > 0));
 }
 
-export async function roomForAnother(): Promise<boolean> {
-  return Object.keys((await readBusinessesInUse())?.businesses ?? {}).length < XERO_CONNECTIONS_CEILING;
+// storeIds: the stores of the business asking. With one of them connected, another can use the same Xero business without
+// taking a place, so they may try. Which one they pick is only known afterwards, and connectTo has the last word.
+export async function roomForAnother(storeIds: readonly string[]): Promise<boolean> {
+  const inUse = Object.values((await readBusinessesInUse())?.businesses ?? {});
+  return inUse.length < XERO_CONNECTIONS_CEILING || inUse.some((stores) => stores.some((storeId) => storeIds.includes(storeId)));
 }
 
 // Saves a connection to one business together with its place among the five. "full" when there is none.
 export async function connectTo(record: XeroConnectionRecord, seen: number | null, business: XeroBusiness, activity: TransactItem): Promise<"connected" | "full" | "changed"> {
+  // The list is shared by every customer, so two of them connecting in the same second only means looking again
+  for (let look = 0; ; look += 1) {
+    const outcome = await tryConnect(record, seen, business, activity);
+    if (outcome !== "busy") return outcome;
+    if (look === 5) return "changed";
+    await wait(50 + Math.random() * 150);
+  }
+}
+
+async function tryConnect(record: XeroConnectionRecord, seen: number | null, business: XeroBusiness, activity: TransactItem): Promise<"connected" | "full" | "changed" | "busy"> {
   const saved = await readBusinessesInUse();
   const others = withoutStore(saved?.businesses ?? {}, record.storeId);
   const inUse = Object.keys(others).length;
@@ -172,8 +185,9 @@ export async function connectTo(record: XeroConnectionRecord, seen: number | nul
   try {
     await saveTogether([connectionPut({ ...record, status: "connected", business, choices: [], connectedAt: new Date().toISOString() }, seen), businessesPut(saved, businesses), activity]);
   } catch (caught) {
-    if (caught instanceof TransactionCanceledException) return "changed";
-    throw caught;
+    if (!(caught instanceof TransactionCanceledException)) throw caught;
+    const connectionMoved = caught.CancellationReasons?.[0]?.Code === "ConditionalCheckFailed";
+    return connectionMoved ? "changed" : "busy";
   }
   if (Object.keys(businesses).length === XERO_CONNECTIONS_CEILING) console.warn(`Xero: ${XERO_CONNECTIONS_CEILING} of ${XERO_CONNECTIONS_CEILING} free connections are now in use. The next business will be refused.`);
   return "connected";
@@ -195,19 +209,24 @@ export async function endUnused(settings: XeroSettings, record: XeroConnectionRe
 }
 
 // Ends the connection: at Xero first, when no other store of ours uses that business, then here. What was matched and
-// sent stays. force: forget it here even if Xero can't be reached, for a store that is being deleted.
-export async function disconnect(settings: XeroSettings | null, record: XeroConnectionRecord, activity: TransactItem | null, force = false): Promise<void> {
+// sent stays. force: forget it here even if Xero can't be reached, for a store that is being deleted. The answer says
+// whether Xero may still list Eebra as connected, which only the owner can end when the sign in no longer works.
+export async function disconnect(settings: XeroSettings | null, record: XeroConnectionRecord, activity: TransactItem | null, force = false): Promise<{ endInXero: boolean }> {
   const saved = await readBusinessesInUse();
-  const shared = record.business !== null && (saved?.businesses[record.business.tenantId] ?? []).some((storeId) => storeId !== record.storeId);
-  if (settings && record.business && !shared) {
+  let endInXero = false;
+  // Still picking: every business ticked in Xero's sign in is connected there already
+  const ending = (record.business ? [record.business] : record.choices).filter(({ tenantId }) => !(saved?.businesses[tenantId] ?? []).some((storeId) => storeId !== record.storeId));
+  if (settings && ending.length > 0) {
     try {
       const { access } = await openDoor(settings, record);
-      await endConnection(access, record.business.connectionId);
+      for (const business of ending.slice(0, 10)) await endConnection(access, business.connectionId);
     } catch (caught) {
       if (!(caught instanceof XeroError)) throw caught;
-      // No access: Xero ended it already. Otherwise it would go on counting as one of the five.
-      if (caught.trouble.kind !== "access" && !force) throw caught;
-      if (caught.trouble.kind !== "access") console.error("Xero: a connection was forgotten here and may still be open in Xero");
+      // The sign in no longer works: most often Eebra was disconnected inside Xero. It can also have run out, and then
+      // Xero goes on counting it as one of the five until the owner ends it there.
+      endInXero = caught.trouble.kind === "access" || caught.trouble.kind === "noPayroll";
+      if (!endInXero && !force) throw caught;
+      console.warn("Xero: a connection was forgotten here and may still be open in Xero");
     }
   }
   const left = withoutStore(saved?.businesses ?? {}, record.storeId);
@@ -217,6 +236,7 @@ export async function disconnect(settings: XeroSettings | null, record: XeroConn
     ...(saved ? [businessesPut(saved, left)] : []),
     ...(activity ? [activity] : []),
   ]);
+  return { endInXero };
 }
 
 // ---------------------------------------------------------------- a working sign in
@@ -290,7 +310,7 @@ async function swapTokens(settings: XeroSettings, record: XeroConnectionRecord, 
   try {
     tokens = await tokensFromRefresh(settings, refresh);
   } catch (caught) {
-    if (caught instanceof XeroError && (caught.trouble.kind === "refused" || caught.trouble.kind === "access")) {
+    if (caught instanceof XeroError && caught.trouble.kind !== "noAnswer" && caught.trouble.kind !== "busy") {
       await markReconnect(record);
       throw new XeroError({ kind: "access" });
     }
@@ -324,6 +344,12 @@ export async function throughTheDoor<Result>(settings: XeroSettings, session: { 
     try {
       return await work({ access: first.access, tenantId });
     } catch (caught) {
+      if (caught instanceof XeroError && caught.trouble.kind === "noPayroll") {
+        // Xero says this both for a login that may not see payroll and for a business that disconnected Eebra
+        if ((await readBusinesses(first.access)).some((one) => one.tenantId === tenantId)) throw caught;
+        await markReconnect(first.record);
+        throw new XeroError({ kind: "access" });
+      }
       if (!(caught instanceof XeroError) || caught.trouble.kind !== "access") throw caught;
       const second = await openDoor(settings, first.record, first.access);
       session.record = second.record;

@@ -16,6 +16,7 @@ export type Trouble =
   | { how: "lostBefore" }
   | { how: "serverError" }
   | { how: "denied" }
+  | { how: "noPayroll" }
   | { how: "slow"; ms: number };
 
 export interface FakeTimesheet {
@@ -126,6 +127,7 @@ export class FakeXero {
       if (trouble.how === "lostBefore") throw new TypeError("fetch failed");
       if (trouble.how === "serverError") return answer(503, { Message: "The service is down" });
       if (trouble.how === "denied") return answer(401, { Detail: "TokenExpired" });
+      if (trouble.how === "noPayroll") return answer(403, { Detail: "AuthorizationUnsuccessful" });
       if (trouble.how === "slow") {
         await new Promise((resolve, reject) => {
           const timer = setTimeout(resolve, trouble.ms);

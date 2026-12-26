@@ -1,6 +1,6 @@
 import type { StoreRecord } from "@eebra/core/types";
 import { EMPTY_XERO_MATCH, hoursOf, sameLines, timesheetInTheWay, xeroPreview, type XeroDraft, type XeroLine, type XeroPeriod, type XeroPreview, type XeroSendState, type XeroTimesheetView } from "@eebra/core/xero-timesheets";
-import { claimEnd, newSendRecord, readSendRecords, saveSendRecord, stateNow, type SendChange, type SendRecord } from "../send-records";
+import { claimEnd, claimSender, newSendRecord, otherSender, readSendRecords, saveSendRecord, stateNow, type SendChange, type Sender, type SendRecord } from "../send-records";
 import { readWorkedHours, type WorkedHours } from "../worked-hours";
 import { sha256, type XeroSettings } from "./settings";
 import { XeroError, readTimesheets, sendTimesheet, type XeroTrouble } from "./xero-client";
@@ -16,6 +16,12 @@ const START_NOTHING_AFTER_MS = 9000;
 
 export const ALREADY_THERE = "Xero already has a timesheet for them in this pay period that Eebra didn't make, so nothing was sent. Add the hours there, or delete it in Xero and try again.";
 const GONE_WORDS = "Their timesheet isn't in Xero any more. Send it again if it was deleted by mistake.";
+// The person's one timesheet went from somewhere else in Eebra. Deleting it would lose those hours, so that is never the advice.
+function sentElsewhere(sender: Sender, me: { orgId: string; storeId: string }, nameOf: (staffId: string) => string): string {
+  const who =
+    sender.orgId !== me.orgId ? "Another Eebra account already sent" : sender.storeId !== me.storeId ? `${sender.storeName} already sent` : `Eebra already sent ${nameOf(sender.staffId)}'s hours to`;
+  return `${who} this person's timesheet in Xero for this pay period, and Xero takes one each. ${sender.storeId === me.storeId ? "Check who is matched to who under Match names." : "Add these hours to that timesheet in Xero."}`;
+}
 const NO_REASON = "Xero said no without saying why. Check this person and their pay items in Xero.";
 
 export interface PeriodState {
@@ -23,6 +29,8 @@ export interface PeriodState {
   preview: XeroPreview;
   worked: WorkedHours;
   records: Map<string, SendRecord<XeroLine[]>>;
+  // The names in Xero, by employee id
+  theirNames: Map<string, string>;
   // Changes when the hours, the matching or the pay items do, so nobody sends something other than what they looked at
   seen: string;
 }
@@ -30,7 +38,8 @@ export interface PeriodState {
 export async function readPeriod(store: StoreRecord, tenantId: string, lists: XeroListsRecord, calendarId: string, period: XeroPeriod): Promise<PeriodState> {
   const [worked, match, records] = await Promise.all([readWorkedHours(store, period), readSavedMatch(store.storeId), readSendRecords<XeroLine[]>(store.storeId, PRODUCT, tenantId, period.from)]);
   const preview = xeroPreview({ exported: worked.exported, match: match ?? EMPTY_XERO_MATCH, lists, calendarId, period });
-  return { period, preview, worked, records, seen: sha256(JSON.stringify([tenantId, calendarId, period, preview.drafts])) };
+  const theirNames = new Map(lists.people.map((person) => [person.id.toLowerCase(), person.name]));
+  return { period, preview, worked, records, theirNames, seen: sha256(JSON.stringify([tenantId, calendarId, period, preview.drafts])) };
 }
 
 export interface PersonSend {
@@ -43,6 +52,10 @@ export interface PersonSend {
   xeroHours: number | null;
   // Someone corrected their hours after they were sent. Nothing in Xero is changed for it.
   changedSince: boolean;
+  // It went to someone in Xero they aren't matched to any more: who that was
+  sentToOther: string | null;
+  // Nothing to send for them now, so there is nothing to try again
+  nothingToSend: boolean;
   reason: string | null;
   at: string | null;
   byEmail: string | null;
@@ -50,7 +63,7 @@ export interface PersonSend {
 
 export function peopleOf(state: PeriodState): PersonSend[] {
   const drafts = new Map(state.preview.drafts.map((draft) => [draft.staffId, draft]));
-  return [...new Set([...drafts.keys(), ...[...state.records.values()].filter((record) => record.status !== "waiting").map((record) => record.staffId)])].map((staffId) => {
+  return [...new Set([...drafts.keys(), ...[...state.records.values()].filter((record) => record.status !== "waiting" && record.status !== "failed").map((record) => record.staffId)])].map((staffId) => {
     const record = state.records.get(staffId);
     const draft = drafts.get(staffId);
     const now = record ? stateNow(record) : "waiting";
@@ -62,6 +75,8 @@ export function peopleOf(state: PeriodState): PersonSend[] {
       sentHours: sent ? record!.hours : null,
       xeroHours: sent ? record!.theirHours : null,
       changedSince: sent && !sameLines(draft?.lines ?? [], record!.lines),
+      sentToOther: (sent || now === "unsure") && draft && draft.employeeId.toLowerCase() !== record!.theirId.toLowerCase() ? (state.theirNames.get(record!.theirId.toLowerCase()) ?? "someone no longer in Xero") : null,
+      nothingToSend: !draft,
       reason: now === "failed" ? record!.reason : null,
       at: record && now !== "waiting" ? record.at : null,
       byEmail: record && now !== "waiting" ? record.byEmail : null,
@@ -70,8 +85,9 @@ export function peopleOf(state: PeriodState): PersonSend[] {
 }
 
 export interface SendBatch {
-  // Tried in this request, for the history
-  tried: { staffId: string; hours: number }[];
+  // Whether anything was asked of Xero for anyone, and who it confirmed
+  tried: boolean;
+  sent: { staffId: string; hours: number }[];
   notConfirmed: string[];
   // Someone else is sending some of these right now
   someoneElse: boolean;
@@ -88,14 +104,15 @@ export async function sendNext(input: {
   tryAgainBefore: string | null;
   byEmail: string;
   startedAt: number;
-  // Called once, before the first call that writes to Xero
-  onFirst: (people: { staffId: string; hours: number }[]) => Promise<void>;
+  // Always called at the end when something went or wasn't confirmed, also when something here broke, for the history
+  onDone: (batch: SendBatch) => Promise<void>;
 }): Promise<SendBatch> {
   const { settings, store, state, tryAgainBefore, byEmail, startedAt } = input;
   const { period, records } = state;
   const session = { record: input.connection };
+  const nameOf = (staffId: string) => state.worked.staff.find((person) => person.staffId === staffId)?.fullName ?? "someone";
   const tenantId = input.connection.business!.tenantId;
-  const batch: SendBatch = { tried: [], notConfirmed: [], someoneElse: false, trouble: null };
+  const batch: SendBatch = { tried: false, sent: [], notConfirmed: [], someoneElse: false, trouble: null };
   const due = state.preview.drafts.filter((draft) => {
     const record = records.get(draft.staffId);
     if (!record) return true;
@@ -116,13 +133,16 @@ export async function sendNext(input: {
         batch.someoneElse = true;
         continue;
       }
-      if (outcome !== "sent") batch.notConfirmed.push(draft.staffId);
+      if (outcome === "sent") batch.sent.push({ staffId: draft.staffId, hours: records.get(draft.staffId)!.hours });
+      else batch.notConfirmed.push(draft.staffId);
       // Xero may be down. The next request starts by reading from it, so nobody else ends up not sure.
       if (outcome === "unsure") break;
     }
   } catch (caught) {
     if (!(caught instanceof XeroError)) throw caught;
     batch.trouble = caught.trouble;
+  } finally {
+    if (batch.sent.length + batch.notConfirmed.length > 0) await input.onDone(batch);
   }
   return batch;
 
@@ -141,14 +161,18 @@ export async function sendNext(input: {
       if (wasUnsure && present.employeeId.toLowerCase() === was.theirId.toLowerCase() && sameLines(present.lines, was.lines)) {
         return (await keep(was, { status: "sent", sentId: present.id, theirHours: hoursOf(present.lines), reason: null, claimUntil: 0 })) ? "sent" : "taken";
       }
-      return (await keep(start, { status: "failed", reason: ALREADY_THERE, claimUntil: 0, byEmail })) ? "failed" : "taken";
+      const sender = await otherSender(PRODUCT, tenantId, present.employeeId, period.from, { storeId: store.storeId, staffId: draft.staffId });
+      return (await keep(start, { status: "failed", reason: sender ? sentElsewhere(sender, store, nameOf) : ALREADY_THERE, claimUntil: 0, byEmail })) ? "failed" : "taken";
     }
+    // Xero was read a moment ago. This is what keeps another store from sending to the same person in between.
+    const sender = await claimSender(PRODUCT, tenantId, draft.employeeId, period.from, { orgId: store.orgId, storeId: store.storeId, storeName: store.name, staffId: draft.staffId });
+    if (sender === "busy") return "taken";
+    if (sender !== "mine") return (await keep(start, { status: "failed", reason: sentElsewhere(sender, store, nameOf), claimUntil: 0, byEmail })) ? "failed" : "taken";
     // Unsure and not there: it never arrived. The same thing under the same key can't be saved twice even if it is only slow.
     const attempt = was?.status === "failed" ? was.attempt + 1 : start.attempt;
     const claimed = await keep(start, { status: "sending", theirId: draft.employeeId, lines: draft.lines, hours: draft.hours, to: period.to, reason: null, attempt, claimUntil: claimEnd(), byEmail });
     if (!claimed) return "taken";
-    if (batch.tried.length === 0) await input.onFirst(next.filter((one) => !timesheetInTheWay(there, one.employeeId, period)).map(({ staffId, hours }) => ({ staffId, hours })));
-    batch.tried.push({ staffId: draft.staffId, hours: draft.hours });
+    batch.tried = true;
     const key = `${sha256(JSON.stringify([store.storeId, tenantId, draft.employeeId, period, draft.lines]))}-${attempt}`;
     try {
       const saved = await throughTheDoor(settings, session, (door) => sendTimesheet(door, { employeeId: draft.employeeId, period, lines: draft.lines }, key));
