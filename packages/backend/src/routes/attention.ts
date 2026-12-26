@@ -219,7 +219,14 @@ async function loadStore(store: StoreRecord, today: string, withSetup: boolean, 
       shortNoticeCount: waitingAvailability.filter((item) => item.shortNotice).length,
     },
     pendingClockDecisions: [...waitingClockNotes, ...forgotten].filter((item) => callerDecides({ staffId: item.staffId })).length,
-    pendingShiftAsks: offers.filter((offer) => offer.status === "open" && offer.asks.length > 0 && !offerStarted({ date: offer.date, startTime: offer.shift.startTime }, storeNow(store)) && (offer.owner === null || callerDecides({ staffId: offer.owner.staffId }))).length,
+    pendingShiftAsks: offers.filter(
+      (offer) =>
+        offer.status === "open" &&
+        !offerStarted({ date: offer.date, startTime: offer.shift.startTime }, storeNow(store)) &&
+        (offer.owner === null || callerDecides({ staffId: offer.owner.staffId })) &&
+        // Someone deleted since can't be given it, and the caller can't give it to themselves
+        offer.asks.some((ask) => staffItems.some((member) => member.staffId === ask.staffId) && callerDecides({ staffId: ask.staffId })),
+    ).length,
     hasKiosk: kiosks.some((kiosk) => !kiosk.revokedAt),
   };
 }

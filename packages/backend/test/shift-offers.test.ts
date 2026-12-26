@@ -143,7 +143,10 @@ describe("open shifts and shift offers", () => {
     assert.deepEqual((await mine(kimIn)).offers, []);
     const refused = await answer(kimIn, sam);
     assert.equal(refused.status, 409);
-    assert.match(refused.body.error, /You have a shift that day already/);
+    // Nobody told Kim about that shift yet, so this doesn't either
+    assert.match(refused.body.error, /^You can't be given this one/);
+    await publish();
+    assert.match((await answer(kimIn, sam)).body.error, /You have a shift that day already/);
     dynamo.put({ PK: `STORE#${storeId}`, SK: `REQUEST#${date}#${ulid()}`, orgId: org.orgId, storeId, staffId: lee, requestId: ulid(), kind: "annualLeave", startDate: date, endDate: date, status: "approved", shortNotice: false });
     assert.deepEqual((await mine(leeIn)).offers, []);
     assert.equal((await answer(leeIn, sam)).status, 409);
@@ -159,7 +162,7 @@ describe("open shifts and shift offers", () => {
     const [open] = await list();
     assert.equal(open.asks[0].block, "Kim Beta has a shift that day already");
     assert.equal((await approve(sam, kim, open.version)).status, 409);
-    assert.match((await mine(kimIn)).offers[0].block, /^You have a shift/);
+    assert.match((await mine(kimIn)).offers[0].block, /^You can't be given this one/);
   });
 
   it("an offer to one person stays between them, and they can say no", async () => {
@@ -193,10 +196,87 @@ describe("open shifts and shift offers", () => {
     assert.equal((await approve(sam, kim, open.version)).status, 409);
     assert.equal((await answer(leeIn, sam)).status, 409);
     assert.ok(cell(sam));
-    // Sick after offering: nothing to move either
     assert.equal((await close(sam, open.version)).status, 204);
     assert.equal((await mine(kimIn)).offers[0].state, "closed");
     assert.equal((await offer()).status, 409);
+  });
+
+  it("refuses once its own person is marked sick", async () => {
+    await rosterSam();
+    await offer();
+    await answer(kimIn, sam);
+    const sick = await call("PATCH", cellPath(sam), { token: owner, body: { updatedAt: cell(sam)!.updatedAt, absence: { reason: "sick", note: null, paidLeave: false } } });
+    assert.equal(sick.status, 200, sick.text);
+    const [open] = await list();
+    assert.equal(open.changed, true);
+    assert.equal((await approve(sam, kim, open.version)).status, 409);
+  });
+
+  it("a cover shift given away still covers for the person who is away", async () => {
+    await roster(lee);
+    await call("PATCH", cellPath(lee), { token: owner, body: { updatedAt: cell(lee)!.updatedAt, absence: { reason: "sick", note: null, paidLeave: false } } });
+    assert.equal((await roster(sam, date, { coversStaffId: lee })).status, 200);
+    await publish();
+    assert.equal((await offer()).status, 201);
+    await answer(kimIn, sam);
+    assert.equal((await approve(sam, kim, (await list())[0].version)).status, 200);
+    assert.equal(cell(kim)?.coversStaffId, lee);
+  });
+
+  it("stops saying someone has a shift once it was passed on or cleared", async () => {
+    await rosterSam();
+    await offer();
+    await answer(kimIn, sam);
+    await approve(sam, kim, (await list())[0].version);
+    assert.equal((await mine(kimIn)).offers[0].state, "yours");
+    assert.equal((await offer(null, kimIn)).status, 201);
+    await answer(leeIn, kim);
+    await approve(kim, lee, (await list()).find((one: any) => one.offerId === kim).version);
+    assert.deepEqual((await mine(kimIn)).offers, []);
+    assert.equal((await mine(leeIn)).offers.find((one: any) => one.offerId === kim).state, "yours");
+    await call("DELETE", cellPath(lee), { token: owner });
+    await publish();
+    assert.deepEqual((await mine(leeIn)).offers, []);
+  });
+
+  it("someone deleted after asking stops counting, and can't be given it", async () => {
+    const offerId = await leaveOpen();
+    await answer(kimIn, offerId);
+    dynamo.remove(`STORE#${storeId}`, `STAFF#${kim}`);
+    const [open] = await list();
+    assert.deepEqual(open.asks, []);
+    assert.equal((await approve(offerId, kim, open.version)).status, 409);
+    const attention = await call("GET", `/attention?today=${today()}`, { token: owner });
+    assert.equal(attention.body.stores[0].pendingShiftAsks, 0);
+  });
+
+  it("an open shift keeps the week start day where it is, and other week starts work", async () => {
+    const offerId = await leaveOpen();
+    const move = (weekStartDay: number) => call("PATCH", store(), { token: owner, body: { weekStartDay } });
+    assert.match((await move(3)).body.error, /open shifts/);
+    assert.equal((await move(1)).status, 200);
+    await close(offerId, 1);
+    assert.equal((await move(3)).status, 200);
+    const second = await leaveOpen();
+    await answer(kimIn, second);
+    assert.equal((await approve(second, kim, 2)).status, 200);
+    const wednesday = addDaysTo(date, date === addDaysTo(week, 1) ? -6 : 0);
+    assert.ok(dynamo.get(`STORE#${storeId}`, `ROSTER#${wednesday}#SHIFT#${date}#${kim}`));
+    // One left open before a change that slipped through can't land in a week nobody sees
+    const third = await leaveOpen();
+    await answer(leeIn, third);
+    dynamo.put({ ...dynamo.get(`STORE#${storeId}`, `OFFER#${date}#${third}`)!, weekStart: week });
+    assert.equal((await approve(third, lee, 2)).status, 409);
+  });
+
+  it("a night shift isn't offered to someone away the next day, or starting early then", async () => {
+    await leaveOpen({ times: { startTime: "20:00", endTime: "04:00", breaks: [] } });
+    const next = addDaysTo(date, 1);
+    dynamo.put({ PK: `STORE#${storeId}`, SK: `REQUEST#${next}#${ulid()}`, orgId: org.orgId, storeId, staffId: lee, requestId: ulid(), kind: "annualLeave", startDate: next, endDate: next, status: "approved", shortNotice: false });
+    await roster(kim, next, { times: { startTime: "03:00", endTime: "09:00", breaks: [] } });
+    assert.deepEqual((await mine(leeIn)).offers, []);
+    assert.deepEqual((await mine(kimIn)).offers, []);
+    assert.equal((await mine(samIn)).offers.length, 1);
   });
 
   it("refuses in a locked week, for a shift that has started, and for a shift nobody published", async () => {

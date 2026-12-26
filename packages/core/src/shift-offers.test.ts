@@ -61,4 +61,5 @@ test("the preview for an open shift gives the whole cost, the weekly limit and a
   assert.ok(tired.rules.length > 0);
   assert.equal(previewOffer(previewInput(), open, "GONE"), null);
   assert.equal(previewOffer(previewInput({ people: [person("P1", { classification: null })] }), open, "P1")!.extraCents, null);
+  assert.deepEqual(previewOffer(previewInput({ people: [person("P1", { classification: null })] }), open, "P1")!.notCosted, { staffId: "P1", why: "classification level not set" });
 });

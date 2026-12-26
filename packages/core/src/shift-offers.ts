@@ -132,6 +132,8 @@ export interface OfferPreviewInput extends RosterCostInput {
 export interface OfferPreview {
   // What the week's wages change by if this person gets the shift, null when someone in it can't be costed
   extraCents: number | null;
+  // Who can't be costed and why, when extraCents is null
+  notCosted: { staffId: string; why: string } | null;
   // Their paid minutes this week with the shift
   weekMinutes: number;
   // Their own weekly limit in minutes, when the shift takes them past it
@@ -154,9 +156,8 @@ export function previewOffer(
 
   const costs = [before, after].map((shifts) => costRosterWeek({ ...input, shifts }));
   const involved = offer.ownerStaffId === null ? [staffId] : [staffId, offer.ownerStaffId];
-  const costed = costs[1]!.people.find((entry) => entry.staffId === staffId)?.status === "costed";
-  const ownerCosted = offer.ownerStaffId === null || costs[0]!.people.find((entry) => entry.staffId === offer.ownerStaffId)?.status === "costed";
-  const extraCents = costed && ownerCosted ? centsOf(costs[1]!, involved) - centsOf(costs[0]!, involved) : null;
+  const notCosted = whyNotCosted(costs[1]!, staffId) ?? (offer.ownerStaffId === null ? null : whyNotCosted(costs[0]!, offer.ownerStaffId));
+  const extraCents = notCosted === null ? centsOf(costs[1]!, involved) - centsOf(costs[0]!, involved) : null;
 
   const mine = after.filter((shift) => shift.staffId === staffId && isWorkedShift(shift));
   const weekMinutes = mine
@@ -179,7 +180,16 @@ export function previewOffer(
     }
   }
   rules.sort((left, right) => Number(right.severity === "mustFix") - Number(left.severity === "mustFix"));
-  return { extraCents, weekMinutes, pastLimitMinutes: limit !== null && weekMinutes > limit ? limit : null, rules };
+  return { extraCents, notCosted, weekMinutes, pastLimitMinutes: limit !== null && weekMinutes > limit ? limit : null, rules };
+}
+
+// "classification level isn't set", or null when they are costed
+function whyNotCosted(cost: ReturnType<typeof costRosterWeek>, staffId: string): OfferPreview["notCosted"] {
+  const entry = cost.people.find((one) => one.staffId === staffId);
+  if (entry?.status === "costed") return null;
+  if (entry?.status === "notCosted") return { staffId, why: entry.reason };
+  if (entry?.status === "missing") return { staffId, why: `${entry.missing.join(" and ")} not set` };
+  return { staffId, why: "something in their pay details doesn't add up" };
 }
 
 function centsOf(cost: ReturnType<typeof costRosterWeek>, staffIds: readonly string[]): number {

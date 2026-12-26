@@ -22,6 +22,7 @@ import { ADMIN_GONE_REFUSAL, OWN_ITEM_REFUSAL, activityPut, adminAccessCheck, ad
 import { readGatedStore, requireStoreAccess } from "../middleware/store-gate";
 import { ID_PATTERN, readBody, readParam } from "../route-helpers";
 import { blockFor, changedMeanwhile, offerPut, readOffer, readOffersFrom, readPerson, readTeam, storeNow, type WeekAround } from "../shift-offer-store";
+import { coveredShiftCheck } from "./roster-shifts";
 import { DEFAULT_WEEK_START_DAY, LOCKED_MESSAGE, NOT_LOCKED, headerTouch, readWeekAndAround, rosterDocClient, rosterHeaderKey, rosterShiftKey, rosterTableName } from "./roster-store";
 
 // The manager's side of open shifts and shift offers: see who asked, leave a shift open, give it to someone, or close it.
@@ -286,7 +287,12 @@ shiftOffersRouter.post("/:date/:offerId/approve", async (req, res) => {
     return;
   }
   // Nobody gives themselves a shift, or their own shift away, without admin access
-  const involved = [staffId, ...(offer.owner ? [offer.owner.staffId] : [])].map((one) => ownItemRuling(auth, { storeId: store.storeId, staffId: one }));
+  const ask = offer.asks.find((one) => one.staffId === staffId);
+  // Counted by the login that asked too, in case their Staff entry was unlinked since
+  const involved = [
+    ownItemRuling(auth, { storeId: store.storeId, staffId, askedByUserId: ask?.userId }),
+    ...(offer.owner ? [ownItemRuling(auth, { storeId: store.storeId, staffId: offer.owner.staffId, askedByUserId: offer.owner.userId })] : []),
+  ];
   if (involved.some((ruling) => !ruling.allowed)) {
     res.status(403).json(OWN_ITEM_REFUSAL);
     return;
@@ -300,7 +306,6 @@ shiftOffersRouter.post("/:date/:offerId/approve", async (req, res) => {
     res.status(409).json({ error: OFFER_STARTED_MESSAGE });
     return;
   }
-  const ask = offer.asks.find((one) => one.staffId === staffId);
   const [person, owner, around] = await Promise.all([
     readPerson(store.storeId, staffId),
     offer.owner ? readPerson(store.storeId, offer.owner.staffId) : null,
@@ -320,6 +325,11 @@ shiftOffersRouter.post("/:date/:offerId/approve", async (req, res) => {
     res.status(409).json({ error: "The roster changed since this shift was offered, so it can't be moved. Say no to it and sort it out on the Roster" });
     return;
   }
+  // The week start day was changed since, so the shift would land in a week nobody looks at
+  if (offer.weekStart !== weekStartFor(offer.date, store.weekStartDay ?? DEFAULT_WEEK_START_DAY)) {
+    res.status(409).json({ error: "The store's week start day changed since this shift was left open. Close it and leave it open again" });
+    return;
+  }
   const block = blockFor(store, around, person, offer);
   if (block) {
     res.status(409).json({ error: `${offerBlockWords(block, person.fullName)}, so they can't take this one now` });
@@ -335,6 +345,9 @@ shiftOffersRouter.post("/:date/:offerId/approve", async (req, res) => {
   // The breaks may have moved since the shift was offered, so an offered one is copied as it is now. The note stays behind:
   // it may have been meant for its own person only.
   const source: OfferedShift = ownerShift ? { ...ownerShift, staffNote: undefined } : offer.shift;
+  // Taking over a cover shift covers for the same person, while they are still away
+  const covered = ownerShift?.coversStaffId;
+  const coversStaffId = covered && around.shifts.some((shift) => shift.date === offer.date && shift.staffId === covered && shift.absence) ? covered : undefined;
   const placed: RosterShiftRecord = {
     PK: storePartition,
     SK: rosterShiftKey(offer.weekStart, offer.date, staffId),
@@ -350,6 +363,7 @@ shiftOffersRouter.post("/:date/:offerId/approve", async (req, res) => {
     unpaidBreakMinutes: source.unpaidBreakMinutes,
     ...copiedBreaks(source),
     ...(source.staffNote ? { staffNote: source.staffNote } : {}),
+    ...(coversStaffId ? { coversStaffId } : {}),
     createdAt: at,
     updatedAt: at,
   };
@@ -359,6 +373,7 @@ shiftOffersRouter.post("/:date/:offerId/approve", async (req, res) => {
     { Put: { TableName: rosterTableName, Item: placed, ConditionExpression: "attribute_not_exists(PK)" } },
     offerPut(filled, version),
   ];
+  if (coversStaffId) items.push(coveredShiftCheck(storePartition, offer.weekStart, offer.date, coversStaffId));
   if (ownerShift) {
     items.push({
       Delete: {

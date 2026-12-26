@@ -3,7 +3,7 @@ import type { StaffRecord } from "@eebra/core/types";
 import { myRosterWeekStarts } from "@eebra/core/my-roster";
 import { isCalendarDate, weekStartFor } from "@eebra/core/roster-week";
 import { copiedBreaks } from "@eebra/core/shift-breaks";
-import { offerBlockWords, offerSortKey, offerStarted, type OfferedShift, type ShiftOfferRecord } from "@eebra/core/shift-offers";
+import { OPEN_OFFERS_CEILING, offerBlockWords, offerSortKey, offerStarted, type OfferBlock, type OfferedShift, type ShiftOfferRecord } from "@eebra/core/shift-offers";
 import { saveTogether } from "../activity-log";
 import { ASKED_TOO_MUCH_MESSAGE, askPut, askedTooMuch, readAskState } from "../ask-guard";
 import { ID_PATTERN, readBody } from "../route-helpers";
@@ -69,6 +69,13 @@ myShiftOffersRouter.get("/", async (req, res) => {
   res.json({ places: places.map((place) => place.store.storeId), offers: perStore.flatMap((one) => one.offers), mine: perStore.flatMap((one) => one.mine) });
 });
 
+// Why the caller can't have a shift, in words for them. A shift the manager hasn't published yet is never given away by it.
+function blockWords(block: OfferBlock, around: WeekAround, person: StaffRecord, date: string): string {
+  const unpublished =
+    (block.reason === "sameDay" && !around.header?.published?.shifts.some((shift) => shift.staffId === person.staffId && shift.date === date)) || block.reason === "overlap";
+  return unpublished ? "You can't be given this one. Talk to your manager" : offerBlockWords(block, null);
+}
+
 async function readMine(place: Place) {
   const { store, person } = place;
   const now = storeNow(store);
@@ -84,8 +91,8 @@ async function readMine(place: Place) {
     if (offer.status !== "open") return asked;
     return asked || ((offer.toStaffId === null || offer.toStaffId === person.staffId) && !(offer.toStaffId === person.staffId && offer.saidNo));
   });
-  const waiting = [...own, ...others].filter((offer) => offer.status === "open");
-  const weeks = await weeksOf(store.storeId, waiting);
+  const gotIt = (offer: ShiftOfferRecord) => offer.status === "filled" && offer.filledByStaffId === person.staffId;
+  const weeks = await weeksOf(store.storeId, [...own, ...others].filter((offer) => offer.status === "open" || gotIt(offer)));
   const named = [...new Set([...others.map((offer) => offer.owner?.staffId), ...own.flatMap((offer) => [offer.toStaffId, offer.filledByStaffId])].filter((id) => typeof id === "string"))];
   const names = new Map((await Promise.all(named.map((id) => readPerson(store.storeId, id)))).flatMap((found) => (found ? [[found.staffId, found.fullName] as const] : [])));
 
@@ -93,7 +100,9 @@ async function readMine(place: Place) {
     offers: others.flatMap((offer) => {
       const asked = offer.asks.some((ask) => ask.staffId === person.staffId);
       const around = weeks.get(offer.weekStart);
-      const block = around ? blockFor(store, around, person, offer) : null;
+      // Given to them, then changed, cleared or passed on again: their own shifts say what is true now
+      if (gotIt(offer) && !(around && stillHas(around, person.staffId, offer))) return [];
+      const block = offer.status === "open" && around ? blockFor(store, around, person, offer) : null;
       const stands = around ? offerStands(offer, around) && around.header?.status !== "locked" : false;
       // Shown only while they could really work it. One they asked for stays, with what happened to it.
       if (!asked && (block !== null || !stands)) return [];
@@ -110,7 +119,7 @@ async function readMine(place: Place) {
           asked,
           state,
           // Something came up since they asked
-          block: state === "open" && block ? offerBlockWords(block, null) : null,
+          block: state === "open" && block && around ? blockWords(block, around, person, offer.date) : null,
         },
       ];
     }),
@@ -124,10 +133,18 @@ async function readMine(place: Place) {
         saidNo: offer.saidNo,
         askedCount: offer.asks.length,
         filledByName: offer.filledByStaffId ? (names.get(offer.filledByStaffId) ?? "Someone") : null,
-        changed: around !== undefined && !offerStands(offer, around),
+        changed: offer.status === "open" && around !== undefined && !offerStands(offer, around),
       };
     }),
   };
+}
+
+// Whether they still hold the shift they were given, on the roster and in what staff see once that is published
+function stillHas(around: WeekAround, staffId: string, offer: ShiftOfferRecord): boolean {
+  const same = (shift: { date: string; staffId: string; startTime: string; endTime: string }) =>
+    shift.date === offer.date && shift.staffId === staffId && shift.startTime === offer.shift.startTime && shift.endTime === offer.shift.endTime;
+  // What staff see comes first, so an unpublished change isn't given away
+  return (around.header?.published?.shifts ?? around.shifts).some(same);
 }
 
 // The caller's own published shift that day, or null after a refusal was sent
@@ -219,6 +236,10 @@ myShiftOffersRouter.post("/", async (req, res) => {
   }
   if (askedTooMuch(sent)) {
     res.status(429).json({ error: ASKED_TOO_MUCH_MESSAGE });
+    return;
+  }
+  if ((await readOffersFrom(store.storeId, storeNow(store).date)).filter((offer) => offer.status === "open").length >= OPEN_OFFERS_CEILING) {
+    res.status(409).json({ error: "This store has too many shifts waiting for someone already. Talk to your manager" });
     return;
   }
   if (toStaffId !== null) {
@@ -354,7 +375,7 @@ async function answerOffer(res: Response, place: Place, date: string, offerId: s
       }
       const block = blockFor(store, around, person, offer);
       if (block) {
-        res.status(409).json({ error: `${offerBlockWords(block, null)}, so you can't ask for this one` });
+        res.status(409).json({ error: blockWords(block, around, person, date) });
         return;
       }
     }
