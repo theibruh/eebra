@@ -277,7 +277,8 @@ export function noteWords(note: Pick<ClockNoteRecord, "kind" | "fullName" | "tim
   if (note.kind === "unrostered" && note.inAt) {
     return {
       title: `${name} clocked in with no rostered shift`,
-      detail: `Clocked in ${momentWords(zone, note.inAt)}`,
+      // outAt is looked up when read, since they were still working when the note was written
+      detail: `Clocked in ${momentWords(zone, note.inAt)}${note.outAt ? `, out ${localMomentIn(zone, Date.parse(note.outAt)).date === localMomentIn(zone, Date.parse(note.inAt)).date ? timeWords(zone, note.outAt) : momentWords(zone, note.outAt)}` : ""}`,
       question: "Approve these hours?",
       hint: "Hours they worked must be paid. Choose Don't approve only if they did no work, for example they clocked in by mistake.",
       choices: [

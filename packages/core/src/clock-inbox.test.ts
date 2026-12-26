@@ -58,6 +58,11 @@ test("a late finish, a clock in with no shift, a missing clock out and a kiosk l
   assert.equal(late.question, "Pay to 6:25pm or to 5:00pm?");
   const unrostered = noteWords(note({ kind: "unrostered", rosteredStartAt: null, rosteredEndAt: null, minutes: null }));
   assert.equal(unrostered.title, "Sam clocked in with no rostered shift");
+  assert.equal(unrostered.detail, "Clocked in 8:51am Tue 22 Dec");
+  const finished = noteWords(note({ kind: "unrostered", rosteredStartAt: null, rosteredEndAt: null, minutes: null, outAt: at("2026-12-22", "16:00") }));
+  assert.equal(finished.detail, "Clocked in 8:51am Tue 22 Dec, out 4:00pm");
+  const overnight = noteWords(note({ kind: "unrostered", rosteredStartAt: null, rosteredEndAt: null, minutes: null, outAt: at("2026-12-23", "01:00") }));
+  assert.equal(overnight.detail, "Clocked in 8:51am Tue 22 Dec, out 1:00am Wed 23 Dec");
   assert.deepEqual(unrostered.choices.map((choice) => choice.choice), ["approve", "reject"]);
   const missing = noteWords(note({ kind: "missingClockOut" }));
   assert.equal(missing.title, "Sam didn't clock out");
