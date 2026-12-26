@@ -54,7 +54,7 @@ import { kioskGuard, readKiosk, type KioskContext } from "../middleware/kiosk-gu
 import { pinMatches } from "../kiosk-secrets";
 import { queryAllPages } from "../query-pages";
 import { ID_PATTERN, readBody } from "../route-helpers";
-import { readStorePins, type KioskPinRecord } from "./kiosk-pins";
+import { readStorePins } from "./kiosk-pins";
 import type { AwardCode } from "@eebra/core/awards/award-types";
 import { measureShift } from "@eebra/core/shift-math";
 import { breakLengths, inForce, lateMealBreakOf, mealBreakExtraFrom, questionsFor, shiftStartAt } from "@eebra/core/clock-corrections";

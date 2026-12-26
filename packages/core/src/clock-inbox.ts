@@ -14,7 +14,6 @@ import { breakWords, type ClockBreak, type DecisionKind } from "./clock-times.ts
 // personHeld: a person locked out of the kiosk for the day after too many wrong PINs (no decision, a new PIN fixes it)
 // lateMealBreak: the meal break came later than the award allows, so extra pay is owed (no decision, only good to know)
 export type NoteKind = DecisionKind | "personHeld" | "lateMealBreak";
-export const NOTE_KINDS: readonly NoteKind[] = ["earlyStart", "lateFinish", "unrostered", "missingClockOut", "noMealBreak", "personHeld", "lateMealBreak"];
 
 // Notes that only tell a manager something. They never wait for an answer.
 export function asksNothing(kind: NoteKind): kind is Exclude<NoteKind, DecisionKind> {

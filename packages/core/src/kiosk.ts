@@ -163,8 +163,6 @@ export function utcFromLocal(zone: StoreTimeZone, date: string, time: string): n
 // ---------------------------------------------------------------- PINs
 
 export const PIN_SHAPE = /^[0-9]{4,6}$/;
-export const PIN_MIN_LENGTH = 4;
-export const PIN_MAX_LENGTH = 6;
 
 // PINs people pick most often (keypad patterns, pairs, years), refused as well
 const COMMON_PINS = new Set(["1212", "2580", "0852", "1004", "6969", "1122", "2000", "2001", "1313", "4444", "7777", "5683", "0007", "1010", "2020", "121212", "112233", "123123", "696969", "159753"]);

@@ -1,0 +1,119 @@
+/* The box that explains a shift's tick and saves it */
+.rosterTickBox {
+  max-width: 560px;
+  padding: 12px 16px;
+  background: #ffffff;
+  border: 1px solid var(--border-cool);
+  border-radius: var(--radius-md);
+}
+
+.rosterTickHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap-sm);
+}
+
+.rosterTickTitle {
+  margin: 0;
+  font-weight: 600;
+}
+
+.rosterTickIntro {
+  margin: 4px 0 0;
+  color: var(--text-secondary);
+}
+
+.rosterTickLabel {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-sm);
+  min-height: var(--touch-min);
+  cursor: pointer;
+}
+
+.rosterTickLabel input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--teal);
+}
+
+.rosterTickResult {
+  margin: 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.rosterDayCost {
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.rosterDayCost strong {
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.rosterDayTicks {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-sm);
+  margin-top: 12px;
+}
+
+/* Cover check. Green has enough people, amber is below the minimum, red has nobody on. */
+.rosterStrip {
+  display: flex;
+  height: 8px;
+  margin-top: 6px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: #e7f1ef;
+}
+
+.rosterStripOk,
+.rosterStripShort,
+.rosterStripNone {
+  display: block;
+  height: 100%;
+}
+
+.rosterStripOk {
+  background: #7fb7b0;
+}
+
+.rosterStripShort {
+  background: #e8a33d;
+}
+
+.rosterStripNone {
+  background: var(--danger-text);
+}
+
+.rosterCoverLine {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.3;
+}
+
+.rosterCoverOk {
+  color: var(--success);
+}
+
+.rosterCoverShort {
+  color: #8a5300;
+  font-weight: 600;
+}
+
+.rosterCoverBad {
+  color: var(--danger-text);
+  font-weight: 600;
+}
+
+.rosterCoverDay {
+  font-weight: 600;
+}

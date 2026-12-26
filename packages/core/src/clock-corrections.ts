@@ -9,7 +9,7 @@ import { localMomentIn, utcFromLocal, type StoreTimeZone } from "./kiosk.ts";
 import { addDays, isCalendarDate } from "./roster-week.ts";
 import type { BreakLengths } from "./kiosk-countdown.ts";
 import { mealBreakNeededFor } from "./roster-rules.ts";
-import { formatDuration, isClockTime } from "./shift-math.ts";
+import { isClockTime } from "./shift-math.ts";
 import { readReason } from "./staff-requests.ts";
 
 // Correcting clock times. What the kiosk saved is never changed (Fair Work Regulations r.3.44: an error is corrected
@@ -574,11 +574,6 @@ export function historyLines(
     reason: one.reason,
   }));
   return [first, ...[...changes, ...answered].sort((left, right) => left.at.localeCompare(right.at))];
-}
-
-// "8h 30m" between two moments, for the edit form
-export function spanWords(times: { inAt: string; outAt: string }): string {
-  return formatDuration(Math.max(0, Math.round((Date.parse(times.outAt) - Date.parse(times.inAt)) / MINUTE)));
 }
 
 // How long a break the kiosk counts down from. The first meal break is as long as the roster planned; anything the
