@@ -18,6 +18,7 @@ import {
 } from "./clock-pay.ts";
 import { utcFromLocal } from "./kiosk.ts";
 import { costRosterWeek, shiftKey, type RosterCostPerson, type RosterCostShift } from "./roster-cost.ts";
+import { addDays } from "./roster-week.ts";
 import { NO_WAGE_EXTRAS } from "./staff-wage-settings.ts";
 import { emptyStandingShifts } from "./standing-shifts.ts";
 
@@ -612,20 +613,52 @@ test("clock ins that cost nothing yet are listed, so the page can say why the co
   assert.deepEqual(live({ records: [unrostered], nowMillis: AFTER_WEEK }), { stillIn: [], waiting: [TUESDAY] });
   assert.deepEqual(live({ records: [unrostered], decisions: [decision("unrostered", "approve")], nowMillis: AFTER_WEEK }), { stillIn: [], waiting: [] });
   assert.equal(notCountedYetWords({ stillIn: [], waiting: [] }), null);
-  assert.equal(notCountedYetWords({ stillIn: [TUESDAY], waiting: [] }), "1 person still clocked in with no shift isn't counted yet");
-  assert.equal(notCountedYetWords({ stillIn: [TUESDAY, TUESDAY], waiting: [TUESDAY] }), "2 people still clocked in with no shift and 1 clock time waiting for an answer aren't counted yet");
+  assert.equal(notCountedYetWords({ stillIn: [TUESDAY], waiting: [] }), "1 person's time since they last clocked in isn't counted yet");
+  assert.equal(notCountedYetWords({ stillIn: [TUESDAY, TUESDAY], waiting: [TUESDAY] }), "2 people's time since they last clocked in and 1 clock time waiting for an answer aren't counted yet");
 });
 
-test("someone back in on the same rostered shift is counted once, from the roster, until they finish", () => {
-  const morning = record({ outAt: at(TUESDAY, "10:00") });
-  const back = record({ timeId: "T2", inAt: at(TUESDAY, "10:40"), outAt: null, status: "open" });
-  const now = { today: TUESDAY, nowMillis: Date.parse(at(TUESDAY, "11:00")) };
-  const during = weekInput({ ...now, records: [morning, back] });
-  assert.equal(weekCents(during), costRosterWeek(during).weekCents);
-  // A separate shift that day, already approved, is still counted on top
-  const extra = record({ timeId: "T3", inAt: at(TUESDAY, "05:00"), outAt: at(TUESDAY, "08:00"), rostered: null, needsDecision: ["unrostered"] });
-  assert.ok(weekCents({ ...during, records: [extra, morning, back], decisions: [{ ...decision("unrostered", "approve"), timeId: "T3" }] }) > weekCents(during));
-  // Once they finish, both pieces are counted from the clock
-  const done = costClockedWeek({ ...during, records: [morning, { ...back, outAt: at(TUESDAY, "13:00"), status: "closed" }], nowMillis: AFTER_WEEK, today: "2027-03-20" });
+test("someone back in on the same rostered shift is costed for the part they worked until they finish", () => {
+  const morning = record({ outAt: at(TUESDAY, "12:30") });
+  const back = record({ timeId: "T2", inAt: at(TUESDAY, "12:50"), outAt: null, status: "open" });
+  const now = { today: TUESDAY, nowMillis: Date.parse(at(TUESDAY, "12:55")) };
+  const out = weekCents(weekInput({ ...now, records: [morning] }));
+  const during = costClockedWeek(weekInput({ ...now, records: [morning, back] }));
+  assert.equal(during.cost.weekCents, out);
+  assert.deepEqual(during.notCountedYet, { stillIn: [TUESDAY], waiting: [] });
+  assert.equal(during.standingIn.size, 0);
+  // Once they finish, both parts are one shift
+  const done = costClockedWeek(weekInput({ records: [morning, { ...back, outAt: at(TUESDAY, "14:00"), status: "closed" }] }));
   assert.deepEqual(done.shifts.flatMap((shift) => shift.timeIds), ["T1", "T2"]);
+  assert.ok(done.cost.weekCents > out);
+});
+
+test("a different shift worked earlier the same day stays counted beside the one they are on now", () => {
+  const evening = { date: TUESDAY, startTime: "17:00", endTime: "21:00", unpaidBreakMinutes: 0, startAt: at(TUESDAY, "17:00"), endAt: at(TUESDAY, "21:00") };
+  const open = record({ timeId: "T2", inAt: at(TUESDAY, "17:00"), outAt: null, status: "open", rostered: evening });
+  const input = weekInput({ today: TUESDAY, nowMillis: Date.parse(at(TUESDAY, "18:00")), shifts: [rosterShift(TUESDAY, "17:00", "21:00")], records: [record(), open] });
+  const week = costClockedWeek(input);
+  assert.deepEqual(week.shifts.flatMap((shift) => shift.timeIds), ["T1"]);
+  assert.deepEqual([...week.standingIn], [`${input.people[0]!.staffId}|${TUESDAY}`]);
+  assert.deepEqual(week.notCountedYet, { stillIn: [], waiting: [] });
+  assert.equal(week.cost.weekCents, weekCents(weekInput({ records: [record()] })) + costRosterWeek(input).weekCents);
+});
+
+test("back in after midnight on the week's first shift is counted once across both weeks", () => {
+  // Rostered Monday midnight to 8am, in at Sunday 11:50pm, out at 4am, back at 4:40am
+  const SUNDAY = addDays(WEEK, -1);
+  const rostered = { date: WEEK, startTime: "00:00", endTime: "08:00", unpaidBreakMinutes: 0, startAt: at(WEEK, "00:00"), endAt: at(WEEK, "08:00") };
+  const first = record({ date: SUNDAY, inAt: at(SUNDAY, "23:50"), outAt: at(WEEK, "04:00"), rostered });
+  const back = record({ timeId: "T2", date: WEEK, inAt: at(WEEK, "04:40"), outAt: null, status: "open", rostered });
+  const both = { shifts: [rosterShift(WEEK, "00:00", "08:00")], records: [first, back], today: WEEK, nowMillis: Date.parse(at(WEEK, "05:00")) };
+  assert.equal(weekCents(weekInput(both)), 0);
+  assert.ok(weekCents(weekInput({ ...both, weekStart: addDays(WEEK, -7) })) > 0);
+});
+
+test("back in after a manager changed the shift's times to match is still the same shift", () => {
+  // Rostered 9am, came at 8am and left at 11am, then the box became 8am to 2pm
+  const early = record({ inAt: at(TUESDAY, "08:00"), outAt: at(TUESDAY, "11:00") });
+  const changed = { date: TUESDAY, startTime: "08:00", endTime: "14:00", unpaidBreakMinutes: 0, startAt: at(TUESDAY, "08:00"), endAt: at(TUESDAY, "14:00") };
+  const back = record({ timeId: "T2", inAt: at(TUESDAY, "11:20"), outAt: null, status: "open", rostered: changed });
+  const input = weekInput({ today: TUESDAY, nowMillis: Date.parse(at(TUESDAY, "12:00")), shifts: [rosterShift(TUESDAY, "08:00", "14:00")], records: [early, back] });
+  assert.equal(weekCents(input), weekCents({ ...input, records: [early] }));
 });

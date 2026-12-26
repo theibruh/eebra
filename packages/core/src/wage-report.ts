@@ -439,7 +439,9 @@ export function personLines(weeks: readonly ReportWeek[], input: Pick<ReportInpu
   if (input.zone) {
     for (const record of input.records) {
       if (record.staffId !== staffId || !inRange(record.date)) continue;
-      const words = NOT_PAID_WORDS[recordPay(record, input.decisions, input.nowMillis).status];
+      const { status } = recordPay(record, input.decisions, input.nowMillis);
+      const rosterCounts = status === "stillIn" && record.rostered && weeks.some((week) => week.clocked?.standingIn.has(`${staffId}|${record.rostered!.date}`));
+      const words = rosterCounts ? "Still clocked in, so it's counted from the roster until they clock out" : NOT_PAID_WORDS[status];
       if (!words) continue;
       const from = localMomentIn(input.zone, Date.parse(record.inAt)).time;
       const to = record.outAt ? formatClockTime(localMomentIn(input.zone, Date.parse(record.outAt)).time) : "no clock out";
@@ -451,17 +453,7 @@ export function personLines(weeks: readonly ReportWeek[], input: Pick<ReportInpu
 
 // The shifts a clocked week was costed from: clock records turned into shifts, and roster shifts still used
 function clockedSideShifts(week: ReportWeek): RosterCostShift[] {
-  const clocked = week.clocked;
-  if (!clocked) return [];
-  const clockedDays = new Set(clocked.shifts.map((shift) => `${shift.staffId}|${shift.recordDate}`));
-  const today = week.today ?? "";
-  const fromRoster = clocked.usesRosterForLaterDays
-    ? week.rosterShifts.filter((shift) => {
-        const key = `${shift.staffId}|${shift.date}`;
-        return clocked.standingIn.has(key) || (shift.date >= today && !clockedDays.has(key));
-      })
-    : [];
-  return [...clocked.shifts, ...fromRoster];
+  return week.clocked ? [...week.clocked.shifts, ...week.clocked.rosterKept] : [];
 }
 
 // The worked hours export
