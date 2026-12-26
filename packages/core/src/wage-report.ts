@@ -220,7 +220,7 @@ export interface PeriodCost {
   // Some clocked days still use the roster (later days, today, or someone still clocked in)
   clockedUsesRoster: boolean;
   waitingRecords: number;
-  // People still clocked in with no rostered shift, who cost nothing until they clock out
+  // People still clocked in whose time since then isn't counted: no rostered shift, or back on one they already part worked
   stillInNotCounted: number;
   undecidedRecords: number;
   // Which roster the rostered figures come from, in plain words. Empty when nothing is rostered.

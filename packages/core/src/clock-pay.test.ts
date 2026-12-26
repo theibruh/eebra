@@ -662,3 +662,11 @@ test("back in after a manager changed the shift's times to match is still the sa
   const input = weekInput({ today: TUESDAY, nowMillis: Date.parse(at(TUESDAY, "12:00")), shifts: [rosterShift(TUESDAY, "08:00", "14:00")], records: [early, back] });
   assert.equal(weekCents(input), weekCents({ ...input, records: [early] }));
 });
+
+test("staying a minute over one shift into another doesn't hide the second one", () => {
+  const later = { date: TUESDAY, startTime: "13:00", endTime: "21:00", unpaidBreakMinutes: 0, startAt: at(TUESDAY, "13:00"), endAt: at(TUESDAY, "21:00") };
+  const open = record({ timeId: "T2", inAt: at(TUESDAY, "13:06"), outAt: null, status: "open", rostered: later });
+  const input = weekInput({ today: TUESDAY, nowMillis: Date.parse(at(TUESDAY, "14:00")), shifts: [rosterShift(TUESDAY, "13:00", "21:00")], records: [record({ outAt: at(TUESDAY, "13:01") }), open] });
+  assert.equal(costClockedWeek(input).rosterKept.length, 1);
+  assert.deepEqual(costClockedWeek(input).notCountedYet.stillIn, []);
+});

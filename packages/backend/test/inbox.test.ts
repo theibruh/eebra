@@ -308,6 +308,19 @@ describe("clock time inbox and decisions", () => {
     assert.equal(lateNotes().length, 1);
   });
 
+  it("says when someone waiting for approval finished, once they have", async () => {
+    const key = await makeKiosk();
+    await setPin(world.staffA1);
+    assert.equal((await clock(key, "clockIn")).status, 201);
+    const detail = async () => (await call("GET", "/inbox", { token: world.managerA1.token })).body.notes[0].words.detail as string;
+    assert.match(await detail(), /, still in$/);
+    dynamo.put({ ...timeRecord(), inAt: new Date(Date.now() - 60 * MINUTE).toISOString() });
+    assert.equal((await clock(key, "clockOut")).status, 200);
+    assert.match(await detail(), /^Clocked in .+, out \d+:\d\d(am|pm)/);
+    // Looked up on each read, never saved on the note
+    assert.equal(notes()[0]!.outAt ?? null, null);
+  });
+
   it("lets only one of two managers deciding at the same moment win", async () => {
     const key = await makeKiosk();
     await setPin(world.staffA1);

@@ -44,9 +44,9 @@ export function InboxApproveAll({ group, showStore, held, onBusy, onDone }: Inbo
   // How many are saved so far, or null when not saving
   const [saved, setSaved] = useState<number | null>(null);
   const running = useRef(false);
-  // With the time beside each name, so someone who clocked in twice, or at an odd hour, stands out
+  // With the times beside each name, so someone who clocked in twice, or stayed far too long, stands out
   const names = group.notes
-    .map((note) => `${note.fullName}${note.inAt ? ` ${timeWords(note.timeZone, note.inAt)}` : ""}`)
+    .map((note) => `${note.fullName}${note.inAt ? ` ${timeWords(note.timeZone, note.inAt)}${note.outAt ? ` to ${timeWords(note.timeZone, note.outAt)}` : ""}` : ""}`)
     .sort((left, right) => left.localeCompare(right));
   const total = group.notes.length;
 

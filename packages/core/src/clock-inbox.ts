@@ -243,7 +243,7 @@ function firstName(fullName: string): string {
 
 // What a note says, worked out when read so wording fixes reach old notes too. extraCents: what a late meal break's
 // extra comes to, worked out when read and never saved, or null when it can't be.
-export function noteWords(note: Pick<ClockNoteRecord, "kind" | "fullName" | "timeZone" | "inAt" | "outAt" | "rosteredStartAt" | "rosteredEndAt" | "minutes" | "createdAt" | "extraFromAt" | "extraPercent" | "breakAt" | "minBreakMinutes" | "opensAt" | "notCounted">, extraCents: number | null = null): NoteWords {
+export function noteWords(note: { stillIn?: boolean } & Pick<ClockNoteRecord, "kind" | "fullName" | "timeZone" | "inAt" | "outAt" | "rosteredStartAt" | "rosteredEndAt" | "minutes" | "createdAt" | "extraFromAt" | "extraPercent" | "breakAt" | "minBreakMinutes" | "opensAt" | "notCounted">, extraCents: number | null = null): NoteWords {
   const zone = note.timeZone;
   const name = firstName(note.fullName);
   if (note.kind === "earlyStart" && note.inAt && note.rosteredStartAt) {
@@ -277,7 +277,9 @@ export function noteWords(note: Pick<ClockNoteRecord, "kind" | "fullName" | "tim
   if (note.kind === "unrostered" && note.inAt) {
     return {
       title: `${name} clocked in with no rostered shift`,
-      detail: `Clocked in ${momentWords(zone, note.inAt)}`,
+      // outAt and stillIn are looked up when read, since they were still working when the note was written. With neither,
+      // it wasn't looked up, so nothing is claimed.
+      detail: `Clocked in ${momentWords(zone, note.inAt)}${note.outAt ? `, out ${localMomentIn(zone, Date.parse(note.outAt)).date === localMomentIn(zone, Date.parse(note.inAt)).date ? timeWords(zone, note.outAt) : momentWords(zone, note.outAt)}` : note.stillIn ? ", still in" : ""}`,
       question: "Approve these hours?",
       hint: "Hours they worked must be paid. Choose Don't approve only if they did no work, for example they clocked in by mistake.",
       choices: [
