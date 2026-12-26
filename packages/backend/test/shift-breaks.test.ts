@@ -33,7 +33,11 @@ describe("planned breaks", () => {
   const weekPath = () => `/stores/${storeId}/rosters/${week}`;
   const cell = () => `${weekPath()}/shifts/${date}/${staffId}`;
   const assign = async (templateId: string) => (await call("PUT", cell(), { token, body: { templateId } })).body;
-  const change = (updatedAt: string, breaks: unknown, extra: object = {}) => call("PATCH", `${cell()}/details`, { token, body: { updatedAt, breaks, ...extra } });
+  // The same times as now, with other breaks
+  const change = (updatedAt: string, breaks: unknown, extra: object = {}) => {
+    const now = dynamo.get(`STORE#${storeId}`, `ROSTER#${week}#SHIFT#${date}#${staffId}`);
+    return call("PATCH", `${cell()}/details`, { token, body: { updatedAt, times: { startTime: now?.startTime ?? "09:00", endTime: now?.endTime ?? "17:00", breaks }, ...extra } });
+  };
   const publish = async () => {
     const { updatedAt } = (await call("GET", weekPath(), { token })).body;
     const reply = await call("POST", `${weekPath()}/publish`, { token, body: { updatedAt } });
@@ -88,7 +92,9 @@ describe("planned breaks", () => {
       const reply = await change(shift.updatedAt, [meal("13:15"), rest("10:30")]);
       assert.equal(reply.status, 200, reply.text);
       assert.deepEqual(reply.body.breaks, [meal("13:15"), rest("10:30")]);
-      assert.equal(reply.body.templateId, withBreaks);
+      // Changed by hand, so nothing later puts the saved shift's breaks back
+      assert.equal(reply.body.templateId, null);
+      assert.equal(reply.body.templateName, "Day");
       assert.deepEqual(saved().breaks, [meal("13:15"), rest("10:30")]);
       assert.deepEqual(dynamo.get(`STORE#${storeId}`, `TEMPLATE#${withBreaks}`)!.breaks, [meal("12:30"), rest("10:30")]);
     });
@@ -135,7 +141,7 @@ describe("planned breaks", () => {
     it("writes down who moved a break, from what to what", async () => {
       const shift = await assign(withBreaks);
       await change(shift.updatedAt, [meal("13:15")]);
-      const line = dynamo.partition(`ORG#${org.orgId}`, "ACTIVITY#").find((one) => one.action === "roster.breaks")!;
+      const line = dynamo.partition(`ORG#${org.orgId}`, "ACTIVITY#").find((one) => one.action === "roster.change")!;
       assert.equal(line.before, "Rest 10:30am, 10m; Meal 12:30pm, 30m");
       assert.equal(line.after, "Meal 1:15pm, 30m");
     });
