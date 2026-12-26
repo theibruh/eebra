@@ -4,13 +4,10 @@ import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient, GetCommand } from "@aws-sdk/lib-dynamodb";
 import {
   CognitoIdentityProviderClient,
-  AdminCreateUserCommand,
   AdminDeleteUserCommand,
   AdminGetUserCommand,
   UsernameExistsException,
   UserNotFoundException,
-  LimitExceededException,
-  TooManyRequestsException,
   UnsupportedUserStateException,
 } from "@aws-sdk/client-cognito-identity-provider";
 import { isRemovedStore } from "@eebra/core/store-removal";
@@ -30,6 +27,8 @@ import {
   INVITE_EMAIL_LIMIT_MESSAGE,
   refusedAt,
   INVITE_JUST_SENT_MESSAGE,
+  createCognitoLogin,
+  isInviteLimit,
   resendInvite,
 } from "../staff-logins";
 
@@ -282,33 +281,19 @@ managersRouter.post("/", async (req, res) => {
   }
 
   // Cognito emails the temporary password itself
-  let cognitoSub: string | undefined;
+  let cognitoSub: string;
   try {
-    const created = await cognito.send(
-      new AdminCreateUserCommand({
-        UserPoolId: userPoolId,
-        Username: email,
-        UserAttributes: [
-          { Name: "email", Value: email },
-          { Name: "email_verified", Value: "true" },
-        ],
-        DesiredDeliveryMediums: ["EMAIL"],
-      }),
-    );
-    cognitoSub = created.User?.Attributes?.find((attribute) => attribute.Name === "sub")?.Value;
+    cognitoSub = await createCognitoLogin(caller.orgId, email);
   } catch (err) {
     if (err instanceof UsernameExistsException) {
       res.status(409).json({ error: "That email already has an Eebra account" });
       return;
     }
-    if (err instanceof LimitExceededException || err instanceof TooManyRequestsException) {
+    if (isInviteLimit(err)) {
       res.status(429).json({ error: INVITE_EMAIL_LIMIT_MESSAGE });
       return;
     }
     throw err;
-  }
-  if (!cognitoSub) {
-    throw new Error("Cognito created the user without a sub");
   }
 
   const timestamp = new Date().toISOString();
@@ -477,7 +462,7 @@ managersRouter.post("/:userId/invite", async (req, res) => {
       res.status(409).json({ error: `${record.email} has already set their password and can sign in` });
       return;
     }
-    if (err instanceof LimitExceededException || err instanceof TooManyRequestsException) {
+    if (isInviteLimit(err)) {
       res.status(429).json({ error: INVITE_EMAIL_LIMIT_MESSAGE });
       return;
     }

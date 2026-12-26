@@ -2,13 +2,14 @@ import { Router } from "express";
 import { DynamoDBClient, TransactionCanceledException } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient, GetCommand } from "@aws-sdk/lib-dynamodb";
 import { ulid } from "ulid";
+import { STORE_TEMPLATE_CEILING } from "@eebra/core/constants";
 import type { ShiftTemplateRecord } from "@eebra/core/types";
 import { isClockTime, measureShift } from "@eebra/core/shift-math";
 import { breaksProblem, readPlannedBreaks, unpaidMinutesOf, type PlannedBreak } from "@eebra/core/shift-breaks";
 import { activityOf } from "@eebra/core/activity";
 import { activityPut, saveTogether } from "../activity-log";
 import { requireStoreAccess, readGatedStore, readGatedStoreId } from "../middleware/store-gate";
-import { queryAllPages } from "../query-pages";
+import { holdsAtLeast, queryAllPages } from "../query-pages";
 
 const templateDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 const templateTableName = process.env.EEBRA_TABLE_NAME!;
@@ -153,6 +154,10 @@ shiftTemplatesRouter.post("/", async (req, res) => {
   }
 
   const storeId = readGatedStoreId(res);
+  if (await holdsAtLeast(templateDocClient, templateTableName, `STORE#${storeId}`, "TEMPLATE#", STORE_TEMPLATE_CEILING)) {
+    res.status(409).json({ error: `A store can have up to ${STORE_TEMPLATE_CEILING} saved shifts. Delete some you no longer use first` });
+    return;
+  }
   const templateId = ulid();
   const stamp = new Date().toISOString();
   const freshRecord: ShiftTemplateRecord = {

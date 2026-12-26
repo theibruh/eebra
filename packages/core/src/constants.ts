@@ -13,3 +13,13 @@ export const STAFF_ACCOUNT_CEILING = 1000;
 
 // 38 hours is a full time week under every award Eebra has
 export const FULL_TIME_WEEK_MINUTES = 38 * 60;
+
+// The most a business can add. Far past any real shop, so only a runaway script or someone filling the table meets them.
+// Removed stores count until they are deleted for good.
+export const STORE_CEILING = 200;
+export const STORE_STAFF_CEILING = 1000;
+export const STORE_TEMPLATE_CEILING = 200;
+
+// Most invite emails one business can send in a day, and the most that go to one address
+export const INVITES_PER_DAY = 200;
+export const INVITES_PER_ADDRESS_PER_DAY = 5;

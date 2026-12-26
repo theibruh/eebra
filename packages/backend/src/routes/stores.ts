@@ -23,7 +23,8 @@ import {
 import { mergeStorePolicies, readStorePoliciesPatch, storePoliciesOf, type SavedStorePolicies } from "@eebra/core/store-policies";
 import { kioskSettingsOf, mergeKioskSettings, readKioskSettingsPatch, type SavedKioskSettings } from "@eebra/core/clock-times";
 import { storeTimeZone } from "@eebra/core/kiosk";
-import { SUPPORT_EMAIL } from "@eebra/core/constants";
+import { STORE_CEILING, SUPPORT_EMAIL } from "@eebra/core/constants";
+import { holdsAtLeast } from "../query-pages";
 
 const storeDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 const storeTableName = process.env.EEBRA_TABLE_NAME!;
@@ -279,6 +280,10 @@ storesRouter.post("/", ownersOnly, async (req, res) => {
   }
 
   const orgId = req.auth!.orgId;
+  if (await holdsAtLeast(storeDocClient, storeTableName, `ORG#${orgId}`, "STORE#", STORE_CEILING)) {
+    res.status(409).json({ error: `A business can have up to ${STORE_CEILING} stores. To add more, contact Eebra support at ${SUPPORT_EMAIL}` });
+    return;
+  }
   const storeId = ulid();
   const stamp = new Date().toISOString();
   const freshRecord: StoreRecord = {

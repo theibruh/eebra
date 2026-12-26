@@ -7,8 +7,6 @@ import {
   QueryCommand,
 } from "@aws-sdk/lib-dynamodb";
 import {
-  LimitExceededException,
-  TooManyRequestsException,
   UnsupportedUserStateException,
   UsernameExistsException,
 } from "@aws-sdk/client-cognito-identity-provider";
@@ -22,7 +20,7 @@ import {
 } from "@eebra/core/types";
 import { normalizeStandingShifts } from "@eebra/core/standing-shifts";
 import { addDays } from "@eebra/core/roster-week";
-import { queryAllPages } from "../query-pages";
+import { holdsAtLeast, queryAllPages } from "../query-pages";
 import { closeWithoutClockOutItems, type ClockRecord } from "./kiosk";
 import { activityOf } from "@eebra/core/activity";
 import { OWN_ACCESS_MESSAGE, isOwnEntry } from "@eebra/core/manager-access";
@@ -45,12 +43,13 @@ import {
 } from "@eebra/core/staff-wage-settings";
 import type { AwardCode } from "@eebra/core/awards/award-types";
 import { normalizeInviteEmail, planStaffInvite } from "@eebra/core/staff-access";
-import { STAFF_ACCOUNT_CEILING, SUPPORT_EMAIL } from "@eebra/core/constants";
+import { STAFF_ACCOUNT_CEILING, STORE_STAFF_CEILING, SUPPORT_EMAIL } from "@eebra/core/constants";
 import type { AuthenticatedContext, StaffLink, UserRecord } from "@eebra/core/types";
 import {
   NO_ACCESS,
   accessViewOf,
   createCognitoLogin,
+  isInviteLimit,
   deleteCognitoLogin,
   findLoginByEmail,
   isTransactionRefusal,
@@ -453,6 +452,10 @@ staffRouter.post("/", async (req, res) => {
   }
 
   const storeId = storeIdFrom(res);
+  if (await holdsAtLeast(staffDocClient, staffTableName, `STORE#${storeId}`, "STAFF#", STORE_STAFF_CEILING)) {
+    res.status(409).json({ error: `A store can have up to ${STORE_STAFF_CEILING} people. To add more, contact Eebra support at ${SUPPORT_EMAIL}` });
+    return;
+  }
   const staffId = ulid();
   const stamp = new Date().toISOString();
   const freshRecord: StaffRecord = {
@@ -842,7 +845,7 @@ staffRouter.post("/:staffId/access", async (req, res) => {
           res.status(409).json({ error: `${record.fullName} has already set their password and can sign in` });
           return;
         }
-        if (err instanceof LimitExceededException || err instanceof TooManyRequestsException) {
+        if (isInviteLimit(err)) {
           res.status(429).json({ error: INVITE_EMAIL_LIMIT_MESSAGE });
           return;
         }
@@ -906,14 +909,14 @@ staffRouter.post("/:staffId/access", async (req, res) => {
 
       let cognitoSub: string;
       try {
-        cognitoSub = await createCognitoLogin(email);
+        cognitoSub = await createCognitoLogin(caller.orgId, email);
       } catch (err) {
         // Someone took the email between the lookup and now
         if (err instanceof UsernameExistsException) {
           res.status(409).json({ error: "That email was just given an Eebra account. Try again" });
           return;
         }
-        if (err instanceof LimitExceededException || err instanceof TooManyRequestsException) {
+        if (isInviteLimit(err)) {
           res.status(429).json({ error: INVITE_EMAIL_LIMIT_MESSAGE });
           return;
         }
