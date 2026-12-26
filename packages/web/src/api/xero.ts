@@ -19,6 +19,8 @@ export interface XeroConnectionView {
   lists?: (XeroLists & { readAt: string }) | null;
   match?: XeroMatch;
   matchUpdatedAt?: string | null;
+  // Straight after disconnecting, when Xero may still list Eebra
+  endInXero?: boolean;
 }
 
 export interface XeroPersonSend {
@@ -28,6 +30,8 @@ export interface XeroPersonSend {
   sentHours: number | null;
   xeroHours: number | null;
   changedSince: boolean;
+  sentToOther: string | null;
+  nothingToSend: boolean;
   reason: string | null;
   at: string | null;
   byEmail: string | null;
@@ -52,7 +56,8 @@ export interface XeroPeriodView {
   busySeconds: number;
   // After a send only
   someoneElse?: boolean;
-  trouble?: "busy" | "access" | "refused" | "noAnswer";
+  trouble?: "busy" | "access" | "noPayroll" | "refused" | "noAnswer";
+  troubleWords?: string;
   busyDay?: boolean;
 }
 

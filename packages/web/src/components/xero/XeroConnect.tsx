@@ -91,6 +91,7 @@ export function XeroConnect({ storeId, storeName, view, onChange }: XeroConnectP
           </ul>
         </>
       )}
+      {view.endInXero && <p className="bannerNotice">Disconnected here. Eebra's sign in had already ended, so look in Xero under Settings, then Connected apps. If Eebra is still there, disconnect it.</p>}
       {view.hasRoom === false && <p className="bannerNotice">Eebra can't connect another Xero business right now. Contact Eebra support and we'll make room.</p>}
       {problemLine}
       <div className="storeFormActions">

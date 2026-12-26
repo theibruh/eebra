@@ -46,6 +46,8 @@ export function XeroSend({ storeId, calendarId, businessName, view, onView, send
   const sent = having("sent").length;
   const failed = having("failed").length;
   const unsure = having("unsure").length;
+  // Someone taken out of the matching since has nothing left to try
+  const again = having("failed", "unsure").filter((person) => !person.nothingToSend).length;
   const waiting = having("waiting", "sending").length;
   const ready = view.blocks.length === 0;
   const started = sent + failed + unsure > 0;
@@ -80,6 +82,10 @@ export function XeroSend({ storeId, calendarId, businessName, view, onView, send
           onReconnect();
           return;
         }
+        if (reply.troubleWords) {
+          setProblem(reply.troubleWords);
+          break;
+        }
         if (reply.waiting === 0 && !reply.someoneElse) break;
         // Someone else is sending too, or nothing is moving
         still = reply.waiting >= last.waiting && reply !== last ? still + 1 : 0;
@@ -92,6 +98,10 @@ export function XeroSend({ storeId, calendarId, businessName, view, onView, send
       }
     } catch (caught) {
       if (gone.current) return;
+      if (caught instanceof ApiRejection && caught.xero === "reconnect") {
+        onReconnect();
+        return;
+      }
       setProblem(caught instanceof Error ? caught.message : "Something went wrong.");
       // What happened to each person, read back from Eebra: the last answer may have been lost
       if (caught instanceof ApiRejection) {
@@ -121,7 +131,8 @@ export function XeroSend({ storeId, calendarId, businessName, view, onView, send
       const missing = reply.people.filter((person) => person.state === "failed").length;
       setNotice(differs + missing === 0 ? "Xero has the same hours for everyone who was sent." : "Some hours in Xero are different. They are marked below.");
     } catch (caught) {
-      if (!gone.current) setProblem(caught instanceof Error ? caught.message : "Something went wrong.");
+      if (!gone.current && caught instanceof ApiRejection && caught.xero === "reconnect") onReconnect();
+      else if (!gone.current) setProblem(caught instanceof Error ? caught.message : "Something went wrong.");
     }
     if (!gone.current) setChecking(false);
   }
@@ -170,9 +181,9 @@ export function XeroSend({ storeId, calendarId, businessName, view, onView, send
                   {sending ? "Sending" : started ? `Send the other ${waiting}` : "Send to Xero"}
                 </button>
               )}
-              {ready && !sending && waiting === 0 && failed + unsure > 0 && (
+              {ready && !sending && waiting === 0 && again > 0 && (
                 <button type="button" className="primaryButton" disabled={checking} onClick={() => void send(true)}>
-                  Try {failed + unsure} again
+                  Try {again} again
                 </button>
               )}
               {!sending && sent + unsure > 0 && (
@@ -226,6 +237,8 @@ function PersonLine({ person, name }: { person: XeroPersonSend; name: string }) 
   const notes = [
     person.reason,
     state === "sent" && person.xeroHours !== null && person.xeroHours !== person.sentHours ? `Xero has ${hours(person.xeroHours)}, Eebra sent ${hours(person.sentHours!)}` : null,
+    person.sentToOther ? `Sent to ${person.sentToOther} in Xero, but matched to someone else now. Delete ${person.sentToOther}'s timesheet in Xero, press Check against Xero, then send again` : null,
+    state === "unsure" && person.nothingToSend ? "There is nothing to send for them now. Press Check against Xero to see if the earlier one arrived" : null,
     person.changedSince ? `Hours changed in Eebra after sending: ${hours(person.sentHours!)} was sent, now it is ${hours(person.hours)}${person.hours === person.sentHours ? " on other days or kinds of pay" : ""}. Change it in Xero too` : null,
   ].filter((note): note is string => !!note);
   return (

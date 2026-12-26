@@ -126,7 +126,7 @@ function StoreXero({ store, sending, setSending }: { store: StoreView; sending: 
     <>
       {problemLine}
       {!view.lists && reading && <p>Reading names and pay items from Xero</p>}
-      {view.lists && <PeriodPicker key={view.lists.readAt} store={store} view={view} lists={view.lists} onMatch={(match, matchUpdatedAt) => setView({ ...view, match, matchUpdatedAt })} sending={sending} setSending={setSending} onReconnect={reload} />}
+      {view.lists && <PeriodPicker store={store} view={view} lists={view.lists} onMatch={(match, matchUpdatedAt) => setView({ ...view, match, matchUpdatedAt })} sending={sending} setSending={setSending} onReconnect={reload} />}
       <XeroSettings storeId={storeId} view={view} onChange={change} onReadAgain={() => void readLists()} reading={reading || sending} />
     </>
   );

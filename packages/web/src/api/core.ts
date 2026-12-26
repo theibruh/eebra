@@ -5,11 +5,14 @@ export class ApiRejection extends Error {
   readonly statusCode: number;
   // Set when a staff delete is refused because the person is still rostered
   readonly nextShiftDate: string | null;
+  // What went wrong with Xero, when that is what the refusal is about
+  readonly xero: string | null;
 
-  constructor(statusCode: number, message: string, nextShiftDate: string | null = null) {
+  constructor(statusCode: number, message: string, nextShiftDate: string | null = null, xero: string | null = null) {
     super(message);
     this.statusCode = statusCode;
     this.nextShiftDate = nextShiftDate;
+    this.xero = xero;
   }
 }
 
@@ -91,6 +94,7 @@ export async function callApi<ReplyShape>(
       reply.status,
       messageForUser(reply.status, failureBody?.error),
       failureBody?.nextShiftDate ?? null,
+      failureBody?.xero ?? null,
     );
   }
 

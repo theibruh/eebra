@@ -16,6 +16,7 @@ import {
   weeksCovering,
   type PersonLine,
   type ReportRange,
+  besideRangeWords,
 } from "@eebra/core/wage-report";
 import { formatDuration } from "@eebra/core/shift-math";
 import { AppFrame } from "../components/AppFrame";
@@ -503,6 +504,7 @@ export function ReportsPage() {
                     {week.reason === "noClockTimes" && week.weekStart <= storeToday ? ". Roster hours are never sent as worked hours" : ""}.
                   </p>
                 ))}
+                {exported && besideRangeWords(exported) && <p className="bannerNotice">{besideRangeWords(exported)}</p>}
                 {exported && exported.undecidedRecords > 0 && (
                   <p className="reportsQuiet">
                     {exported.undecidedRecords === 1 ? "1 early start or late finish is" : `${exported.undecidedRecords} early starts or late finishes are`} in the file
