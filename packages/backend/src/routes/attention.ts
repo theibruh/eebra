@@ -154,6 +154,7 @@ async function loadStore(store: StoreRecord, today: string, withSetup: boolean, 
       startTime: item.startTime,
       endTime: item.endTime,
       unpaidBreakMinutes: item.unpaidBreakMinutes,
+      breaks: item.breaks,
       ...(item.absence ? { absent: true } : {}),
     }));
 

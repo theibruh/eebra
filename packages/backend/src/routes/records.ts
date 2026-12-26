@@ -184,7 +184,7 @@ recordsRouter.get("/", async (req, res) => {
       canSignIn: !!member.userId,
       createdAt: member.createdAt,
     })),
-    shiftTemplates: templates.map(({ templateId, name, startTime, endTime, unpaidBreakMinutes }) => ({ templateId, name, startTime, endTime, unpaidBreakMinutes })),
+    shiftTemplates: templates.map(({ templateId, name, startTime, endTime, unpaidBreakMinutes, breaks }) => ({ templateId, name, startTime, endTime, unpaidBreakMinutes, breaks })),
     availability: availability.map((one) => ({ staffId: one.staffId, effectiveFrom: one.effectiveFrom, days: one.days, ...decidedView(one) })),
   };
   res.json(answer);
@@ -219,7 +219,7 @@ recordsRouter.get("/days", async (req, res) => {
   for (const item of rosterItems) {
     // ROSTER#<weekStart> is the header, ROSTER#<weekStart>#SHIFT#... a shift
     if ("staffId" in item) {
-      const { date, staffId, templateName, startTime, endTime, unpaidBreakMinutes } = item;
+      const { date, staffId, templateName, startTime, endTime, unpaidBreakMinutes, breaks } = item;
       const absence = item.absence;
       weekOf(item.weekStart).draft.push({
         date,
@@ -228,6 +228,7 @@ recordsRouter.get("/days", async (req, res) => {
         startTime,
         endTime,
         unpaidBreakMinutes,
+        breaks,
         extraHoursAgreed: item.extraHoursAgreed === true,
         noSchoolToday: item.noSchoolToday === true,
         dayOffMoved: item.dayOffMoved === true,

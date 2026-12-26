@@ -4,6 +4,7 @@ import { DynamoDBDocumentClient, GetCommand } from "@aws-sdk/lib-dynamodb";
 import { ulid } from "ulid";
 import type { ShiftTemplateRecord } from "@eebra/core/types";
 import { isClockTime, measureShift } from "@eebra/core/shift-math";
+import { breaksProblem, readPlannedBreaks, unpaidMinutesOf, type PlannedBreak } from "@eebra/core/shift-breaks";
 import { activityOf } from "@eebra/core/activity";
 import { activityPut, saveTogether } from "../activity-log";
 import { requireStoreAccess, readGatedStore, readGatedStoreId } from "../middleware/store-gate";
@@ -21,6 +22,7 @@ interface ParsedTemplateFields {
   startTime?: string;
   endTime?: string;
   unpaidBreakMinutes?: number;
+  breaks?: PlannedBreak[];
 }
 
 type ParseOutcome = { ok: true; fields: ParsedTemplateFields } | { ok: false; message: string };
@@ -38,6 +40,8 @@ function toTemplateView(record: ShiftTemplateRecord) {
     startTime: record.startTime,
     endTime: record.endTime,
     unpaidBreakMinutes: record.unpaidBreakMinutes,
+    // Null on a shift saved before breaks had kinds and times: only its total is known
+    breaks: record.breaks ?? null,
     // Calculated from the times, never stored, so they cannot go stale
     period: span.period,
     paidMinutes: span.paidMinutes,
@@ -47,7 +51,7 @@ function toTemplateView(record: ShiftTemplateRecord) {
   };
 }
 
-function describeShiftProblem(startTime: string, endTime: string, unpaidBreakMinutes: number): string | null {
+function describeShiftProblem(startTime: string, endTime: string, unpaidBreakMinutes: number, breaks: PlannedBreak[] | undefined): string | null {
   if (startTime === endTime) {
     return "Start and end times must be different";
   }
@@ -55,7 +59,7 @@ function describeShiftProblem(startTime: string, endTime: string, unpaidBreakMin
   if (unpaidBreakMinutes >= span.grossMinutes) {
     return "The unpaid break must be shorter than the shift";
   }
-  return null;
+  return breaks ? breaksProblem(startTime, endTime, breaks) : null;
 }
 
 function readTemplateFields(rawBody: unknown): ParseOutcome {
@@ -101,6 +105,15 @@ function readTemplateFields(rawBody: unknown): ParseOutcome {
     fields.unpaidBreakMinutes = rawBreak;
   }
 
+  // Each break with its kind, length and time. The unpaid total always follows from them.
+  if ("breaks" in body) {
+    if ("unpaidBreakMinutes" in body) return fail("Send breaks or unpaidBreakMinutes, not both");
+    const reading = readPlannedBreaks(body.breaks);
+    if (!reading.ok) return fail(reading.message);
+    fields.breaks = reading.breaks;
+    fields.unpaidBreakMinutes = unpaidMinutesOf(reading.breaks);
+  }
+
   return { ok: true, fields };
 }
 
@@ -133,7 +146,7 @@ shiftTemplatesRouter.post("/", async (req, res) => {
   }
   const unpaidBreakMinutes = outcome.fields.unpaidBreakMinutes ?? 0;
 
-  const shiftProblem = describeShiftProblem(startTime, endTime, unpaidBreakMinutes);
+  const shiftProblem = describeShiftProblem(startTime, endTime, unpaidBreakMinutes, outcome.fields.breaks);
   if (shiftProblem) {
     res.status(400).json({ error: shiftProblem });
     return;
@@ -152,6 +165,7 @@ shiftTemplatesRouter.post("/", async (req, res) => {
     startTime,
     endTime,
     unpaidBreakMinutes,
+    ...(outcome.fields.breaks ? { breaks: outcome.fields.breaks } : {}),
     createdAt: stamp,
     updatedAt: stamp,
   };
@@ -194,11 +208,15 @@ shiftTemplatesRouter.patch("/:templateId", async (req, res) => {
     return;
   }
   const current = existing.Item as ShiftTemplateRecord;
+  // A page from before breaks had times sends only the total. The same total keeps the breaks, another one replaces them.
+  const dropsBreaks = outcome.fields.breaks === undefined && unpaidBreakMinutes !== undefined && unpaidBreakMinutes !== current.unpaidBreakMinutes;
+  const breaks = dropsBreaks ? undefined : (outcome.fields.breaks ?? current.breaks);
   if (startTime !== undefined || endTime !== undefined || unpaidBreakMinutes !== undefined) {
     const shiftProblem = describeShiftProblem(
       startTime ?? current.startTime,
       endTime ?? current.endTime,
       unpaidBreakMinutes ?? current.unpaidBreakMinutes,
+      breaks,
     );
     if (shiftProblem) {
       res.status(400).json({ error: shiftProblem });
@@ -225,6 +243,7 @@ shiftTemplatesRouter.patch("/:templateId", async (req, res) => {
     startTime: startTime ?? current.startTime,
     endTime: endTime ?? current.endTime,
     unpaidBreakMinutes: unpaidBreakMinutes ?? current.unpaidBreakMinutes,
+    ...(breaks ? { breaks } : {}),
   };
   const event = activityOf.templateEdited(current, after);
   try {
@@ -233,7 +252,7 @@ shiftTemplatesRouter.patch("/:templateId", async (req, res) => {
         Update: {
           TableName: templateTableName,
           Key: itemKey,
-          UpdateExpression: `SET ${setClauses.join(", ")}`,
+          UpdateExpression: `SET ${setClauses.join(", ")}${dropsBreaks ? " REMOVE breaks" : ""}`,
           ExpressionAttributeNames: aliasMap,
           ExpressionAttributeValues: valueMap,
           ConditionExpression: savedStamp === null ? "attribute_exists(PK)" : "attribute_exists(PK) AND updatedAt = :savedStamp",
@@ -243,7 +262,7 @@ shiftTemplatesRouter.patch("/:templateId", async (req, res) => {
       ...(event ? [activityPut(req.auth!, readGatedStore(res), event, editStamp)] : []),
     ]);
     const saved = await templateDocClient.send(new GetCommand({ TableName: templateTableName, Key: itemKey, ConsistentRead: true }));
-    res.json(toTemplateView((saved.Item as ShiftTemplateRecord | undefined) ?? { ...current, ...after, updatedAt: editStamp }));
+    res.json(toTemplateView((saved.Item as ShiftTemplateRecord | undefined) ?? { ...current, ...after, breaks, updatedAt: editStamp }));
   } catch (caught) {
     if (caught instanceof TransactionCanceledException) {
       // Having just read the template, a failed check means it was changed or deleted meanwhile

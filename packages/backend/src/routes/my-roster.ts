@@ -73,6 +73,7 @@ function toMyShift(shift: PublishedShift) {
     startTime: shift.startTime,
     endTime: shift.endTime,
     unpaidBreakMinutes: shift.unpaidBreakMinutes,
+    breaks: shift.breaks ?? null,
     paidMinutes: span.paidMinutes,
     crossesMidnight: span.crossesMidnight,
     period: span.period,
@@ -271,6 +272,10 @@ myRosterRouter.post("/agreements", async (req, res) => {
   const refusal = agreeRefusal(change, current, todayReading.today);
   if (refusal === "dayPassed") {
     res.status(409).json({ error: "That day has passed, so there is nothing to agree to" });
+    return;
+  }
+  if (refusal === "noNeed") {
+    res.status(409).json({ error: "Only the break times changed, so there is nothing to agree to" });
     return;
   }
   if (refusal === "replaced") {

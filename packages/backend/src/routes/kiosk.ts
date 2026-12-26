@@ -493,18 +493,19 @@ export async function readNearbyShifts(kiosk: Pick<KioskContext, "store" | "stor
 function recordSummary(record: ClockRecord, nowIso: string, awardCode: AwardCode | null) {
   // Meal breaks finished before the one they may be on now
   const mealsBefore = record.breaks.filter((piece) => piece.kind === "meal" && piece.endAt !== null).length;
+  const restsBefore = record.breaks.filter((piece) => piece.kind === "rest" && piece.endAt !== null).length;
   const shift = record.rostered;
   const paidPlanned = shift ? measureShift(shift.startTime, shift.endTime, shift.unpaidBreakMinutes).paidMinutes : 0;
   return {
     // What the kiosk counts a break down from
-    breakMinutes: breakLengths(awardCode, shift?.unpaidBreakMinutes ?? null, mealsBefore, paidPlanned),
+    breakMinutes: breakLengths(awardCode, shift?.unpaidBreakMinutes ?? null, mealsBefore, paidPlanned, shift?.breaks ? { breaks: shift.breaks, restsBefore } : undefined),
     date: record.date,
     inAt: record.inAt,
     breaks: record.breaks,
     outAt: record.outAt,
     workedMinutes: workedMinutes(record, nowIso),
     rostered: record.rostered
-      ? { date: record.rostered.date, startTime: record.rostered.startTime, endTime: record.rostered.endTime, templateName: record.rostered.templateName }
+      ? { date: record.rostered.date, startTime: record.rostered.startTime, endTime: record.rostered.endTime, templateName: record.rostered.templateName, breaks: record.rostered.breaks ?? null }
       : null,
     earlyStartMinutes: record.earlyStartMinutes,
     lateFinishMinutes: record.lateFinishMinutes,
@@ -545,6 +546,7 @@ kioskRouter.post("/status", async (req, res) => {
           endTime: matched.endTime,
           templateName: matched.templateName,
           unpaidBreakMinutes: matched.unpaidBreakMinutes,
+          breaks: matched.breaks ?? null,
           // The real moments, so the kiosk can draw the shift against the time worked
           startAt: matched.startAt,
           endAt: matched.endAt,
