@@ -300,7 +300,7 @@ export function ReportsPage() {
                       </li>
                     )}
                     {period.stillInNotCounted > 0 && (
-                      <li>{period.stillInNotCounted === 1 ? "1 person" : `${period.stillInNotCounted} people`} still clocked in</li>
+                      <li>{period.stillInNotCounted === 1 ? "1 person's" : `${period.stillInNotCounted} people's`} time since they last clocked in</li>
                     )}
                     {period.waitingRecords > 0 && (
                       <li>
