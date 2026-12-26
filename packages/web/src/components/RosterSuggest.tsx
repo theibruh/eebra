@@ -11,6 +11,7 @@ import type { OptimiserReply } from "../optimiser-worker";
 // them only when Apply is pressed. Nothing is saved before that.
 
 interface RosterSuggestProps {
+  storeId: string;
   // Changes whenever the week's shifts change, so a suggestion made on an older roster is never applied
   shiftsSignature: string;
   buildInput: (rearrange: boolean) => OptimiserInput;
@@ -105,7 +106,7 @@ function runOptimiser(input: OptimiserInput, workerRef: { current: Worker | null
 }
 
 export function RosterSuggest(props: RosterSuggestProps) {
-  const { shiftsSignature, buildInput, published, blocked, staffNames, templates, describeCover, busy, onApply } = props;
+  const { storeId, shiftsSignature, buildInput, published, blocked, staffNames, templates, describeCover, busy, onApply } = props;
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
   const [message, setMessage] = useState("");
   const [rearrange, setRearrange] = useState(false);
@@ -309,7 +310,7 @@ export function RosterSuggest(props: RosterSuggestProps) {
 
           {notCostedNames.length > 0 && (
             <p className="rosterSuggestNote">
-              Not used, because Eebra can't price their shifts: {notCostedNames.join(", ")}. <Link to="/staff">Open staff</Link>
+              Not used, because Eebra can't price their shifts: {notCostedNames.join(", ")}. <Link to={`/staff?store=${encodeURIComponent(storeId)}`}>Open staff</Link>
             </p>
           )}
           {result.stoppedEarly && (

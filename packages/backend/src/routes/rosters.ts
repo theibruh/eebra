@@ -788,8 +788,7 @@ async function writeFilledShift(
 }
 
 // Copies each person's standing shifts, or the shifts of the week before (from: "lastWeek"), into the week's empty cells,
-// from tomorrow on. Shifts already there are never
-// replaced, and a shift is skipped for the same reasons Suggest cheapest roster would not use it (planStandingFill):
+// from tomorrow on. Shifts already there are never replaced, and a shift is skipped for the same reasons Suggest cheapest roster would not use it (planStandingFill):
 // time off approved or waiting, availability, day off, max hours, an overlap, or a must fix roster rule. Returns what
 // was added and what was skipped, with why. Another manager's edit to a different day in the same second is not seen,
 // so the week can still end up past someone's hours; the roster shows that as a warning, as for any edit.

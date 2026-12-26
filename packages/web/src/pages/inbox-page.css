@@ -61,7 +61,7 @@
 .inboxStore { color: var(--text-secondary); }
 
 @media (max-width: 1024px), (pointer: coarse) and (max-width: 1400px) {
-  .inboxStoreFilter { flex: 1 1 100%; }
+  .inboxStoreFilter { flex: 1 1 100%; max-width: 280px; }
 }
 
 .inboxTogether { max-width: 720px; }

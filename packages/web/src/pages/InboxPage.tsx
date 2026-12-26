@@ -201,6 +201,7 @@ export function InboxPage() {
                 type="button"
                 className={filter === choice ? "primaryButton" : "secondaryButton"}
                 aria-pressed={filter === choice}
+                disabled={approvingAll}
                 onClick={() => setFilter(choice)}
               >
                 {choice === "waiting" ? `Waiting${waitingTotal > 0 ? ` (${waitingTotal})` : ""}` : "All"}
@@ -209,7 +210,7 @@ export function InboxPage() {
             {manyStores && (
               <label className="inboxStoreFilter">
                 <span className="visuallyHidden">Store</span>
-                <select className="textField pickerSelect" value={storeFilter} onChange={(event) => setStoreFilter(event.target.value)}>
+                <select className="textField pickerSelect" disabled={approvingAll} value={storeFilter} onChange={(event) => setStoreFilter(event.target.value)}>
                   <option value="">All stores</option>
                   {stores.map((store) => (
                     <option key={store.storeId} value={store.storeId}>
@@ -256,7 +257,7 @@ export function InboxPage() {
                 key={group.key}
                 group={group}
                 showStore={manyStores}
-                held={pending !== null}
+                held={pending !== null || approvingAll}
                 onBusy={setApprovingAll}
                 onDone={(answeredIds, problem) => {
                   setDecidedIds((current) => new Set([...current, ...answeredIds]));

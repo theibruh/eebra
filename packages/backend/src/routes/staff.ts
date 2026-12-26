@@ -739,7 +739,6 @@ function cutsOwnLink(caller: AuthenticatedContext, storeId: string, staffId: str
   return caller.role !== "owner" && isOwnEntry(caller, storeId, staffId);
 }
 
-
 function readStaffIdParam(req: Request): string | undefined {
   const rawStaffId = req.params.staffId;
   return typeof rawStaffId === "string" && ULID_SHAPE.test(rawStaffId) ? rawStaffId : undefined;

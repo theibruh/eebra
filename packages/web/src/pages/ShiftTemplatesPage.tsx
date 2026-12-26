@@ -165,6 +165,8 @@ export function ShiftTemplatesPage() {
   // The form on screen now, for a save or a delete that lands after someone has moved on
   const formOnScreen = useRef(formTarget);
   formOnScreen.current = formTarget;
+  const shownStoreId = useRef(selectedStoreId);
+  shownStoreId.current = selectedStoreId;
 
   function openAddForm() {
     setPendingRemovalId(null);
@@ -235,7 +237,10 @@ export function ShiftTemplatesPage() {
         );
       } else if (formTarget.kind === "adding") {
         const made = await createShiftTemplate(selectedStoreId, details);
-        setTemplateRows((current) => sortTemplates([...current, made]));
+        // Another store may be on screen by now, and its list must not show this shift
+        if (shownStoreId.current === selectedStoreId) {
+          setTemplateRows((current) => sortTemplates([...current.filter((row) => row.templateId !== made.templateId), made]));
+        }
       }
       if (formOnScreen.current === target) closeForm();
     } catch (caught) {

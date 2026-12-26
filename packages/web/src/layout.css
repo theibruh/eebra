@@ -365,7 +365,6 @@
   font-size: 12px;
 }
 .bottomTabActive { color: var(--teal); font-weight: 500; }
-.bottomTabDisabled { cursor: default; opacity: 0.6; }
 
 .drawerScrim {
   position: fixed;
@@ -481,10 +480,6 @@
 }
 .problemCard { border-left: var(--strip-width) solid var(--danger); background: #ffffff; }
 .cardTitle { font-size: 18px; margin-bottom: 12px; }
-.detailList { margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px 24px; }
-.detailList dt { font-size: 12px; color: var(--text-secondary); }
-.detailList dd { margin: 2px 0 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
-.okLine { margin: 12px 0 0; font-size: 12px; color: var(--success); }
 
 /* First time tip: one teal line with "Got it", at most one per page (hooks/use-first-tip.ts) */
 .firstTip {

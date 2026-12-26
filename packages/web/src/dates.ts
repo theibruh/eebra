@@ -1,4 +1,6 @@
-// Date helpers shared by the request pages. Calendar dates are YYYY-MM-DD strings, never time zone shifted.
+import { formatClockTime } from "@eebra/core/shift-math";
+
+// Date and time words shared by the pages. Calendar dates are YYYY-MM-DD strings, never time zone shifted.
 
 // Today on this device's clock as YYYY-MM-DD
 export function localToday(): string {
@@ -10,6 +12,11 @@ export function localToday(): string {
 
 export function formatDay(calendarDate: string, options: Intl.DateTimeFormatOptions): string {
   return new Intl.DateTimeFormat("en-AU", { ...options, timeZone: "UTC" }).format(new Date(`${calendarDate}T00:00:00Z`));
+}
+
+// "9am" and "9:30am", where there is little room
+export function shortClockTime(clockTime: string): string {
+  return formatClockTime(clockTime).replace(":00", "");
 }
 
 // "Mon 4 Jan", with the year added when it isn't this year

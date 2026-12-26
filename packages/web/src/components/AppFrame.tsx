@@ -16,7 +16,7 @@ interface AppFrameProps {
   children: ReactNode;
 }
 
-type GlyphName = "menu" | "dashboard" | "calendar" | "clock" | "bell";
+type GlyphName = "menu" | "dashboard" | "calendar" | "clock" | "bell" | "person" | "dayOff" | "dayTicked";
 
 interface NavEntry {
   label: string;
@@ -36,11 +36,11 @@ const DASHBOARD_ENTRY: NavEntry = { label: "Dashboard", to: "/", glyph: "dashboa
 const ROSTER_ENTRY: NavEntry = { label: "Roster", to: "/roster", glyph: "calendar" };
 const SHIFTS_ENTRY: NavEntry = { label: "Shifts", to: "/shifts", glyph: "clock", hint: "The start and finish times you pick from on the roster" };
 // Their own shifts, for staff and for owners or managers who also work shifts
-const MY_SHIFTS_ENTRY: NavEntry = { label: "My shifts", to: "/my", glyph: "calendar" };
+const MY_SHIFTS_ENTRY: NavEntry = { label: "My shifts", to: "/my", glyph: "person" };
 // Asking for days off. Staff have it in their nav; owners and managers reach it from My shifts.
-const TIME_OFF_ENTRY: NavEntry = { label: "Time off", to: "/my/requests", glyph: "clock" };
+const TIME_OFF_ENTRY: NavEntry = { label: "Time off", to: "/my/requests", glyph: "dayOff" };
 // The weekly hours someone can work. Same reach as Time off.
-const AVAILABILITY_ENTRY: NavEntry = { label: "Availability", to: "/my/availability", glyph: "menu" };
+const AVAILABILITY_ENTRY: NavEntry = { label: "Availability", to: "/my/availability", glyph: "dayTicked" };
 const STAFF_ENTRIES = [MY_SHIFTS_ENTRY, TIME_OFF_ENTRY, AVAILABILITY_ENTRY];
 
 const TEAM_GROUP: NavGroup = {
@@ -132,6 +132,31 @@ const GLYPH_SHAPES: Record<GlyphName, ReactNode> = {
     <>
       <circle cx="12" cy="12" r="10" />
       <polyline points="12 6 12 12 16 14" />
+    </>
+  ),
+  person: (
+    <>
+      <circle cx="12" cy="8" r="4.5" />
+      <path d="M4 21a8 8 0 0 1 16 0" />
+    </>
+  ),
+  dayOff: (
+    <>
+      <path d="M8 2v4" />
+      <path d="M16 2v4" />
+      <rect width="18" height="18" x="3" y="4" rx="2" />
+      <path d="M3 10h18" />
+      <path d="M10 13.5l4 4" />
+      <path d="M14 13.5l-4 4" />
+    </>
+  ),
+  dayTicked: (
+    <>
+      <path d="M8 2v4" />
+      <path d="M16 2v4" />
+      <rect width="18" height="18" x="3" y="4" rx="2" />
+      <path d="M3 10h18" />
+      <path d="M9 16l2 2 4-4" />
     </>
   ),
   bell: (

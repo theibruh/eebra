@@ -29,8 +29,6 @@ interface StandingShiftsGridProps {
 // A day pointing at a deleted template gets its own option, so it shows and can be cleared
 const REMOVED = "removed";
 
-// A full time week under both awards we cost
-
 function cellKey(staffId: string, dayKey: WeekdayKey): string {
   return `${staffId}|${dayKey}`;
 }

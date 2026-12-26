@@ -47,3 +47,10 @@
   .availTimes { grid-column: 1 / -1; }
   .availTime { width: auto; flex: 1; }
 }
+
+/* The smallest phones: room for am and pm, which the usual padding cut off */
+@media (max-width: 400px) {
+  .availTimes { gap: 4px; }
+  .availTime { padding-left: 6px; padding-right: 4px; }
+  .availTime::-webkit-calendar-picker-indicator { margin-left: 0; padding: 0; }
+}

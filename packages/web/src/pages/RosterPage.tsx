@@ -11,7 +11,7 @@ import { fillSkipCounts, planLastWeekCopy, planStandingFill, type FillSource, ty
 import { changesNeedingNotice, publishedChanges } from "@eebra/core/roster-lifecycle";
 import { RosterFill, type FillPlan } from "../components/RosterFill";
 import { RosterPrint } from "../components/RosterPrint";
-import { formatDay } from "../format-day";
+import { formatDay } from "../dates";
 import { dayOffPatternThatCounts, isDayOffOn } from "@eebra/core/staff-wage-settings";
 import {
   costRosterWeek,
@@ -431,9 +431,9 @@ export function RosterPage() {
     const linkDay = searchParams.get("day");
     const linkDate = linkDay ?? searchParams.get("week");
     const linkStore = stores.find((option) => option.storeId === linkStoreId);
+    if (linkStore) pickStore(linkStore.storeId);
     if (linkStore && linkDate && isCalendarDate(linkDate)) {
       const linkWeekStart = weekStartFor(linkDate, linkStore.weekStartDay);
-      pickStore(linkStore.storeId);
       setWeekOffset(weeksBetween(weekStartFor(localToday(), linkStore.weekStartDay), linkWeekStart));
       setChosenDay(linkDay ? weekDates(linkWeekStart).indexOf(linkDay) : null);
     }
@@ -1626,7 +1626,7 @@ export function RosterPage() {
               </p>
               <p>
                 {shownReasons.join(". ")}
-                {hiddenCount > 0 ? `, and ${hiddenCount} more` : ""}. <Link to="/staff">Open staff</Link>
+                {hiddenCount > 0 ? `, and ${hiddenCount} more` : ""}. <Link to={`/staff?store=${encodeURIComponent(selectedStoreId)}`}>Open staff</Link>
               </p>
             </div>
           )}
@@ -1921,7 +1921,7 @@ export function RosterPage() {
               <h2 className="cardTitle">Add staff first</h2>
               <p>This store has no staff to roster yet.</p>
               <p>
-                <Link className="primaryButton" to="/staff">
+                <Link className="primaryButton" to={`/staff?store=${encodeURIComponent(selectedStoreId)}`}>
                   Go to staff
                 </Link>
               </p>
@@ -2029,6 +2029,7 @@ export function RosterPage() {
                   </button>
                   <RosterSuggest
                     key={`suggest|${weekKey}`}
+                    storeId={selectedStoreId}
                     shiftsSignature={shiftsSignature}
                     buildInput={optimiserInputFor}
                     published={week.lifecycle.status === "published"}
