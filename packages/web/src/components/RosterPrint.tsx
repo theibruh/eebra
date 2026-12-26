@@ -43,7 +43,7 @@ export function RosterPrint({ storeName, days, closedDays, people, shifts, publi
   const working = people.filter((person) => shifts.some((shift) => shift.staffId === person.staffId));
   const off = people.filter((person) => !working.includes(person));
   const offWords = off.length > 0 ? `No shifts this week: ${off.map((person) => person.fullName).join(", ")}` : "";
-  // One line a kind, so a page still holds a big team: "Meal 12:30pm, 30m" and "Rest 10:30am and 3pm, 10m each"
+  // One line a kind, so a page still holds a big team: "Meal 12:30pm, 30m" and "Rest 10:30am & 3pm, 10m"
   const breaksOf = (shift: PrintedShift) => {
     const breaks = inShiftOrder(shift.startTime, shift.breaks ?? (shift.unpaidBreakMinutes > 0 ? [{ kind: "meal", minutes: shift.unpaidBreakMinutes, startTime: null }] : []));
     return (["meal", "rest"] as const).flatMap((kind) => {
@@ -51,7 +51,7 @@ export function RosterPrint({ storeName, days, closedDays, people, shifts, publi
       if (mine.length === 0) return [];
       const time = (one: PlannedBreak) => (one.startTime === null ? "any time" : shortClockTime(one.startTime));
       const words = mine.every((one) => one.minutes === mine[0]!.minutes)
-        ? `${mine.map(time).join(" and ")}, ${formatDuration(mine[0]!.minutes)}${mine.length > 1 ? " each" : ""}`
+        ? `${mine.map(time).join(" & ")}, ${formatDuration(mine[0]!.minutes)}`
         : mine.map((one) => `${time(one)} ${formatDuration(one.minutes)}`).join(", ");
       return [`${BREAK_KIND_LABELS[kind]} ${words}`];
     });
