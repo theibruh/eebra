@@ -548,10 +548,11 @@ test("a month counts only its own clock times that aren't in the cost yet", () =
   assert.deepEqual([last.waitingRecords, last.stillInNotCounted], [0, 0]);
 });
 
-test("someone Eebra can't cost, back in on the same shift, shows the rostered hours once", () => {
-  const morning = clock(TUESDAY, "09:00", "10:00");
-  const back = clock(TUESDAY, "10:40", "13:00", { timeId: "T2", outAt: null, status: "open" });
+test("someone Eebra can't cost, back in on the same shift, shows only the part they finished", () => {
+  const { rostered } = clock(TUESDAY, "09:00", "13:00");
+  const morning = clock(TUESDAY, "09:00", "10:00", { rostered });
+  const back = clock(TUESDAY, "10:40", "13:00", { timeId: "T2", outAt: null, status: "open", rostered });
   const weeks = costReportWeeks(input({ people: [person({ classification: null })], shifts: [shift(TUESDAY, "09:00", "13:00")], records: [morning, back], nowMillis: Date.parse(at(TUESDAY, "11:00")) }));
   const [sam] = summarisePeriod(weeks, RANGE).people;
-  assert.equal(sam?.clocked?.hours, 4);
+  assert.equal(sam?.clocked?.hours, 1);
 });

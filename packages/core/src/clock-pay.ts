@@ -403,8 +403,8 @@ export interface ClockedWeekCost {
   problems: ClockedProblem[];
   // True when some shifts still use the roster (later days, or today's not finished yet)
   usesRosterForLaterDays: boolean;
-  // Clock ins that add nothing to the cost yet, so a page can say why it looks low: people still in with no rostered
-  // shift standing in for them, and records waiting for a manager's answer
+  // Clock ins that add nothing to the cost yet, so a page can say why it looks low: people still in whose
+  // rostered shift isn't counted for them (no shift, or part of it already worked), and records waiting for a manager's answer
   // The day of each one. People Eebra can't cost aren't here, since nothing would ever be added for them.
   notCountedYet: { stillIn: string[]; waiting: string[] };
   // Roster shifts kept for someone still clocked in on them, as staffId|date
@@ -419,14 +419,26 @@ export function costClockedWeek(input: ClockedWeekInput): ClockedWeekCost {
   const inWeek = (date: string) => isWithinWeek(date, weekStart);
   // Per rostered day and person: whether any record exists, and whether one is still open
   const recordState = new Map<string, "closed" | "stillIn">();
+  // Rostered shifts with a finished, paid part, and the one each open record is for. A changed roster box can give
+  // someone two different shifts in a day, so these go by the shift's own start.
+  const partlyWorked = new Set<string>();
+  const openOn = new Map<string, string>();
   for (const record of input.records) {
     // One marked as not worked says nothing about the shift: they may still clock in for it today
     if (!record.rostered || record.notWorked) continue;
     const key = `${record.staffId}|${record.rostered.date}`;
-    const stillIn = recordPay(record, input.decisions, input.nowMillis).status === "stillIn";
+    const { status } = recordPay(record, input.decisions, input.nowMillis);
+    const stillIn = status === "stillIn";
+    const shiftKey = `${record.staffId}|${record.rostered.startAt}`;
+    if (status === "paid") partlyWorked.add(shiftKey);
+    if (stillIn) openOn.set(key, shiftKey);
     if (stillIn || !recordState.has(key)) recordState.set(key, stillIn ? "stillIn" : "closed");
   }
+  // They clocked out and came back on the same shift: the part they worked is counted from the clock, so the roster
+  // must not be counted on top of it. The rest is added when they clock out.
+  const cameBack = (shift: RosterCostShift) => partlyWorked.has(openOn.get(`${shift.staffId}|${shift.date}`) ?? "");
   const usesRoster = (shift: RosterCostShift) => {
+    if (cameBack(shift)) return false;
     if (shift.date > today) return true;
     const state = recordState.get(`${shift.staffId}|${shift.date}`);
     if (state === "stillIn") return true;
@@ -459,10 +471,6 @@ export function costClockedWeek(input: ClockedWeekInput): ClockedWeekCost {
       if (inWeek(shift.recordDate)) problems.push({ staffId: shift.staffId, date: shift.recordDate, kind: "otherWeek" });
       continue;
     }
-    // They clocked out and came back on the same rostered shift. The whole shift is counted from the roster until they
-    // finish, so the part already worked must not be counted on top of it.
-    const rosteredDate = input.records.find((record) => record.timeId === shift.timeIds[0])?.rostered?.date;
-    if (rosteredDate && standingIn.has(`${shift.staffId}|${rosteredDate}`)) continue;
     // A shiftworker whose award pays their breaks has no unpaid break to work through
     if (shift.workedBreak && paidBreaks.has(shift.staffId)) delete shift.workedBreak;
     weekClocked.push(shift);
@@ -510,11 +518,11 @@ export interface WorkedBreak {
   confirmed: boolean;
 }
 
-// "3 people still clocked in with no shift and 1 clock time waiting for an answer aren't counted yet". Null when everything is counted.
+// "3 people still clocked in and 1 clock time waiting for an answer aren't counted yet". Null when everything is counted.
 export function notCountedYetWords(notCounted: ClockedWeekCost["notCountedYet"]): string | null {
   const [stillIn, waiting] = [notCounted.stillIn.length, notCounted.waiting.length];
   const parts = [
-    stillIn > 0 && `${stillIn} ${stillIn === 1 ? "person" : "people"} still clocked in with no shift`,
+    stillIn > 0 && `${stillIn} ${stillIn === 1 ? "person" : "people"} still clocked in`,
     waiting > 0 && `${waiting} ${waiting === 1 ? "clock time" : "clock times"} waiting for an answer`,
   ].filter((part) => part !== false);
   if (parts.length === 0) return null;
