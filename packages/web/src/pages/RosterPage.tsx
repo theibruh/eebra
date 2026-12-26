@@ -56,6 +56,7 @@ import {
 import { AbsenceBox, canBePaidLeave } from "../components/roster/AbsenceBox";
 import { DayCoverStrip, DayTimeline, type DayCoverEntry } from "../components/roster/DayCoverParts";
 import { CostNoticeList, RosterRuleList } from "../components/roster/RosterLists";
+import { DayOffers, useRosterOffers } from "../components/roster/RosterOpenShifts";
 import { HoursLine, ShiftSelect } from "../components/roster/ShiftSelect";
 import { ShiftTickBox } from "../components/roster/ShiftTickBox";
 import {
@@ -231,6 +232,10 @@ export function RosterPage() {
       abandoned = true;
     };
   }, [selectedStoreId, weekStart, weekAttempt]);
+
+  const storeOffers = useRosterOffers(selectedStoreId, weekAttempt);
+  const offersOn = (date: string) => storeOffers.filter((offer) => offer.date === date);
+  const weekHasOffers = days.some((date) => offersOn(date).length > 0);
 
   const teamPhase: LoadPhase = team.storeId === selectedStoreId ? team.phase : "loading";
   const weekPhase: LoadPhase = week.key === weekKey ? week.phase : "loading";
@@ -1473,6 +1478,9 @@ export function RosterPage() {
                   >
                     Fill the week
                   </button>
+                  <Link className="secondaryButton" to={`/open-shifts?store=${encodeURIComponent(selectedStoreId)}&open=${phoneLayout ? day : ""}`}>
+                    Leave a shift open
+                  </Link>
                   <RosterSuggest
                     key={`suggest|${weekKey}`}
                     storeId={selectedStoreId}
@@ -1588,6 +1596,19 @@ export function RosterPage() {
                     </tr>
                   </thead>
                   <tbody>
+                    {weekHasOffers && (
+                      <tr>
+                        <th scope="row">
+                          <span className="rosterRowName">Open shifts</span>
+                          <span className="rosterFootWeek">Need someone</span>
+                        </th>
+                        {days.map((date) => (
+                          <td key={date}>
+                            <DayOffers storeId={selectedStoreId} offers={offersOn(date)} />
+                          </td>
+                        ))}
+                      </tr>
+                    )}
                     {team.staff.map((member) => (
                       <tr key={member.staffId}>
                         <th scope="row">
@@ -1685,6 +1706,12 @@ export function RosterPage() {
                   <div className="rosterNotes rosterNotesDay">
                     <p className="rosterNotesTitle">Cost notes</p>
                     <CostNoticeList shown={dayNotices} withDates={false} />
+                  </div>
+                )}
+                {offersOn(day).length > 0 && (
+                  <div className="rosterDayOffers">
+                    <p className="rosterNotesTitle">Shifts that need someone</p>
+                    <DayOffers storeId={selectedStoreId} offers={offersOn(day)} />
                   </div>
                 )}
                 <ul className="rosterDayList">

@@ -1,0 +1,26 @@
+/* Open shifts: one card for each shift that needs someone, with the people who asked inside it */
+.openBreak { margin: 0; font-size: 13px; color: var(--text-secondary); }
+
+.openAsks,
+.openAnsweredList { margin: 0; padding: 0; list-style: none; }
+
+.openAsks > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 12px 0;
+  border-top: 1px solid var(--border-cool);
+}
+
+.openAskWords { display: flex; flex-direction: column; gap: 2px; flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
+.openWarn { color: #7a5300; font-weight: 500; }
+.openMust { color: var(--danger-text); font-weight: 500; }
+
+.openAnswered { margin-top: var(--gap-md); }
+.openAnsweredList > li { display: flex; flex-direction: column; gap: 2px; padding: 10px 0; border-top: 1px solid var(--border-cool); max-width: 720px; overflow-wrap: anywhere; }
+
+@media (max-width: 1024px), (pointer: coarse) and (max-width: 1400px) {
+  .openAsks .primaryButton { width: 100%; }
+}

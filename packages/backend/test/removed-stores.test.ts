@@ -244,7 +244,9 @@ describe("removed stores", () => {
       assert.deepEqual((await call("GET", "/me", { token })).body.staffPlaces, []);
       for (const route of allRoutes(world).filter((candidate) => candidate.kind === "my")) {
         const reply = await call(route.method, route.path, { token, body: route.body });
-        if (route.method === "GET") {
+        // Asks about one store, so that store has to be there
+        const namesStore = route.path.includes("storeId=");
+        if (route.method === "GET" && !namesStore) {
           assert.equal(reply.status, 200, route.label);
           assert.equal(reply.text.includes(world.storeA1), false, `${route.label} still mentions the store`);
           assert.deepEqual(reply.body.places, [], route.label);

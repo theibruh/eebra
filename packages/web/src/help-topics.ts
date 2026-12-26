@@ -193,6 +193,20 @@ export const HELP_GROUPS: HelpGroup[] = [
     roles: TEAM,
     topics: [
       {
+        id: "open-shifts",
+        question: "How do I find someone for a shift?",
+        answer: [
+          "On the Open shifts page, press Leave a shift open. Staff who could work it see it on My shifts and can ask for it.",
+          "Staff can also offer a shift they can't work. It waits on the same page and stays theirs until you decide.",
+          "Under each person who asked you see the cost, their hours that week and any roster rule it breaks. Press Give them the shift.",
+          "If the week is published, both people see the change straight away. They asked for it, so there's nothing left to agree to.",
+          "Someone with time off, a shift that day or other availability can't ask. Eebra sends no messages about open shifts, so tell your team to look.",
+          "If two people want to swap shifts on the same day, change both on the Roster, since each of them has a shift that day already.",
+        ],
+        link: { to: "/open-shifts", label: "Open Open shifts" },
+        also: "swap trade cover replacement marketplace offer",
+      },
+      {
         id: "approve",
         question: "Where do I approve time off?",
         answer: ["On the Requests page. The Dashboard also says when one is waiting.", "One sent with less notice than your store asks for needs a reason before you can approve it.", "Approved time off shows on the roster, and Fill and Suggest skip it."],
@@ -386,6 +400,25 @@ export const HELP_GROUPS: HelpGroup[] = [
     title: "Time off and availability",
     roles: ["staff"],
     topics: [
+      {
+        id: "my-offer",
+        question: "I can't work a shift. What do I do?",
+        answer: [
+          "On My shifts, press Can't work it? Offer it under the shift, and pick one person or everyone who could work it.",
+          "It stays your shift until a manager gives it to someone else. Then it moves off your shifts.",
+          "Changed your mind? Press Keep my shift before that.",
+          "Sick, or the shift is soon? Call your manager.",
+        ],
+        link: { to: "/my", label: "Open My shifts" },
+        also: "swap trade give away cover",
+      },
+      {
+        id: "my-ask-shift",
+        question: "How do I get an extra shift?",
+        answer: ["When a shift needs someone and you're free, it shows on My shifts under Shifts you can ask for.", "Press Ask for this shift. A manager picks who gets it, and it joins your shifts if that's you."],
+        link: { to: "/my", label: "Open My shifts" },
+        also: "more hours swap open pick up",
+      },
       {
         id: "my-time-off",
         question: "How do I ask for time off?",

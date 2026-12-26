@@ -25,6 +25,7 @@ import { mergeStorePolicies, readStorePoliciesPatch, storePoliciesOf, type Saved
 import { kioskSettingsOf, mergeKioskSettings, readKioskSettingsPatch, type SavedKioskSettings } from "@eebra/core/clock-times";
 import { storeTimeZone } from "@eebra/core/kiosk";
 import { STORE_CEILING, SUPPORT_EMAIL } from "@eebra/core/constants";
+import { readOffersFrom, storeNow } from "../shift-offer-store";
 import { holdsAtLeast } from "../query-pages";
 
 const storeDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
@@ -353,8 +354,12 @@ storesRouter.patch("/:storeId", ownersOnly, requireStoreAccess, async (req, res)
   const storeKey = { PK: `ORG#${req.auth!.orgId}`, SK: `STORE#${storeId}` };
 
   // Saved rosters are keyed by their week start date, so the week start day is fixed once any exist.
-  // The edit form always sends the field, so only a real change is refused.
-  if (weekStartDay !== undefined) {
+  // A shift left open belongs to a week too. The edit form always sends the field, so only a real change is refused.
+  if (weekStartDay !== undefined && weekStartDay !== (current.weekStartDay ?? DEFAULT_WEEK_START_DAY)) {
+    if ((await readOffersFrom(storeId, storeNow(current).date)).some((offer) => offer.status === "open")) {
+      res.status(409).json({ error: "This store has open shifts waiting for someone. Close them before changing its week start day" });
+      return;
+    }
     const rosterProbe = await storeDocClient.send(
       new QueryCommand({
         TableName: storeTableName,
@@ -364,11 +369,8 @@ storesRouter.patch("/:storeId", ownersOnly, requireStoreAccess, async (req, res)
       }),
     );
     if ((rosterProbe.Items?.length ?? 0) > 0) {
-      const currentDay = current.weekStartDay ?? DEFAULT_WEEK_START_DAY;
-      if (weekStartDay !== currentDay) {
-        res.status(409).json({ error: "This store already has rosters, so its week start day can't change" });
-        return;
-      }
+      res.status(409).json({ error: "This store already has rosters, so its week start day can't change" });
+      return;
     }
   }
 

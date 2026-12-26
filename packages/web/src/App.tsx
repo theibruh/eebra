@@ -21,6 +21,7 @@ import {
   MyAvailabilityPage,
   MyRequestsPage,
   MyShiftsPage,
+  OpenShiftsPage,
   RecordsPage,
   ReportsPage,
   RequestsPage,
@@ -98,6 +99,7 @@ export function App() {
       <Route path="/staff" element={<MembersOnly><TeamOnly><StaffPage /></TeamOnly></MembersOnly>} />
       <Route path="/roster" element={<MembersOnly><TeamOnly><RosterPage /></TeamOnly></MembersOnly>} />
       <Route path="/shifts" element={<MembersOnly><TeamOnly><ShiftTemplatesPage /></TeamOnly></MembersOnly>} />
+      <Route path="/open-shifts" element={<MembersOnly><TeamOnly><OpenShiftsPage /></TeamOnly></MembersOnly>} />
       <Route path="/requests" element={<MembersOnly><TeamOnly><RequestsPage /></TeamOnly></MembersOnly>} />
       <Route path="/availability" element={<MembersOnly><TeamOnly><AvailabilityPage /></TeamOnly></MembersOnly>} />
       <Route path="/inbox" element={<MembersOnly><TeamOnly><InboxPage /></TeamOnly></MembersOnly>} />

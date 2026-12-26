@@ -72,6 +72,8 @@ export interface AttentionStoreInput {
   // Kiosk clock times waiting for a manager's decision (early starts, late finishes, clock ins with no shift,
   // missing clock outs). Missing means not known (older answers) and the line is skipped.
   pendingClockDecisions?: number;
+  // Open or offered shifts someone has asked for, waiting for a manager to choose
+  pendingShiftAsks?: number;
   // True when a clock in tablet is switched on here. Missing means not known (older answers).
   hasKiosk?: boolean;
   // Base rates that move by themselves about now, worked out on the server. Missing means not known (older answers).
@@ -144,6 +146,7 @@ export type AttentionItem =
   | { kind: "pendingAvailability"; count: number; shortNoticeCount: number }
   // Kiosk clock times waiting for an owner or manager to decide how they're paid
   | { kind: "pendingClockDecisions"; count: number }
+  | { kind: "pendingShiftAsks"; count: number }
   // The week's roster is still a draft, so staff can't see it
   | { kind: "notPublished"; weekStart: string }
   // The week is published but has changes staff can't see yet
@@ -356,6 +359,9 @@ export function collectAttention(store: AttentionStoreInput, today: string): Sto
     requests.push({ kind: "pendingAvailability", count: store.pendingAvailability.count, shortNoticeCount: store.pendingAvailability.shortNoticeCount });
   }
 
+  if (store.pendingShiftAsks !== undefined && store.pendingShiftAsks > 0) {
+    requests.push({ kind: "pendingShiftAsks", count: store.pendingShiftAsks });
+  }
   if (store.pendingClockDecisions !== undefined && store.pendingClockDecisions > 0) {
     requests.push({ kind: "pendingClockDecisions", count: store.pendingClockDecisions });
   }

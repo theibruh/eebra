@@ -17,6 +17,8 @@ import { ownItemRuling } from "../activity-log";
 import { readBrowserToday } from "../browser-today";
 import { listLiveStores } from "../live-stores";
 import { readPointedRecords } from "./inbox";
+import { offerStarted } from "@eebra/core/shift-offers";
+import { readOffersFrom, storeNow } from "../shift-offer-store";
 
 const attentionDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 const attentionTableName = process.env.EEBRA_TABLE_NAME!;
@@ -43,7 +45,7 @@ async function loadStore(store: StoreRecord, today: string, withSetup: boolean, 
   const thisWeekStart = weekStartFor(today, weekStartDay);
   const storePartition = `STORE#${store.storeId}`;
 
-  const [staffItems, rosterItems, requestItems, availabilityItems, setupFound, waitingClockNotes, kiosks, templates, openRecords] = await Promise.all([
+  const [staffItems, rosterItems, requestItems, availabilityItems, setupFound, waitingClockNotes, kiosks, templates, openRecords, offers] = await Promise.all([
     queryAll<StaffRecord>({
       TableName: attentionTableName,
       KeyConditionExpression: "PK = :storePartition AND begins_with(SK, :staffPrefix)",
@@ -102,6 +104,7 @@ async function loadStore(store: StoreRecord, today: string, withSetup: boolean, 
     }),
     // Who is clocked in now, to spot a clock out forgotten for 16 hours
     readPointedRecords(store.storeId),
+    readOffersFrom(store.storeId, storeNow(store).date),
   ]);
   // A forgotten clock out gets its note when the inbox, or the person's next kiosk tap, closes it. Until then it is
   // counted here, so the Dashboard says so the first time a manager looks. One with its note already isn't counted twice.
@@ -216,6 +219,14 @@ async function loadStore(store: StoreRecord, today: string, withSetup: boolean, 
       shortNoticeCount: waitingAvailability.filter((item) => item.shortNotice).length,
     },
     pendingClockDecisions: [...waitingClockNotes, ...forgotten].filter((item) => callerDecides({ staffId: item.staffId })).length,
+    pendingShiftAsks: offers.filter(
+      (offer) =>
+        offer.status === "open" &&
+        !offerStarted({ date: offer.date, startTime: offer.shift.startTime }, storeNow(store)) &&
+        (offer.owner === null || callerDecides({ staffId: offer.owner.staffId })) &&
+        // Someone deleted since can't be given it, and the caller can't give it to themselves
+        offer.asks.some((ask) => staffItems.some((member) => member.staffId === ask.staffId) && callerDecides({ staffId: ask.staffId })),
+    ).length,
     hasKiosk: kiosks.some((kiosk) => !kiosk.revokedAt),
   };
 }

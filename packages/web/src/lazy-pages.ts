@@ -25,6 +25,7 @@ const loadReportsPage: Load = () => import("./pages/ReportsPage").then((file) =>
 const loadRecordsPage: Load = () => import("./pages/RecordsPage").then((file) => ({ default: file.RecordsPage }));
 const loadManagersPage: Load = () => import("./pages/ManagersPage").then((file) => ({ default: file.ManagersPage }));
 const loadMyShiftsPage: Load = () => import("./pages/MyShiftsPage").then((file) => ({ default: file.MyShiftsPage }));
+const loadOpenShiftsPage: Load = () => import("./pages/OpenShiftsPage").then((file) => ({ default: file.OpenShiftsPage }));
 const loadMyRequestsPage: Load = () => import("./pages/MyRequestsPage").then((file) => ({ default: file.MyRequestsPage }));
 const loadMyAvailabilityPage: Load = () => import("./pages/MyAvailabilityPage").then((file) => ({ default: file.MyAvailabilityPage }));
 const loadHelpPage: Load = () => import("./pages/HelpPage").then((file) => ({ default: file.HelpPage }));
@@ -98,6 +99,7 @@ export const ReportsPage = page(loadReportsPage);
 export const RecordsPage = page(loadRecordsPage);
 export const ManagersPage = page(loadManagersPage);
 export const MyShiftsPage = page(loadMyShiftsPage);
+export const OpenShiftsPage = page(loadOpenShiftsPage);
 export const MyRequestsPage = page(loadMyRequestsPage);
 export const MyAvailabilityPage = page(loadMyAvailabilityPage);
 export const HelpPage = page(loadHelpPage);
@@ -124,6 +126,7 @@ const LOADERS: Record<string, Load> = {
   "/records": loadRecordsPage,
   "/managers": loadManagersPage,
   "/my": loadMyShiftsPage,
+  "/open-shifts": loadOpenShiftsPage,
   "/my/requests": loadMyRequestsPage,
   "/my/availability": loadMyAvailabilityPage,
   "/help": loadHelpPage,
@@ -169,7 +172,7 @@ function loadAhead(loads: readonly Load[]): void {
 // The pages an owner or manager opens all day, fetched in the background once: every tap after that is instant, and an
 // update of Eebra can't take a page away from a tab that was already open. Skipped when the phone is saving data.
 export function loadTeamPages(): void {
-  loadAhead([loadRosterPage, loadStaffPage, loadShiftTemplatesPage, loadTimesPage, loadInboxPage, loadRequestsPage, loadAvailabilityPage, loadReportsPage, loadStoresPage, loadDashboardPage, loadHelpPage, loadSettingsPage]);
+  loadAhead([loadRosterPage, loadStaffPage, loadShiftTemplatesPage, loadTimesPage, loadInboxPage, loadOpenShiftsPage, loadRequestsPage, loadAvailabilityPage, loadReportsPage, loadStoresPage, loadDashboardPage, loadHelpPage, loadSettingsPage]);
 }
 
 // The same for someone's own pages, all small and none with award data

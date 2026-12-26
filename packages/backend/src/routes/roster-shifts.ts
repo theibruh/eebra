@@ -89,7 +89,7 @@ function readShiftChange(body: unknown, ownStaffId: string): { ok: true; change:
 }
 
 // A cover link is only kept while the person covered for is marked absent that day
-function coveredShiftCheck(storePartition: string, weekStart: string, date: string, coveredStaffId: string) {
+export function coveredShiftCheck(storePartition: string, weekStart: string, date: string, coveredStaffId: string) {
   return {
     ConditionCheck: {
       TableName: rosterTableName,
