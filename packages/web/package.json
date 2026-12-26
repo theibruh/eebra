@@ -1,12 +1,14 @@
 {
   "name": "@eebra/web",
   "private": true,
+  "license": "UNLICENSED",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "journeys": "node journeys/run.mjs"
   },
   "devDependencies": {
     "@types/react": "^19.3.3",

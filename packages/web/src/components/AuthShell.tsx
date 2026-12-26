@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { CopyrightLine } from "./CopyrightLine";
 import { Wordmark } from "./Wordmark";
 
 interface AuthShellProps {
@@ -22,6 +23,7 @@ export function AuthShell({ heading, blurb, children }: AuthShellProps) {
           <h1 className="authHeading">{heading}</h1>
           <p className="authBlurb">{blurb}</p>
           {children}
+          <CopyrightLine />
         </div>
       </main>
     </div>

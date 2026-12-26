@@ -670,3 +670,131 @@ test("staying a minute over one shift into another doesn't hide the second one",
   assert.equal(costClockedWeek(input).rosterKept.length, 1);
   assert.deepEqual(costClockedWeek(input).notCountedYet.stillIn, []);
 });
+
+// The two nights a year the clocks change. Sydney: forward at 2am on Sunday 4 October 2026, back at 3am on Sunday 4 April 2027.
+
+function changeNight(date: string, from: string, to: string, changes: Partial<PayClockRecord> = {}): ClockedWeekInput {
+  const next = addDays(date, 1);
+  const rostered = { date, startTime: "22:00", endTime: "06:00", unpaidBreakMinutes: 30, startAt: at(date, "22:00"), endAt: at(next, "06:00") };
+  return weekInput({
+    weekStart: addDays(date, -5),
+    today: addDays(date, 5),
+    nowMillis: Date.parse(at(addDays(date, 5), "12:00")),
+    people: [person({ employmentType: "fullTime" })],
+    shifts: [rosterShift(date, "22:00", "06:00", { unpaidBreakMinutes: 30 })],
+    records: [record({ date, inAt: at(date, from), outAt: at(next, to), rostered, ...changes })],
+  });
+}
+const nightCost = (input: ClockedWeekInput) => costClockedWeek(input).cost.shifts.get(shiftKey(input.shifts[0]!.date, "P1"))!;
+
+test("a worked break is overtime on the night the clocks go forward too", () => {
+  const night = changeNight("2026-10-03", "22:00", "06:00");
+  // 10pm to 6am is 7 real hours that night, 6h 30m of them rostered as paid
+  assert.deepEqual([nightCost(night).ordinaryHours, nightCost(night).overtimeHours], [6.5, 0.5]);
+  assert.equal(workedBreakOf(costClockedWeek(night), "T1")!.overtimeMinutes, 30);
+});
+
+test("on the night the clocks go back, leaving early uses up a worked break as on any night", () => {
+  const whole = nightCost(changeNight("2027-04-03", "22:00", "06:00"));
+  assert.deepEqual([whole.ordinaryHours, whole.overtimeHours], [8.5, 0.5]);
+  const early = nightCost(changeNight("2027-04-03", "22:00", "05:30"));
+  assert.deepEqual([early.ordinaryHours, early.overtimeHours], [8.5, 0]);
+  assert.equal(workedBreakOf(costClockedWeek(changeNight("2027-04-03", "22:00", "05:30")), "T1"), null);
+});
+
+test("extra hours agreed in writing for a shift cover all of it on the night the clocks go back", () => {
+  const people = [person({ employmentType: "partTime", standingShifts: { ...emptyStandingShifts(), "6": "T4" } })];
+  const shifts = [rosterShift("2027-04-03", "22:00", "06:00", { extraHoursAgreed: true })];
+  const input = { ...changeNight("2027-04-03", "22:00", "06:00", { rostered: { date: "2027-04-03", startTime: "22:00", endTime: "06:00", unpaidBreakMinutes: 0, startAt: at("2027-04-03", "22:00"), endAt: at("2027-04-04", "06:00") } }), people, shifts };
+  assert.equal(costRosterWeek(input).shifts.get(shiftKey("2027-04-03", "P1"))!.overtimeHours, 0);
+  assert.deepEqual([nightCost(input).ordinaryHours, nightCost(input).overtimeHours], [9, 0]);
+});
+
+test("coming back after a forgotten clock out never counts the roster on top of the part already worked", () => {
+  const rostered = { date: TUESDAY, startTime: "06:00", endTime: "22:00", unpaidBreakMinutes: 0, startAt: at(TUESDAY, "06:00"), endAt: at(TUESDAY, "22:00") };
+  // Clocked in at 5am, never out, so a manager set 10am. Back at 9:05pm on the same shift.
+  const forgotten = record({ inAt: at(TUESDAY, "05:00"), outAt: null, status: "noClockOut", rostered, needsDecision: ["missingClockOut"] });
+  const back = record({ timeId: "T2", inAt: at(TUESDAY, "21:05"), outAt: null, status: "open", rostered });
+  const finish = decision("missingClockOut", "setFinish", { finishAt: at(TUESDAY, "10:00") });
+  const input = weekInput({ shifts: [rosterShift(TUESDAY, "06:00", "22:00")], records: [forgotten, back], decisions: [finish], today: TUESDAY, nowMillis: Date.parse(at(TUESDAY, "21:30")) });
+  const week = costClockedWeek(input);
+  // 5 hours, with 15% of the permanent rate on top before 6am
+  near(week.cost.weekCents, 5 * CASUAL_CENTS + 0.15 * PERMANENT_CENTS);
+  assert.deepEqual(week.notCountedYet, { stillIn: [TUESDAY], waiting: [] });
+  // Until a manager sets that finish, nothing of it is counted, so the roster still stands in
+  assert.equal(costClockedWeek({ ...input, decisions: [] }).standingIn.size, 1);
+});
+
+// Engine audit gate for the nights the clocks change (27 Dec 2026): each hand costed by two checkers
+// working alone, from the award text only. See "Working through an unpaid break" in sources.md. All rostered 10pm to 6am.
+const CLOCK_CHANGE_SHIFTS: { id: string; award: "MA000003" | "MA000119" | "MA000009"; type: "fullTime" | "partTime" | "casual"; date: string; out: string; unpaid: number; agreed?: boolean; hand: [ordinary: number, overtime: number, dollars: number] }[] = [
+  { id: "CC1 Fast Food full time, forward, break worked", award: "MA000003", type: "fullTime", date: "2026-10-03", out: "06:00", unpaid: 30, hand: [6.5, 0.5, 253.76625] },
+  { id: "CC2 Restaurant full time, forward, break worked", award: "MA000119", type: "fullTime", date: "2026-10-03", out: "06:00", unpaid: 30, hand: [6.5, 0.5, 286.6925] },
+  { id: "CC3 Hospitality full time, forward, break worked", award: "MA000009", type: "fullTime", date: "2026-10-03", out: "06:00", unpaid: 30, hand: [6.5, 0.5, 286.6925] },
+  { id: "CC4 Fast Food casual, forward, break worked", award: "MA000003", type: "casual", date: "2026-10-03", out: "06:00", unpaid: 30, hand: [7, 0, 292.005] },
+  { id: "CC5 Restaurant full time, back, break worked and left 30 minutes early", award: "MA000119", type: "fullTime", date: "2027-04-03", out: "05:30", unpaid: 30, hand: [8.5, 0, 342.6325] },
+  // On an agreed 8h 30m day. With the usual 7h 36m day the engine counts the rest of that night as overtime too.
+  { id: "CC6 Hospitality full time, back, break worked", award: "MA000009", type: "fullTime", date: "2027-04-03", out: "06:00", unpaid: 30, hand: [8.5, 0.5, 370.6025] },
+  { id: "CC7 Fast Food part time, back, extra hours agreed in writing", award: "MA000003", type: "partTime", date: "2027-04-03", out: "06:00", unpaid: 0, agreed: true, hand: [9, 0, 312.8625] },
+  { id: "CC8 Restaurant casual, back, break worked and left 30 minutes early", award: "MA000119", type: "casual", date: "2027-04-03", out: "05:30", unpaid: 30, hand: [8.5, 0, 402.06875] },
+];
+
+for (const one of CLOCK_CHANGE_SHIFTS) {
+  test(`Clock change night ${one.id}`, () => {
+    const next = addDays(one.date, 1);
+    const rostered = { date: one.date, startTime: "22:00", endTime: "06:00", unpaidBreakMinutes: one.unpaid, startAt: at(one.date, "22:00"), endAt: at(next, "06:00") };
+    const input = {
+      ...changeNight(one.date, "22:00", one.out, { rostered }),
+      store: { ...weekInput().store, awardCode: one.award },
+      people: [
+        person({
+          employmentType: one.type,
+          classification: { awardCode: one.award, levelId: one.award === "MA000003" ? "L1" : "L3" },
+          ...(one.award === "MA000009" && one.date === "2027-04-03" ? { fullTimeDailyMinutes: 510 } : {}),
+          ...(one.agreed ? { standingShifts: { ...emptyStandingShifts(), "6": "T4" } } : {}),
+        }),
+      ],
+      shifts: [rosterShift(one.date, "22:00", "06:00", { unpaidBreakMinutes: one.unpaid, extraHoursAgreed: one.agreed })],
+      // Offered a meal break and declined, so the extra for a missed one isn't part of this
+      decisions: [decision("noMealBreak", "declined")],
+    };
+    const cost = nightCost(input);
+    assert.deepEqual([Math.round(cost.ordinaryHours * 1e6) / 1e6, Math.round(cost.overtimeHours * 1e6) / 1e6], one.hand.slice(0, 2));
+    near(cost.totalCents, one.hand[2] * 100);
+  });
+}
+
+test("a shift that starts or finishes inside the hour that happens twice keeps the right overtime", () => {
+  const night = (date: string, from: string, to: string, unpaid: number, out: string, ticks: Partial<RosterCostShift> = {}, who = {}) => {
+    const end = to > from ? date : addDays(date, 1);
+    const rostered = { date, startTime: from, endTime: to, unpaidBreakMinutes: unpaid, startAt: at(date, from), endAt: at(end, to) };
+    const input = changeNight(date, from, to, { rostered, inAt: at(date, from), outAt: at(end, out) });
+    return { ...input, people: [person({ employmentType: "fullTime", ...who })], shifts: [rosterShift(date, from, to, { unpaidBreakMinutes: unpaid, ...ticks })] };
+  };
+  // Sunday 2:30am (the first one) to 10am, worked straight through: the half hour break is overtime
+  assert.equal(nightCost(night("2027-04-04", "02:30", "10:00", 30, "10:00")).overtimeHours, 0.5);
+  // 10pm to 2:30am, left at the first 2:15am: only a quarter hour past the four paid
+  assert.equal(nightCost(night("2027-04-03", "22:00", "02:30", 30, "02:15")).overtimeHours, 0.25);
+  // Agreed in writing and worked exactly: no overtime, on the roster or from the clock
+  const agreed = night("2027-04-03", "22:00", "02:30", 0, "02:30", { extraHoursAgreed: true }, { employmentType: "partTime" });
+  assert.equal(nightCost(agreed).overtimeHours, 0);
+  assert.equal(nightCost(agreed).totalCents, costRosterWeek(agreed).shifts.get(shiftKey("2027-04-03", "P1"))!.totalCents);
+});
+
+test("a part that pays nothing doesn't take the roster away from someone who came back", () => {
+  const day = "2027-01-13";
+  const rostered = { date: day, startTime: "06:00", endTime: "22:00", unpaidBreakMinutes: 30, startAt: at(day, "06:00"), endAt: at(day, "22:00") };
+  const input = weekInput({
+    weekStart: addDays(day, -2),
+    today: day,
+    nowMillis: Date.parse(at(day, "21:30")),
+    people: [person({ employmentType: "casual" })],
+    shifts: [rosterShift(day, "06:00", "22:00", { unpaidBreakMinutes: 30 })],
+    records: [
+      record({ date: day, inAt: at(day, "05:00"), outAt: null, status: "noClockOut", rostered }),
+      record({ timeId: "T2", date: day, inAt: at(day, "21:05"), outAt: null, status: "open", rostered }),
+    ],
+    decisions: [decision("missingClockOut", "setFinish", { finishAt: at(day, "05:45") }), decision("earlyStart", "rostered")],
+  });
+  assert.equal(costClockedWeek(input).standingIn.has(`P1|${day}`), true);
+});
