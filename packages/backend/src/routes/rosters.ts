@@ -10,6 +10,7 @@ import {
   type QueryCommandInput,
 } from "@aws-sdk/lib-dynamodb";
 import type {
+  AuthenticatedContext,
   PublishHistoryRecord,
   RosterRecord,
   RosterShiftRecord,
@@ -33,10 +34,12 @@ import type { ChangeAgreementRecord } from "@eebra/core/my-roster";
 import { copiedBreaks, sameBreaks } from "@eebra/core/shift-breaks";
 import { ONE_OFF_NAME, readShiftTimes, readStaffNote, type ShiftTimes } from "@eebra/core/one-off-shift";
 import { activityOf, shiftWords } from "@eebra/core/activity";
-import { UNLOCK_MESSAGE, mayUnlockWeek } from "@eebra/core/manager-access";
-import { ADMIN_GONE_REFUSAL, activityPut, adminAccessCheck, adminAccessGone, saveTogether, type TransactItem } from "../activity-log";
+import { UNLOCK_MESSAGE, mayUnlockWeek, ownShiftProblem } from "@eebra/core/manager-access";
+import { localMomentIn, storeTimeZone } from "@eebra/core/kiosk";
+import { ADMIN_GONE_REFUSAL, activityPut, adminAccessCheck, adminAccessGone, ownItemRuling, saveTogether, type TransactItem } from "../activity-log";
 import { requireStoreAccess, readGatedStore } from "../middleware/store-gate";
 import { readBrowserToday } from "../browser-today";
+import { readBody, unknownKey } from "../route-helpers";
 
 const rosterDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 const rosterTableName = process.env.EEBRA_TABLE_NAME!;
@@ -242,11 +245,34 @@ function coveredShiftCheck(storePartition: string, weekStart: string, date: stri
   };
 }
 
+// What the caller may do to this shift when it is their own (ownShiftProblem). `checks` goes at the end of the
+// transaction, so admin access taken away a moment ago counts too.
+function ownShiftRuling(caller: AuthenticatedContext, res: Response, path: { date: string; staffId: string }, marksPay = false) {
+  const store = readGatedStore(res);
+  const ruling = ownItemRuling(caller, { storeId: store.storeId, staffId: path.staffId });
+  const zone = storeTimeZone(store);
+  // A store with no state set yet goes by UTC, which is behind Australia, so today is never read as passed
+  const today = zone ? localMomentIn(zone, Date.now()).date : new Date().toISOString().slice(0, 10);
+  const change = { marksPay, dayPassed: path.date < today };
+  const usesAdminAccess = ruling.usesAdminAccess && (change.marksPay || change.dayPassed);
+  return {
+    problem: ownShiftProblem(ruling, change),
+    history: { own: ruling.own, usesAdminAccess },
+    checks: usesAdminAccess ? [adminAccessCheck(caller)] : [],
+  };
+}
+
+function adminGone(caught: unknown, own: { checks: TransactItem[] }): boolean {
+  // The check is always last, so its place is found from the end
+  if (own.checks.length === 0 || !(caught instanceof TransactionCanceledException)) return false;
+  return caught.CancellationReasons?.at(-1)?.Code === "ConditionalCheckFailed";
+}
+
 const NOT_ABSENT_MESSAGE = "The person being covered isn't marked as away that day. Reload and try again";
 
 // The shift a cell holds, in the words the activity history keeps, or null for an empty cell
 function cellWords(shift: RosterShiftRecord | undefined): string | null {
-  return shift ? shiftWords({ name: shift.templateName, startTime: shift.startTime, endTime: shift.endTime }) : null;
+  return shift ? shiftWords({ name: shift.templateName, startTime: shift.startTime, endTime: shift.endTime }) + (shift.absence ? ", marked as away" : "") : null;
 }
 
 // The cell and the person's name, for the activity history
@@ -506,6 +532,11 @@ rostersRouter.put("/:weekStart/shifts/:date/:staffId", async (req, res) => {
       ? rosterDocClient.send(new GetCommand({ TableName: rosterTableName, Key: { PK: storePartition, SK: sourceKey }, ConsistentRead: sameAsCovered }))
       : null,
   ]);
+  const own = ownShiftRuling(req.auth!, res, shiftPath);
+  if (own.problem) {
+    res.status(403).json({ error: own.problem, ownerDecides: true });
+    return;
+  }
   const { staffMember } = cell;
   if (!staffMember) {
     res.status(404).json({ error: "Staff member not found in this store" });
@@ -576,11 +607,17 @@ rostersRouter.put("/:weekStart/shifts/:date/:staffId", async (req, res) => {
             store,
             activityOf.shiftAssigned(cell.person, shiftPath.date, cellWords(cell.shift), cellWords(shiftRecord)!, coversStaffId !== null, stamp),
             stamp,
+            own.history,
           ),
+          ...own.checks,
         ],
       }),
     );
   } catch (caught) {
+    if (adminGone(caught, own)) {
+      res.status(403).json(ADMIN_GONE_REFUSAL);
+      return;
+    }
     if (conditionFailedAt(caught, 0)) {
       res.status(409).json({ error: LOCKED_MESSAGE });
       return;
@@ -624,6 +661,13 @@ rostersRouter.patch("/:weekStart/shifts/:date/:staffId", async (req, res) => {
     return;
   }
   const change = reading.change;
+  // Marking themselves away unpaid is fine: a manager who is sick has to be able to find cover
+  const marksPay = Object.keys(change.ticks).length > 0 || change.absence?.paidLeave === true;
+  const own = ownShiftRuling(req.auth!, res, shiftPath, marksPay);
+  if (own.problem) {
+    res.status(403).json({ error: own.problem, ownerDecides: true });
+    return;
+  }
 
   const editStamp = new Date().toISOString();
   const setClauses = ["updatedAt = :editStamp"];
@@ -648,7 +692,7 @@ rostersRouter.patch("/:weekStart/shifts/:date/:staffId", async (req, res) => {
 
   const storePartition = `STORE#${readGatedStore(res).storeId}`;
   const shiftKey = { PK: storePartition, SK: rosterShiftKey(weekStart, shiftPath.date, shiftPath.staffId) };
-  const { person } = await readCell(storePartition, weekStart, shiftPath.date, shiftPath.staffId);
+  const { person, shift: before } = await readCell(storePartition, weekStart, shiftPath.date, shiftPath.staffId);
   const event = activityOf.shiftMarked(
     person,
     shiftPath.date,
@@ -658,6 +702,7 @@ rostersRouter.patch("/:weekStart/shifts/:date/:staffId", async (req, res) => {
       ...(change.coversStaffId !== undefined ? { covering: change.coversStaffId !== null } : {}),
     },
     editStamp,
+    before,
   );
   // Ticks change the wage estimate, not what staff see, so they do not move the week's updatedAt.
   // They are still refused in a locked week.
@@ -688,11 +733,16 @@ rostersRouter.patch("/:weekStart/shifts/:date/:staffId", async (req, res) => {
           ...(typeof change.coversStaffId === "string"
             ? [coveredShiftCheck(storePartition, weekStart, shiftPath.date, change.coversStaffId)]
             : []),
-          activityPut(req.auth!, readGatedStore(res), event, editStamp),
+          activityPut(req.auth!, readGatedStore(res), event, editStamp, own.history),
+          ...own.checks,
         ],
       }),
     );
   } catch (caught) {
+    if (adminGone(caught, own)) {
+      res.status(403).json(ADMIN_GONE_REFUSAL);
+      return;
+    }
     if (conditionFailedAt(caught, 1)) {
       res.status(409).json({ error: LOCKED_MESSAGE });
       return;
@@ -763,6 +813,11 @@ rostersRouter.patch("/:weekStart/shifts/:date/:staffId/details", async (req, res
     return;
   }
 
+  const own = ownShiftRuling(req.auth!, res, shiftPath);
+  if (own.problem) {
+    res.status(403).json({ error: own.problem, ownerDecides: true });
+    return;
+  }
   const store = readGatedStore(res);
   const storePartition = `STORE#${store.storeId}`;
   const { shift, person } = await readCell(storePartition, weekStart, shiftPath.date, shiftPath.staffId);
@@ -810,11 +865,16 @@ rostersRouter.patch("/:weekStart/shifts/:date/:staffId/details", async (req, res
               ExpressionAttributeValues: { ":seenStamp": seenStamp },
             },
           },
-          activityPut(req.auth!, store, activityOf.shiftChanged(person, shiftPath.date, shift, after, stamp), stamp),
+          activityPut(req.auth!, store, activityOf.shiftChanged(person, shiftPath.date, shift, after, stamp), stamp, own.history),
+          ...own.checks,
         ],
       }),
     );
   } catch (caught) {
+    if (adminGone(caught, own)) {
+      res.status(403).json(ADMIN_GONE_REFUSAL);
+      return;
+    }
     if (conditionFailedAt(caught, 0)) {
       res.status(409).json({ error: LOCKED_MESSAGE });
       return;
@@ -852,6 +912,11 @@ rostersRouter.delete("/:weekStart/shifts/:date/:staffId", async (req, res) => {
   }
   const expectedStamp = expected.stamp;
 
+  const own = ownShiftRuling(req.auth!, res, shiftPath);
+  if (own.problem) {
+    res.status(403).json({ error: own.problem, ownerDecides: true });
+    return;
+  }
   const storePartition = `STORE#${readGatedStore(res).storeId}`;
   const clearStamp = new Date().toISOString();
   const cell = await readCell(storePartition, weekStart, shiftPath.date, shiftPath.staffId);
@@ -882,11 +947,16 @@ rostersRouter.delete("/:weekStart/shifts/:date/:staffId", async (req, res) => {
                 : { ConditionExpression: "updatedAt = :expected", ExpressionAttributeValues: { ":expected": expectedStamp } }),
             },
           },
-          activityPut(req.auth!, readGatedStore(res), activityOf.shiftCleared(cell.person, shiftPath.date, cellWords(cell.shift), clearStamp), clearStamp),
+          activityPut(req.auth!, readGatedStore(res), activityOf.shiftCleared(cell.person, shiftPath.date, cellWords(cell.shift), clearStamp), clearStamp, own.history),
+          ...own.checks,
         ],
       }),
     );
   } catch (caught) {
+    if (adminGone(caught, own)) {
+      res.status(403).json(ADMIN_GONE_REFUSAL);
+      return;
+    }
     if (conditionFailedAt(caught, 0)?.existed) {
       res.status(409).json({ error: LOCKED_MESSAGE });
       return;
@@ -966,6 +1036,11 @@ rostersRouter.post("/:weekStart/fill", async (req, res) => {
   }
 
   // Missing means standing shifts, as a page opened before there was a choice sends it
+  const extra = unknownKey(body as Record<string, unknown>, ["today", "from"]);
+  if (extra !== null) {
+    res.status(400).json({ error: `Unknown field: ${extra}` });
+    return;
+  }
   const from = (body as { from?: unknown }).from ?? "standing";
   if (!isFillSource(from)) {
     res.status(400).json({ error: "from must be standing or lastWeek" });
@@ -1436,6 +1511,7 @@ rostersRouter.post("/:weekStart/unlock", async (req, res) => {
     res.status(403).json({ error: UNLOCK_MESSAGE });
     return;
   }
+  if (req.body !== undefined && !readBody(req, res, [])) return;
   const usesAdminAccess = req.auth!.role !== "owner";
 
   const storePartition = `STORE#${readGatedStore(res).storeId}`;

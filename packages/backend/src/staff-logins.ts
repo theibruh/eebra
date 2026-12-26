@@ -97,12 +97,16 @@ export async function readLinkedLogins(orgId: string, records: StaffRecord[]): P
 }
 
 // What the sign in service knows about an email: null when unused, "noRecord" when it exists
-// there with no Eebra login record (an unfinished sign up), otherwise the login record
+// there with no Eebra login record or an unconfirmed email (an unfinished sign up), otherwise the login record
 export async function findLoginByEmail(email: string): Promise<UserRecord | "noRecord" | null> {
   let cognitoSub: string | undefined;
   try {
     const found = await cognito.send(new AdminGetUserCommand({ UserPoolId: userPoolId, Username: email }));
-    cognitoSub = found.UserAttributes?.find((attribute) => attribute.Name === "sub")?.Value;
+    // Someone signed in could change their own email to one they don't own. Until it is confirmed it proves nothing, so
+    // nobody is given a store or a Staff list entry through it.
+    if (found.UserAttributes?.find((attribute) => attribute.Name === "email_verified")?.Value === "true") {
+      cognitoSub = found.UserAttributes.find((attribute) => attribute.Name === "sub")?.Value;
+    }
   } catch (err) {
     if (err instanceof UserNotFoundException) return null;
     throw err;
@@ -117,7 +121,9 @@ export async function findLoginByEmail(email: string): Promise<UserRecord | "noR
       ExpressionAttributeValues: { ":sub": `SUB#${cognitoSub}`, ":userSort": "USER" },
     }),
   );
-  return (found.Items?.[0] as UserRecord | undefined) ?? "noRecord";
+  const login = found.Items?.[0] as UserRecord | undefined;
+  // The email they joined with, not one the account was given since
+  return login && login.email.toLowerCase() === email.toLowerCase() ? login : "noRecord";
 }
 
 // Cognito makes the login and emails a temporary password. Returns the new login's sub.
@@ -141,13 +147,16 @@ export async function createCognitoLogin(orgId: string, email: string): Promise<
 }
 
 // The default Cognito sender allows about 50 emails a day until SES is set up
-export const INVITE_EMAIL_LIMIT_MESSAGE = `Eebra has sent as many invite emails as it can for now. Try again tomorrow, or contact Eebra support at ${SUPPORT_EMAIL}`;
+export const INVITE_EMAIL_LIMIT_MESSAGE = `Eebra has sent as many invite emails as it can for now. Try again in a day, or contact Eebra support at ${SUPPORT_EMAIL}`;
 
 // Invites go to any address a manager types, so INVITES_PER_DAY and INVITES_PER_ADDRESS_PER_DAY limit them, even when a
 // person is removed and invited again each time.
-const INVITE_CLAIM_ATTEMPTS = 5;
+const INVITE_CLAIM_ATTEMPTS = 8;
 
 export class InviteLimitError extends Error {}
+// Many invites at the same moment, so this one was never counted or sent
+export class InviteBusyError extends Error {}
+export const INVITE_BUSY_MESSAGE = "A lot of invites are going out at once. Nothing was sent to this one. Try it again";
 
 // Eebra's own daily limit, or Cognito's
 export function isInviteLimit(err: unknown): boolean {
@@ -188,7 +197,8 @@ async function claimInviteEmail(orgId: string, email: string): Promise<void> {
       return;
     } catch (err) {
       // Another invite was counted at the same moment
-      if (!(err instanceof ConditionalCheckFailedException) || attempt >= INVITE_CLAIM_ATTEMPTS) throw err;
+      if (!(err instanceof ConditionalCheckFailedException)) throw err;
+      if (attempt >= INVITE_CLAIM_ATTEMPTS) throw new InviteBusyError("Too many invites at once");
       await new Promise((resolve) => setTimeout(resolve, 10 * attempt + Math.random() * 20));
     }
   }

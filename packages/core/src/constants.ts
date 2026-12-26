@@ -21,5 +21,8 @@ export const STORE_STAFF_CEILING = 1000;
 export const STORE_TEMPLATE_CEILING = 200;
 
 // Most invite emails one business can send in a day, and the most that go to one address
-export const INVITES_PER_DAY = 200;
+export const INVITES_PER_DAY = 30;
 export const INVITES_PER_ADDRESS_PER_DAY = 5;
+
+// How many time off requests and availability changes one person can send a store in a day, cancelled ones included
+export const ASKS_PER_DAY = 20;

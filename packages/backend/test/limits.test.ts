@@ -2,7 +2,7 @@ import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { ulid } from "ulid";
 import { INVITES_PER_ADDRESS_PER_DAY, INVITES_PER_DAY, STORE_CEILING, STORE_STAFF_CEILING, STORE_TEMPLATE_CEILING } from "@eebra/core/constants";
-import { call, cognito, dynamo, resetWorld, seedOrg, seedStaff, seedStore, seedTemplate, startServer, stopServer, takeErrors, type Org } from "./harness.ts";
+import { call, cognito, dynamo, resetWorld, seedOrg, seedStaff, seedStaffLogin, seedStore, seedTemplate, startServer, stopServer, takeErrors, type Org } from "./harness.ts";
 
 // Nothing one business does can send endless emails or fill the table
 
@@ -72,6 +72,31 @@ describe("limits", () => {
     const sent = replies.filter((reply) => reply.status === 201).length;
     assert.equal(sent, 4, replies.map((reply) => reply.text).join());
     assert.equal(countItem()!.total, 4);
+  });
+
+  it("twelve at once either go out or are asked to try again, never an error", async () => {
+    const people = Array.from({ length: 12 }, () => seedStaff(org, storeId));
+    const replies = await Promise.all(people.map((staffId, index) => invite(staffId, `q${index}@example.com`)));
+    assert.ok(replies.every((reply) => reply.status === 201 || reply.status === 409), replies.map((reply) => reply.text).join());
+    assert.equal(cognito.emailsSent.length, replies.filter((reply) => reply.status === 201).length);
+    assert.equal(countItem()!.total, cognito.emailsSent.length);
+  });
+
+  it("gives nothing to an account whose email isn't confirmed, or isn't the one it joined with", async () => {
+    const mallory = seedStaffLogin(org, { storeId, staffId: seedStaff(org, storeId) }, "mallory");
+    const staffId = seedStaff(org, storeId);
+    const target = seedStore(org);
+    // They changed their own account's email to the new manager's
+    const account = cognito.find(mallory.email) ?? cognito.add(mallory.email, "CONFIRMED", mallory.userId);
+    const taken = cognito.add("boss@example.com", "CONFIRMED", account.sub);
+    for (const verified of [false, true]) {
+      taken.emailVerified = verified;
+      const promoted = await call("POST", "/managers", { token, body: { email: "boss@example.com", storeIds: [target] } });
+      assert.equal(promoted.status, 409, promoted.text);
+      assert.equal((await invite(staffId, "boss@example.com")).status, 409);
+    }
+    assert.equal(dynamo.get(`ORG#${org.orgId}`, `USER#${mallory.userId}`)!.role, "staff");
+    assert.equal(cognito.emailsSent.length, 0);
   });
 
   it("caps stores in a business, people in a store and saved shifts in a store", async () => {

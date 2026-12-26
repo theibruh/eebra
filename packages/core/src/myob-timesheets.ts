@@ -1,3 +1,4 @@
+import { STORE_STAFF_CEILING } from "./constants.ts";
 import type { ExportRow, PayrollExport } from "./wage-report.ts";
 
 // The worked hours as a timesheet file for MYOB Business, laid out the way MYOB's own help page says ("Importing
@@ -14,7 +15,7 @@ import type { ExportRow, PayrollExport } from "./wage-report.ts";
 // The longest each field can be, from the same help page
 export const MYOB_LIMITS = { payItem: 31, lastName: 30, firstName: 20, employeeNumber: 15 } as const;
 const PAY_ITEMS_CEILING = 200;
-const PEOPLE_CEILING = 500;
+const PEOPLE_CEILING = STORE_STAFF_CEILING;
 const PAY_KEY_CEILING = 160;
 // MYOB's limit for the Notes and Start/Stop Time fields
 const TEXT_CEILING = 255;
@@ -203,14 +204,14 @@ function isPlainObject(raw: unknown): raw is Record<string, unknown> {
 }
 
 // A trimmed value that fits MYOB's field, or what is wrong with it. A tab or line break would break the file, and a
-// spreadsheet would run a value starting with = + @ as a formula.
+// spreadsheet would run a value starting with = + - @ as a formula.
 function readField(raw: unknown, label: string, ceiling: number, optional = false): { value: string } | { error: string } {
   if (typeof raw !== "string") return { error: `${label} must be text` };
   const value = raw.trim();
   if (value === "") return optional ? { value } : { error: `${label} can't be blank` };
   if (value.length > ceiling) return { error: `${label} can be up to ${ceiling} characters in MYOB` };
   if (/[\u0000-\u001f\u007f]/.test(value)) return { error: `${label} has a character MYOB can't read` };
-  if (/^[=+@]/.test(value)) return { error: `${label} can't start with ${value[0]}` };
+  if (/^[=+@-]/.test(value)) return { error: `${label} can't start with ${value[0]}` };
   return { value };
 }
 

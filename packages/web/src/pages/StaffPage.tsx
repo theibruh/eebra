@@ -20,6 +20,7 @@ import { partTimeAgreedHoursMatter } from "@eebra/core/store-wage-settings";
 import { classificationLevels } from "@eebra/core/staff-wage-settings";
 import { EMPLOYMENT_TYPE_LABELS } from "../employment-labels";
 import { useOwnerStores } from "../hooks/use-owner-stores";
+import { ownerDecidesFor } from "../own-items";
 import { usePageTip } from "../hooks/use-first-tip";
 import { FirstTimeTip } from "../components/FirstTimeTip";
 import { EMPLOYMENT_TYPES, type EmploymentType } from "@eebra/core/types";
@@ -466,6 +467,9 @@ export function StaffPage() {
   // Every award needs them: agreed hours (Retail, Fast Food) or guaranteed hours (Restaurant, Hospitality).
   const missingAgreed = staffRows.filter((row) => row.employmentType === "partTime" && agreedMinutes(row) === 0);
 
+  // A manager editing their own entry, without admin access
+  const ownerSetsPay = formTarget.kind === "editing" && ownerDecidesFor(profile, selectedStoreId, formTarget.staffId);
+
   // The header line stays quiet while loading, so the page only says "Loading" once, in the body
   let subtitle = "";
   if (phase === "ready" && !canManage) {
@@ -620,6 +624,7 @@ export function StaffPage() {
               templates={templates}
               onSaved={replaceStaffRow}
               awardCode={chosenStore?.awardCode ?? null}
+              ownerDecides={(staffId) => ownerDecidesFor(profile, selectedStoreId, staffId)}
             />
           )}
 
@@ -635,6 +640,9 @@ export function StaffPage() {
                       {formProblem}
                     </p>
                   )}
+                  {ownerSetsPay && (
+                    <p className="fieldHint">This is you. The owner sets your date of birth, employment type and pay details. You can change the rest.</p>
+                  )}
                   <div className="staffFormGrid">
                     <FormField
                       fieldId="staffFullName"
@@ -644,6 +652,7 @@ export function StaffPage() {
                       autoFocus
                       onChange={(next) => setDraftField("fullName", next)}
                     />
+                    <fieldset className="staffPayBasics" disabled={ownerSetsPay}>
                     <FormField
                       fieldId="staffBirthDate"
                       label="Date of birth"
@@ -683,6 +692,7 @@ export function StaffPage() {
                             : "Decides casual loading and penalty rates. Their guaranteed hours are the shifts you give them on the Standing shifts tab. Extra rostered hours are paid at normal rates."}
                       </p>
                     </div>
+                    </fieldset>
                     <FormField
                       fieldId="staffPosition"
                       label="Position title (optional)"
@@ -721,7 +731,7 @@ export function StaffPage() {
                     storeId={selectedStoreId}
                     draft={payDraft}
                     onChange={setPayDraft}
-                    disabled={saving}
+                    disabled={saving || ownerSetsPay}
                     awardCode={chosenStore?.awardCode ?? null}
                     employmentType={draft.employmentType}
                     dateOfBirth={draft.dateOfBirth}

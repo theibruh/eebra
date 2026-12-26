@@ -1,3 +1,5 @@
+import { OWNER_DECIDES_WORDS } from "@eebra/core/manager-access";
+import { ownerDecidesFor } from "../own-items";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { stampLabel } from "../dates";
@@ -798,7 +800,7 @@ export function RosterPage() {
 
   // Only permanent staff can be paid leave; a casual's sick call is never paid
   function canBePaidLeave(member: StaffView, reason: AbsenceReason): boolean {
-    return member.employmentType !== "casual" && reason !== "noShow";
+    return member.employmentType !== "casual" && reason !== "noShow" && !ownerDecidesFor(profile, selectedStoreId, member.staffId);
   }
 
   // Opens the sick call box: the form for a new one, or the saved sick call with the cover list
@@ -1035,7 +1037,9 @@ export function RosterPage() {
             </label>
           ) : (
             <p className="rosterAbsenceHint">
-              {member.employmentType === "casual"
+              {ownerDecidesFor(profile, selectedStoreId, member.staffId) && member.employmentType !== "casual" && box.reason !== "noShow"
+                ? "Saved without paid leave for now. The owner decides whether yours is paid."
+                : member.employmentType === "casual"
                 ? "Casuals aren't paid for shifts they don't work."
                 : "A shift they didn't turn up for isn't paid."}
             </p>
@@ -1358,11 +1362,12 @@ export function RosterPage() {
             id={inputId}
             type="checkbox"
             checked={checked}
-            disabled={busy || weekLocked}
+            disabled={busy || weekLocked || ownerDecidesFor(profile, selectedStoreId, member.staffId)}
             onChange={() => void saveTick(shift, change)}
           />
           {label}
         </label>
+        {ownerDecidesFor(profile, selectedStoreId, member.staffId) && <p className="rosterAbsenceHint">{OWNER_DECIDES_WORDS}</p>}
         {cost && (
           <p className="rosterTickResult">
             Shift cost {formatCents(cost.totalCents)},{" "}

@@ -22,9 +22,10 @@ import { normalizeStandingShifts } from "@eebra/core/standing-shifts";
 import { addDays } from "@eebra/core/roster-week";
 import { holdsAtLeast, queryAllPages } from "../query-pages";
 import { closeWithoutClockOutItems, type ClockRecord } from "./kiosk";
-import { activityOf } from "@eebra/core/activity";
-import { OWN_ACCESS_MESSAGE, isOwnEntry } from "@eebra/core/manager-access";
-import { activityPut, saveTogether } from "../activity-log";
+import { activityOf, changedFieldLabels } from "@eebra/core/activity";
+import { staffLevelWords } from "@eebra/core/staff-pay-words";
+import { MANAGER_LINK_MESSAGE, OWN_ACCESS_MESSAGE, OWN_PAY_DETAILS_MESSAGE, isOwnEntry } from "@eebra/core/manager-access";
+import { ADMIN_GONE_REFUSAL, activityPut, adminAccessCheck, adminAccessGone, ownItemRuling, saveTogether, type TransactItem } from "../activity-log";
 import { requireStoreAccess, readGatedStore, readGatedStoreId } from "../middleware/store-gate";
 import { AWARD_LABELS } from "@eebra/core/store-wage-settings";
 import {
@@ -60,6 +61,8 @@ import {
   INVITE_JUST_SENT_MESSAGE,
   resendInvite,
   INVITE_EMAIL_LIMIT_MESSAGE,
+  INVITE_BUSY_MESSAGE,
+  InviteBusyError,
   staffLinkUpdate,
   LOGIN_NOT_DELETING,
   loginHoldOver,
@@ -78,6 +81,13 @@ const PHONE_SHAPE = /^[0-9+()\s-]{6,30}$/;
 const NAME_CEILING = 80;
 const POSITION_CEILING = 60;
 const LEVEL_CEILING = 40;
+// Every field the Staff form can send. Anything else is refused, so a typo is never quietly ignored.
+const STAFF_FIELDS = new Set<string>([
+  "fullName", "dateOfBirth", "positionTitle", "maxWeeklyHours", "employmentType", "contractedWeeklyHours", "standingShifts",
+  "classificationLevel", "classification", "startDate", "contactEmail", "contactPhone", ...WAGE_EXTRA_KEYS,
+]);
+// What a manager can change on their own entry without admin access: nothing here changes pay
+const OWN_OPEN_FIELDS = new Set<string>(["fullName", "positionTitle", "maxWeeklyHours", "contactEmail", "contactPhone"]);
 const EMAIL_CEILING = 120;
 const MIN_STAFF_AGE = 13;
 const MAX_STAFF_AGE = 100;
@@ -180,6 +190,8 @@ function readStaffFields(rawBody: unknown): ParseOutcome {
     return fail("Request body must be a JSON object");
   }
   const body = rawBody as Record<string, unknown>;
+  const unknown = Object.keys(body).find((key) => !STAFF_FIELDS.has(key));
+  if (unknown !== undefined) return fail(`Unknown field: ${unknown.slice(0, 40)}`);
   const fields: ParsedStaffFields = {};
 
   if ("fullName" in body) {
@@ -564,6 +576,22 @@ staffRouter.patch("/:staffId", async (req, res) => {
     savedStamp = saved.updatedAt;
   }
 
+  // What a person is paid by comes from their own entry, so a manager without admin access can only fix their own name,
+  // contact details, position and hour limit. Sending the rest unchanged, as the form does, is fine.
+  const savedAsRead = { ...saved, ...staffWageExtrasOf(saved), standingShifts: normalizeStandingShifts(saved.standingShifts) };
+  const ruling = ownItemRuling(req.auth!, { storeId: storeIdFrom(res), staffId });
+  const payChanged = changedFieldLabels(
+    savedAsRead,
+    Object.fromEntries(Object.entries(changes).filter(([key]) => !OWN_OPEN_FIELDS.has(key))),
+    {},
+    "pay",
+  ).length > 0;
+  if (payChanged && !ruling.allowed) {
+    res.status(403).json({ error: OWN_PAY_DETAILS_MESSAGE, ownerDecides: true });
+    return;
+  }
+  const usesAdminAccess = payChanged && ruling.usesAdminAccess;
+
   const setClauses = ["updatedAt = :editStamp"];
   const aliasMap: Record<string, string> = {};
   const editStamp = new Date().toISOString();
@@ -579,12 +607,11 @@ staffRouter.patch("/:staffId", async (req, res) => {
 
   // The history names the fields that really changed, never their values. Settings filled in with their defaults
   // are compared as they read, so saving the form with nothing different leaves no record.
-  const event = activityOf.staffEdited(
-    { ...saved, ...staffWageExtrasOf(saved), standingShifts: normalizeStandingShifts(saved.standingShifts) },
-    { ...changes },
-  );
-  try {
-    await saveTogether([
+  const event = activityOf.staffEdited(savedAsRead, { ...changes }, {
+    before: staffLevelWords(saved, storeAwardFrom(res)),
+    after: staffLevelWords({ ...saved, ...changes } as StaffRecord, storeAwardFrom(res)),
+  });
+  const items: TransactItem[] = [
       {
         Update: {
           TableName: staffTableName,
@@ -597,12 +624,19 @@ staffRouter.patch("/:staffId", async (req, res) => {
             savedStamp === null ? "attribute_exists(PK)" : "attribute_exists(PK) AND updatedAt = :savedStamp",
         },
       },
-      ...(event ? [activityPut(req.auth!, readGatedStore(res), event, editStamp)] : []),
-    ]);
+      ...(event ? [activityPut(req.auth!, readGatedStore(res), event, editStamp, { own: ruling.own, usesAdminAccess })] : []),
+      ...(usesAdminAccess ? [adminAccessCheck(req.auth!)] : []),
+  ];
+  try {
+    await saveTogether(items);
     const changedRecord =
       (await readStaffRecord(storeIdFrom(res), staffId)) ?? ({ ...saved, ...changes, updatedAt: editStamp } as StaffRecord);
     res.json(toStaffView(changedRecord, storeAwardFrom(res), await accessOfRecord(req.auth!.orgId, changedRecord)));
   } catch (caught) {
+    if (adminAccessGone(caught, items)) {
+      res.status(403).json(ADMIN_GONE_REFUSAL);
+      return;
+    }
     if (caught instanceof TransactionCanceledException) {
       // Having just read the record, a failed check means someone changed or deleted it meanwhile
       if (savedStamp !== null || !refusedAt(caught, 0)) {
@@ -653,6 +687,10 @@ staffRouter.delete("/:staffId", async (req, res) => {
   }
   const person = { staffId, name: saved.fullName };
   if (saved.userId) {
+    if (await isManagersLink(req.auth!, saved.userId)) {
+      res.status(403).json({ error: MANAGER_LINK_MESSAGE, ownerDecides: true });
+      return;
+    }
     const removedAt = new Date().toISOString();
     const removal = await removeStaffAccess(
       req.auth!.orgId,
@@ -740,6 +778,13 @@ staffRouter.delete("/:staffId", async (req, res) => {
 // they could decide those as if they were someone else's, off the record and even after the access is taken away
 function cutsOwnLink(caller: AuthenticatedContext, storeId: string, staffId: string): boolean {
   return caller.role !== "owner" && isOwnEntry(caller, storeId, staffId);
+}
+
+// The link is also what stops a manager deciding their own hours, so one manager can't cut it for another
+async function isManagersLink(caller: AuthenticatedContext, userId: string): Promise<boolean> {
+  if (caller.role === "owner" || caller.adminAccess) return false;
+  const login = await readLogin(caller.orgId, userId);
+  return login !== undefined && login.role !== "staff";
 }
 
 function readStaffIdParam(req: Request): string | undefined {
@@ -849,6 +894,10 @@ staffRouter.post("/:staffId/access", async (req, res) => {
           res.status(429).json({ error: INVITE_EMAIL_LIMIT_MESSAGE });
           return;
         }
+        if (err instanceof InviteBusyError) {
+          res.status(409).json({ error: INVITE_BUSY_MESSAGE });
+          return;
+        }
         throw err;
       }
       // An email went out and nothing in the table changed, so there is no write to join. The email can't be
@@ -920,6 +969,10 @@ staffRouter.post("/:staffId/access", async (req, res) => {
           res.status(429).json({ error: INVITE_EMAIL_LIMIT_MESSAGE });
           return;
         }
+        if (err instanceof InviteBusyError) {
+          res.status(409).json({ error: INVITE_BUSY_MESSAGE });
+          return;
+        }
         throw err;
       }
 
@@ -957,7 +1010,7 @@ staffRouter.post("/:staffId/access", async (req, res) => {
         ]);
       } catch (caught) {
         // Undo the Cognito login so the email can be invited again
-        await deleteCognitoLogin(email).catch((undoErr: unknown) => {
+        await deleteCognitoLogin(email, cognitoSub).catch((undoErr: unknown) => {
           console.error("Could not undo the Cognito user after a failed staff invite:", describeError(undoErr));
         });
         if (refusedAt(caught, 2)) {
@@ -992,6 +1045,10 @@ staffRouter.delete("/:staffId/access", async (req, res) => {
   const record = await readStaffRecord(storeId, staffId);
   if (!record?.userId) {
     res.status(204).end();
+    return;
+  }
+  if (await isManagersLink(req.auth!, record.userId)) {
+    res.status(403).json({ error: MANAGER_LINK_MESSAGE, ownerDecides: true });
     return;
   }
   const removal = await removeStaffAccess(

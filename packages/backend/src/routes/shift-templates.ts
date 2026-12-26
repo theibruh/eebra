@@ -2,6 +2,7 @@ import { Router } from "express";
 import { DynamoDBClient, TransactionCanceledException } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient, GetCommand } from "@aws-sdk/lib-dynamodb";
 import { ulid } from "ulid";
+import { unknownKey } from "../route-helpers";
 import { STORE_TEMPLATE_CEILING } from "@eebra/core/constants";
 import type { ShiftTemplateRecord } from "@eebra/core/types";
 import { isClockTime, measureShift } from "@eebra/core/shift-math";
@@ -68,6 +69,8 @@ function readTemplateFields(rawBody: unknown): ParseOutcome {
     return fail("Request body must be a JSON object");
   }
   const body = rawBody as Record<string, unknown>;
+  const extra = unknownKey(body, ["name", "startTime", "endTime", "unpaidBreakMinutes", "breaks"]);
+  if (extra !== null) return fail(`Unknown field: ${extra}`);
   const fields: ParsedTemplateFields = {};
 
   if ("name" in body) {
