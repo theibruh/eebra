@@ -535,3 +535,23 @@ test("lines add up to the total for shifts, roster days still to come, and peopl
   const rosterOnly = linesFor({ records: [] });
   assert.deepEqual(rosterOnly.lines.map((line) => [line.title, line.source, line.cents]), [["9:00am to 1:00pm", "roster", rosterOnly.person.rostered.cents]]);
 });
+
+test("a month counts only its own clock times that aren't in the cost yet", () => {
+  const waiting = clock(TUESDAY, "09:00", "12:00", { rostered: null, needsDecision: ["unrostered"], timeId: "U1" });
+  const stillIn = clock("2027-03-10", "09:00", "12:00", { rostered: null, needsDecision: ["unrostered"], timeId: "U2", outAt: null, status: "open" });
+  const weeks = costReportWeeks(input({ shifts: [], records: [waiting, stillIn], nowMillis: Date.parse(at("2027-03-10", "11:00")) }));
+  const whole = summarisePeriod(weeks, RANGE);
+  assert.deepEqual([whole.waitingRecords, whole.stillInNotCounted], [1, 1]);
+  const later = summarisePeriod(weeks, { from: "2027-03-10", to: "2027-03-31" });
+  assert.deepEqual([later.waitingRecords, later.stillInNotCounted], [0, 1]);
+  const last = summarisePeriod(weeks, { from: "2027-03-11", to: "2027-03-31" });
+  assert.deepEqual([last.waitingRecords, last.stillInNotCounted], [0, 0]);
+});
+
+test("someone Eebra can't cost, back in on the same shift, shows the rostered hours once", () => {
+  const morning = clock(TUESDAY, "09:00", "10:00");
+  const back = clock(TUESDAY, "10:40", "13:00", { timeId: "T2", outAt: null, status: "open" });
+  const weeks = costReportWeeks(input({ people: [person({ classification: null })], shifts: [shift(TUESDAY, "09:00", "13:00")], records: [morning, back], nowMillis: Date.parse(at(TUESDAY, "11:00")) }));
+  const [sam] = summarisePeriod(weeks, RANGE).people;
+  assert.equal(sam?.clocked?.hours, 4);
+});
