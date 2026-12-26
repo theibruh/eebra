@@ -11,6 +11,8 @@ export interface WhoAmIPayload {
   ownerEmail: string | null;
   // Where they work as staff, with their name there. Empty for owners and managers who don't work shifts.
   staffPlaces: StaffPlace[];
+  // Whether this Eebra can connect to Xero at all. Nothing about it shows until it can.
+  xero?: boolean;
   // Managers only, given by the owner: they may decide their own requests and clock times and unlock a week
   adminAccess?: boolean;
   // First time tips this person dismissed, on any device. Older answers may leave it out.

@@ -351,6 +351,45 @@ export const journeys = {
     await ann.fits();
   },
 
+  // Hours to a pretend Xero, with one answer lost on the way
+  "sending hours to Xero": async ({ open, server, step }) => {
+    const { storeId, sub, managerSub } = await server("/__shop", { today: sydneyDay() });
+    const weekStart = mondayOf(sydneyDay(-7));
+    await server("/__xero", { storeId, sub, weekStart, lose: 1 });
+
+    step("the owner connecting");
+    const owner = await open("owner", DESK);
+    await owner.signIn(sub);
+    await owner.go("/xero");
+    await owner.click("Connect Xero");
+    await owner.sees("Before you can send");
+    const address = await owner.run("location.href");
+    if (address.includes("code=")) throw new Error("The code from Xero stayed in the address");
+
+    step("matching names");
+    await owner.click("Match names");
+    await owner.sees("Same name in Xero");
+    await owner.choose("~Ordinary, 125%", "~Ordinary Hours");
+    await owner.click("Save");
+
+    step("sending, with an answer lost");
+    await owner.click("Send to Xero");
+    await owner.sees("1 of 2 sent, 1 not sure");
+    await owner.click("Try 1 again");
+    await owner.sees("2 of 2 sent");
+    await owner.click("Check against Xero");
+    await owner.sees("Xero has the same hours");
+    const sheets = await server("/__xeroSheets");
+    if (sheets !== 2) throw new Error(`Xero holds ${sheets} timesheets for 2 people`);
+
+    step("a manager who may not send");
+    const manager = await open("manager", PHONE);
+    await manager.signIn(managerSub);
+    await manager.go("/xero");
+    await manager.sees("The owner sends these hours");
+    await manager.fits();
+  },
+
   // Each person only reaches what is theirs
   "who can see what": async ({ open, server, step }) => {
     const { otherStoreId, managerSub, staffSub } = await server("/__shop", { today: sydneyDay() });

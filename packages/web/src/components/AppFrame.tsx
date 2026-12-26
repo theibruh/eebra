@@ -59,6 +59,7 @@ const HOURS_GROUP: NavGroup = {
     { label: "Reports", to: "/reports", hint: "Wage costs, and the file for payroll" },
   ],
 };
+const XERO_ENTRY: NavEntry = { label: "Xero", to: "/xero", hint: "Send worked hours to Xero" };
 const MANAGERS_ENTRY: NavEntry = { label: "Managers", to: "/managers", hint: "Who runs which store" };
 const RECORDS_ENTRY: NavEntry = { label: "Records", to: "/records", hint: "Download a store's records as Excel" };
 
@@ -99,7 +100,7 @@ function navPlanFor(profile: WhoAmIPayload | null, activeLabel: string): NavPlan
   const worksShifts = (profile?.staffPlaces?.length ?? 0) > 0;
   return {
     bar: [DASHBOARD_ENTRY, ROSTER_ENTRY, ...(worksShifts ? [MY_SHIFTS_ENTRY] : [])],
-    groups: [TEAM_GROUP, HOURS_GROUP, businessGroup(profile?.role === "owner")],
+    groups: [TEAM_GROUP, profile?.xero ? { ...HOURS_GROUP, entries: [...HOURS_GROUP.entries, XERO_ENTRY] } : HOURS_GROUP, businessGroup(profile?.role === "owner")],
     bottom: [DASHBOARD_ENTRY, ROSTER_ENTRY, SHIFTS_ENTRY, ...(profile ? [MY_SHIFTS_ENTRY] : [])],
     own: profile && !worksShifts ? [MY_SHIFTS_ENTRY] : [],
   };

@@ -48,6 +48,10 @@ function subOf(header) {
   }
 }
 
+// The pretend Xero, with a sign in page that says yes at once
+process.env.XERO_RETURN_URL = `http://localhost:${sitePort}/xero/return`;
+backend.xero.install(`http://127.0.0.1:${apiPort}/__xero-login`);
+
 let owner;
 
 const controls = {
@@ -83,6 +87,20 @@ const controls = {
       benSub: backend.seedStaffLogin(org, { storeId, staffId: (await ask("POST", `/stores/${storeId}/staff`, { fullName: "Ben Okoro", dateOfBirth: "1992-06-07", employmentType: "casual", classification: { awardCode: "MA000119", levelId: "L2" } })).staffId }, "ben").sub,
     };
   },
+  // Last week's hours for Ann and Ben, and a business in the pretend Xero that knows them. lose: how many people in, an answer gets lost
+  "/__xero": async ({ storeId, sub, weekStart, lose }) => {
+    const token = `tok:${sub}`;
+    const people = (await backend.call("GET", `/stores/${storeId}/staff`, { token })).body;
+    const staff = people.staff ?? people;
+    for (const { staffId } of staff) {
+      const reply = await backend.call("POST", `/stores/${storeId}/times`, { token, body: { staffId, reason: "Tablet was off", startDate: backend.addDaysTo(weekStart, 1), startTime: "09:00", finishDate: backend.addDaysTo(weekStart, 1), finishTime: "13:00", breaks: [] } });
+      if (reply.status >= 300) throw new Error(reply.text);
+    }
+    backend.xero.addBusiness("Harbour Bistro Pty Ltd", staff.map((person) => person.fullName));
+    backend.xero.trouble(/^POST \/Timesheets/, { how: "lostAfter" }, lose);
+    return null;
+  },
+  "/__xeroSheets": () => backend.xero.businesses[0].timesheets.length,
   // The login made by an invite
   "/__login": ({ email }) => backend.cognito.find(email)?.sub ?? null,
   "/__clock": ({ shiftSeconds }) => {
@@ -96,6 +114,11 @@ http
   .createServer(async (request, response) => {
     const send = (status, text) => response.writeHead(status, { ...CORS, "content-type": "application/json" }).end(status === 204 ? undefined : text);
     if (request.method === "OPTIONS") return send(204);
+    if (request.url.startsWith("/__xero-login")) {
+      const asked = new URL(request.url, "http://xero").searchParams;
+      const back = new URLSearchParams({ code: backend.xero.code(asked.get("code_challenge")), state: asked.get("state") });
+      return response.writeHead(302, { location: `${asked.get("redirect_uri")}?${back}` }).end();
+    }
     const body = await readBody(request);
     const control = controls[request.url];
     if (control) return send(200, JSON.stringify((await control(body ? JSON.parse(body) : {})) ?? null));

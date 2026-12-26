@@ -18,4 +18,5 @@ export * from "./api/inbox";
 export * from "./api/clock-times";
 export * from "./api/reports";
 export * from "./api/payroll";
+export * from "./api/xero";
 export { ApiRejection } from "./api/core";
