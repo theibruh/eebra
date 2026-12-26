@@ -46,11 +46,11 @@ export function agreementSortKey(weekStart: string, publishAt: string, date: str
   return `AGREE#${weekStart}#${publishAt}#${date}#${staffId}`;
 }
 
-// Only the hours are agreed to, so a break moved since doesn't undo a change of hours. A change that was only about the
-// breaks (breaksToo) is old news once they move again.
-function sameShift(left: PublishedShift | undefined, right: PublishedShift | undefined, breaksToo: boolean): boolean {
+// Only the hours are agreed to, so a break or note changed since doesn't undo a change of hours. A change that was
+// only about those (detailsToo) is old news once they change again.
+function sameShift(left: PublishedShift | undefined, right: PublishedShift | undefined, detailsToo: boolean): boolean {
   if (left === undefined || right === undefined) return left === right;
-  return sameWork(left, right) && (!breaksToo || sameBreaks(left, right));
+  return sameWork(left, right) && (!detailsToo || (sameBreaks(left, right) && (left.staffNote ?? null) === (right.staffNote ?? null)));
 }
 
 // A publish of one week, as read from its history record
@@ -109,7 +109,7 @@ export function myChangesFrom(
   );
 }
 
-// noNeed: only the breaks moved, which staff see but never have to agree to
+// noNeed: only the break times or the note changed, which staff see but never have to agree to
 export type AgreeRefusal = "dayPassed" | "replaced" | "noNeed";
 
 // Null when the person can agree to this change now. A day already past needs no agreement, and a change a
