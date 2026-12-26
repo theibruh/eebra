@@ -1,6 +1,7 @@
 {
   "name": "eebra",
   "private": true,
+  "license": "UNLICENSED",
   "type": "module",
   "scripts": {
     "dev": "sst dev",
