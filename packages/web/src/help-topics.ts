@@ -98,7 +98,7 @@ export const HELP_GROUPS: HelpGroup[] = [
           "On the Staff page, edit a person and tick the areas they work in. Leave them all empty if they can work anywhere.",
           "Give a saved shift an area on the Shifts page, or change it for one day: click the shift on the Roster and pick Change times, breaks, area or note. If nobody picks one and the person works in just one area, the shift goes there.",
           "On the Roster, pick an area above the week to see only those people. Staff see their area on My shifts, on the tablet and on the printed roster.",
-          "You can still put anyone in any area. Eebra marks it so you can check. Fill, Suggest cheapest roster and open shifts keep to the areas people work in.",
+          "You can still put anyone in any area. Eebra marks it so you can check. Suggest cheapest roster and open shifts keep to the areas people work in. Fill puts in everyone's usual shifts as you set them.",
         ],
         link: { to: "/staff", label: "Open Staff" },
         also: "department section station role position kitchen bar floor counter filter",

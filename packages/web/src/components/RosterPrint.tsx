@@ -1,6 +1,5 @@
 import { createPortal } from "react-dom";
 import { BREAK_KIND_LABELS, inShiftOrder, type PlannedBreak } from "@eebra/core/shift-breaks";
-import type { JobArea } from "@eebra/core/job-areas";
 import { formatDuration } from "@eebra/core/shift-math";
 import { formatDay, shortClockTime } from "../dates";
 import "./roster-print.css";
@@ -15,12 +14,14 @@ export interface PrintedShift {
   endTime: string;
   unpaidBreakMinutes: number;
   breaks?: PlannedBreak[] | null;
-  area?: JobArea | null;
+  areaName: string | null;
+  // Not in the one area this page is for
+  elsewhere: boolean;
 }
 
 interface RosterPrintProps {
   storeName: string;
-  // Only this area's shifts are on the page, null for the whole roster
+  // The one area this page is for, null for the whole roster. A shift somewhere else only says where, so a blank day is a day off.
   areaName: string | null;
   days: readonly string[];
   closedDays: ReadonlySet<string>;
@@ -61,7 +62,7 @@ export function RosterPrint({ storeName, areaName, days, closedDays, people, shi
     });
   };
   // Which area comes first, unless the whole page is one
-  const linesOf = (shift: PrintedShift) => [...(shift.area && areaName === null ? [shift.area.name] : []), ...breaksOf(shift)];
+  const linesOf = (shift: PrintedShift) => shift.elsewhere ? [] : [...(shift.areaName && areaName === null ? [shift.areaName] : []), ...breaksOf(shift)];
   // The most lines on any one day of each person, since that decides how tall their row is
   const breakLines = working.reduce((sum, person) => sum + Math.max(0, ...shifts.filter((shift) => shift.staffId === person.staffId).map((shift) => linesOf(shift).length)), 0);
   const size = printSize(working.map((person) => person.fullName), offWords, breakLines);
@@ -101,7 +102,7 @@ export function RosterPrint({ storeName, areaName, days, closedDays, people, shi
                 const shift = byCell.get(`${person.staffId}|${date}`);
                 return (
                   <td key={date}>
-                    {shift ? words(shift) : closedDays.has(date) ? <span>Closed</span> : ""}
+                    {shift?.elsewhere ? <span>{shift.areaName ? `In ${shift.areaName}` : "Working, no area"}</span> : shift ? words(shift) : closedDays.has(date) ? <span>Closed</span> : ""}
                     {shift &&
                       linesOf(shift).map((line) => <small key={line}>{line}</small>)}
                   </td>

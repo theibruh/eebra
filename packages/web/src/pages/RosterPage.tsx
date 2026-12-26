@@ -254,9 +254,11 @@ export function RosterPage() {
   const orphanCount = ready ? week.shifts.length - shifts.length : 0;
   // One area at a time: the people who work there and anyone with a shift in it. Cost and cover stay the whole store's.
   const areas = chosenStore?.areas ?? [];
-  const areaNow = areaPick?.storeId === selectedStoreId && (areaPick.area === NO_AREA || areas.some((area) => area.areaId === areaPick.area)) ? areaPick.area : null;
-  const inAreaNow = (shift: { area?: JobArea | null }) => areaNow === null || (shift.area?.areaId ?? NO_AREA) === areaNow;
-  const withoutArea = areas.length === 0 ? 0 : shifts.filter((shift) => !shift.area).length;
+  // An area taken off the list since counts as none
+  const areaIdOf = (shift: { area?: JobArea | null }) => areas.find((area) => area.areaId === shift.area?.areaId)?.areaId ?? null;
+  const withoutArea = areas.length === 0 ? 0 : shifts.filter((shift) => areaIdOf(shift) === null).length;
+  const areaNow = areaPick?.storeId === selectedStoreId && ((areaPick.area === NO_AREA && withoutArea > 0) || areas.some((area) => area.areaId === areaPick.area)) ? areaPick.area : null;
+  const inAreaNow = (shift: { area?: JobArea | null }) => areaNow === null || (areaIdOf(shift) ?? NO_AREA) === areaNow;
   const shownStaff =
     areaNow === null
       ? team.staff
@@ -664,7 +666,7 @@ export function RosterPage() {
   function renderBreaks(shift: RosterShiftView) {
     const lines = breakLines(shift);
     const areaName = areaNameOf(shift.area, areas);
-    const elsewhere = areaName !== null && !worksInArea(team.staff.find((member) => member.staffId === shift.staffId)?.areaIds, shift.area?.areaId);
+    const elsewhere = areaName !== null && !worksInArea(team.staff.find((member) => member.staffId === shift.staffId)?.areaIds, areaIdOf(shift));
     return (
       <>
         {areaName !== null && <span className="rosterArea">{areaName}</span>}
@@ -1136,7 +1138,7 @@ export function RosterPage() {
 
   // Paper shows what staff were sent once the week is published, so the wall and their phones agree
   const published = week.lifecycle.published;
-  const printShifts = (published ? published.shifts : shifts).filter(inAreaNow);
+  const printShifts = published ? published.shifts : shifts;
   const unpublishedCount = published ? publishedChanges(published.shifts, week.shifts).length : 0;
   function printRoster() {
     setPrintNote(weekKey);
@@ -1449,8 +1451,8 @@ export function RosterPage() {
               areaName={areaNow === NO_AREA ? "No area" : areaNowName}
               days={days}
               closedDays={new Set(openingHours ? days.filter((date) => openingHours[String(isoWeekday(date)) as WeekdayKey] === null) : [])}
-              people={areaNow === null ? team.staff : team.staff.filter((member) => printShifts.some((shift) => shift.staffId === member.staffId))}
-              shifts={printShifts}
+              people={areaNow === null ? team.staff : team.staff.filter((member) => printShifts.some((shift) => shift.staffId === member.staffId && inAreaNow(shift)))}
+              shifts={printShifts.map((shift) => ({ ...shift, areaName: areaNameOf(shift.area, areas), elsewhere: !inAreaNow(shift) }))}
               publishedOn={published ? new Date(published.at).toLocaleDateString("en-AU", { day: "numeric", month: "long" }) : null}
             />
           )}
@@ -1629,7 +1631,7 @@ export function RosterPage() {
                     ? "People with a shift that has no area."
                     : shownStaff.length === 0
                       ? `Nobody works in ${areaNowName} yet. Pick areas for people on the Staff page.`
-                      : `People who can work in ${areaNowName}. Shifts somewhere else are faded.`}{" "}
+                      : `People who can work in ${areaNowName}. Shifts somewhere else are grey.`}{" "}
                   Costs and cover are for the whole store.
                 </p>
               )}

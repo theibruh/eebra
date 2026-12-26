@@ -981,7 +981,7 @@ flowchart LR
 
 - **Optional.** A store without areas sees nothing new, and a person with none ticked can work anywhere.
 - **A copy, like the times.** A shift keeps the area's id and its name. Renaming an area isn't a change staff are told about, and an area taken off the list stays on shifts that already have it.
-- **Warns, never blocks a manager.** They can put anyone in any area and the roster marks it. Fill skips a person outside their areas, Suggest never moves a shift that has an area, and an open shift in an area is only offered to people who work there.
+- **Warns, never blocks a manager.** They can put anyone in any area and the roster marks it. Fill puts usual shifts in as they were set, Suggest only adds people to their own areas and never moves a shift that has an area, and an open shift in an area is only offered to people who work there.
 - **Publishing:** a new area is shown to staff and needs no agreement. It never changes pay.
 
 ## Click-through tests (27 Dec 2026)

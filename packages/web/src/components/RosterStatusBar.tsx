@@ -3,7 +3,7 @@ import { breaksInWords } from "@eebra/core/shift-breaks";
 import { useRef, useState } from "react";
 import { formatClockTime } from "@eebra/core/shift-math";
 import {
-  isAreaOnly,
+  isAreaMove,
   isNoteOnly,
   canLockWeek,
   changesNeedingNotice,
@@ -95,7 +95,7 @@ function times(shift: PublishedShift): string {
 // The note is named too when it changed along with the shift
 function describeChange(change: PublishedChange, staffNames: Map<string, string>): string {
   const { before, after } = change;
-  const areaMoved = after && !sameArea(before ?? {}, after) && !(before && isAreaOnly(before, after));
+  const areaMoved = after && !sameArea(before ?? {}, after) && !(before && isAreaMove(before, after));
   const words = `${describeShiftChange(change, staffNames)}${areaMoved ? `, ${after.area?.name ?? "no area"}` : ""}`;
   if (!after || (before && isNoteOnly(before, after)) || (before?.staffNote ?? null) === (after.staffNote ?? null)) return words;
   return `${words}, ${after.staffNote ? `note "${after.staffNote}"` : "note taken off"}`;
@@ -112,7 +112,7 @@ function describeShiftChange(change: PublishedChange, staffNames: Map<string, st
   if (sameTimes && before.unpaidBreakMinutes !== after.unpaidBreakMinutes) {
     return `${name}: ${day} break now ${after.unpaidBreakMinutes} minutes (was ${before.unpaidBreakMinutes})`;
   }
-  if (isAreaOnly(before, after)) return `${name}: ${day} now ${after.area ? `in ${after.area.name}` : "in no area"} (was ${before.area?.name ?? "no area"})`;
+  if (isAreaMove(before, after)) return `${name}: ${day} now ${after.area ? `in ${after.area.name}` : "in no area"} (was ${before.area?.name ?? "no area"})`;
   if (isNoteOnly(before, after)) return `${name}: ${day} ${after.staffNote ? `note now "${after.staffNote}"` : "note taken off"}`;
   if (sameTimes && before.templateName === after.templateName) return `${name}: ${day} breaks now ${breaksInWords(after)} (was ${breaksInWords(before)})`;
   if (sameTimes) return `${name}: ${day} now ${after.templateName} (was ${before.templateName})`;

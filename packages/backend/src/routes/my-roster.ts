@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { ConditionalCheckFailedException, DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { BatchGetCommand, DynamoDBDocumentClient, GetCommand, PutCommand } from "@aws-sdk/lib-dynamodb";
+import { areaNameOf } from "@eebra/core/job-areas";
 import type { AuthenticatedContext, PublishedShift, PublishHistoryRecord, RosterRecord, RosterShiftRecord, StaffLink, StaffRecord, StoreRecord } from "@eebra/core/types";
 import { measureShift } from "@eebra/core/shift-math";
 import { isCalendarDate, isWithinWeek } from "@eebra/core/roster-week";
@@ -65,7 +66,7 @@ async function readAwayDays(storeId: string, staffId: string, shifts: readonly {
   return away;
 }
 
-function toMyShift(shift: PublishedShift) {
+function toMyShift(shift: PublishedShift, areas: StoreRecord["areas"]) {
   const span = measureShift(shift.startTime, shift.endTime, shift.unpaidBreakMinutes);
   return {
     date: shift.date,
@@ -75,7 +76,8 @@ function toMyShift(shift: PublishedShift) {
     unpaidBreakMinutes: shift.unpaidBreakMinutes,
     breaks: shift.breaks ?? null,
     staffNote: shift.staffNote ?? null,
-    area: shift.area ?? null,
+    // By the name it has today, so staff and the Roster say the same
+    area: shift.area ? { areaId: shift.area.areaId, name: areaNameOf(shift.area, areas)! } : null,
     paidMinutes: span.paidMinutes,
     crossesMidnight: span.crossesMidnight,
     period: span.period,
@@ -178,7 +180,7 @@ async function readMyStore(auth: AuthenticatedContext, link: StaffLink, today: s
       weekStart: header.weekStart,
       status: header.status,
       publishedAt: header.published.at,
-      shifts: header.published.shifts.filter((shift) => shift.staffId === person.staffId).map(toMyShift),
+      shifts: header.published.shifts.filter((shift) => shift.staffId === person.staffId).map((shift) => toMyShift(shift, store.areas)),
     });
   }
 
@@ -198,8 +200,8 @@ async function readMyStore(auth: AuthenticatedContext, link: StaffLink, today: s
       publishAt: item.publishAt,
       kind: item.change.kind,
       date: item.change.date,
-      before: item.change.before ? toMyShift(item.change.before) : null,
-      after: item.change.after ? toMyShift(item.change.after) : null,
+      before: item.change.before ? toMyShift(item.change.before, store.areas) : null,
+      after: item.change.after ? toMyShift(item.change.after, store.areas) : null,
       current: item.current,
       agreedAt: agreement?.agreedAt ?? null,
       // Null when the person can still agree, otherwise why not

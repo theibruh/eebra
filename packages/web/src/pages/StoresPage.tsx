@@ -32,6 +32,7 @@ import {
   policyPayload,
   type PolicyDraft,
 } from "../components/StorePolicyFields";
+import type { JobArea } from "@eebra/core/job-areas";
 import { WEEKDAY_NAMES } from "@eebra/core/roster-week";
 import { StoreAreasFields, areaPayload, areaRowsOf, findAreaProblem, type AreaRow } from "../components/AreaFields";
 import { DEFAULT_STORE_POLICIES } from "@eebra/core/store-policies";
@@ -132,6 +133,8 @@ export function StoresPage() {
   const [policyDraft, setPolicyDraft] = useState<PolicyDraft>(() => policyDraftFromSaved(DEFAULT_STORE_POLICIES));
   const [kioskDraft, setKioskDraft] = useState<KioskSettingsDraft>(() => kioskDraftFromSaved(DEFAULT_KIOSK_SETTINGS));
   const [areaRows, setAreaRows] = useState<AreaRow[]>([]);
+  // The store's areas as this form was opened from
+  const [areasSeen, setAreasSeen] = useState<JobArea[]>([]);
   const [moreOpen, setMoreOpen] = useState(false);
   const [formProblem, setFormProblem] = useState("");
   const [saving, setSaving] = useState(false);
@@ -190,6 +193,7 @@ export function StoresPage() {
     setWageDraft(wageDraftFromSaved(null));
     setPolicyDraft(policyDraftFromSaved(DEFAULT_STORE_POLICIES));
     setAreaRows([]);
+    setAreasSeen([]);
     setKioskDraft(kioskDraftFromSaved(DEFAULT_KIOSK_SETTINGS));
     setHoursProblem(null);
     setFormProblem("");
@@ -213,6 +217,7 @@ export function StoresPage() {
     setWageDraft(wageDraftFromSaved(row));
     setPolicyDraft(policyDraftFromSaved(row.policies));
     setAreaRows(areaRowsOf(row.areas));
+    setAreasSeen(row.areas);
     setKioskDraft(kioskDraftFromSaved(row.kioskSettings ?? DEFAULT_KIOSK_SETTINGS));
     setHoursProblem(null);
     setFormProblem("");
@@ -271,9 +276,9 @@ export function StoresPage() {
         ? (storeRows.find((row) => row.storeId === formTarget.storeId)?.kioskSettings ?? DEFAULT_KIOSK_SETTINGS)
         : DEFAULT_KIOSK_SETTINGS;
     const kioskChanges = kioskSettingsPayload(kioskDraft, savedKioskSettings);
-    const areaChanges = areaPayload(areaRows, formTarget.kind === "editing" ? (storeRows.find((row) => row.storeId === formTarget.storeId)?.areas ?? []) : []);
+    const areaChanges = areaPayload(areaRows, areasSeen);
     const details = {
-      ...(areaChanges ? { areas: areaChanges } : {}),
+      ...(areaChanges ? { areas: areaChanges, ...(formTarget.kind === "editing" ? { areaIdsSeen: areasSeen.map((area) => area.areaId) } : {}) } : {}),
       ...(policyChanges ? { policies: policyChanges } : {}),
       ...(kioskChanges ? { kioskSettings: kioskChanges } : {}),
       name: cleanName,
@@ -576,7 +581,7 @@ export function StoresPage() {
                   }}
                 />
               </div>
-              <StoreAreasFields rows={areaRows} disabled={saving} onRows={setAreaRows} />
+              <StoreAreasFields rows={areaRows} saved={areasSeen} disabled={saving} onRows={setAreaRows} />
               <details
                 className="moreSettings"
                 open={moreOpen}

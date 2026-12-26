@@ -22,3 +22,4 @@
 }
 .areaFilterButton[aria-pressed="true"] { border-color: var(--teal); background: var(--teal); color: #ffffff; }
 .areaFilterWords { margin: 0; font-size: 13px; color: var(--text-secondary); flex: 1 1 240px; }
+.areaGone { margin: 8px 0 0; padding: 8px 12px; border-left: 4px solid var(--warning); background: var(--cream-pale); font-size: 13px; }

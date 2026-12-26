@@ -22,14 +22,17 @@ export function findAreaProblem(rows: readonly AreaRow[]): string | null {
 // The list to save, or undefined when nothing on it changed
 export function areaPayload(rows: readonly AreaRow[], saved: readonly JobArea[]): StoreAreaDraft[] | undefined {
   const same = rows.length === saved.length && rows.every((row, index) => row.areaId === saved[index]!.areaId && row.name.trim() === saved[index]!.name);
-  return same ? undefined : rows.map((row) => ({ areaId: row.areaId, name: row.name.trim() }));
+  if (same) return undefined;
+  // One taken off and typed in again is the same area, so nobody's link to it is lost
+  const back = (row: AreaRow) => saved.find((area) => area.name.toLowerCase() === row.name.trim().toLowerCase() && !rows.some((other) => other.areaId === area.areaId))?.areaId ?? null;
+  return rows.map((row) => ({ areaId: row.areaId ?? back(row), name: row.name.trim() }));
 }
 
 // The store's own list of places people work, in the store form
-export function StoreAreasFields({ rows, disabled, onRows }: { rows: AreaRow[]; disabled: boolean; onRows: (next: AreaRow[]) => void }) {
+export function StoreAreasFields({ rows, saved, disabled, onRows }: { rows: AreaRow[]; saved: readonly JobArea[]; disabled: boolean; onRows: (next: AreaRow[]) => void }) {
   const made = useRef(0);
   const list = useRef<HTMLUListElement>(null);
-  const takenOff = rows.length > 0;
+  const gone = saved.filter((area) => !rows.some((row) => row.areaId === area.areaId || row.name.trim().toLowerCase() === area.name.toLowerCase()));
 
   function add() {
     made.current += 1;
@@ -42,7 +45,7 @@ export function StoreAreasFields({ rows, disabled, onRows }: { rows: AreaRow[]; 
     <fieldset className="areaFields" disabled={disabled}>
       <legend className="fieldLabel">Areas (optional)</legend>
       <p className="fieldHint">For a store where people work in different places, such as Kitchen, Bar and Front counter. Each shift can then have one, and the Roster can show one area at a time.</p>
-      {takenOff && (
+      {rows.length > 0 && (
         <ul ref={list} className="areaRows">
           {rows.map((row, index) => (
             <li key={row.key}>
@@ -68,6 +71,12 @@ export function StoreAreasFields({ rows, disabled, onRows }: { rows: AreaRow[]; 
       ) : (
         <p className="fieldHint">That's the most a store can have.</p>
       )}
+      {gone.length > 0 && (
+        <p className="areaGone" role="status">
+          Saving takes {gone.map((area) => area.name).join(" and ")} off the list. Anyone who only worked there will count as able to work anywhere, so check them on the Staff page. Shifts
+          already there keep the name.
+        </p>
+      )}
     </fieldset>
   );
 }
@@ -90,7 +99,10 @@ export function StaffAreasField({ areas, picked, disabled, onPicked }: { areas: 
           </label>
         ))}
       </div>
-      <p className="fieldHint">{picked.length === 0 ? "None ticked means they can work anywhere." : "Their shifts go here unless you pick another area, and open shifts elsewhere aren't offered to them."}</p>
+      <p className="fieldHint">{picked.length === 0 ? "None ticked means they can work anywhere."
+          : picked.length === 1
+            ? "New shifts go here unless you pick another area. Open shifts in other areas aren't offered to them."
+            : "Pick which one on each shift. Open shifts in other areas aren't offered to them."}</p>
     </fieldset>
   );
 }

@@ -92,7 +92,8 @@ export function blockFor(store: StoreRecord, around: WeekAround, person: StaffRe
     startTime: offer.shift.startTime,
     endTime: offer.shift.endTime,
     unpaidBreakMinutes: offer.shift.unpaidBreakMinutes,
-    areaId: offer.shift.area?.areaId ?? null,
+    // One taken off the store's list no longer keeps anyone out
+    areaId: liveAreaIds(offer.shift.area ? [offer.shift.area.areaId] : [], store.areas)[0] ?? null,
   };
   const own = [...around.shifts, ...around.otherShifts].filter((other) => other.staffId === person.staffId);
   return offerBlock({ awardCode: store.awardCode ?? null, weekStart: offer.weekStart, timeOff: around.timeOff, availability: around.availability }, placed, shift, own);

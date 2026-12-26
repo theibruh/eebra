@@ -117,7 +117,7 @@ export function LeaveShiftOpen({ storeId, awardCode, templates, areas, startDate
           <BreaksFields idPrefix="open" rows={rows} onRows={setRows} startTime={startTime} endTime={endTime} awardCode={awardCode} disabled={saving} />
         </>
       )}
-      <AreaSelect fieldId="open-area" areas={areas} value={areaId} disabled={saving} hint="Only people who work in this area can ask for it." onChange={setPickedArea} />
+      <AreaSelect fieldId="open-area" areas={areas} value={areaId} disabled={saving} hint={areaId === null ? "Anyone who is free can ask for it." : "Only people who work in this area can ask for it."} onChange={setPickedArea} />
       <FormField
         fieldId="open-note"
         label="Note for staff (optional)"

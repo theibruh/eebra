@@ -55,9 +55,9 @@ export function isNoteOnly(left: Omit<PublishedShift, "staffId">, right: Omit<Pu
   return sameWork(left, right) && sameBreaks(left, right) && sameArea(left, right) && (left.staffNote ?? null) !== (right.staffNote ?? null);
 }
 
-// Only where in the store they work is different
-export function isAreaOnly(left: Omit<PublishedShift, "staffId">, right: Omit<PublishedShift, "staffId">): boolean {
-  return sameWork(left, right) && sameBreaks(left, right) && !sameArea(left, right) && (left.staffNote ?? null) === (right.staffNote ?? null);
+// Where in the store they work is different, and nothing else but maybe the note
+export function isAreaMove(left: Omit<PublishedShift, "staffId">, right: Omit<PublishedShift, "staffId">): boolean {
+  return sameWork(left, right) && sameBreaks(left, right) && !sameArea(left, right);
 }
 
 // Keeps only the fields staff see, so extra fields on a record never count as a change

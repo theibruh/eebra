@@ -247,8 +247,8 @@
 .rosterBreaks > span { display: block; }
 .rosterArea { display: block; margin-top: 2px; font-size: 12px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
 .rosterAreaCheck { display: block; font-size: 12px; font-weight: 500; line-height: 1.35; color: #7a3e00; }
-.rosterOtherArea > * { opacity: 0.45; }
-.rosterOtherArea:focus-within > *, .rosterOtherArea:hover > * { opacity: 1; }
+/* Grey, not see through, so it can still be read */
+td.rosterOtherArea > *, li.rosterOtherArea > :not(.rosterPerson) { filter: grayscale(1); }
 .rosterStaffNote { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; margin-top: 2px; font-size: 12px; font-weight: 500; line-height: 1.35; overflow-wrap: anywhere; }
 .rosterShiftTimes { display: grid; grid-template-columns: repeat(2, minmax(0, 200px)); gap: var(--gap-sm); }
 .rosterShiftBox { display: grid; gap: var(--gap-sm); max-width: 640px; }

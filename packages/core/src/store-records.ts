@@ -4,7 +4,7 @@ import { recordPay, type PayClockRecord, type RecordPay, type RecordPayStatus } 
 import { breakWords } from "./clock-times.ts";
 import type { PayDecision } from "./clock-pay.ts";
 import { localMomentIn, type StoreTimeZone } from "./kiosk.ts";
-import { isAreaOnly, isNoteOnly, publishHistorySummary, sameDetails, type PublishedChange } from "./roster-lifecycle.ts";
+import { isAreaMove, isNoteOnly, publishHistorySummary, sameDetails, type PublishedChange } from "./roster-lifecycle.ts";
 import { addDays, WEEKDAY_NAMES } from "./roster-week.ts";
 import { formatClockTime, measureShift } from "./shift-math.ts";
 import { breakLines, breaksInWords, type PlannedBreak } from "./shift-breaks.ts";
@@ -283,6 +283,8 @@ export function storeRecordsSheets(start: StoreRecordsStart, days: readonly Stor
   const shiftWords = (shift: PublishedShift | undefined) => (shift ? `${shift.templateName}, ${timesOf(shift)}, ${shift.breaks ? breaksInWords(shift) : `${shift.unpaidBreakMinutes} min unpaid break`}` : null);
   const paidHours = (shift: Pick<PublishedShift, "startTime" | "endTime" | "unpaidBreakMinutes">) => inHours(measureShift(shift.startTime, shift.endTime, shift.unpaidBreakMinutes).paidMinutes);
 
+  // Only for a store that uses areas
+  const usesAreas = staff.some((person) => person.areas !== null);
   const staffRows = staff.map((person): XlsxCell[] => {
     const standing = WEEKDAY_KEYS.flatMap((key) => {
       const template = templates.get(person.standingShifts[key] ?? "");
@@ -294,7 +296,7 @@ export function storeRecordsSheets(start: StoreRecordsStart, days: readonly Stor
       person.employmentType ? EMPLOYMENT_WORDS[person.employmentType] : null,
       person.level,
       person.positionTitle,
-      person.areas,
+      ...(usesAreas ? [person.areas] : []),
       person.startDate,
       person.contactEmail,
       person.contactPhone,
@@ -342,7 +344,7 @@ export function storeRecordsSheets(start: StoreRecordsStart, days: readonly Stor
           const now = draftByCell.get(`${shift.date}|${shift.staffId}`);
           draftByCell.delete(`${shift.date}|${shift.staffId}`);
           const same = now && now.startTime === shift.startTime && now.endTime === shift.endTime && now.templateName === shift.templateName && sameDetails(now, shift);
-          const change = now && isNoteOnly(shift, now) ? "Note changed since, not published yet" : now && isAreaOnly(shift, now) ? `Area changed since to ${now.area?.name ?? "none"}, not published yet` : `Changed since to ${now ? shiftWords(now) : ""}, not published yet`;
+          const change = now && isNoteOnly(shift, now) ? "Note changed since, not published yet" : now && isAreaMove(shift, now) ? `Area changed since to ${now.area?.name ?? "none"}, not published yet` : `Changed since to ${now ? shiftWords(now) : ""}, not published yet`;
           return { shift, cells: row(shift, now, status, !now ? "Taken off since, not published yet" : !same && change) };
         })
       : [];
@@ -481,7 +483,7 @@ export function storeRecordsSheets(start: StoreRecordsStart, days: readonly Stor
         text("Type", 12),
         text("Level", 32),
         text("Position", 20),
-        text("Areas", 20),
+        ...(usesAreas ? [text("Areas", 20)] : []),
         date("Started"),
         text("Contact email", 30),
         text("Phone", 16),

@@ -32,7 +32,8 @@ describe("job areas", () => {
   });
   afterEach(() => assert.deepEqual(takeErrors(), []));
 
-  const setAreas = (areas: unknown, as = token) => call("PATCH", `/stores/${storeId}`, { token: as, body: { areas } });
+  const savedAreas = () => ((dynamo.get(`ORG#${org.orgId}`, `STORE#${storeId}`)!.areas ?? []) as { areaId: string }[]).map((area) => area.areaId);
+  const setAreas = (areas: unknown, as = token, areaIdsSeen: unknown = savedAreas()) => call("PATCH", `/stores/${storeId}`, { token: as, body: { areas, areaIdsSeen } });
   const weekPath = (start = week) => `/stores/${storeId}/rosters/${start}`;
   const cell = (staffId: string, on = date, start = week) => `${weekPath(start)}/shifts/${on}/${staffId}`;
   const put = (staffId: string, body: object, on = date, start = week) => call("PUT", cell(staffId, on, start), { token, body });
@@ -60,6 +61,16 @@ describe("job areas", () => {
     assert.equal((await call("GET", "/stores", { token: manager.token })).body.stores[0].areas.length, 2);
     const history = JSON.stringify((await call("GET", "/activity", { token })).body);
     assert.match(history, /changed the store's settings: areas/);
+  });
+
+  it("saving from an old copy of the list never takes off an area someone just added", async () => {
+    await setAreas([{ areaId: kitchen, name: "Kitchen" }, { areaId: bar, name: "Bar" }, { areaId: null, name: "Floor" }]);
+    const stale = await setAreas([{ areaId: kitchen, name: "Hot kitchen" }, { areaId: bar, name: "Bar" }], token, [kitchen, bar]);
+    assert.equal(stale.status, 409);
+    assert.match(stale.body.error, /Reload/);
+    assert.equal(savedAreas().length, 3);
+    for (const seen of [undefined, "x", [1], null]) assert.equal((await call("PATCH", `/stores/${storeId}`, { token, body: { areas: [], areaIdsSeen: seen } })).status, 400);
+    assert.equal((await call("PATCH", `/stores/${storeId}`, { token, body: { name: "Cafe", areaIdsSeen: savedAreas() } })).status, 400);
   });
 
   it("a new store can have areas from the start, but never another store's ids", async () => {
@@ -141,5 +152,32 @@ describe("job areas", () => {
     const approved = await call("POST", `/stores/${storeId}/open-shifts/${date}/${made.body.offerId}/approve`, { token, body: { staffId: kim, version: 2 } });
     assert.equal(approved.status, 200, approved.text);
     assert.equal((dynamo.get(`STORE#${storeId}`, `ROSTER#${week}#SHIFT#${date}#${kim}`) as any).area.name, "Bar");
+  });
+
+  it("an area taken off the list stops keeping people out, and a renamed one shows its new name to staff", async () => {
+    const samIn = seedStaffLogin(org, { storeId, staffId: sam }, "sam");
+    const made = await call("POST", `/stores/${storeId}/open-shifts`, { token, body: { date, times: TIMES, areaId: bar } });
+    await put(sam, { times: TIMES, areaId: kitchen }, addDaysTo(week, 2));
+    await publish();
+    assert.equal((await setAreas([{ areaId: kitchen, name: "Hot kitchen" }])).status, 200);
+    const mine = (await call("GET", `/my/roster?today=${today()}`, { token: samIn.token })).body;
+    assert.equal(mine.weeks.flatMap((one: any) => one.shifts)[0].area.name, "Hot kitchen");
+    const ask = await call("POST", "/my/open-shifts/answers", { token: samIn.token, body: { storeId, date, offerId: made.body.offerId, answer: "ask" } });
+    assert.equal(ask.status, 204, ask.text);
+  });
+
+  it("an offered shift moved to another area can't be given away as the old one", async () => {
+    const samIn = seedStaffLogin(org, { storeId, staffId: sam }, "sam");
+    const kimIn = seedStaffLogin(org, { storeId, staffId: kim }, "kim");
+    const placed = await put(sam, { times: TIMES, areaId: kitchen });
+    await publish();
+    const offered = await call("POST", "/my/open-shifts", { token: samIn.token, body: { storeId, date, toStaffId: null } });
+    assert.ok(offered.status < 300, offered.text);
+    const offer = dynamo.partition(`STORE#${storeId}`, "OFFER#")[0] as any;
+    assert.equal((await call("POST", "/my/open-shifts/answers", { token: kimIn.token, body: { storeId, date, offerId: offer.offerId, answer: "ask" } })).status, 204);
+    assert.equal((await call("PATCH", `${cell(sam)}/details`, { token, body: { updatedAt: placed.body.updatedAt, areaId: bar } })).status, 200);
+    const reply = await call("POST", `/stores/${storeId}/open-shifts/${date}/${offer.offerId}/approve`, { token, body: { staffId: kim, version: offer.version + 1 } });
+    assert.equal(reply.status, 409);
+    assert.match(reply.body.error, /roster changed/);
   });
 });

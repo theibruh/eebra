@@ -23,7 +23,7 @@ export interface StoreAreaDraft {
 
 // The award, state and holiday region ride along on create and edit
 export type StoreChanges = Partial<StoreDetails> &
-  StoreWageSettingsPatch & { policies?: Partial<StorePolicies>; kioskSettings?: Partial<KioskSettings>; areas?: StoreAreaDraft[] };
+  StoreWageSettingsPatch & { policies?: Partial<StorePolicies>; kioskSettings?: Partial<KioskSettings>; areas?: StoreAreaDraft[]; areaIdsSeen?: string[] };
 
 // Older stores come back with a null award and state
 export interface StoreView extends StoreDetails, StoreWageSettings {

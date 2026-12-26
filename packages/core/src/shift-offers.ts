@@ -2,7 +2,7 @@
 // work it. People who could work it ask for it, and a manager approves every one. Until then nothing on the roster
 // moves. Pure, so the API and the browser follow the same rules.
 import type { CalendarDate } from "./awards/award-types.ts";
-import type { JobArea } from "./job-areas.ts";
+import { sameArea, type JobArea } from "./job-areas.ts";
 import type { PlannedBreak } from "./shift-breaks.ts";
 import type { PublishedShift } from "./types.ts";
 import { costRosterWeek, type RosterCostInput, type RosterCostPerson, type RosterCostShift } from "./roster-cost.ts";
@@ -122,7 +122,8 @@ export function offeredShiftStands(
 ): boolean {
   if (!roster || !published || !isWorkedShift(roster)) return false;
   const shift = { ...offer.shift, date: roster.date };
-  return sameWork(shift, roster) && sameWork(shift, published);
+  // Moved to another area, it isn't what anyone asked for
+  return sameWork(shift, roster) && sameWork(shift, published) && sameArea(shift, roster) && sameArea(shift, published);
 }
 
 type PreviewShift = RosterCostShift & { breaks?: PlannedBreak[] | null };

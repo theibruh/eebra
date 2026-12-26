@@ -1,4 +1,4 @@
-import { isAreaOnly, isNoteOnly } from "@eebra/core/roster-lifecycle";
+import { isAreaMove, isNoteOnly } from "@eebra/core/roster-lifecycle";
 import { sameArea } from "@eebra/core/job-areas";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
@@ -91,7 +91,7 @@ function changeWords(change: MyRosterChange): { now: string; was: string | null 
 
 // The area is named when it changed along with something else, and for a new shift that has one
 function withArea({ before, after }: MyRosterChange, words: { now: string; was: string | null }): { now: string; was: string | null } {
-  if (!after || (before && isAreaOnly(before, after)) || sameArea(before ?? {}, after)) return words;
+  if (!after || (before && isAreaMove(before, after)) || sameArea(before ?? {}, after)) return words;
   return { ...words, now: `${words.now}, ${after.area ? `in ${after.area.name}` : "no set area"}` };
 }
 
@@ -104,7 +104,7 @@ function shiftChangeWords(change: MyRosterChange): { now: string; was: string | 
     if (before.unpaidBreakMinutes !== after.unpaidBreakMinutes) {
       return { now: `Break now ${after.unpaidBreakMinutes} minutes`, was: `Was ${before.unpaidBreakMinutes} minutes` };
     }
-    if (isAreaOnly(before, after)) return { now: after.area ? `Now in ${after.area.name}` : "No set area now", was: before.area ? `Was in ${before.area.name}` : null };
+    if (isAreaMove(before, after)) return { now: after.area ? `Now in ${after.area.name}` : "No set area now", was: before.area ? `Was in ${before.area.name}` : null };
     if (isNoteOnly(before, after)) return { now: after.staffNote ? `Note: ${after.staffNote}` : "Note taken off", was: before.staffNote ? `Was: ${before.staffNote}` : null };
     if (before.templateName === after.templateName) return { now: `Breaks now ${breaksInWords(after)}`, was: `Were ${breaksInWords(before)}` };
     return { now: `Now ${after.templateName}`, was: `Was ${before.templateName}` };
