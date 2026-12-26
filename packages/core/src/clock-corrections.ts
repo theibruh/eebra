@@ -576,11 +576,6 @@ export function historyLines(
   return [first, ...[...changes, ...answered].sort((left, right) => left.at.localeCompare(right.at))];
 }
 
-// "8h 30m" between two moments, for the edit form
-export function spanWords(times: { inAt: string; outAt: string }): string {
-  return formatDuration(Math.max(0, Math.round((Date.parse(times.outAt) - Date.parse(times.inAt)) / MINUTE)));
-}
-
 // How long a break the kiosk counts down from. The first meal break is as long as the roster planned; anything the
 // roster doesn't say (no shift, nothing planned, a second meal break, or a plan that is really two breaks) is the
 // store's award length. A store with no award yet uses the shortest lengths any of them has.

@@ -28,8 +28,6 @@ export const ANY_TIME_WINDOW: AvailabilityWindow = { from: "00:00", to: "24:00" 
 export const MIDNIGHT_END = "24:00";
 // How far ahead a change can be set
 export const AVAILABILITY_HORIZON_DAYS = 366;
-// A person can have one change waiting at a time
-export const PENDING_AVAILABILITY_CEILING = 1;
 
 export const DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"] as const;
 

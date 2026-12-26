@@ -144,21 +144,6 @@ export type OpeningHours = Record<WeekdayKey, DayOpeningHours | null>;
 // A shift template id for each weekday, or null for no standing shift that day
 export type StandingShifts = Record<WeekdayKey, string | null>;
 
-// What the client sends when creating or editing a store
-export interface StoreDraft {
-  name: string;
-  address: string | null;
-  weekStartDay: number;
-  // Null clears the hours back to not set
-  openingHours?: OpeningHours | null;
-  awardCode: AwardCode;
-  jurisdiction: Jurisdiction;
-  holidayRegion: HolidayRegionId | null;
-  spanException: StoreSpanException | null;
-  inBrokenHill: boolean;
-  hospitalityBusiness: HospitalityBusiness | null;
-}
-
 // Decides casual loading and how penalty rates apply once wages exist
 export const EMPLOYMENT_TYPES = ["casual", "partTime", "fullTime"] as const;
 export type EmploymentType = (typeof EMPLOYMENT_TYPES)[number];
@@ -197,18 +182,6 @@ export interface StaffRecord extends Partial<StaffWageExtras> {
   updatedAt: string;
 }
 
-// What the client sends when creating or editing a staff member
-export interface StaffDraft {
-  fullName: string;
-  dateOfBirth: string;
-  positionTitle: string | null;
-  maxWeeklyHours: number | null;
-  employmentType: EmploymentType;
-  classificationLevel: string | null;
-  contactEmail: string | null;
-  contactPhone: string | null;
-}
-
 // Stored as PK STORE#<storeId>, SK TEMPLATE#<templateId>
 export interface ShiftTemplateRecord {
   PK: string;
@@ -226,17 +199,6 @@ export interface ShiftTemplateRecord {
   breaks?: PlannedBreak[];
   createdAt: string;
   updatedAt: string;
-}
-
-// What the client sends when creating or editing a shift template
-export interface ShiftTemplateDraft {
-  name: string;
-  startTime: string;
-  endTime: string;
-  // Always the sum of the meal breaks
-  unpaidBreakMinutes: number;
-  // Missing on records saved before breaks had kinds and times
-  breaks?: PlannedBreak[];
 }
 
 // Draft: staff never see it. Published: staff see the published copy, edits wait for "Publish changes".

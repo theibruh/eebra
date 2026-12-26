@@ -172,7 +172,7 @@ removedStoresRouter.post("/:storeId/restore", ownersOnly, async (req, res) => {
     res.json({ store: toStoreView(store) });
     return;
   }
-  const { orgId, userId, email } = req.auth!;
+  const { orgId } = req.auth!;
   const beingDeleted = () => res.status(409).json({ error: "This store is already being deleted, so it can't be restored" });
   if (store.deletingSince) {
     beingDeleted();

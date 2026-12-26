@@ -15,6 +15,13 @@ function mountsByRouter(): Map<string, string> {
   for (const [, path, handlers] of source("app.ts").matchAll(/eebraApp\.use\("([^"]+)",\s*([^)]+)\)/g)) {
     for (const name of handlers!.split(",").map((part) => part.trim())) if (name.endsWith("Router")) mounts.set(name, path!);
   }
+  // A router split over files mounts the others itself, at the same address
+  for (const file of readdirSync(new URL("../src/routes/", import.meta.url))) {
+    for (const [, parent, child] of source(`routes/${file}`).matchAll(/^(\w+Router)\.use\((\w+Router)\);/gm)) {
+      const path = mounts.get(parent!);
+      if (path) mounts.set(child!, path);
+    }
+  }
   return mounts;
 }
 
