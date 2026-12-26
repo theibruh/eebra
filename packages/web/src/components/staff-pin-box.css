@@ -29,11 +29,6 @@
   font-size: 20px;
   letter-spacing: 0.15em;
 }
-.staffPinRow {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
 
 @media (max-width: 1024px), (pointer: coarse) and (max-width: 1400px) {
   .staffPinCell button {

@@ -301,7 +301,7 @@ export function MyShiftsPage() {
               <p>If you work shifts too, do this and your shifts will show here:</p>
               <ol>
                 <li>Open the Staff page and add yourself at one of your stores.</li>
-                <li>Press Invite to Eebra on your row and use your own sign in email.</li>
+                <li>Open yourself in the list, press Invite to Eebra and use your own sign in email.</li>
               </ol>
               <Link className="primaryButton" to="/staff">
                 Go to the Staff page

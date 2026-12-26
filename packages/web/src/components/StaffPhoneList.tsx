@@ -47,6 +47,7 @@ interface StaffPersonProps {
   levelText: string | null;
   // The part timer's agreed (or guaranteed) shifts line, null for anyone else
   agreedText: string | null;
+  agreedLabel: string;
   deleting: boolean;
   onBack: () => void;
   onEdit: (row: StaffView) => void;
@@ -106,9 +107,9 @@ export function StaffPerson(props: StaffPersonProps) {
           <h3 className="cardTitle">Details</h3>
           <DetailLine label="Type">{row.employmentType ? EMPLOYMENT_TYPE_LABELS[row.employmentType] : <Muted words="Not set" />}</DetailLine>
           {agreedText && (
-            <DetailLine label="Agreed shifts">
+            <DetailLine label={props.agreedLabel}>
               <button type="button" className="linkButton staffAgreedLink" onClick={props.onOpenStanding}>
-                {agreedText}
+                {agreedText.replace(/^Guaranteed /, "")}
               </button>
             </DetailLine>
           )}

@@ -1,5 +1,5 @@
 import { createPortal } from "react-dom";
-import { formatDay, shortClockTime } from "../format-day";
+import { formatDay, shortClockTime } from "../dates";
 import "./roster-print.css";
 
 // The week on paper for the staff room wall, one landscape A4 page for up to about 30 people. Never on screen: it only takes the page's place

@@ -174,8 +174,20 @@ export function StaffPage() {
     setSearchParams({}, { replace: true });
   }, [phase, stores, searchParams, pickStore, setSearchParams]);
 
-  // The person whose own page is open. Kept in the address (?person=ID) so the back button returns to the list.
+  // The person whose own page is open. Kept in the address (?person=ID&at=STORE) so the back button returns to
+  // the list, and a refresh or coming back from another page finds them at the right store.
   const openPersonId = searchParams.get("person");
+  const personStoreId = searchParams.get("at");
+  const atOtherStore = personStoreId !== null && personStoreId !== selectedStoreId && stores.some((option) => option.storeId === personStoreId);
+  // Once for each arrival at a person, so picking another store from their page still works
+  const arrivedAtRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (phase !== "ready") return;
+    const arrival = openPersonId && personStoreId ? `${openPersonId}|${personStoreId}` : null;
+    if (arrivedAtRef.current === arrival) return;
+    arrivedAtRef.current = arrival;
+    if (personStoreId && atOtherStore) pickStore(personStoreId);
+  }, [phase, openPersonId, personStoreId, atOtherStore, pickStore]);
   // True when this page opened the person, so "All staff" can step back instead of adding history
   const personPushedRef = useRef(false);
   function openPerson(row: StaffView) {
@@ -183,7 +195,7 @@ export function StaffPage() {
     setRowProblem("");
     setAccessNotice("");
     personPushedRef.current = true;
-    setSearchParams({ person: row.staffId });
+    setSearchParams({ person: row.staffId, at: selectedStoreId });
     window.scrollTo(0, 0);
   }
   function backToList() {
@@ -407,7 +419,10 @@ export function StaffPage() {
           ...details,
           ...payChanges(payDraft, null, storeAward, draft.employmentType, draft.dateOfBirth, today),
         });
-        setStaffRows((current) => sortByFullName([...current, made]));
+        // Another store may be on screen by now, and its list must not show this person
+        if (shownStoreId.current === selectedStoreId) {
+          setStaffRows((current) => sortByFullName([...current.filter((row) => row.staffId !== made.staffId), made]));
+        }
       }
       if (formOnScreen.current === target) closeForm();
     } catch (caught) {
@@ -457,6 +472,8 @@ export function StaffPage() {
   // The form on screen now, for a save that lands after someone has gone back
   const formOnScreen = useRef(formTarget);
   formOnScreen.current = formTarget;
+  const shownStoreId = useRef(selectedStoreId);
+  shownStoreId.current = selectedStoreId;
   const inviteRow = staffRows.find((row) => row.staffId === inviteStaffId);
   const openPersonRow = staffPhase === "ready" ? staffRows.find((row) => row.staffId === openPersonId) : undefined;
 
@@ -470,10 +487,10 @@ export function StaffPage() {
 
   // The open person was deleted, or the address names someone not in this store: back to the list
   useEffect(() => {
-    if (staffPhase === "ready" && openPersonId && !staffRows.some((row) => row.staffId === openPersonId)) {
+    if (staffPhase === "ready" && openPersonId && !atOtherStore && !staffRows.some((row) => row.staffId === openPersonId)) {
       setSearchParams({}, { replace: true });
     }
-  }, [staffPhase, openPersonId, staffRows, setSearchParams]);
+  }, [staffPhase, openPersonId, atOtherStore, staffRows, setSearchParams]);
 
   // The browser's back button also closes the person's edit form
   useBackToRow(openPersonId, () => {
@@ -774,6 +791,7 @@ export function StaffPage() {
                     age={ageFromBirthDate(openPersonRow.dateOfBirth)}
                     levelText={levelLabel(openPersonRow)}
                     agreedText={agreedText(openPersonRow)}
+                    agreedLabel={agreedHoursMatter ? "Agreed shifts" : "Guaranteed hours"}
                     deleting={removingId === openPersonRow.staffId}
                     onBack={backToList}
                     onEdit={openEditForm}

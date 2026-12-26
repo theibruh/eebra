@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { fillSkipCounts, fillSkipWords, fillSkipsToName, FILL_SOURCES, type FillSource, type PlannedShift, type SkippedShift } from "@eebra/core/standing-shifts";
-import { formatDay, shortClockTime } from "../format-day";
+import { formatDay, shortClockTime } from "../dates";
 import "./roster-fill.css";
 
 // The panel under "Fill the week" on the Roster page: pick where the shifts come from, see what goes in and who is

@@ -294,7 +294,7 @@ export function ReportsPage() {
               {period.waitingRecords > 0 && (
                 <p className="bannerNotice">
                   {period.waitingRecords === 1 ? "1 clock time waits" : `${period.waitingRecords} clock times wait`} for a decision and {period.waitingRecords === 1 ? "costs" : "cost"} nothing until then.{" "}
-                  <Link to="/inbox">Open the inbox</Link>
+                  <Link to={`/inbox?store=${encodeURIComponent(selectedStoreId)}`}>Open the inbox</Link>
                 </p>
               )}
 
@@ -426,7 +426,7 @@ export function ReportsPage() {
                 {exported && exported.waitingRecords > 0 && (
                   <p className="bannerNotice">
                     {exported.waitingRecords === 1 ? "1 clock time waits" : `${exported.waitingRecords} clock times wait`} for a decision and {exported.waitingRecords === 1 ? "isn't" : "aren't"} in
-                    these files. Answer them before you download. <Link to="/inbox">Open the inbox</Link>
+                    these files. Answer them before you download. <Link to={`/inbox?store=${encodeURIComponent(selectedStoreId)}`}>Open the inbox</Link>
                   </p>
                 )}
                 {(
