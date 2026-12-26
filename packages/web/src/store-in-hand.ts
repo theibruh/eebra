@@ -12,6 +12,15 @@ export function storeInHand(userId: string | undefined): string | null {
   }
 }
 
+// After signing out: the next sign in opens on the main store again
+export function forgetStoresInHand(): void {
+  try {
+    for (const key of Object.keys(sessionStorage)) if (key.startsWith(KEY)) sessionStorage.removeItem(key);
+  } catch {
+    // Storage switched off: nothing was kept
+  }
+}
+
 // null forgets it, so the next page opens on their main store
 export function keepStoreInHand(userId: string | undefined, storeId: string | null): void {
   if (!userId) return;

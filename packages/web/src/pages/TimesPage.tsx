@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { decidedWords, noteWords, timeWords } from "@eebra/core/clock-inbox";
 import { finishInForce, mealBreakExtraFrom, type ClockTimes, type TypedTimes } from "@eebra/core/clock-corrections";
-import { clockedShiftCostOf, costClockedWeek, mealBreakExtraOf, mealBreakExtraWords, recordPay, shiftsWithNoClockIn, workedBreakOf, workedBreakWords, type ClockedProblem, type PayClockRecord, type PayDecision, type RecordPay } from "@eebra/core/clock-pay";
+import { clockedShiftCostOf, costClockedWeek, mealBreakExtraOf, mealBreakExtraWords, notCountedYetWords, recordPay, shiftsWithNoClockIn, workedBreakOf, workedBreakWords, type ClockedProblem, type PayClockRecord, type PayDecision, type RecordPay } from "@eebra/core/clock-pay";
 import { localMomentIn, type StoreTimeZone } from "@eebra/core/kiosk";
 import { costRosterWeek } from "@eebra/core/roster-cost";
 import { addDays, isCalendarDate, isWithinWeek, weekDates, weekStartFor } from "@eebra/core/roster-week";
@@ -834,6 +834,7 @@ export function TimesPage() {
   const clockedPeople = estimates?.clocked.cost;
   const difference = estimates ? estimates.clocked.cost.weekCents - estimates.rostered.weekCents : 0;
   const rosterName = rosterWeek?.source === "published" ? "the published roster" : "the draft roster";
+  const notCounted = estimates ? notCountedYetWords(estimates.clocked.notCountedYet) : null;
   const bandAside =
     ready && storeCostable && estimates ? (
       <div className="rosterCostCard" aria-live="polite">
@@ -844,6 +845,7 @@ export function TimesPage() {
           {difference === 0 ? "The same as" : `${formatCents(Math.abs(difference))} ${difference > 0 ? "more" : "less"} than`} {rosterName} ({formatCents(estimates.rostered.weekCents)})
         </p>
         {estimates.clocked.usesRosterForLaterDays && <p className="rosterCostCardSuper">Shifts still to come are counted as rostered</p>}
+        {notCounted && <p className="rosterCostCardSuper">{notCounted}</p>}
       </div>
     ) : undefined;
 

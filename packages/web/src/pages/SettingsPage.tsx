@@ -141,7 +141,7 @@ function ChoicesCards({ userId, start, stores }: { userId: string; start: MySett
       {stores.length > 0 && (
         <section className="settingsCard">
           <h2 className="cardTitle">Your main store</h2>
-          <p>The store that is already picked when you open Eebra. If you pick another one on a page, it stays picked until you close Eebra.</p>
+          <p>The store that is already picked when you open Eebra. If you pick another one on a page, it stays picked until you sign out or close Eebra.</p>
           <div className="settingsRow">
             <label className="settingsRowWords" htmlFor="homeStore">
               <span>Open on</span>

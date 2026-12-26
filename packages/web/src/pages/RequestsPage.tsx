@@ -224,7 +224,7 @@ export function RequestsPage() {
       {phase === "ready" && canManage && stores.length > 0 && (
         <>
           <div className="pageToolbar">
-            <StorePicker fieldId="requestsStoreSelect" stores={stores} value={selectedStoreId} onChange={pickStore} />
+            <StorePicker fieldId="requestsStoreSelect" stores={stores} value={selectedStoreId} onChange={pickStore} disabled={saving} />
             {listPhase === "ready" && !formOpen && (
               <button type="button" className="secondaryButton pageToolbarEnd" onClick={openForm} disabled={pickable.length === 0}>
                 Enter a request for someone
