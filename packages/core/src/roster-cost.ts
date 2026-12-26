@@ -29,6 +29,7 @@
 
 import type { AwardCode, AwardData, CalendarDate, SpanExceptionId } from "./awards/award-types.ts";
 import { AWARDS, resolveBaseRate, type BaseRateResult } from "./awards/base-rate.ts";
+import { realHoursBetween } from "./awards/daylight-saving.ts";
 import { holidaysOn, type Jurisdiction } from "./awards/public-holidays.ts";
 import {
   costWeek,
@@ -92,6 +93,8 @@ export interface RosterCostShift {
   // With extraHoursAgreed on a clocked shift: the paid minutes agreed in writing (the rostered shift's), so clocked
   // time past them is still overtime. A roster shift leaves it out and its own paid minutes are the agreement.
   agreedPaidMinutes?: number;
+  // Clocked shifts only: the minutes really worked less unpaid breaks, from the real moments
+  clockedPaidMinutes?: number;
   // Only when the times above are clocked times: the breaks really taken, so Restaurant and Hospitality stores can
   // cost the extra for a late or missed meal break. Missing on every roster shift.
   mealBreaks?: MealBreaksInput | null;
@@ -186,6 +189,17 @@ function awardFor(awardCode: AwardCode | null): AwardData | undefined {
 // the guaranteed hours are ordinary, so standing shifts are only a weekly floor.
 export function partTimeAgreedHoursCapOvertime(awardCode: AwardCode | null): boolean {
   return awardFor(awardCode)?.overtime.triggers.partTime.triggers.some((trigger) => trigger.kind === "pastAgreedHours") ?? false;
+}
+
+// Paid minutes really worked between two clock readings: an hour less than the clock says for a shift across the clocks
+// going forward, an hour more when they go back. With no state set there is nothing to tell which nights those are.
+export function realPaidMinutes(shift: RosterCostShift, jurisdiction: Jurisdiction | null): number {
+  if (shift.clockedPaidMinutes !== undefined) return shift.clockedPaidMinutes;
+  const span = measureShift(shift.startTime, shift.endTime, shift.unpaidBreakMinutes);
+  if (jurisdiction === null) return span.paidMinutes;
+  const day = Date.parse(`${shift.date}T00:00:00Z`);
+  const gross = Math.round(realHoursBetween(day + span.startMinute * 60000, day + span.endMinute * 60000, jurisdiction) * 60);
+  return Math.max(0, gross - shift.unpaidBreakMinutes);
 }
 
 export function shiftTickOffers(
@@ -391,7 +405,7 @@ function engineInputFor(context: PersonWeekContext, weekStart: CalendarDate, ord
       const dayAgreed = agreedDayMinutes(context, shift.date);
       let pool = dayPool.get(shift.date) ?? dayAgreed;
       if (shift.extraHoursAgreed) {
-        const agreedInWriting = shift.agreedPaidMinutes ?? measureShift(shift.startTime, shift.endTime, shift.unpaidBreakMinutes).paidMinutes;
+        const agreedInWriting = shift.agreedPaidMinutes ?? realPaidMinutes(shift, store.jurisdiction);
         pool = Math.max(pool, agreedInWriting);
       }
       dayPool.set(shift.date, pool);
@@ -404,7 +418,7 @@ function engineInputFor(context: PersonWeekContext, weekStart: CalendarDate, ord
   for (const shift of inTimeOrder) {
     const left = agreedLeft.get(shift.date) ?? 0;
     agreedFor.set(shift, left);
-    agreedLeft.set(shift.date, Math.max(0, left - measureShift(shift.startTime, shift.endTime, shift.unpaidBreakMinutes).paidMinutes));
+    agreedLeft.set(shift.date, Math.max(0, left - realPaidMinutes(shift, store.jurisdiction)));
   }
 
   const shifts: WeekShiftInput[] = weekShifts.map((shift) => {

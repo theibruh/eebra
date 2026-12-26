@@ -4,6 +4,7 @@ import { costWeek, type WeekCostInput } from "./awards/week-cost.ts";
 import type { PayClockRecord, PayDecision } from "./clock-pay.ts";
 import { utcFromLocal } from "./kiosk.ts";
 import type { RosterCostPerson, RosterCostShift } from "./roster-cost.ts";
+import { addDays } from "./roster-week.ts";
 import { rosteredSideOfWeek, type DraftShift } from "./rostered-side.ts";
 import { NO_WAGE_EXTRAS } from "./staff-wage-settings.ts";
 import { emptyStandingShifts } from "./standing-shifts.ts";
@@ -574,4 +575,17 @@ test("hours of someone Eebra can't cost aren't doubled when they clock in the ni
   const weeks = costReportWeeks(input({ weekStarts: ["2027-03-01", WEEK], people: [person({ classification: null })], shifts: [shift(WEEK, "00:00", "08:00")], records: [first, back], nowMillis: Date.parse(at(WEEK, "05:00")) }));
   const [sam] = summarisePeriod(weeks, { from: "2027-03-01", to: "2027-03-31" }).people;
   assert.equal(Math.round(sam!.clocked!.hours * 60), 250);
+});
+
+test("hours for someone Eebra can't cost are the real ones on the nights the clocks change", () => {
+  const noLevel = person({ classification: null });
+  for (const [date, hours] of [["2026-10-03", 7], ["2027-04-03", 9]] as const) {
+    const week = addDays(date, -5);
+    const night = clock(date, "22:00", "23:00", { outAt: at(addDays(date, 1), "06:00") });
+    const range = { from: week, to: addDays(week, 6) };
+    const weeks = costReportWeeks(input({ people: [noLevel], shifts: [shift(date, "22:00", "06:00")], records: [night], weekStarts: [week], nowMillis: Date.parse(at(addDays(date, 5), "12:00")) }));
+    assert.equal(payrollExport(weeks, range).rows[0]!.hours, hours);
+    const [one] = summarisePeriod(weeks, range).people;
+    assert.deepEqual([one!.rostered.hours, one!.clocked!.hours], [hours, hours]);
+  }
 });
