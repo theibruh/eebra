@@ -204,3 +204,5 @@
   border-top: 1px solid var(--border);
   color: var(--text-secondary);
 }
+
+.myShiftBreak { margin: 2px 0 0; font-size: 13px; color: #5c584c; }

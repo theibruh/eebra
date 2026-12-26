@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { formatClockTime, formatDuration, measureShift } from "@eebra/core/shift-math";
+import { breakLines, unpaidMinutesOf } from "@eebra/core/shift-breaks";
+import { BreaksFields, breakRowsOf, readBreakRows, type BreakRow } from "../components/BreaksFields";
 import { AppFrame } from "../components/AppFrame";
 import { NoStoresYet } from "../components/NoStoresYet";
 import { StorePicker } from "../components/StorePicker";
@@ -32,20 +34,19 @@ interface TemplateFormDraft {
   name: string;
   startTime: string;
   endTime: string;
-  unpaidBreakMinutes: string;
+  breaks: BreakRow[];
 }
 
-type DraftKey = keyof TemplateFormDraft;
+type DraftKey = Exclude<keyof TemplateFormDraft, "breaks">;
 
 const BLANK_DRAFT: TemplateFormDraft = {
   name: "",
   startTime: "",
   endTime: "",
-  unpaidBreakMinutes: "",
+  breaks: [],
 };
 
 const NAME_CEILING = 60;
-const BREAK_CEILING = 120;
 
 function describeFailure(caught: unknown): string {
   return caught instanceof Error ? caught.message : "Something went wrong.";
@@ -57,21 +58,12 @@ function sortTemplates(rows: ShiftTemplateView[]): ShiftTemplateView[] {
   );
 }
 
-// A blank break box means no break. Returns null when the text is not a valid whole number of minutes.
-function readBreakMinutes(raw: string): number | null {
-  const trimmed = raw.trim();
-  if (trimmed === "") return 0;
-  const parsed = Number(trimmed);
-  if (!Number.isInteger(parsed) || parsed < 0 || parsed > BREAK_CEILING) return null;
-  return parsed;
-}
-
 function draftFromTemplate(row: ShiftTemplateView): TemplateFormDraft {
   return {
     name: row.name,
     startTime: row.startTime,
     endTime: row.endTime,
-    unpaidBreakMinutes: String(row.unpaidBreakMinutes),
+    breaks: breakRowsOf(row),
   };
 }
 
@@ -208,14 +200,9 @@ export function ShiftTemplatesPage() {
       setFormProblem("The start and end times must be different.");
       return;
     }
-    const breakMinutes = readBreakMinutes(draft.unpaidBreakMinutes);
-    if (breakMinutes === null) {
-      setFormProblem(`The unpaid break must be a whole number of minutes from 0 to ${BREAK_CEILING}.`);
-      return;
-    }
-    const span = measureShift(draft.startTime, draft.endTime, breakMinutes);
-    if (breakMinutes >= span.grossMinutes) {
-      setFormProblem("The unpaid break must be shorter than the shift.");
+    const reading = readBreakRows(draft.breaks, draft.startTime, draft.endTime);
+    if (!reading.ok) {
+      setFormProblem(reading.message);
       return;
     }
 
@@ -223,7 +210,7 @@ export function ShiftTemplatesPage() {
       name: cleanName,
       startTime: draft.startTime,
       endTime: draft.endTime,
-      unpaidBreakMinutes: breakMinutes,
+      breaks: reading.breaks,
     };
 
     const target = formTarget;
@@ -288,10 +275,10 @@ export function ShiftTemplatesPage() {
   ]);
 
   // Live preview inside the form, using the same shift maths as the server
-  const previewBreak = readBreakMinutes(draft.unpaidBreakMinutes);
+  const previewBreaks = readBreakRows(draft.breaks, draft.startTime, draft.endTime);
   const previewSpan =
-    draft.startTime !== "" && draft.endTime !== "" && draft.startTime !== draft.endTime && previewBreak !== null
-      ? measureShift(draft.startTime, draft.endTime, previewBreak)
+    draft.startTime !== "" && draft.endTime !== "" && draft.startTime !== draft.endTime && previewBreaks.ok
+      ? measureShift(draft.startTime, draft.endTime, unpaidMinutesOf(previewBreaks.breaks))
       : null;
 
   // Delete, then Yes or Keep. In the table's last column, and under the form on a phone.
@@ -413,18 +400,16 @@ export function ShiftTemplatesPage() {
                       hint="An end time earlier than the start means the shift runs past midnight."
                       onChange={(next) => setDraftField("endTime", next)}
                     />
-                    <FormField
-                      fieldId="shiftBreak"
-                      label="Unpaid break in minutes"
-                      inputType="number"
-                      value={draft.unpaidBreakMinutes}
-                      min={0}
-                      max={BREAK_CEILING}
-                      step={5}
-                      hint="Leave blank for no unpaid break."
-                      onChange={(next) => setDraftField("unpaidBreakMinutes", next)}
-                    />
                   </div>
+                  <BreaksFields
+                    idPrefix="shiftBreaks"
+                    rows={draft.breaks}
+                    onRows={(breaks) => setDraft((current) => ({ ...current, breaks }))}
+                    startTime={draft.startTime}
+                    endTime={draft.endTime}
+                    awardCode={chosenStore?.awardCode ?? null}
+                    disabled={saving}
+                  />
                   {previewSpan && (
                     <p className="shiftPreview">
                       {formatDuration(previewSpan.paidMinutes)} paid, {previewSpan.period} shift
@@ -482,7 +467,7 @@ export function ShiftTemplatesPage() {
                         {formatClockTime(row.startTime)} to {formatClockTime(row.endTime)}
                         {row.crossesMidnight ? " (next day)" : ""}
                         <br />
-                        {formatDuration(row.paidMinutes)} paid, {row.unpaidBreakMinutes === 0 ? "no break" : `${row.unpaidBreakMinutes} min unpaid break`}
+                        {formatDuration(row.paidMinutes)} paid, {breakLines(row).join(", ") || "no breaks"}
                       </>
                     ),
                     onOpen: () => openShift(row),
@@ -497,7 +482,7 @@ export function ShiftTemplatesPage() {
                       <tr>
                         <th scope="col">Shift</th>
                         <th scope="col">Time</th>
-                        <th scope="col">Break</th>
+                        <th scope="col">Breaks</th>
                         <th scope="col">Paid hours</th>
                         <th scope="col">
                           <span className="visuallyHidden">Actions</span>
@@ -519,8 +504,8 @@ export function ShiftTemplatesPage() {
                             {formatClockTime(row.startTime)} to {formatClockTime(row.endTime)}
                             {row.crossesMidnight ? " (next day)" : ""}
                           </td>
-                          <td className={row.unpaidBreakMinutes === 0 ? "storeMutedCell" : undefined}>
-                            {row.unpaidBreakMinutes === 0 ? "No break" : `${row.unpaidBreakMinutes} min unpaid`}
+                          <td className={breakLines(row).length === 0 ? "storeMutedCell" : "shiftBreaksCell"}>
+                            {breakLines(row).length === 0 ? "No breaks" : breakLines(row).map((line) => <span key={line}>{line}</span>)}
                           </td>
                           <td className="storeDateCell">{formatDuration(row.paidMinutes)}</td>
                           <td>

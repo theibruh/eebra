@@ -69,6 +69,17 @@ export const HELP_GROUPS: HelpGroup[] = [
         also: "assign rostering change remove",
       },
       {
+        id: "set-breaks",
+        question: "How do I set meal and rest breaks?",
+        answer: [
+          "On the Shifts page, open a shift and press Add break, or press Suggest breaks to fill in what your award asks for. Everyone given that shift gets those breaks.",
+          "To move one person's break on one day, click their shift on the Roster and pick Change breaks. That way not everyone is at lunch at once.",
+          "Meal breaks are unpaid and rest breaks are paid. The planned times are a reminder. What people clock on the tablet decides their pay.",
+        ],
+        link: { to: "/shifts", label: "Open Shifts" },
+        also: "lunch break time unpaid paid smoko suggest",
+      },
+      {
         id: "same-every-week",
         question: "Someone works the same shifts every week. Do I add them each time?",
         answer: [
@@ -92,7 +103,7 @@ export const HELP_GROUPS: HelpGroup[] = [
         id: "print-roster",
         question: "How do I print the roster?",
         answer: [
-          "Press Print at the top of the Roster page, next to the dates. It makes an A4 page on its side with names, days and times, and no costs or leave. More than about 30 people take a second page.",
+          "Press Print at the top of the Roster page, next to the dates. It makes an A4 page on its side with names, days, times and breaks, and no costs or leave. A big team takes a second page: more than about 30 people, or about 16 when shifts have breaks.",
           "Once a week is published, the print shows the published roster, the same one staff see. Before that it says Draft.",
         ],
         link: { to: "/roster", label: "Open Roster" },
@@ -339,7 +350,7 @@ export const HELP_GROUPS: HelpGroup[] = [
       {
         id: "my-shifts",
         question: "Where are my shifts?",
-        answer: ["On My shifts. They show once your manager publishes the roster.", "If a week is empty, it may not be published yet. Ask your manager."],
+        answer: ["On My shifts. They show once your manager publishes the roster.", "Your breaks are listed under each shift. If a break moves, the new time shows here.", "If a week is empty, it may not be published yet. Ask your manager."],
         link: { to: "/my", label: "Open My shifts" },
         also: "roster when work",
       },
@@ -386,7 +397,7 @@ export const HELP_GROUPS: HelpGroup[] = [
       {
         id: "my-clock-in",
         question: "How do I clock in?",
-        answer: ["On the tablet at work, tap your name and type your PIN.", "Tap Start shift, and End shift when you finish.", "Tap Meal break or Rest break when it starts, and tap it again when you're back."],
+        answer: ["On the tablet at work, tap your name and type your PIN.", "Tap Start shift, and End shift when you finish.", "Tap Meal break or Rest break when it starts, and tap it again when you're back.", "If your manager planned your breaks, the tablet shows when they are."],
         also: "kiosk start finish break",
       },
       {

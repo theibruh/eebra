@@ -1,4 +1,6 @@
 import { createPortal } from "react-dom";
+import { BREAK_KIND_LABELS, inShiftOrder, type PlannedBreak } from "@eebra/core/shift-breaks";
+import { formatDuration } from "@eebra/core/shift-math";
 import { formatDay, shortClockTime } from "../dates";
 import "./roster-print.css";
 
@@ -10,6 +12,8 @@ export interface PrintedShift {
   date: string;
   startTime: string;
   endTime: string;
+  unpaidBreakMinutes: number;
+  breaks?: PlannedBreak[] | null;
 }
 
 interface RosterPrintProps {
@@ -25,11 +29,13 @@ interface RosterPrintProps {
 
 // How big the print can be and still fit one page. A long name takes more lines, and so does the list of people with no
 // shifts under the table, so those count as well as the people. Measured on A4 with 10mm margins.
-function printSize(names: readonly string[], offWords: string): "roomy" | "snug" | "tight" {
+function printSize(names: readonly string[], offWords: string, breakLines: number): "roomy" | "snug" | "tight" {
+  // Small lines under the times, about half as tall as a row
+  const breakRoom = breakLines * 0.45;
   const extraLines = names.reduce((sum, name) => sum + (name.length > 20 ? Math.ceil(name.length / 16) - 1 : 0), 0);
   const offLines = Math.ceil(offWords.length / 110);
-  if (names.length + extraLines * 0.5 + Math.max(0, offLines - 2) * 0.5 <= 14) return "roomy";
-  return names.length + extraLines * 0.7 + offLines <= 24 ? "snug" : "tight";
+  if (names.length + breakRoom + extraLines * 0.5 + Math.max(0, offLines - 2) * 0.5 <= 14) return "roomy";
+  return names.length + breakRoom + extraLines * 0.7 + offLines <= 24 ? "snug" : "tight";
 }
 
 export function RosterPrint({ storeName, days, closedDays, people, shifts, publishedOn }: RosterPrintProps) {
@@ -37,7 +43,22 @@ export function RosterPrint({ storeName, days, closedDays, people, shifts, publi
   const working = people.filter((person) => shifts.some((shift) => shift.staffId === person.staffId));
   const off = people.filter((person) => !working.includes(person));
   const offWords = off.length > 0 ? `No shifts this week: ${off.map((person) => person.fullName).join(", ")}` : "";
-  const size = printSize(working.map((person) => person.fullName), offWords);
+  // One line a kind, so a page still holds a big team: "Meal 12:30pm, 30m" and "Rest 10:30am and 3pm, 10m each"
+  const breaksOf = (shift: PrintedShift) => {
+    const breaks = inShiftOrder(shift.startTime, shift.breaks ?? (shift.unpaidBreakMinutes > 0 ? [{ kind: "meal", minutes: shift.unpaidBreakMinutes, startTime: null }] : []));
+    return (["meal", "rest"] as const).flatMap((kind) => {
+      const mine = breaks.filter((one) => one.kind === kind);
+      if (mine.length === 0) return [];
+      const time = (one: PlannedBreak) => (one.startTime === null ? "any time" : shortClockTime(one.startTime));
+      const words = mine.every((one) => one.minutes === mine[0]!.minutes)
+        ? `${mine.map(time).join(" and ")}, ${formatDuration(mine[0]!.minutes)}${mine.length > 1 ? " each" : ""}`
+        : mine.map((one) => `${time(one)} ${formatDuration(one.minutes)}`).join(", ");
+      return [`${BREAK_KIND_LABELS[kind]} ${words}`];
+    });
+  };
+  // The most breaks on any one day of each person, since that decides how tall their row is
+  const breakLines = working.reduce((sum, person) => sum + Math.max(0, ...shifts.filter((shift) => shift.staffId === person.staffId).map((shift) => breaksOf(shift).length)), 0);
+  const size = printSize(working.map((person) => person.fullName), offWords, breakLines);
   const words = (shift: PrintedShift) => `${shortClockTime(shift.startTime)} to ${shortClockTime(shift.endTime)}`;
   // "10:30am to 6:30pm" needs smaller print to stay on one line
   const long = shifts.some((shift) => words(shift).length > 14);
@@ -69,7 +90,13 @@ export function RosterPrint({ storeName, days, closedDays, people, shifts, publi
               <th scope="row">{person.fullName}</th>
               {days.map((date) => {
                 const shift = byCell.get(`${person.staffId}|${date}`);
-                return <td key={date}>{shift ? words(shift) : closedDays.has(date) ? <span>Closed</span> : ""}</td>;
+                return (
+                  <td key={date}>
+                    {shift ? words(shift) : closedDays.has(date) ? <span>Closed</span> : ""}
+                    {shift &&
+                      breaksOf(shift).map((line) => <small key={line}>{line}</small>)}
+                  </td>
+                );
               })}
             </tr>
           ))}
