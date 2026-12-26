@@ -73,6 +73,8 @@ for (const [title, journey] of Object.entries(journeys)) {
   } catch (caught) {
     failed += 1;
     console.log(`FAIL  ${title}, while: ${step}\n      ${caught.message}`);
+    // Shows on the run's own page on GitHub, without opening the log
+    if (process.env.GITHUB_ACTIONS) console.log(`::error title=${title}, while ${step}::${caught.message.replace(/%/g, "%25").replace(/\r?\n/g, "%0A").slice(0, 900)}`);
     for (const person of people) {
       const file = join(work, `${title.replace(/\W+/g, "-")}-${person.name}.png`);
       await person.picture(file).then(() => console.log(`      ${person.name}'s screen: ${file}`), () => {});
