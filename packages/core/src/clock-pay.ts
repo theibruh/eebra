@@ -427,10 +427,11 @@ export function costClockedWeek(input: ClockedWeekInput): ClockedWeekCost {
   const recordState = new Map<string, "closed" | "stillIn">();
   // The rostered shift each open record is for, and the finished, paid parts to compare it with
   const openOn = new Map<string, NonNullable<PayClockRecord["rostered"]>>();
-  // A finish a manager set for a forgotten clock out counts like a clocked one
+  // A finish a manager set for a forgotten clock out counts like a clocked one. A part that pays nothing isn't one, so
+  // the roster still stands in.
   const finished = input.records.flatMap((record) => {
     const pay = recordPay(record, input.decisions, input.nowMillis);
-    return pay.status === "paid" ? [{ record, inAt: Date.parse(record.inAt), outAt: Date.parse(record.outAt ?? pay.paidEndAt!) }] : [];
+    return pay.status === "paid" && pay.paidMinutes > 0 ? [{ record, inAt: Date.parse(record.inAt), outAt: Date.parse(record.outAt ?? pay.paidEndAt!) }] : [];
   });
   for (const record of input.records) {
     // One marked as not worked says nothing about the shift: they may still clock in for it today

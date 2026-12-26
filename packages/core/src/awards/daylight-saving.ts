@@ -57,6 +57,17 @@ export function realHoursBetween(aMs: number, bMs: number, jurisdiction: Jurisdi
   return hours;
 }
 
+// Real hours of a rostered shift, whose start and finish are only clock times. A time in the hour that happens twice is
+// taken as the first one, and a time in the skipped hour as an hour later, the same way a clock in is matched to it.
+export function rosteredHoursBetween(aMs: number, bMs: number, jurisdiction: Jurisdiction): number {
+  if (bMs <= aMs) return 0;
+  let hours = (bMs - aMs) / MS_PER_HOUR;
+  for (const change of clockChangesBetween(aMs, bMs, jurisdiction)) {
+    if (aMs < change.toMs && bMs >= change.toMs) hours += change.factor - 1;
+  }
+  return hours;
+}
+
 // The clock reading after working the given real hours from startMs
 export function addRealHours(startMs: number, hours: number, jurisdiction: Jurisdiction): number {
   let cursor = startMs;

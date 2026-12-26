@@ -763,3 +763,38 @@ for (const one of CLOCK_CHANGE_SHIFTS) {
     near(cost.totalCents, one.hand[2] * 100);
   });
 }
+
+test("a shift that starts or finishes inside the hour that happens twice keeps the right overtime", () => {
+  const night = (date: string, from: string, to: string, unpaid: number, out: string, ticks: Partial<RosterCostShift> = {}, who = {}) => {
+    const end = to > from ? date : addDays(date, 1);
+    const rostered = { date, startTime: from, endTime: to, unpaidBreakMinutes: unpaid, startAt: at(date, from), endAt: at(end, to) };
+    const input = changeNight(date, from, to, { rostered, inAt: at(date, from), outAt: at(end, out) });
+    return { ...input, people: [person({ employmentType: "fullTime", ...who })], shifts: [rosterShift(date, from, to, { unpaidBreakMinutes: unpaid, ...ticks })] };
+  };
+  // Sunday 2:30am (the first one) to 10am, worked straight through: the half hour break is overtime
+  assert.equal(nightCost(night("2027-04-04", "02:30", "10:00", 30, "10:00")).overtimeHours, 0.5);
+  // 10pm to 2:30am, left at the first 2:15am: only a quarter hour past the four paid
+  assert.equal(nightCost(night("2027-04-03", "22:00", "02:30", 30, "02:15")).overtimeHours, 0.25);
+  // Agreed in writing and worked exactly: no overtime, on the roster or from the clock
+  const agreed = night("2027-04-03", "22:00", "02:30", 0, "02:30", { extraHoursAgreed: true }, { employmentType: "partTime" });
+  assert.equal(nightCost(agreed).overtimeHours, 0);
+  assert.equal(nightCost(agreed).totalCents, costRosterWeek(agreed).shifts.get(shiftKey("2027-04-03", "P1"))!.totalCents);
+});
+
+test("a part that pays nothing doesn't take the roster away from someone who came back", () => {
+  const day = "2027-01-13";
+  const rostered = { date: day, startTime: "06:00", endTime: "22:00", unpaidBreakMinutes: 30, startAt: at(day, "06:00"), endAt: at(day, "22:00") };
+  const input = weekInput({
+    weekStart: addDays(day, -2),
+    today: day,
+    nowMillis: Date.parse(at(day, "21:30")),
+    people: [person({ employmentType: "casual" })],
+    shifts: [rosterShift(day, "06:00", "22:00", { unpaidBreakMinutes: 30 })],
+    records: [
+      record({ date: day, inAt: at(day, "05:00"), outAt: null, status: "noClockOut", rostered }),
+      record({ timeId: "T2", date: day, inAt: at(day, "21:05"), outAt: null, status: "open", rostered }),
+    ],
+    decisions: [decision("missingClockOut", "setFinish", { finishAt: at(day, "05:45") }), decision("earlyStart", "rostered")],
+  });
+  assert.equal(costClockedWeek(input).standingIn.has(`P1|${day}`), true);
+});
