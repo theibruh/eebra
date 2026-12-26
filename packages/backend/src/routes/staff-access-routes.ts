@@ -95,7 +95,7 @@ staffAccessRouter.post("/:staffId/access", async (req, res) => {
 
   const respond = async (status: number, outcome: "invited" | "linked" | "resent") => {
     const fresh = (await readStaffRecord(storeId, staffId)) ?? record;
-    res.status(status).json({ outcome, staff: toStaffView(fresh, storeAwardFrom(res), await accessOfRecord(caller.orgId, fresh)) });
+    res.status(status).json({ outcome, staff: toStaffView(fresh, readGatedStore(res), await accessOfRecord(caller.orgId, fresh)) });
   };
 
   switch (plan.kind) {

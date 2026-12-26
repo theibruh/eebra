@@ -6,6 +6,7 @@ import { activityOf, shiftWords } from "@eebra/core/activity";
 import { agreementSortKey, myRosterWeekStarts, type ChangeAgreementRecord } from "@eebra/core/my-roster";
 import { buildPublishHistoryEntry, toPublishedShift, type PublishedChange } from "@eebra/core/roster-lifecycle";
 import { copiedBreaks } from "@eebra/core/shift-breaks";
+import { copiedArea, defaultArea } from "@eebra/core/job-areas";
 import { ONE_OFF_NAME, readShiftTimes, readStaffNote } from "@eebra/core/one-off-shift";
 import { addDays, isCalendarDate, weekStartFor } from "@eebra/core/roster-week";
 import {
@@ -20,6 +21,7 @@ import {
 } from "@eebra/core/shift-offers";
 import { ADMIN_GONE_REFUSAL, OWN_ITEM_REFUSAL, activityPut, adminAccessCheck, adminAccessGone, ownItemRuling, saveTogether, type TransactItem } from "../activity-log";
 import { readGatedStore, requireStoreAccess } from "../middleware/store-gate";
+import { readShiftArea } from "../shift-area";
 import { ID_PATTERN, readBody, readParam } from "../route-helpers";
 import { blockFor, changedMeanwhile, offerPut, readOffer, readOffersFrom, readPerson, readTeam, storeNow, type WeekAround } from "../shift-offer-store";
 import { coveredShiftCheck } from "./roster-shifts";
@@ -92,10 +94,10 @@ shiftOffersRouter.get("/", async (_req, res) => {
   });
 });
 
-// POST { date, templateId } or { date, times }, with an optional staffNote: leaves a shift open for staff to ask for.
+// POST { date, templateId } or { date, times }, with an optional areaId and staffNote: leaves a shift open for staff to ask for.
 // Nothing goes on the roster until a manager chooses someone.
 shiftOffersRouter.post("/", async (req, res) => {
-  const body = readBody(req, res, ["date", "templateId", "times", "staffNote"]);
+  const body = readBody(req, res, ["date", "templateId", "times", "areaId", "staffNote"]);
   if (!body) return;
   const { date, templateId } = body;
   if (typeof date !== "string" || !isCalendarDate(date)) {
@@ -112,6 +114,8 @@ shiftOffersRouter.post("/", async (req, res) => {
     return;
   }
   const store = readGatedStore(res);
+  const pickedArea = readShiftArea(body.areaId, store, res);
+  if (pickedArea === false) return;
   let filling: OfferedShift;
   if (body.times !== undefined) {
     const reading = readShiftTimes(body.times);
@@ -138,8 +142,11 @@ shiftOffersRouter.post("/", async (req, res) => {
       endTime: template.endTime,
       unpaidBreakMinutes: template.unpaidBreakMinutes,
       ...copiedBreaks(template),
+      ...copiedArea({ area: defaultArea(store.areas, template.areaId, null) }),
     };
   }
+  if (pickedArea === null) delete filling.area;
+  else if (pickedArea !== undefined) Object.assign(filling, copiedArea({ area: pickedArea }));
   if (noteReading.note !== null) filling.staffNote = noteReading.note;
 
   const now = storeNow(store);
@@ -362,6 +369,7 @@ shiftOffersRouter.post("/:date/:offerId/approve", async (req, res) => {
     endTime: source.endTime,
     unpaidBreakMinutes: source.unpaidBreakMinutes,
     ...copiedBreaks(source),
+    ...copiedArea(source),
     ...(source.staffNote ? { staffNote: source.staffNote } : {}),
     ...(coversStaffId ? { coversStaffId } : {}),
     createdAt: at,

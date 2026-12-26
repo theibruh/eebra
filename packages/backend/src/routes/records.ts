@@ -175,6 +175,7 @@ recordsRouter.get("/", async (req, res) => {
       contactEmail: member.contactEmail,
       contactPhone: member.contactPhone,
       positionTitle: member.positionTitle,
+      areas: store.areas?.filter((area) => member.areaIds?.includes(area.areaId)).map((area) => area.name).join(", ") || null,
       employmentType: member.employmentType ?? null,
       startDate: member.startDate ?? null,
       level: staffLevelWords(member, awardCode),
@@ -219,7 +220,7 @@ recordsRouter.get("/days", async (req, res) => {
   for (const item of rosterItems) {
     // ROSTER#<weekStart> is the header, ROSTER#<weekStart>#SHIFT#... a shift
     if ("staffId" in item) {
-      const { date, staffId, templateName, startTime, endTime, unpaidBreakMinutes, breaks, staffNote } = item;
+      const { date, staffId, templateName, startTime, endTime, unpaidBreakMinutes, breaks, staffNote, area } = item;
       const absence = item.absence;
       weekOf(item.weekStart).draft.push({
         date,
@@ -230,6 +231,7 @@ recordsRouter.get("/days", async (req, res) => {
         unpaidBreakMinutes,
         breaks,
         staffNote,
+        area,
         extraHoursAgreed: item.extraHoursAgreed === true,
         noSchoolToday: item.noSchoolToday === true,
         dayOffMoved: item.dayOffMoved === true,

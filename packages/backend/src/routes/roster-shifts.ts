@@ -5,11 +5,13 @@ import type { AuthenticatedContext, RosterShiftRecord, ShiftTemplateRecord, Staf
 import { isCalendarDate, isWithinWeek } from "@eebra/core/roster-week";
 import { readAbsenceDraft, type AbsenceDraft, type ShiftAbsence } from "@eebra/core/shift-absence";
 import { copiedBreaks, sameBreaks } from "@eebra/core/shift-breaks";
+import { copiedArea, defaultArea, sameArea } from "@eebra/core/job-areas";
 import { ONE_OFF_NAME, readShiftTimes, readStaffNote, type ShiftTimes } from "@eebra/core/one-off-shift";
 import { activityOf, shiftWords } from "@eebra/core/activity";
 import { ownShiftProblem } from "@eebra/core/manager-access";
 import { ADMIN_GONE_REFUSAL, activityPut, adminAccessCheck, ownItemRuling, type TransactItem } from "../activity-log";
 import { readGatedStore } from "../middleware/store-gate";
+import { readShiftArea } from "../shift-area";
 import {
   rosterDocClient,
   rosterTableName,
@@ -123,7 +125,7 @@ const NOT_ABSENT_MESSAGE = "The person being covered isn't marked as away that d
 
 // The shift a cell holds, in the words the activity history keeps, or null for an empty cell
 function cellWords(shift: RosterShiftRecord | undefined): string | null {
-  return shift ? shiftWords({ name: shift.templateName, startTime: shift.startTime, endTime: shift.endTime }) + (shift.absence ? ", marked as away" : "") : null;
+  return shift ? shiftWords({ name: shift.templateName, startTime: shift.startTime, endTime: shift.endTime, area: shift.area }) + (shift.absence ? ", marked as away" : "") : null;
 }
 
 // The cell and the person's name, for the activity history
@@ -168,8 +170,9 @@ function readExpectedStamp(raw: unknown): ExpectedStamp {
 }
 
 // Puts a shift in one cell: a saved shift ({ templateId }), one with its own times ({ times }), or, with coversStaffId and
-// neither, the same shift the covered person had that day. staffNote is optional. With coversStaffId the cell must be empty and the covered person's
-// shift that day must be marked absent, both checked in the same transaction.
+// neither, the same shift the covered person had that day. staffNote is optional, and so is areaId (left out, the shift gets
+// the area of the saved or covered shift, or the person's only one). With coversStaffId the cell must be empty and the
+// covered person's shift that day must be marked absent, both checked in the same transaction.
 rosterShiftsRouter.put("/:weekStart/shifts/:date/:staffId", async (req, res) => {
   const weekStart = checkWeekStart(req.params.weekStart, res);
   if (!weekStart) return;
@@ -202,7 +205,7 @@ rosterShiftsRouter.put("/:weekStart/shifts/:date/:staffId", async (req, res) => 
     res.status(400).json({ error: noteReading.message });
     return;
   }
-  const unknownKey = Object.keys(fields).find((key) => !["templateId", "times", "staffNote", "coversStaffId", "expectUpdatedAt"].includes(key));
+  const unknownKey = Object.keys(fields).find((key) => !["templateId", "times", "staffNote", "areaId", "coversStaffId", "expectUpdatedAt"].includes(key));
   if (unknownKey !== undefined) {
     res.status(400).json({ error: `Unknown field: ${unknownKey}` });
     return;
@@ -231,6 +234,8 @@ rosterShiftsRouter.put("/:weekStart/shifts/:date/:staffId", async (req, res) => 
   }
 
   const store = readGatedStore(res);
+  const pickedArea = readShiftArea(fields.areaId, store, res);
+  if (pickedArea === false) return;
   const storePartition = `STORE#${store.storeId}`;
   // The saved shift, or the shift of the person being covered
   const sourceKey = sameAsCovered ? rosterShiftKey(weekStart, shiftPath.date, coversStaffId!) : `TEMPLATE#${templateId as string}`;
@@ -250,9 +255,9 @@ rosterShiftsRouter.put("/:weekStart/shifts/:date/:staffId", async (req, res) => 
     res.status(404).json({ error: "Staff member not found in this store" });
     return;
   }
-  let filling: Pick<RosterShiftRecord, "templateId" | "templateName" | "startTime" | "endTime" | "unpaidBreakMinutes" | "breaks">;
+  let filling: Pick<RosterShiftRecord, "templateId" | "templateName" | "startTime" | "endTime" | "unpaidBreakMinutes" | "breaks" | "area">;
   if (times !== null) {
-    filling = { templateId: null, templateName: ONE_OFF_NAME, ...times };
+    filling = { templateId: null, templateName: ONE_OFF_NAME, ...times, area: defaultArea(store.areas, null, staffMember.areaIds) };
   } else if (sameAsCovered) {
     const covered = sourceLookup?.Item as RosterShiftRecord | undefined;
     if (!covered?.absence) {
@@ -267,7 +272,7 @@ rosterShiftsRouter.put("/:weekStart/shifts/:date/:staffId", async (req, res) => 
       res.status(404).json({ error: "Shift template not found in this store" });
       return;
     }
-    filling = { ...template, templateName: template.name };
+    filling = { ...template, templateName: template.name, area: defaultArea(store.areas, template.areaId, staffMember.areaIds) };
   }
 
   const stamp = new Date().toISOString();
@@ -285,6 +290,7 @@ rosterShiftsRouter.put("/:weekStart/shifts/:date/:staffId", async (req, res) => 
     endTime: filling.endTime,
     unpaidBreakMinutes: filling.unpaidBreakMinutes,
     ...copiedBreaks(filling),
+    ...copiedArea(pickedArea === undefined ? filling : { area: pickedArea }),
     ...(noteReading.note === null ? {} : { staffNote: noteReading.note }),
     ...(coversStaffId !== null ? { coversStaffId } : {}),
     createdAt: stamp,
@@ -480,8 +486,8 @@ rosterShiftsRouter.patch("/:weekStart/shifts/:date/:staffId", async (req, res) =
   res.json(toShiftView(saved.Item as RosterShiftRecord));
 });
 
-// Changes one person's shift on one day by hand: its times and breaks, the note they see, or both. Body
-// { updatedAt, times?: { startTime, endTime, breaks }, staffNote? }. Staff see all of it, so unlike the ticks this moves the
+// Changes one person's shift on one day by hand: its times and breaks, its area, the note they see, or all of them. Body
+// { updatedAt, times?: { startTime, endTime, breaks }, areaId?, staffNote? }. Staff see all of it, so unlike the ticks this moves the
 // week's updatedAt and waits for "Publish changes". A shift with changed times or breaks keeps its name but no longer
 // points at its saved shift, so nothing later puts the old times back. Everything else on the shift stays, except the
 // "extra hours agreed" tick when the times or paid hours change: that was agreed for other hours.
@@ -496,7 +502,7 @@ rosterShiftsRouter.patch("/:weekStart/shifts/:date/:staffId/details", async (req
     return;
   }
   const fields = body as Record<string, unknown>;
-  const unknownKey = Object.keys(fields).find((key) => key !== "updatedAt" && key !== "times" && key !== "staffNote");
+  const unknownKey = Object.keys(fields).find((key) => key !== "updatedAt" && key !== "times" && key !== "areaId" && key !== "staffNote");
   if (unknownKey !== undefined) {
     res.status(400).json({ error: `Unknown field: ${unknownKey}` });
     return;
@@ -506,7 +512,7 @@ rosterShiftsRouter.patch("/:weekStart/shifts/:date/:staffId/details", async (req
     res.status(400).json({ error: "updatedAt must be the shift's updatedAt" });
     return;
   }
-  if (fields.times === undefined && fields.staffNote === undefined) {
+  if (fields.times === undefined && fields.staffNote === undefined && fields.areaId === undefined) {
     res.status(400).json({ error: "Send at least one change" });
     return;
   }
@@ -522,6 +528,8 @@ rosterShiftsRouter.patch("/:weekStart/shifts/:date/:staffId/details", async (req
   }
 
   const store = readGatedStore(res);
+  const pickedArea = readShiftArea(fields.areaId, store, res);
+  if (pickedArea === false) return;
   const storePartition = `STORE#${store.storeId}`;
   const { shift, person } = await readCell(storePartition, weekStart, shiftPath.date, shiftPath.staffId);
   // Paid leave is paid for the shift's own hours, so longer times would be more leave
@@ -555,8 +563,10 @@ rosterShiftsRouter.patch("/:weekStart/shifts/:date/:staffId/details", async (req
     if (noteReading.note === null) delete after.staffNote;
     else after.staffNote = noteReading.note;
   }
+  if (pickedArea === null) delete after.area;
+  else if (pickedArea !== undefined) after.area = copiedArea({ area: pickedArea }).area;
   // Nothing different, so nothing to publish and no line in the history
-  if (after.breaks === shift.breaks && after.staffNote === shift.staffNote) {
+  if (after.breaks === shift.breaks && after.staffNote === shift.staffNote && sameArea(after, shift)) {
     res.json(toShiftView(shift));
     return;
   }

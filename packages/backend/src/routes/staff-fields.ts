@@ -1,4 +1,5 @@
 import { EMPLOYMENT_TYPES, WEEKDAY_KEYS, type EmploymentType, type StandingShifts } from "@eebra/core/types";
+import { readAreaIds } from "@eebra/core/job-areas";
 import {
   WAGE_EXTRA_KEYS,
   readStaffClassification,
@@ -20,11 +21,11 @@ const POSITION_CEILING = 60;
 const LEVEL_CEILING = 40;
 // Every field the Staff form can send. Anything else is refused, so a typo is never quietly ignored.
 const STAFF_FIELDS = new Set<string>([
-  "fullName", "dateOfBirth", "positionTitle", "maxWeeklyHours", "employmentType", "contractedWeeklyHours", "standingShifts",
+  "fullName", "dateOfBirth", "positionTitle", "maxWeeklyHours", "employmentType", "contractedWeeklyHours", "standingShifts", "areaIds",
   "classificationLevel", "classification", "startDate", "contactEmail", "contactPhone", ...WAGE_EXTRA_KEYS,
 ]);
 // What a manager can change on their own entry without admin access: nothing here changes pay
-export const OWN_OPEN_FIELDS = new Set<string>(["fullName", "positionTitle", "maxWeeklyHours", "contactEmail", "contactPhone"]);
+export const OWN_OPEN_FIELDS = new Set<string>(["fullName", "positionTitle", "maxWeeklyHours", "areaIds", "contactEmail", "contactPhone"]);
 const EMAIL_CEILING = 120;
 const MIN_STAFF_AGE = 13;
 const MAX_STAFF_AGE = 100;
@@ -40,6 +41,8 @@ interface ParsedStaffFields extends StaffWageExtrasPatch {
   employmentType?: EmploymentType;
   // Only the days being changed. PATCH merges them into the saved week.
   standingShifts?: Partial<StandingShifts>;
+  // The store's areas they can work in, empty for anywhere
+  areaIds?: string[];
   classificationLevel?: string | null;
   classification?: StaffClassification | null;
   startDate?: string | null;
@@ -168,6 +171,12 @@ export function readStaffFields(rawBody: unknown): ParseOutcome {
       pattern[dayKey as keyof StandingShifts] = templateId;
     }
     fields.standingShifts = pattern;
+  }
+
+  if ("areaIds" in body) {
+    const reading = readAreaIds(body.areaIds);
+    if (!reading.ok) return fail(reading.message);
+    fields.areaIds = reading.areaIds;
   }
 
   if ("classificationLevel" in body) {

@@ -1,8 +1,9 @@
 import type { Request, Response } from "express";
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient, GetCommand } from "@aws-sdk/lib-dynamodb";
-import type { StaffRecord } from "@eebra/core/types";
+import type { StaffRecord, StoreRecord } from "@eebra/core/types";
 import { normalizeStandingShifts } from "@eebra/core/standing-shifts";
+import { liveAreaIds } from "@eebra/core/job-areas";
 import { isOwnEntry } from "@eebra/core/manager-access";
 import { readGatedStore, readGatedStoreId } from "../middleware/store-gate";
 import { classificationForStore, staffWageExtrasOf } from "@eebra/core/staff-wage-settings";
@@ -17,7 +18,7 @@ export const staffDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({})
 export const staffTableName = process.env.EEBRA_TABLE_NAME!;
 
 // A saved level from an award the store no longer pays under reads as not set
-export function toStaffView(record: StaffRecord, storeAwardCode: AwardCode | null, access: StaffAccessView) {
+export function toStaffView(record: StaffRecord, store: Pick<StoreRecord, "awardCode" | "areas">, access: StaffAccessView) {
   return {
     staffId: record.staffId,
     storeId: record.storeId,
@@ -27,9 +28,11 @@ export function toStaffView(record: StaffRecord, storeAwardCode: AwardCode | nul
     maxWeeklyHours: record.maxWeeklyHours,
     // Records made before employment types existed have none
     employmentType: record.employmentType ?? null,
+    // One taken off the store's list since stops counting
+    areaIds: liveAreaIds(record.areaIds, store.areas),
     standingShifts: normalizeStandingShifts(record.standingShifts),
     classificationLevel: record.classificationLevel,
-    classification: classificationForStore(record.classification, storeAwardCode),
+    classification: classificationForStore(record.classification, store.awardCode ?? null),
     // Records made before start dates existed have none, which reads as not set
     startDate: record.startDate ?? null,
     ...staffWageExtrasOf(record),
