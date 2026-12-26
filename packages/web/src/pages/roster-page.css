@@ -470,6 +470,8 @@
 
 .rosterCostWarn {
   max-width: 300px;
+  min-width: 0;
+  overflow-wrap: anywhere;
   background: #fbf0d6;
   color: #6b4e00;
   font-size: 13px;
@@ -665,6 +667,7 @@
 
 .rosterLaneLabel {
   display: block;
+  overflow-wrap: anywhere;
   margin-top: 6px;
   font-size: 12px;
   color: var(--text-secondary);
@@ -1069,6 +1072,14 @@
   /* The dates keep the first line with their arrows on a phone when This week is there too; the rest drops under them */
   @media (max-width: 560px) {
     .rosterWeekBar:has(.rosterThisWeek) .rosterWeekLabel {
+      flex-basis: calc(100% - 2 * var(--touch-min) - 3 * var(--gap-sm));
+      max-width: calc(100% - 2 * var(--touch-min) - 2 * var(--gap-sm));
+    }
+  }
+
+  /* The smallest phones have no room for the links beside the dates */
+  @media (max-width: 360px) {
+    .rosterWeekBar .rosterWeekLabel {
       flex-basis: calc(100% - 2 * var(--touch-min) - 3 * var(--gap-sm));
       max-width: calc(100% - 2 * var(--touch-min) - 2 * var(--gap-sm));
     }

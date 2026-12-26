@@ -51,6 +51,8 @@ body {
   line-height: 1.5;
   color: var(--text-primary);
   background: #ffffff;
+  /* A very long name breaks onto the next line, never out of its box */
+  overflow-wrap: break-word;
 }
 
 h1,
