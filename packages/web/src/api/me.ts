@@ -31,19 +31,27 @@ export interface StaffPlace {
 // when something about the person may have changed: their own settings, a refusal (their role or stores were changed), or
 // signing out. The API checks what they may do on every call whatever this says.
 const WHO_AM_I_REUSE_MS = 2 * 60_000;
+// A question still waiting for its answer is only shared this long, so one lost on a dying connection can't hold up
+// the next page
+const WHO_AM_I_WAIT_MS = 5_000;
 
-let recentWhoAmI: { promise: Promise<WhoAmIPayload>; askedAt: number } | null = null;
+let recentWhoAmI: { promise: Promise<WhoAmIPayload>; askedAt: number; answered: boolean } | null = null;
 
 export function fetchWhoAmI(): Promise<WhoAmIPayload> {
   const now = Date.now();
-  if (recentWhoAmI && now - recentWhoAmI.askedAt < WHO_AM_I_REUSE_MS) return recentWhoAmI.promise;
+  if (recentWhoAmI && now - recentWhoAmI.askedAt < (recentWhoAmI.answered ? WHO_AM_I_REUSE_MS : WHO_AM_I_WAIT_MS)) return recentWhoAmI.promise;
   const promise = callApi<WhoAmIPayload>("/me");
-  const entry = { promise, askedAt: now };
+  const entry = { promise, askedAt: now, answered: false };
   recentWhoAmI = entry;
-  // A failed answer is never reused
-  promise.catch(() => {
-    if (recentWhoAmI === entry) recentWhoAmI = null;
-  });
+  promise.then(
+    () => {
+      entry.answered = true;
+    },
+    () => {
+      // A failed answer is never reused
+      if (recentWhoAmI === entry) recentWhoAmI = null;
+    },
+  );
   return promise;
 }
 
@@ -64,8 +72,6 @@ export interface MySettings {
 }
 
 // Changes the signed in person's own settings. The next page asks who they are again, so it sees the change.
-export async function saveMySettings(change: { showTips?: boolean; homeStoreId?: string | null; restartTips?: true }): Promise<MySettings> {
-  const saved = await callApi<MySettings>("/me/settings", "PATCH", change);
-  forgetWhoAmI();
-  return saved;
+export function saveMySettings(change: { showTips?: boolean; homeStoreId?: string | null; restartTips?: true }): Promise<MySettings> {
+  return callApi<MySettings>("/me/settings", "PATCH", change).finally(forgetWhoAmI);
 }

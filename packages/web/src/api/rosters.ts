@@ -214,8 +214,6 @@ export function fetchPublishHistory(storeId: string, weekStart: string, before: 
   return callApi<PublishHistoryPage>(`${rosterRoute(storeId, weekStart)}/history${query}`);
 }
 
-// My roster (a staff member's own shifts)
-
 // Locks a published week with no unpublished changes once it has ended, so nothing in it can change.
 // today is this device's date (the server refuses a week that hasn't ended).
 export function lockRosterWeek(storeId: string, weekStart: string, today: string): Promise<RosterWeekStatusView> {

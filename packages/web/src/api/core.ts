@@ -76,7 +76,10 @@ export async function callApi<ReplyShape>(
         : await send();
   } catch (cause) {
     console.error(`[api] ${callName} got no reply`, cause);
-    if (cause instanceof ApiRejection) throw cause;
+    if (cause instanceof ApiRejection) {
+      if (cause.statusCode === 401) refusalListener();
+      throw cause;
+    }
     throw new ApiRejection(0, UNREACHABLE_MESSAGE);
   }
 

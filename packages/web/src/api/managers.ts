@@ -43,7 +43,3 @@ export async function resendManagerInvite(userId: string): Promise<void> {
 export async function removeManager(userId: string): Promise<void> {
   await callApi<void>(`/managers/${encodeURIComponent(userId)}`, "DELETE");
 }
-
-export function staffRoute(storeId: string): string {
-  return `/stores/${encodeURIComponent(storeId)}/staff`;
-}

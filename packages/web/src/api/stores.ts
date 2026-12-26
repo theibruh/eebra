@@ -3,6 +3,7 @@ import type { KioskSettings } from "@eebra/core/clock-times";
 import type { OpeningHours } from "@eebra/core/types";
 import type { StoreWageSettings, StoreWageSettingsPatch } from "@eebra/core/store-wage-settings";
 import { callApi } from "./core";
+import { forgetWhoAmI } from "./me";
 
 export interface StoreDetails {
   name: string;
@@ -72,11 +73,11 @@ export async function fetchRemovedStores(): Promise<RemovedStoreView[]> {
 }
 
 export async function removeStore(storeId: string): Promise<void> {
-  await callApi(`/stores/${encodeURIComponent(storeId)}/remove`, "POST", {});
+  await callApi(`/stores/${encodeURIComponent(storeId)}/remove`, "POST", {}).finally(forgetWhoAmI);
 }
 
 export async function restoreStore(storeId: string): Promise<StoreView> {
-  const reply = await callApi<{ store: StoreView }>(`/stores/${encodeURIComponent(storeId)}/restore`, "POST", {});
+  const reply = await callApi<{ store: StoreView }>(`/stores/${encodeURIComponent(storeId)}/restore`, "POST", {}).finally(forgetWhoAmI);
   return reply.store;
 }
 

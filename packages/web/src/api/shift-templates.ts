@@ -1,6 +1,9 @@
 import type { PlannedBreak } from "@eebra/core/shift-breaks";
 import { callApi } from "./core";
-import { shiftTemplateRoute } from "./staff";
+
+function shiftTemplateRoute(storeId: string): string {
+  return `/stores/${encodeURIComponent(storeId)}/shift-templates`;
+}
 
 export type ShiftPeriod = "AM" | "PM";
 

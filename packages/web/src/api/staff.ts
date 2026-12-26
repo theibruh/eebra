@@ -1,7 +1,11 @@
 import type { EmploymentType, StandingShifts } from "@eebra/core/types";
 import type { StaffClassification, StaffWageExtras } from "@eebra/core/staff-wage-settings";
 import { callApi } from "./core";
-import { staffRoute } from "./managers";
+import { forgetWhoAmI } from "./me";
+
+function staffRoute(storeId: string): string {
+  return `/stores/${encodeURIComponent(storeId)}/staff`;
+}
 
 // Whether a person on the Staff list can sign in: none, invited (not signed in yet) or active
 export type StaffAccessStatus = "none" | "invited" | "active";
@@ -70,8 +74,9 @@ export function updateStandingShifts(
   });
 }
 
+// Someone can be on the Staff list of the store they manage, so these three may change where the signed in person works
 export async function removeStaffMember(storeId: string, staffId: string): Promise<void> {
-  await callApi<void>(`${staffRoute(storeId)}/${encodeURIComponent(staffId)}`, "DELETE");
+  await callApi<void>(`${staffRoute(storeId)}/${encodeURIComponent(staffId)}`, "DELETE").finally(forgetWhoAmI);
 }
 
 // Gives them their own sign in, links the one they have, or sends the invite email again
@@ -80,13 +85,9 @@ export function inviteStaffAccess(
   staffId: string,
   email: string,
 ): Promise<{ outcome: StaffInviteOutcome; staff: StaffView }> {
-  return callApi(`${staffRoute(storeId)}/${encodeURIComponent(staffId)}/access`, "POST", { email });
+  return callApi(`${staffRoute(storeId)}/${encodeURIComponent(staffId)}/access`, "POST", { email }).finally(forgetWhoAmI);
 }
 
 export async function removeStaffAccess(storeId: string, staffId: string): Promise<void> {
-  await callApi<void>(`${staffRoute(storeId)}/${encodeURIComponent(staffId)}/access`, "DELETE");
-}
-
-export function shiftTemplateRoute(storeId: string): string {
-  return `/stores/${encodeURIComponent(storeId)}/shift-templates`;
+  await callApi<void>(`${staffRoute(storeId)}/${encodeURIComponent(staffId)}/access`, "DELETE").finally(forgetWhoAmI);
 }

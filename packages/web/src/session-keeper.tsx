@@ -47,6 +47,16 @@ export function SessionKeeper({ children }: { children: ReactNode }) {
     void recheck();
   }, [recheck]);
 
+  // Someone else may have signed in from another tab, or this person been given something new meanwhile, so the next
+  // page asks who they are again
+  useEffect(() => {
+    const onReturn = () => {
+      if (document.visibilityState === "visible") forgetWhoAmI();
+    };
+    document.addEventListener("visibilitychange", onReturn);
+    return () => document.removeEventListener("visibilitychange", onReturn);
+  }, []);
+
   const shape = useMemo(() => ({ phase, recheck, leave }), [phase, recheck, leave]);
   return <SessionContext.Provider value={shape}>{children}</SessionContext.Provider>;
 }
