@@ -14,6 +14,8 @@ export interface HelpTopic {
   also?: string;
   // Left out: every role that sees the group
   roles?: HelpRole[];
+  // Only when this Eebra can connect to Xero, or only when it can't
+  xero?: boolean;
 }
 
 export interface HelpGroup {
@@ -319,9 +321,34 @@ export const HELP_GROUPS: HelpGroup[] = [
       {
         id: "payroll",
         question: "How do I send hours to payroll?",
-        answer: ["On Reports, pick the week and download Worked hours for payroll.", "For MYOB Business, press Match names to MYOB once, then download the MYOB file each week. Xero has no timesheet import of its own that we could find, so type the hours in from the Excel file or use an import app.", "Import each day once. If clock times change after you import, delete that week's timesheets in MYOB before importing again.", "QuickBooks and Employment Hero ask you which column is which when you load a file, but our CSV isn't laid out for either, so check with them first.", "A week is only in the file if people clocked in, it's over and nobody is still clocked in."],
+        answer: ["On Reports, pick the week and download Worked hours for payroll.", "For MYOB Business, press Match names to MYOB once, then download the MYOB file each week.", "Import each day once. If clock times change after you import, delete that week's timesheets in MYOB before importing again.", "QuickBooks and Employment Hero ask you which column is which when you load a file, but our CSV isn't laid out for either, so check with them first.", "A week is only in the file if people clocked in, it's over and nobody is still clocked in."],
         link: { to: "/reports", label: "Open Reports" },
         also: "xero myob quickbooks employment hero keypay import timesheet export csv excel download",
+      },
+      {
+        id: "xero-by-hand",
+        question: "Can I load hours into Xero?",
+        answer: ["Xero has no timesheet import of its own that we could find, so type the hours in from the Excel file on Reports, or use an import app from Xero's App Store."],
+        link: { to: "/reports", label: "Open Reports" },
+        also: "payroll timesheet import",
+        xero: false,
+      },
+      {
+        id: "xero-connect",
+        question: "How do I connect Xero?",
+        answer: ["Open Xero under Hours and pay, pick the store and press Connect Xero. You sign in on Xero's own page, and Eebra never sees your password.", "Then press Match names and pick the Xero person and pay item for each of yours. You do this once.", "Eebra reads names, pay items and pay calendars from Xero, and writes draft timesheets. It never keeps tax file numbers, bank details or addresses.", "Only the owner can connect or disconnect. Tick Managers may send to let managers send too."],
+        link: { to: "/xero", label: "Open Xero" },
+        also: "payroll link match employees pay items disconnect",
+        roles: ["owner"],
+        xero: true,
+      },
+      {
+        id: "xero-send",
+        question: "How do I send hours to Xero?",
+        answer: ["On the Xero page, pick the pay period and press Send to Xero. It has to be over, with every clock time decided.", "They go in as drafts. In Xero, open Payroll, Timesheets, check them and approve them. Nobody is paid before that.", "If someone's hours change after you send them, change them in Xero too. Eebra shows who, but never changes what is already in Xero.", "Allowances in dollars, paid leave and people Eebra can't cost aren't sent. The page lists them so you can add them."],
+        link: { to: "/xero", label: "Open Xero" },
+        also: "payroll timesheet draft failed not sure try again",
+        xero: true,
       },
       {
         id: "estimate",
@@ -497,9 +524,9 @@ export const HELP_GROUPS: HelpGroup[] = [
   },
 ];
 
-export function helpFor(role: HelpRole): HelpGroup[] {
+export function helpFor(role: HelpRole, xero = false): HelpGroup[] {
   return HELP_GROUPS.filter((group) => group.roles.includes(role))
-    .map((group) => ({ ...group, topics: group.topics.filter((topic) => !topic.roles || topic.roles.includes(role)) }))
+    .map((group) => ({ ...group, topics: group.topics.filter((topic) => (!topic.roles || topic.roles.includes(role)) && (topic.xero === undefined || topic.xero === xero)) }))
     .filter((group) => group.topics.length > 0);
 }
 

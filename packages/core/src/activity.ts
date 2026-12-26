@@ -655,6 +655,28 @@ export const activityOf = {
       ...(items.length > 0 ? { before: side(0), after: side(1) } : {}),
     };
   },
+  // ---- Xero. Names of people and hours, never an id, a sign in or an amount of money.
+  xeroConnected(business: string): ActivityEvent {
+    return { kind: "store", action: "xero.connect", what: `connected the Xero business ${business}` };
+  },
+  xeroDisconnected(business: string): ActivityEvent {
+    return { kind: "store", action: "xero.disconnect", what: `disconnected the Xero business ${business}` };
+  },
+  xeroManagersMaySend(may: boolean): ActivityEvent {
+    return { kind: "store", action: "xero.managers", what: may ? "let managers send timesheets to Xero" : "stopped managers sending timesheets to Xero" };
+  },
+  // before and after are already in words: pay type to Xero's name for it, person to their name in Xero
+  xeroMatchSaved(before: Record<string, string>, after: Record<string, string>): ActivityEvent {
+    const keys = Object.keys({ ...before, ...after }).filter((key) => before[key] !== after[key]);
+    const words = (match: Record<string, string>) => (keys.length === 0 ? null : listWords(keys.map((key) => `${key}: ${match[key] ?? "not matched"}`), 6));
+    return { kind: "store", action: "xero.match", what: "changed which pay types and people are which in Xero", before: words(before), after: words(after) };
+  },
+  xeroSending(period: { from: string; to: string }, people: number, hours: number, again: boolean, at: string): ActivityEvent {
+    return { kind: "store", action: again ? "xero.sendAgain" : "xero.send", what: `${again ? "sent again" : "sent"} ${countOf(people, "timesheet", "timesheets")} to Xero for ${activityRange(period.from, period.to, at)}, ${hours}h` };
+  },
+  xeroNotSent(period: { from: string; to: string }, names: readonly string[], at: string): ActivityEvent {
+    return { kind: "store", action: "xero.failed", what: `tried to send ${listWords(names)} to Xero for ${activityRange(period.from, period.to, at)}, and Xero hasn't confirmed ${names.length === 1 ? "it" : "them"}` };
+  },
   storeRemoved(name: string): ActivityEvent {
     return { kind: "store", action: "store.remove", what: `removed the store ${name}` };
   },

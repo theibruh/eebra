@@ -690,7 +690,7 @@ flowchart LR
 - CSV safety (`csvCell`): text starting with = + - @ (or a tab or return) gets a leading quote so a spreadsheet can't run it; commas, quotes and line breaks are quoted; a byte order mark and Windows line endings for Excel.
 - Excel files (`costXlsx`, `payrollXlsx`, written by `writeXlsx` in `@eebra/core/xlsx`, no packages): the main download, for reading and printing; the CSVs are for loading into other software and keep their shape. Real dates and numbers, columns wide enough to read, a bold header that stays put, the person first and the staff ID last, and an "About" sheet with the store, period, roster used and weeks left out. Text is always an inline string, never a formula, and characters XML can't hold are dropped.
 - MYOB timesheet file (`myobTimesheets` in `@eebra/core/myob-timesheets`, 26 Dec 2026): the same rows laid out the way MYOB Business's help page asks ("Importing timesheets"): tab separated, `{}` first, headings second, one line per person, day and pay item, decimal hours, DD/MM/YYYY. MYOB finds pay items and people by its own names and employee numbers, so a store matches them once: `GET` and `PUT /stores/:storeId/payroll-match` `{ match: { payItems, people }, expectUpdatedAt }` (owners, managers of the store; 409 when someone saved in between; the change goes on the activity history without the numbers). No file while anything is unmatched. Dollar amounts can't go in a timesheet, so the page lists them to add by hand. People Eebra can't cost are named and left out (a salary would be paid twice). One employee number on two entries is allowed only for the same name, which is someone taken off the Staff list and added again. Not tried in a real MYOB account yet.
-- Xero has no timesheet file import that its own pages mention (checked 26 Dec 2026); QuickBooks and Employment Hero map a file's columns on screen, so the CSV is offered for those.
+- Xero has no timesheet file import that its own pages mention (checked 26 Dec 2026), so it gets a direct connection instead ("Sending hours to Xero" below); QuickBooks and Employment Hero map a file's columns on screen, so the CSV is offered for those.
 - Why a person costs what they do: pressing a name lists each shift with its rates in words, clock ins that cost nothing with the reason, and one line for allowances, leave and guaranteed hours (`personLines`). The lines add up to exactly the person's total. Worked out in the browser from what is already loaded, no extra call.
 
 - **Records download** (owner only, `routes/records.ts`, web `/records`): `GET /stores/:storeId/records` gives the store as it is now (staff with level and pay details in words, shifts, availability) and the first and last day it has records for. `GET /stores/:storeId/records/days?from=&to=` gives everything dated in at most 31 days: roster weeks and publishes by the day the week starts, clock times by shift day with every correction and answer, requests by first day, agreements to changes. `GET /stores/:storeId/records/earlier-requests?from=` adds time off that began before the period and runs into it. People deleted from the Staff list are named from the activity history. The browser asks for one span after another (`readRecordsSpans` in `@eebra/core/records-reading`: a span that fails with a 5xx, a 429 or no reply at all, which is how the browser sees an answer too big for the API, is tried once more, then halved down to a week) and `storeRecordsXlsx` in `@eebra/core/store-records` builds one Excel file. It works on a removed store until its delete for good starts (409). No PINs, kiosk keys, kiosk ids or login ids, and no money. Nothing is stored. Cost: about 7 small Queries a month of records, a fraction of a cent for years of them.
@@ -831,6 +831,10 @@ One DynamoDB table, keys `PK` and `SK`, plus index `gsi1` on `GSI1PK` and `GSI1S
 | Change agreement | `STORE#<storeId>` | `AGREE#<weekStart>#<publishAt>#<date>#<staffId>` | `POST /my/roster/agreements`, one per change a person agreed to, with `userId`, `email`, `agreedAt` and a copy of the change, never changed |
 | Kiosk device | `STORE#<storeId>` | `KIOSK#<deviceId>` | `/stores/:storeId/kiosks`. `label`, `keyHash` (SHA-256, never returned), `createdByEmail`, `lastSeenAt`, `revokedAt` (never undone), `pinLockout` and `pinLockVersion` (wrong PINs on this kiosk) |
 | Kiosk PIN | `STORE#<storeId>` | `PIN#<staffId>` | `/stores/:storeId/pins`, `/my/pins` for your own. `pinHash`, `pinSalt`, `pinScheme` (scrypt, never returned), `setAt`, `setByEmail`, `pinLockout`, `pinLockVersion`. Deleted with the person |
+| Xero connection | `STORE#<storeId>` | `XERO#CONNECTION`, `XERO#STATE`, `XERO#LISTS`, `XERO#MATCH` | The sign in (locked with AES 256 GCM, tied to the store), a connect under way (10 minutes, one use), names, ids and pay types read from Xero, and which is which |
+| Xero businesses in use | `XERO#APP` | `BUSINESSES` | Which stores use which Xero business, five at most, moved in the same transaction as a connection |
+| Hours sent | `STORE#<storeId>` | `SEND#<product>#<accountId>#<from>#<staffId>` | One per person and pay period: `status` waiting, sending, sent, failed or unsure, the hours sent, the reason, who and when. No money |
+| Who sends for someone | `SENDTO#<product>#<accountId>` | `<their id>#<from>` | Which store and person sends to that employee for the pay period, claimed before the timesheet goes, so two stores paid from one Xero never send two. Counts only while that store's own Hours sent item says it went, is going or may have |
 | MYOB names | `STORE#<storeId>` | `PAYROLL#MYOB` | `/stores/:storeId/payroll-match`. `payItems` (Eebra pay type and percent to MYOB pay item), `people` (staff id to last name, first name, employee number), `updatedAt`, `updatedByEmail`. No money. People removed from Staff stay, as last week's file can still need them |
 | Clock record | `STORE#<storeId>` | `TIME#<date>#<staffId>#<timeId>` | `POST /kiosk/clock`. `date` is the matched roster shift's day, else the store's date at clock in. `inAt`, `breaks` (`kind` meal or rest, `startAt`, `endAt`), `outAt`, `status` (`open`, `closed`, `noClockOut`), `punches` (action, time, kiosk), `rostered` (the shift at clock in, with real `startAt` and `endAt`) or null, `earlyStartMinutes`, `lateFinishMinutes`, `needsDecision`, `noteKeys`, the store's window and overstay minutes at clock in, `fullName` at clock in, `version`. Times never rounded or edited |
 | Open clock pointer | `STORE#<storeId>` | `OPENTIME#<staffId>` | `POST /kiosk/clock`. `timeSK` of the person's one open record; put at clock in only if missing, deleted at clock out |
@@ -983,6 +987,43 @@ flowchart LR
 - **A copy, like the times.** A shift keeps the area's id and its name. Renaming an area isn't a change staff are told about, and an area taken off the list stays on shifts that already have it.
 - **Warns, never blocks a manager.** They can put anyone in any area and the roster marks it. Fill puts usual shifts in as they were set, Suggest only adds people to their own areas and never moves a shift that has an area, and an open shift in an area is only offered to people who work there.
 - **Publishing:** a new area is shown to staff and needs no agreement. It never changes pay.
+
+## Sending hours to Xero (27 Dec 2026)
+
+Built and switched off. Without `XERO_CLIENT_ID`, `XERO_CLIENT_SECRET`, `XERO_RETURN_URL` and `XERO_TOKEN_KEY` (32 bytes, base64) `GET /stores/:storeId/xero` says `{ available: false }`, every other route is a 404, `/me` says `xero: false`, and the web shows nothing of it.
+
+```mermaid
+sequenceDiagram
+  participant O as Owner or manager
+  participant E as Eebra API
+  participant T as DynamoDB
+  participant X as Xero
+  O->>E: Connect (owner only)
+  E->>T: State and verifier, 10 minutes, one use
+  E-->>O: Address of Xero's sign in
+  O->>X: Signs in and says yes
+  X-->>O: Back to /xero/return with a code
+  O->>E: Code and state
+  E->>X: Swap the code for tokens
+  E->>T: Tokens, locked, and a place among the five
+  O->>E: Send this pay period (what they saw)
+  E->>T: Work the hours out again, stop if they changed
+  E->>X: Timesheets already there?
+  loop each person, 8 a request
+    E->>T: "sending", with what is about to go
+    E->>X: One draft timesheet, with a repeat key
+    E->>T: sent, failed with Xero's reason, or not sure
+  end
+  O->>E: Asks again until nobody is left
+```
+
+- **Whose hours:** worked out on the server (`readWorkedHours`) by the same code as Reports, never taken from the browser. Nothing goes while any clock time in the period waits for a decision, so nobody can send their own unapproved hours.
+- **Never twice:** a person's item is claimed with a version check before the call. A lost answer is "unsure" and is looked for in Xero before anything goes again. Any other timesheet of theirs that shares a day stops them. Nothing in Xero is ever changed or replaced.
+- **Too many requests:** the pause Xero asks for is saved on the connection, so the whole store waits. The page counts down and carries on; at the day's limit it stops.
+- **Tokens:** a refresh token works once, so one request at a time may swap it and the others wait. When Xero says no twice, the store is asked to connect again.
+- **What is kept from Xero:** names, ids, pay items and pay calendars. Everything else in its answers is dropped as it is read (`readXeroPeople`).
+- **Not sent:** dollar allowances, paid personal leave and people Eebra can't cost. The page lists them.
+- **Parts:** `send-records.ts` knows nothing about Xero and is for any later payroll product; `xero/` holds the client, the connection and the sending; `@eebra/core/xero-timesheets` is the pure part. Tests use a pretend Xero (`test/fakes/xero.ts`).
 
 ## Click-through tests (27 Dec 2026)
 

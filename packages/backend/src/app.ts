@@ -24,6 +24,7 @@ import { clockTimesRouter, inboxRouter } from "./routes/inbox";
 import { myTimesRouter, storeTimesRouter } from "./routes/times";
 import { clockCorrectionsRouter } from "./routes/clock-corrections";
 import { payrollMatchRouter } from "./routes/payroll-match";
+import { xeroRouter } from "./routes/xero";
 import { recordsRouter } from "./routes/records";
 import { reportsRouter } from "./routes/reports";
 import { isClashOnly } from "./activity-log";
@@ -41,6 +42,7 @@ eebraApp.use((_req, res, next) => {
 });
 // A store of 1,000 people has a longer list of payroll names than the usual 100 KB
 eebraApp.use("/stores/:storeId/payroll-match", express.json({ limit: "300kb" }));
+eebraApp.use("/stores/:storeId/xero/match", express.json({ limit: "300kb" }));
 eebraApp.use(express.json());
 
 eebraApp.use("/health", healthRouter);
@@ -74,6 +76,7 @@ eebraApp.use("/stores/:storeId/reports", authGuard, reportsRouter);
 // Owner only, with its own gate: it also works on a removed store
 eebraApp.use("/stores/:storeId/records", authGuard, recordsRouter);
 eebraApp.use("/stores/:storeId/payroll-match", authGuard, payrollMatchRouter);
+eebraApp.use("/stores/:storeId/xero", authGuard, xeroRouter);
 eebraApp.use("/stores", authGuard, removedStoresRouter, storesRouter);
 
 // Anything that matched no route

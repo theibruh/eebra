@@ -2,6 +2,7 @@ import { addDaysTo } from "./harness.ts";
 import type { World } from "./world.ts";
 
 // A valid but unused request id, for the routes that name a request
+const SPARE_XERO_ID = "3f2b8c1e-0000-4000-8000-000000000001";
 const SPARE_REQUEST_ID = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
 // A full week of availability for the routes that send one
 const WEEK_DAYS = Object.fromEntries(["1", "2", "3", "4", "5", "6", "7"].map((day) => [day, { from: "09:00", to: "17:00" }]));
@@ -104,6 +105,18 @@ export function allRoutes(w: World): Route[] {
     store("GET wage cost report", "GET", `${a1}/reports/costs?from=${ids.week}&weeks=6`),
     store("GET payroll match", "GET", `${a1}/payroll-match`),
     store("PUT payroll match", "PUT", `${a1}/payroll-match`, { match: { payItems: { "Saturday|125": "Saturday" }, people: {} }, expectUpdatedAt: null }),
+    // Matching and sending are for the owner and managers they let (xero.test.ts); connecting is the owner's
+    store("GET xero", "GET", `${a1}/xero`),
+    store("PUT xero match", "PUT", `${a1}/xero/match`, { match: { payItems: {}, people: {} }, expectUpdatedAt: null }),
+    store("POST xero lists", "POST", `${a1}/xero/lists`, {}),
+    store("GET xero period", "GET", `${a1}/xero/period?calendarId=${SPARE_XERO_ID}&date=${ids.week}`),
+    store("POST xero send", "POST", `${a1}/xero/send`, { calendarId: SPARE_XERO_ID, date: ids.week, seen: "x", tryAgainBefore: null }),
+    store("POST xero check", "POST", `${a1}/xero/check`, { calendarId: SPARE_XERO_ID, date: ids.week }),
+    { label: "POST xero connect", method: "POST", path: `${a1}/xero/connect`, body: {}, kind: "ownerOnly" },
+    { label: "POST xero finish", method: "POST", path: `${a1}/xero/finish`, body: { code: "x", state: "x" }, kind: "ownerOnly" },
+    { label: "POST xero choose", method: "POST", path: `${a1}/xero/choose`, body: { tenantId: SPARE_XERO_ID }, kind: "ownerOnly" },
+    { label: "POST xero disconnect", method: "POST", path: `${a1}/xero/disconnect`, body: {}, kind: "ownerOnly" },
+    { label: "PATCH xero settings", method: "PATCH", path: `${a1}/xero/settings`, body: { managersMaySend: true }, kind: "ownerOnly" },
     store("GET pins", "GET", `${a1}/pins`),
     store("PUT pin", "PUT", `${a1}/pins/${ids.staff}`, { pin: "4821" }),
     store("DELETE pin", "DELETE", `${a1}/pins/${ids.staff}`),

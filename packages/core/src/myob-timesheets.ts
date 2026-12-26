@@ -42,7 +42,7 @@ export function payKeyOf(row: Pick<ExportRow, "payType" | "percent">): string {
 }
 
 // Hours a timesheet can carry. Hours that still need a decision, and amounts of money, are for a person to add.
-function goesInFile(row: ExportRow): boolean {
+export function goesInFile(row: ExportRow): boolean {
   return row.hours !== null && row.hours > 0 && row.kind !== "notCosted" && !needsDecision(row);
 }
 

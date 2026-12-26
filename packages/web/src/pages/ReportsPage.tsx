@@ -16,6 +16,7 @@ import {
   weeksCovering,
   type PersonLine,
   type ReportRange,
+  besideRangeWords,
 } from "@eebra/core/wage-report";
 import { formatDuration } from "@eebra/core/shift-math";
 import { AppFrame } from "../components/AppFrame";
@@ -476,7 +477,13 @@ export function ReportsPage() {
                   <summary>Which file does my payroll software take?</summary>
                   <ul>
                     <li>MYOB Business: the MYOB file above. It is laid out the way MYOB's help page asks for.</li>
-                    <li>Xero: it has no timesheet import of its own that we could find in December 2026. Type the hours in from the Excel file, or use an import app from Xero's App Store.</li>
+                    {profile?.xero ? (
+                      <li>
+                        Xero: no file needed. <Link to="/xero">Send worked hours to Xero</Link>
+                      </li>
+                    ) : (
+                      <li>Xero: it has no timesheet import of its own that we could find in December 2026. Type the hours in from the Excel file, or use an import app from Xero's App Store.</li>
+                    )}
                     <li>QuickBooks and Employment Hero: they load a timesheet file and ask you which column is which, but our CSV isn't laid out for either. It has no start and finish columns, and lines with a dollar amount or the word Check have to come out first. Ask them before you rely on it.</li>
                   </ul>
                 </details>
@@ -497,6 +504,7 @@ export function ReportsPage() {
                     {week.reason === "noClockTimes" && week.weekStart <= storeToday ? ". Roster hours are never sent as worked hours" : ""}.
                   </p>
                 ))}
+                {exported && besideRangeWords(exported) && <p className="bannerNotice">{besideRangeWords(exported)}</p>}
                 {exported && exported.undecidedRecords > 0 && (
                   <p className="reportsQuiet">
                     {exported.undecidedRecords === 1 ? "1 early start or late finish is" : `${exported.undecidedRecords} early starts or late finishes are`} in the file

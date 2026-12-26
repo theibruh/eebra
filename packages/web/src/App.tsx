@@ -32,6 +32,8 @@ import {
   StaffPage,
   StoresPage,
   TimesPage,
+  XeroPage,
+  XeroReturnPage,
   loadOwnPages,
   loadTeamPages,
 } from "./lazy-pages";
@@ -107,6 +109,8 @@ export function App() {
       <Route path="/kiosks" element={<MembersOnly><TeamOnly><KiosksPage /></TeamOnly></MembersOnly>} />
       <Route path="/activity" element={<MembersOnly><TeamOnly><ActivityPage /></TeamOnly></MembersOnly>} />
       <Route path="/reports" element={<MembersOnly><TeamOnly><ReportsPage /></TeamOnly></MembersOnly>} />
+      <Route path="/xero" element={<MembersOnly><TeamOnly><XeroPage /></TeamOnly></MembersOnly>} />
+      <Route path="/xero/return" element={<MembersOnly><TeamOnly><XeroReturnPage /></TeamOnly></MembersOnly>} />
       <Route path="/records" element={<MembersOnly><TeamOnly><RecordsPage /></TeamOnly></MembersOnly>} />
       <Route path="/managers" element={<MembersOnly><TeamOnly><ManagersPage /></TeamOnly></MembersOnly>} />
       <Route path="/my" element={<MembersOnly><OwnPages><MyShiftsPage /></OwnPages></MembersOnly>} />
