@@ -79,6 +79,13 @@ function weekHeading(weekStart: string, currentWeek: string): string {
 
 // What changed, in a line: "Now 12:00pm to 8:00pm" with the old times under it
 function changeWords(change: MyRosterChange): { now: string; was: string | null } {
+  const { before, after } = change;
+  const words = shiftChangeWords(change);
+  if (!after || (before && isNoteOnly(before, after)) || (before?.staffNote ?? null) === (after.staffNote ?? null)) return words;
+  return { ...words, now: `${words.now}. ${after.staffNote ? `Note: ${after.staffNote}` : "Note taken off"}` };
+}
+
+function shiftChangeWords(change: MyRosterChange): { now: string; was: string | null } {
   if (change.kind === "added") return { now: `New shift ${shiftTimes(change.after!)}`, was: null };
   if (change.kind === "removed") return { now: "Shift removed", was: `Was ${shiftTimes(change.before!)}` };
   const before = change.before!;

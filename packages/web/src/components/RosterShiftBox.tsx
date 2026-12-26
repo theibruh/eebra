@@ -17,13 +17,15 @@ interface RosterShiftBoxProps {
   awardCode: AwardCode | null;
   isShiftworker: boolean;
   // Null when saved, which closes the box, or why not
-  onSave: (details: ShiftDetailsChange) => Promise<string | null>;
+  onSave: (details: ShiftDetailsChange, shift: RosterShiftView | undefined) => Promise<string | null>;
   onClose: () => void;
 }
 
 // One person's shift on one day: its times, breaks and a note they see. For a shift that isn't on the Shifts page, or to
 // change the one already there. Their usual shift stays as it is.
-export function RosterShiftBox({ idPrefix, fullName, date, shift, awardCode, isShiftworker, onSave, onClose }: RosterShiftBoxProps) {
+export function RosterShiftBox({ idPrefix, fullName, date, shift: latest, awardCode, isShiftworker, onSave, onClose }: RosterShiftBoxProps) {
+  // The shift as these fields were filled from. A save is checked against it, so it can't undo a newer change unseen.
+  const [shift, setShift] = useState(latest);
   const [startTime, setStartTime] = useState(shift?.startTime ?? "");
   const [endTime, setEndTime] = useState(shift?.endTime ?? "");
   const [rows, setRows] = useState<BreakRow[]>(() => (shift ? breakRowsOf(shift) : []));
@@ -42,6 +44,18 @@ export function RosterShiftBox({ idPrefix, fullName, date, shift, awardCode, isS
     box.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "center" });
     box.querySelector<HTMLElement>("input")?.focus({ preventScroll: true });
   }, []);
+
+  // Someone else changed it while the box was open: their times show here before anything is saved over them
+  useEffect(() => {
+    if (saving || !shift || !latest || latest.updatedAt === shift.updatedAt) return;
+    setShift(latest);
+    if (note === (shift.staffNote ?? "")) setNote(latest.staffNote ?? "");
+    if (latest.startTime === shift.startTime && latest.endTime === shift.endTime && sameBreaks(latest, shift)) return;
+    setStartTime(latest.startTime);
+    setEndTime(latest.endTime);
+    setRows(breakRowsOf(latest));
+    setProblem("This shift was just changed somewhere else. Its new times are shown here, so check them before you save.");
+  }, [latest, shift, saving, note]);
 
   const reading = readBreakRows(rows, startTime, endTime);
   const timesSet = startTime !== "" && endTime !== "" && startTime !== endTime;
@@ -76,7 +90,7 @@ export function RosterShiftBox({ idPrefix, fullName, date, shift, awardCode, isS
     setProblem("");
     sending.current = true;
     setSaving(true);
-    const refusal = await onSave(details);
+    const refusal = await onSave(details, shift);
     sending.current = false;
     setSaving(false);
     if (refusal === null) onClose();

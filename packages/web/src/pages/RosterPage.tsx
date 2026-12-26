@@ -704,6 +704,8 @@ export function RosterPage() {
       if (shift && member) await askUndoAbsence(member, shift);
       return;
     }
+    // A box left open would still hold the times of the shift being replaced
+    setShiftBox((now) => (now?.key === weekKey && now.cell === key ? null : now));
     const savingFor = weekKey;
     const busyId = `${savingFor}|${key}`;
     setBusyCells((current) => [...current, busyId]);
@@ -711,7 +713,7 @@ export function RosterPage() {
 
     try {
       const saved = templateId
-        ? await assignRosterShift(selectedStoreId, weekStart, date, staffId, templateId)
+        ? await assignRosterShift(selectedStoreId, weekStart, date, staffId, templateId, shiftByCell.get(key)?.staffNote ?? null)
         : (await clearRosterShift(selectedStoreId, weekStart, date, staffId), undefined);
       setWeek((current) => {
         if (current.key !== savingFor) return current;
@@ -930,7 +932,6 @@ export function RosterPage() {
     if (!member || (!shiftBox.isNew && (!shift || shift.absence))) return null;
     return (
       <RosterShiftBox
-        // Kept while the same shift changes underneath, so nothing typed is lost. Saving uses the shift as it is now.
         key={`${idPrefix}|${shiftBox.key}|${shiftBox.cell}|${shiftBox.isNew}`}
         idPrefix={idPrefix}
         fullName={member.fullName}
@@ -938,7 +939,7 @@ export function RosterPage() {
         shift={shift}
         awardCode={chosenStore?.awardCode ?? null}
         isShiftworker={member.isShiftworker}
-        onSave={(details) => saveDetails({ staffId, date }, shift, details)}
+        onSave={(details, filledFrom) => saveDetails({ staffId, date }, filledFrom, details)}
         // A slow save must not close a box opened for someone else meanwhile
         onClose={() => setShiftBox((now) => (now && now.key === shiftBox.key && now.cell === shiftBox.cell ? null : now))}
       />
@@ -1495,7 +1496,7 @@ export function RosterPage() {
   const fillChangedSince = new Set(fillPlans.lastWeek.add.filter((planned) => {
     const before = lastWeekByCell.get(cellKey(planned.staffId, planned.date));
     const now = team.templates.find((template) => template.templateId === planned.templateId);
-    return before && now && (before.startTime !== now.startTime || before.endTime !== now.endTime || before.unpaidBreakMinutes !== now.unpaidBreakMinutes);
+    return before && now && (before.startTime !== now.startTime || before.endTime !== now.endTime || !sameBreaks(before, now));
   }).map((planned) => `${planned.date}|${planned.staffId}`));
 
   async function fillWeek() {
@@ -1644,7 +1645,7 @@ export function RosterPage() {
     subtitle = `${formatDuration(sumMinutes(workedShifts))} rostered at ${chosenStore.name}`;
   }
 
-  const hasTeam = team.staff.length > 0 && team.templates.length > 0;
+  const hasTeam = team.staff.length > 0;
   // A locked week refuses every change, so its cells, ticks and Fill are switched off
   const weekLocked = ready && week.lifecycle.status === "locked";
   const staffNames = new Map(team.staff.map((member) => [member.staffId, member.fullName]));
@@ -2047,15 +2048,9 @@ export function RosterPage() {
           )}
 
           {ready && team.staff.length > 0 && team.templates.length === 0 && (
-            <section className="readCard">
-              <h2 className="cardTitle">Add shifts first</h2>
-              <p>Add the shift patterns this store uses, then pick them here.</p>
-              <p>
-                <Link className="primaryButton" to={`/shifts?store=${selectedStoreId}`}>
-                  Go to shifts
-                </Link>
-              </p>
-            </section>
+            <p className="bannerNotice">
+              Save the shifts you use often on the <Link to={`/shifts?store=${selectedStoreId}`}>Shifts page</Link>, then pick them here. For a one-off, pick Other times in anyone's box.
+            </p>
           )}
 
           {printNote === weekKey && unpublishedCount > 0 && (

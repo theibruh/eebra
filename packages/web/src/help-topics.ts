@@ -106,7 +106,7 @@ export const HELP_GROUPS: HelpGroup[] = [
         answer: [
           "Open the new week on the Roster page, press Fill the week and pick the week before. Check what goes in, then press Fill.",
           "It only fills empty boxes from tomorrow on, and leaves out anyone who is away or can't work. If someone called in sick, their own shift is copied and the cover shift isn't.",
-          "Shifts are copied with the times and breaks they had last week, one-off shifts too. Notes aren't copied.",
+          "A saved shift goes in with its times on the Shifts page today. One-off shifts, and shifts you changed for one day, go in as they were last week. Notes aren't copied.",
         ],
         link: { to: "/roster", label: "Open Roster" },
         also: "duplicate repeat previous same again",

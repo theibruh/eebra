@@ -269,7 +269,7 @@ Each staff member can have a usual week: a shift template for each weekday, or n
 
 No new AWS resources. A fill is one Lambda run with at most one write per person per day.
 
-**Copying last week (26 Dec 2026).** The same button and route: `{ today, from: "lastWeek" }` (missing `from` means `"standing"`). `planLastWeekCopy` turns the week before into a pattern per person and runs `planStandingFill` on it, so the skips and reasons are the same, plus `wasCover` (a shift taken for someone away, not copied; the away person's own shift is) and `leftStaff`. Shifts go in with the times and breaks they had last week, including one-off shifts (27 Dec 2026). A note is not copied. The preview runs in the browser from `nearbyShifts`, which carry `templateId` and `coversStaffId`.
+**Copying last week (26 Dec 2026).** The same button and route: `{ today, from: "lastWeek" }` (missing `from` means `"standing"`). `planLastWeekCopy` turns the week before into a pattern per person and runs `planStandingFill` on it, so the skips and reasons are the same, plus `wasCover` (a shift taken for someone away, not copied; the away person's own shift is) and `leftStaff`. A saved shift goes in by template, with the times it has now. A one-off shift, or one changed by hand, goes in exactly as it was (27 Dec 2026). A note is not copied. The preview runs in the browser from `nearbyShifts`, which carry `templateId` and `coversStaffId`.
 
 **Printing (26 Dec 2026).** `components/RosterPrint.tsx` holds a hidden page that replaces everything else on paper: names, days and times only. It prints the published copy once there is one, so the wall matches what staff see, and says Draft before that. Browser only, nothing stored.
 
@@ -844,7 +844,7 @@ Templates, roster shifts and published copies can hold `breaks`, a list of `{ ki
 
 ### One-off shifts and notes (27 Dec 2026)
 
-A roster shift with `templateId: null` was made or changed by hand. It has its own name ("One-off", or the name of the saved shift it came from), so nothing can put a saved shift's times back over it, and the optimiser never moves it. `PUT .../shifts/:date/:staffId` takes exactly one of `{ templateId }`, `{ times }`, or `{ coversStaffId }` alone, which gives the cover person the away person's own times and breaks. `staffNote` is one line of up to 140 characters on the shift and the published copy. The person sees it on My shifts and on the kiosk after their PIN, never on the wall print. A new note is a published change that needs no agreement. The rules live in `@eebra/core/one-off-shift`.
+A roster shift with `templateId: null` was made or changed by hand. It has its own name ("One-off", or the name of the saved shift it came from), so nothing can put a saved shift's times back over it, and the optimiser never moves it. `PUT .../shifts/:date/:staffId` takes exactly one of `{ templateId }`, `{ times }`, or `{ coversStaffId }` alone, which gives the cover person the away person's own times and breaks. `staffNote` is one line of up to 140 characters on the shift and the published copy. The person sees it on My shifts and on the kiosk after their PIN once it is published, never on the wall print, and a clock record never keeps it. A new note is a published change that needs no agreement. The rules live in `@eebra/core/one-off-shift`.
 
 Loading a week is one Query over the key range from three weeks before to the week after, which returns the header, every shift of the week and the nearby shifts the wage estimate needs. There is one shift per staff member per day.
 

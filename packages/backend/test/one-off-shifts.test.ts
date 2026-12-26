@@ -1,6 +1,6 @@
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { addDaysTo, call, dynamo, mondayOf, resetWorld, seedOrg, seedStaff, seedStaffLogin, seedStore, seedTemplate, startServer, stopServer, takeErrors, today, type Org } from "./harness.ts";
+import { addDaysTo, call, dynamo, mondayOf, resetWorld, seedManager, seedOrg, seedStaff, seedStaffLogin, seedStore, seedTemplate, startServer, stopServer, takeErrors, today, type Org } from "./harness.ts";
 
 const meal = (startTime: string | null, minutes = 30) => ({ kind: "meal", minutes, startTime });
 const TEN_TO_THREE = { startTime: "10:00", endTime: "15:00", breaks: [] };
@@ -50,6 +50,12 @@ describe("one-off shifts and notes for staff", () => {
     assert.equal((await put({ times: TEN_TO_THREE, expectUpdatedAt: null })).status, 409);
   });
 
+  it("takes a shift past midnight", async () => {
+    const reply = await put({ times: { startTime: "18:00", endTime: "02:00", breaks: [meal("00:30")] } });
+    assert.equal(reply.status, 200, reply.text);
+    assert.deepEqual([reply.body.paidMinutes, reply.body.crossesMidnight], [450, true]);
+  });
+
   it("refuses odd times, both ways at once, and unknown fields", async () => {
     for (const body of [
       {}, { times: null }, { times: { ...TEN_TO_THREE, endTime: "10:00" } }, { times: { startTime: "10:00", endTime: "15:00" } }, { times: { ...TEN_TO_THREE, breaks: [meal("18:00")] } },
@@ -87,6 +93,12 @@ describe("one-off shifts and notes for staff", () => {
     const moved = (await details({ updatedAt: ticked.updatedAt, times: { startTime: "10:00", endTime: "18:00", breaks: [meal("12:30")] } })).body;
     assert.equal(moved.extraHoursAgreed, false);
     assert.equal(moved.noSchoolToday, true);
+    const away = (await call("PATCH", cell(), { token, body: { updatedAt: moved.updatedAt, absence: { reason: "sick", note: "", paidLeave: false } } })).body;
+    const after = await details({ updatedAt: away.updatedAt, times: TEN_TO_THREE });
+    assert.equal(after.status, 200, after.text);
+    assert.equal(after.body.absence.reason, "sick");
+    // Someone who still has the old shift on screen can't save over it
+    assert.equal((await details({ updatedAt: away.updatedAt, staffNote: "x" })).status, 409);
   });
 
   it("someone covering gets the absent person's own times and breaks, but not their note", async () => {
@@ -133,6 +145,8 @@ describe("one-off shifts and notes for staff", () => {
     const first = (await put({ times: TEN_TO_THREE })).body;
     const other = seedOrg("b");
     assert.equal((await call("PATCH", `${cell()}/details`, { token: other.owner.token, body: { updatedAt: first.updatedAt, staffNote: "x" } })).status, 404);
+    const elsewhere = seedManager(org, [seedStore(org)]);
+    assert.equal((await call("PATCH", `${cell()}/details`, { token: elsewhere.token, body: { updatedAt: first.updatedAt, staffNote: "x" } })).status, 403);
     dynamo.put({ ...dynamo.get(`STORE#${storeId}`, `ROSTER#${week}`)!, status: "locked" });
     assert.equal((await details({ updatedAt: first.updatedAt, times: { ...TEN_TO_THREE, endTime: "16:00" } })).status, 409);
     assert.equal((await put({ times: TEN_TO_THREE }, kim)).status, 409);

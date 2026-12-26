@@ -155,6 +155,7 @@ test("with rearrange on, never moves a sick call, a cover shift, a ticked shift,
     shiftFrom("B", TUESDAY, DAY_SHIFT, { coversStaffId: "A" }),
     shiftFrom("C", TUESDAY, DAY_SHIFT),
     shiftFrom("C", WEDNESDAY, DAY_SHIFT, { extraHoursAgreed: true }),
+    shiftFrom("B", WEDNESDAY, DAY_SHIFT, { staffNote: "Bring the keys" }),
     shiftFrom("D", WEDNESDAY, DAY_SHIFT),
     shiftFrom("D", DAYS[3]!, stocktake),
   ];
@@ -169,7 +170,7 @@ test("with rearrange on, never moves a sick call, a cover shift, a ticked shift,
     }),
   );
   const touched = new Set(result.changes.map((change) => `${change.date}|${change.staffId}`));
-  for (const kept of [`${MONDAY}|PT`, `${TUESDAY}|A`, `${TUESDAY}|B`, `${WEDNESDAY}|C`, `${DAYS[3]}|D`]) {
+  for (const kept of [`${MONDAY}|PT`, `${TUESDAY}|A`, `${TUESDAY}|B`, `${WEDNESDAY}|B`, `${WEDNESDAY}|C`, `${DAYS[3]}|D`]) {
     assert.ok(!touched.has(kept), kept);
   }
   // Monday's second person and Tuesday's C aren't needed for cover, so they go; Wednesday's D is swapped for the junior

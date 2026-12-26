@@ -582,8 +582,10 @@ export function assignRosterShift(
   date: string,
   staffId: string,
   templateId: string,
+  // The note already in that box, which stays when the person's shift is swapped for another
+  staffNote: string | null,
 ): Promise<RosterShiftView> {
-  return callApi<RosterShiftView>(rosterShiftRoute(storeId, weekStart, date, staffId), "PUT", { templateId });
+  return callApi<RosterShiftView>(rosterShiftRoute(storeId, weekStart, date, staffId), "PUT", { templateId, ...(staffNote === null ? {} : { staffNote }) });
 }
 
 // Gives someone the same shift as a person marked absent that day. The box must still be empty.

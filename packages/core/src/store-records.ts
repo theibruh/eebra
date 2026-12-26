@@ -4,7 +4,7 @@ import { recordPay, type PayClockRecord, type RecordPay, type RecordPayStatus } 
 import { breakWords } from "./clock-times.ts";
 import type { PayDecision } from "./clock-pay.ts";
 import { localMomentIn, type StoreTimeZone } from "./kiosk.ts";
-import { publishHistorySummary, type PublishedChange } from "./roster-lifecycle.ts";
+import { isNoteOnly, publishHistorySummary, type PublishedChange } from "./roster-lifecycle.ts";
 import { addDays, WEEKDAY_NAMES } from "./roster-week.ts";
 import { formatClockTime, measureShift } from "./shift-math.ts";
 import { breakLines, breaksInWords, sameBreaks, type PlannedBreak } from "./shift-breaks.ts";
@@ -338,7 +338,8 @@ export function storeRecordsSheets(start: StoreRecordsStart, days: readonly Stor
           const now = draftByCell.get(`${shift.date}|${shift.staffId}`);
           draftByCell.delete(`${shift.date}|${shift.staffId}`);
           const same = now && now.startTime === shift.startTime && now.endTime === shift.endTime && sameBreaks(now, shift) && now.templateName === shift.templateName && (now.staffNote ?? null) === (shift.staffNote ?? null);
-          return { shift, cells: row(shift, now, status, !now ? "Taken off since, not published yet" : !same && `Changed since to ${shiftWords(now)}, not published yet`) };
+          const change = now && isNoteOnly(shift, now) ? "Note changed since, not published yet" : `Changed since to ${now ? shiftWords(now) : ""}, not published yet`;
+          return { shift, cells: row(shift, now, status, !now ? "Taken off since, not published yet" : !same && change) };
         })
       : [];
     for (const shift of draftByCell.values()) rows.push({ shift, cells: row(shift, shift, published ? "Added since, not published yet" : "Draft, never published", false) });
