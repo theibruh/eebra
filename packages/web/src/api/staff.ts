@@ -85,7 +85,7 @@ export function inviteStaffAccess(
   staffId: string,
   email: string,
 ): Promise<{ outcome: StaffInviteOutcome; staff: StaffView }> {
-  return callApi(`${staffRoute(storeId)}/${encodeURIComponent(staffId)}/access`, "POST", { email }).finally(forgetWhoAmI);
+  return callApi<{ outcome: StaffInviteOutcome; staff: StaffView }>(`${staffRoute(storeId)}/${encodeURIComponent(staffId)}/access`, "POST", { email }).finally(forgetWhoAmI);
 }
 
 export async function removeStaffAccess(storeId: string, staffId: string): Promise<void> {
