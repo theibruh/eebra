@@ -8,6 +8,7 @@ import { PasswordField } from "../components/PasswordField";
 import { forgetTips } from "../hooks/use-first-tip";
 import { useOwnerStores } from "../hooks/use-owner-stores";
 import { useSession } from "../session-keeper";
+import { keepStoreInHand } from "../store-in-hand";
 import "./stores-page.css";
 import "../components/store-picker.css";
 import "./settings-page.css";
@@ -94,6 +95,8 @@ function ChoicesCards({ userId, start, stores }: { userId: string; start: MySett
       const saved = await saveMySettings(change);
       setSettings(saved);
       if (change.restartTips) forgetTips(userId);
+      // Their new main store is where they expect to land next
+      if (change.homeStoreId !== undefined) keepStoreInHand(userId, null);
       setNote({ card, good: true, words });
     } catch (caught) {
       setNote({ card, good: false, words: wordsOf(caught) });
@@ -138,7 +141,7 @@ function ChoicesCards({ userId, start, stores }: { userId: string; start: MySett
       {stores.length > 0 && (
         <section className="settingsCard">
           <h2 className="cardTitle">Your main store</h2>
-          <p>The store that is already picked when you open Roster, Staff, Clock times and the rest.</p>
+          <p>The store that is already picked when you open Eebra. If you pick another one on a page, it stays picked until you close Eebra.</p>
           <div className="settingsRow">
             <label className="settingsRowWords" htmlFor="homeStore">
               <span>Open on</span>
