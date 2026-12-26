@@ -117,6 +117,8 @@ export async function sendNext(input: {
         continue;
       }
       if (outcome !== "sent") batch.notConfirmed.push(draft.staffId);
+      // Xero may be down. The next request starts by reading from it, so nobody else ends up not sure.
+      if (outcome === "unsure") break;
     }
   } catch (caught) {
     if (!(caught instanceof XeroError)) throw caught;

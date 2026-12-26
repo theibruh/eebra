@@ -50,16 +50,16 @@ function ownerOnly(req: Request, res: Response, next: NextFunction): void {
   else res.status(403).json({ error: "Only the owner can do this" });
 }
 
-// Xero's troubles in words a manager can use. The kind lets the page offer the right next step.
+// Xero's troubles in words a manager can use. Always a 409: a 502 or 503 reads as Eebra itself being down.
 function answerTrouble(res: Response, trouble: XeroTrouble): void {
   if (trouble.kind === "busy") {
-    res.status(503).json({ error: busyWords(trouble), xero: "busy", waitSeconds: trouble.seconds, day: trouble.day });
+    res.status(409).json({ error: busyWords(trouble), xero: "busy", waitSeconds: trouble.seconds, day: trouble.day });
   } else if (trouble.kind === "access") {
     res.status(409).json({ error: "Xero no longer lets Eebra in. The owner needs to connect Xero again", xero: "reconnect" });
   } else if (trouble.kind === "refused") {
-    res.status(502).json({ error: trouble.words ? `Xero said: ${trouble.words}` : "Xero said no without saying why", xero: "refused" });
+    res.status(409).json({ error: trouble.words ? `Xero said: ${trouble.words}` : "Xero said no without saying why", xero: "refused" });
   } else {
-    res.status(502).json({ error: "Xero didn't answer. Nothing was changed. Try again in a minute", xero: "noAnswer" });
+    res.status(409).json({ error: "Xero didn't answer. Nothing was changed. Try again in a minute", xero: "noAnswer" });
   }
 }
 const busyWords = (trouble: { day: boolean }) =>

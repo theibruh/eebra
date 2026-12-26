@@ -247,6 +247,8 @@ describe("Xero", () => {
     const { calendarId, seen } = await ready(["Alex Alpha", "Bo Beta"]);
     xero.trouble(/^POST \/Timesheets/, { how: "lostAfter" });
     xero.trouble(/^POST \/Timesheets/, { how: "lostBefore" });
+    // Stops at the first lost answer, in case Xero is down
+    assert.deepEqual(statesOf(ok(await send(calendarId, seen))), ["unsure", "waiting"]);
     const first = ok(await send(calendarId, seen));
     assert.deepEqual(statesOf(first), ["unsure", "unsure"]);
     assert.equal(business.timesheets.length, 1);
@@ -280,7 +282,7 @@ describe("Xero", () => {
     const calls = xero.calls.length;
     // Nobody in the store asks Xero anything until then
     assert.equal(ok(await send(calendarId, seen)).trouble, "busy");
-    assert.equal((await post("/check", { calendarId, date: FROM })).status, 503);
+    assert.equal((await post("/check", { calendarId, date: FROM })).body.xero, "busy");
     assert.equal(xero.calls.length, calls);
     const connection = dynamo.get(`STORE#${storeId}`, "XERO#CONNECTION")!;
     dynamo.put({ ...connection, busyUntil: Date.now() - 1 });
