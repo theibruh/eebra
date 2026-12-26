@@ -2,6 +2,7 @@
 // published, and their agreement to each change. Pure, used by the API and the browser.
 import type { PublishedShift } from "./types.ts";
 import { isSmallChange, sameWork, type PublishedChange, type PublishHistoryEntry } from "./roster-lifecycle.ts";
+import { sameBreaks } from "./shift-breaks.ts";
 import { addDays, isWithinWeek, weekStartFor } from "./roster-week.ts";
 
 // Staff see the week holding today, this many weeks before it and this many after it
@@ -45,10 +46,11 @@ export function agreementSortKey(weekStart: string, publishAt: string, date: str
   return `AGREE#${weekStart}#${publishAt}#${date}#${staffId}`;
 }
 
-function sameShift(left: PublishedShift | undefined, right: PublishedShift | undefined): boolean {
+// Only the hours are agreed to, so a break moved since doesn't undo a change of hours. A change that was only about the
+// breaks (breaksToo) is old news once they move again.
+function sameShift(left: PublishedShift | undefined, right: PublishedShift | undefined, breaksToo: boolean): boolean {
   if (left === undefined || right === undefined) return left === right;
-  // Only the hours are agreed to, so a break moved since doesn't undo the change
-  return sameWork(left, right);
+  return sameWork(left, right) && (!breaksToo || sameBreaks(left, right));
 }
 
 // A publish of one week, as read from its history record
@@ -63,13 +65,14 @@ export function isChangeStillCurrent(
   laterPublishes: readonly HistoryForWeek[],
   publishedNow: readonly PublishedShift[] | null,
 ): boolean {
+  const small = isSmallChange(change);
   for (const later of laterPublishes) {
     if (later.at <= publishAt) continue;
-    if (later.changes.some((other) => other.date === change.date && other.staffId === change.staffId && !isSmallChange(other))) return false;
+    if (later.changes.some((other) => other.date === change.date && other.staffId === change.staffId && (small || !isSmallChange(other)))) return false;
   }
   if (publishedNow === null) return false;
   const now = publishedNow.find((shift) => shift.date === change.date && shift.staffId === change.staffId);
-  return sameShift(now, change.after);
+  return sameShift(now, change.after, small);
 }
 
 export interface MyChange {

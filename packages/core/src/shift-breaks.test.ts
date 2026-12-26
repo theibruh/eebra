@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { breakLines, breaksInWords, breaksLeavingNobody, breaksProblem, plannedBreakWarnings, readPlannedBreaks, restBreaksNeeded, sameBreaks, suggestBreaks, unpaidMinutesOf, type PlannedBreak } from "./shift-breaks.ts";
+import { plannedBreakWarnings, restBreaksNeeded, suggestBreaks } from "./break-rules.ts";
+import { breakLines, breaksInWords, breaksLeavingNobody, breaksProblem, readPlannedBreaks, sameBreaks, unpaidMinutesOf, type PlannedBreak } from "./shift-breaks.ts";
 import { addDays } from "./roster-week.ts";
 import { checkRosterRules, mealBreakNeededFor } from "./roster-rules.ts";
 import { minuteOfDay } from "./shift-math.ts";
@@ -111,6 +112,16 @@ test("warns when a meal break is too late, too early or leaves too long after it
   // Restaurant: past 5 hours needs a paid 20 minute break first
   assert.match(texts(REST, "09:00", "17:00", [meal("14:30")])[0]!, /paid 20 minute break before 2:00pm/);
   assert.deepEqual(texts(REST, "09:00", "17:00", [meal("14:30"), rest("11:00", 20)]), []);
+  // The edges and joined breaks count whatever the meal break says, or with none needed
+  assert.match(plannedBreakWarnings(RETAIL, { startTime: "09:00", endTime: "13:30", breaks: [rest("09:15")] }, false)[0]!.text, /first or last hour/);
+  assert.match(texts(FAST, "09:00", "17:30", [meal(null), rest("09:05")])[0]!, /first or last hour/);
+  assert.match(texts(RETAIL, "09:00", "17:00", [rest("12:20"), meal("12:30")])[0]!, /joined to a meal break/);
+  assert.deepEqual(texts(HOSP, "09:00", "17:00", [rest("12:20"), meal("12:30")]), []);
+  // Restaurant and Hospitality: more than 5 hours straight after the meal break
+  assert.match(texts(REST, "09:00", "19:00", [meal("11:00")])[0]!, /7h 30m of work after.*by 4:30pm/);
+  assert.deepEqual(texts(REST, "09:00", "19:00", [meal("11:00"), rest("15:00", 20)]), []);
+  assert.deepEqual(texts(REST, "09:00", "19:00", [meal("11:00"), rest(null, 20)]), []);
+  assert.equal(texts(HOSP, "09:00", "19:00", [meal("11:00"), rest("15:00", 10)]).length, 1);
   // Nothing to compare, or nothing written down
   assert.deepEqual(texts(RETAIL, "09:00", "17:00", [meal(null)]), []);
   assert.deepEqual(plannedBreakWarnings(RETAIL, { startTime: "09:00", endTime: "17:00", breaks: null }, true), []);

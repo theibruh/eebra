@@ -13,7 +13,8 @@ import type { AwardCode, CalendarDate } from "./awards/award-types.ts";
 import { ageOn } from "./awards/base-rate.ts";
 import { addDays, isoWeekday, isWithinWeek, weekDates } from "./roster-week.ts";
 import { formatDuration, MINUTES_PER_DAY, measureShift } from "./shift-math.ts";
-import { plannedBreakWarnings, type PlannedBreak } from "./shift-breaks.ts";
+import { plannedBreakWarnings } from "./break-rules.ts";
+import type { PlannedBreak } from "./shift-breaks.ts";
 import type { EmploymentType } from "./types.ts";
 
 export type RosterRuleKind =

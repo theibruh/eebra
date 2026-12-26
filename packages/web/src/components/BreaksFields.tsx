@@ -7,12 +7,11 @@ import {
   PLANNED_BREAK_CEILING,
   breaksProblem,
   inShiftOrder,
-  plannedBreakWarnings,
-  suggestBreaks,
   unpaidMinutesOf,
   type BreakKind,
   type PlannedBreak,
 } from "@eebra/core/shift-breaks";
+import { plannedBreakWarnings, suggestBreaks } from "@eebra/core/break-rules";
 import { mealBreakNeededFor } from "@eebra/core/roster-rules";
 import "./breaks-fields.css";
 
@@ -63,7 +62,7 @@ interface BreaksFieldsProps {
   endTime: string;
   // Null when the store has no award yet, so nothing can be suggested or checked
   awardCode: AwardCode | null;
-  // Retail shiftworkers' meal breaks are paid, so none is asked for
+  // Retail pays a shiftworker's meal breaks, so theirs are planned as paid ones
   isShiftworker?: boolean;
   disabled?: boolean;
 }
@@ -72,7 +71,12 @@ interface BreaksFieldsProps {
 export function BreaksFields({ idPrefix, rows, onRows, startTime, endTime, awardCode, isShiftworker = false, disabled = false }: BreaksFieldsProps) {
   const timesSet = startTime !== "" && endTime !== "" && startTime !== endTime;
   const change = (id: number, next: Partial<BreakRow>) => onRows(rows.map((row) => (row.id === id ? { ...row, ...next } : row)));
-  const suggested = useMemo(() => (awardCode && timesSet ? suggestBreaks(awardCode, startTime, endTime) : null), [awardCode, timesSet, startTime, endTime]);
+  const mealsPaid = awardCode === "MA000004" && isShiftworker;
+  const suggested = useMemo(() => {
+    if (!awardCode || !timesSet) return null;
+    const breaks = suggestBreaks(awardCode, startTime, endTime);
+    return mealsPaid ? breaks.map((one): PlannedBreak => ({ ...one, kind: "rest" })) : breaks;
+  }, [awardCode, timesSet, startTime, endTime, mealsPaid]);
   const reading = readBreakRows(rows, startTime, endTime);
 
   const checks: string[] = [];
@@ -90,7 +94,8 @@ export function BreaksFields({ idPrefix, rows, onRows, startTime, endTime, award
   return (
     <fieldset className="breaksFields" disabled={disabled}>
       <legend className="fieldLabel">Breaks</legend>
-      {rows.length === 0 && <p className="fieldHint">No breaks planned. Meal breaks are unpaid, rest breaks are paid.</p>}
+      {rows.length === 0 && <p className="fieldHint">No breaks planned.{mealsPaid ? "" : " Meal breaks are unpaid, rest breaks are paid."}</p>}
+      {mealsPaid && <p className="fieldHint">They're a shiftworker, so the Retail award pays their meal breaks too. Add a meal break as a paid break of 30 minutes.</p>}
       {rows.length > 0 && (
         <ul className="breaksRows">
           {rows.map((row, index) => (
@@ -99,7 +104,7 @@ export function BreaksFields({ idPrefix, rows, onRows, startTime, endTime, award
                 <span>Kind</span>
                 <select className="textField pickerSelect" value={row.kind} onChange={(event) => change(row.id, { kind: event.target.value === "rest" ? "rest" : "meal" })}>
                   <option value="meal">Meal, unpaid</option>
-                  <option value="rest">Rest, paid</option>
+                  <option value="rest">{mealsPaid ? "Paid break" : "Rest, paid"}</option>
                 </select>
               </label>
               <label>
@@ -132,7 +137,7 @@ export function BreaksFields({ idPrefix, rows, onRows, startTime, endTime, award
           type="button"
           className="secondaryButton"
           disabled={disabled || rows.length >= PLANNED_BREAK_CEILING}
-          onClick={() => onRows([...rows, rowOf({ kind: rows.some((row) => row.kind === "meal") ? "rest" : "meal", minutes: rows.some((row) => row.kind === "meal") ? 10 : 30, startTime: null })])}
+          onClick={() => onRows([...rows, rowOf(mealsPaid || rows.some((row) => row.kind === "meal") ? { kind: "rest", minutes: 10, startTime: null } : { kind: "meal", minutes: 30, startTime: null })])}
         >
           Add break
         </button>

@@ -498,7 +498,7 @@ function recordSummary(record: ClockRecord, nowIso: string, awardCode: AwardCode
   const paidPlanned = shift ? measureShift(shift.startTime, shift.endTime, shift.unpaidBreakMinutes).paidMinutes : 0;
   return {
     // What the kiosk counts a break down from
-    breakMinutes: breakLengths(awardCode, shift?.unpaidBreakMinutes ?? null, mealsBefore, paidPlanned, shift?.breaks ? { breaks: shift.breaks, restsBefore } : undefined),
+    breakMinutes: breakLengths(awardCode, shift?.unpaidBreakMinutes ?? null, mealsBefore, paidPlanned, shift?.breaks ? { startTime: shift.startTime, breaks: shift.breaks, restsBefore } : undefined),
     date: record.date,
     inAt: record.inAt,
     breaks: record.breaks,

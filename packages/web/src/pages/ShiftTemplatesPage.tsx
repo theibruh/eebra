@@ -505,7 +505,7 @@ export function ShiftTemplatesPage() {
                             {row.crossesMidnight ? " (next day)" : ""}
                           </td>
                           <td className={breakLines(row).length === 0 ? "storeMutedCell" : "shiftBreaksCell"}>
-                            {breakLines(row).length === 0 ? "No breaks" : breakLines(row).map((line) => <span key={line}>{line}</span>)}
+                            {breakLines(row).length === 0 ? "No breaks" : breakLines(row).map((line, index) => <span key={index}>{line}</span>)}
                           </td>
                           <td className="storeDateCell">{formatDuration(row.paidMinutes)}</td>
                           <td>
