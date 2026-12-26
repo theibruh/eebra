@@ -71,7 +71,7 @@ export function readXeroDate(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
   const found = /^\/Date\((-?\d{1,15})([+-]\d{4})?\)\/$/.exec(raw);
   const millis = found ? Number(found[1]) : /^\d{4}-\d{2}-\d{2}(T|$)/.test(raw) ? Date.parse(`${raw.slice(0, 10)}T00:00:00Z`) : NaN;
-  return Number.isFinite(millis) && Math.abs(millis) < 8e15 ? new Date(millis).toISOString().slice(0, 10) : null;
+  return Number.isFinite(millis) && Math.abs(millis) < 4e12 ? new Date(millis).toISOString().slice(0, 10) : null;
 }
 export function xeroDate(date: string): string {
   return `/Date(${Date.parse(`${date}T00:00:00Z`)}+0000)/`;
