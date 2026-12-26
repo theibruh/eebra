@@ -931,3 +931,17 @@ WAGE ENGINE (Ticket 7)
 - Nothing on record means free any time. The pattern in force on a day is the latest approved one that has started.
 - The roster week answer carries the approved patterns in force that week, and the browser flags shifts outside them (`availabilityConflicts`): amber "check" for most people, red "must fix" for Restaurant and Hospitality part timers (clause 10.7(a)).
 - Needs attention counts waiting changes per store. Routes: `/my/availability` (staff) and `/stores/:storeId/availability` (owners and managers).
+
+## Click-through tests (27 Dec 2026)
+
+`pnpm --filter @eebra/web journeys` builds the website, starts it beside the real backend on the tests' in memory table (`packages/web/journeys/server.mjs`), and drives a real Chrome through whole jobs: a new business from its first store to its first report, a one-off shift, a server that only answers with errors, an answer lost on the way back, double taps, a wrong PIN, and which pages a manager and a staff member are kept out of (what the API refuses is in the backend tests). It looks for the words a person would, and fails when a button is missing, greyed out or behind something else. It needs Chrome and no packages, AWS or sign in. The sign ins are made up tokens that only the tests' fake checker accepts, and calls to Amazon are answered inside the browser. GitHub runs it on every push. Add a journey with each new screen.
+
+```mermaid
+flowchart LR
+  run[run.mjs] -->|starts| server[server.mjs]
+  run -->|clicks and types| chrome[Chrome, one per person]
+  chrome -->|pages on 5283| server
+  chrome -->|API on 5299| server
+  server --> app[Real Express app]
+  app --> table[(In memory table)]
+```

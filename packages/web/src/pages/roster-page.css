@@ -281,7 +281,7 @@
   }
 }
 
-.rosterCellClosed,
+.rosterTable .rosterCellClosed,
 .rosterTable tbody tr:nth-child(even) > .rosterCellClosed {
   background: repeating-linear-gradient(135deg, #f6f2e8 0 6px, #ffffff 6px 12px);
 }
