@@ -58,6 +58,8 @@ payrollMatchRouter.put("/", async (req, res) => {
   }
   const storeId = readGatedStoreId(res);
   const caller = req.auth!;
+  // For the history. The write below is refused unless this is still what is saved.
+  const saved = (await matchDocClient.send(new GetCommand({ TableName: matchTableName, Key: keyFor(storeId), ConsistentRead: true }))).Item as PayrollMatchRecord | undefined;
   const now = new Date().toISOString();
   // Never the same stamp twice, even for two saves in one millisecond
   const updatedAt = expectUpdatedAt !== null && now <= expectUpdatedAt ? new Date(Date.parse(expectUpdatedAt) + 1 || Date.now()).toISOString() : now;
@@ -73,7 +75,7 @@ payrollMatchRouter.put("/", async (req, res) => {
             : { ConditionExpression: "updatedAt = :expected", ExpressionAttributeValues: { ":expected": expectUpdatedAt } }),
         },
       },
-      activityPut(caller, readGatedStore(res), activityOf.payrollMatchSaved(), updatedAt),
+      activityPut(caller, readGatedStore(res), activityOf.payrollMatchSaved(saved ?? EMPTY_PAYROLL_MATCH, read.match), updatedAt),
     ]);
   } catch (caught) {
     if (!(caught instanceof TransactionCanceledException) || caught.CancellationReasons?.[0]?.Code !== "ConditionalCheckFailed") throw caught;

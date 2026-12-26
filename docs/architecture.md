@@ -780,9 +780,10 @@ BROWSER                                       AWS
 - The rule is one function, `rulingOn` in `@eebra/core/manager-access`, used by the API and by the pages. A person is matched by the Staff entries linked to their login (and by who asked, for requests and availability).
 - Access is read from the `USER#` item on every request, never from the token. That read goes through an index that can run a moment behind, so a change allowed only because of admin access also checks the item itself inside its transaction: taking it away stops the very next change.
 - It never lets a manager add, remove or delete stores, invite, change or remove managers, or give admin access. It only works at the manager's own stores.
+- **Their own pay (27 Dec 2026).** Without admin access a manager can put themselves on the roster and change shifts to come, but can't give themselves paid leave, set the pay ticks, or change their own shift once its day has passed (`ownShiftProblem`). On their own Staff list entry they can change name, position, hour limit and contact details, nothing that decides pay. The link between a manager's login and their entry can only be cut by the owner or a manager with admin access. `backend/test/own-hours.test.ts` tries every way.
+- What this can't stop: a manager changing the times of a saved shift that is one of their own usual shifts, since that is everyday work. It shows on the Activity page with the times before and after.
 - A manager without it can't enter approved time off or availability for themselves either. No manager, with or without it, can cut their own link to the Staff list (delete their own entry or sign in), since that would get around the rule.
 - Known gap: Eebra only knows an entry is a manager's own when it is linked to their login. A manager with an unlinked entry (or a second one in their name) is treated as deciding for someone else. Every step still shows on the Activity page. Owners should link managers who work shifts.
-- Marking your own shift on the roster (away, paid leave, extra hours agreed) is not limited, only recorded as their own.
 - Own items a manager can't decide are left out of their bell and Dashboard counts. The inbox marks them `ownerDecides`.
 
 ### Activity history
@@ -837,6 +838,8 @@ One DynamoDB table, keys `PK` and `SK`, plus index `gsi1` on `GSI1PK` and `GSI1S
 | Clock decision | `STORE#<storeId>` | `DECISION#<date>#<staffId>#<timeId>#<kind>` | `POST /stores/:storeId/times/.../decision`. `choice`, `reason`, `finishAt`, who and when, `about` (the times it was about). A changed answer is another item with `#<nn>` on the end and `number`. Never changed |
 | Clock correction | `STORE#<storeId>` | `CORRECT#<date>#<staffId>#<timeId>#<nn>` | `POST /stores/:storeId/times/.../corrections`. `number`, `at`, `byEmail`, `reason`, `before`, `after` (null: not worked). At most 20 a record, never changed |
 | Clock edit count | `STORE#<storeId>` | `TIMEEDIT#<staffId>` | `count`, moved by every correction and added record, so two managers can't save overlapping times at once |
+| Asking count | `STORE#<storeId>` | `ASK#<staffId>` | `version`, `day`, `sent`, `lastRequestSK`. Moved by every new time off request and availability change, so a double tap saves one, and a person can send 20 a day at most |
+| Invite count | `ORG#<orgId>` | `INVITECOUNT` | `day`, `total`, `addresses` (hashed), `version`. At most 30 invite emails a business a day and 5 to one address |
 
 A roster shift keeps a copy of the template's name, times and break taken at assign time, so editing a template never changes an existing roster. It can also hold two wage ticks, `extraHoursAgreed` and `noSchoolToday` (missing reads as false). A sick call is saved on the shift as `absence` `{ reason, note, paidLeave, recordedAt, recordedByEmail }`, and a replacement shift can carry `coversStaffId`, the person it covers for. Paid hours are calculated with `measureShift` on read.
 

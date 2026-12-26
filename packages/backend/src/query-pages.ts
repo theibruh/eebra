@@ -24,3 +24,19 @@ export async function queryUpTo<Item>(client: DynamoDBDocumentClient, input: Que
   } while (resumeKey && items.length < ceiling);
   return items;
 }
+
+// True when a partition already holds `ceiling` items under a prefix. Two people adding at once can end one past it,
+// which is fine for a limit that only stops a list growing without end.
+export async function holdsAtLeast(client: DynamoDBDocumentClient, tableName: string, partition: string, prefix: string, ceiling: number): Promise<boolean> {
+  const keys = await queryUpTo<{ SK: string }>(
+    client,
+    {
+      TableName: tableName,
+      KeyConditionExpression: "PK = :partition AND begins_with(SK, :prefix)",
+      ExpressionAttributeValues: { ":partition": partition, ":prefix": prefix },
+      ProjectionExpression: "SK",
+    },
+    ceiling,
+  );
+  return keys.length >= ceiling;
+}

@@ -312,7 +312,7 @@ export const HELP_GROUPS: HelpGroup[] = [
       {
         id: "manager-access",
         question: "What can a manager do?",
-        answer: ["Managers run the stores they're given: rosters, staff, requests and clock times.", "They can't add or change stores, or invite other managers.", "They can't approve their own time off or clock times, or unlock a week, unless the owner gives them admin access on the Managers page."],
+        answer: ["Managers run the stores they're given: rosters, staff, requests and clock times.", "They can't add or change stores, or invite other managers.", "They can't approve their own time off or clock times, set their own pay details, paid leave or usual shifts, change their own shift once the day has passed, or unlock a week, unless the owner gives them admin access on the Managers page."],
         also: "permission role admin",
       },
       {

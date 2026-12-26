@@ -1,16 +1,14 @@
 import { describeError } from "../safe-log";
+import { unknownKey } from "../route-helpers";
 import { Router, type Request, type Response, type NextFunction } from "express";
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient, GetCommand } from "@aws-sdk/lib-dynamodb";
 import {
   CognitoIdentityProviderClient,
-  AdminCreateUserCommand,
   AdminDeleteUserCommand,
   AdminGetUserCommand,
   UsernameExistsException,
   UserNotFoundException,
-  LimitExceededException,
-  TooManyRequestsException,
   UnsupportedUserStateException,
 } from "@aws-sdk/client-cognito-identity-provider";
 import { isRemovedStore } from "@eebra/core/store-removal";
@@ -27,9 +25,13 @@ import {
   isTransactionRefusal,
   LOGIN_NOT_DELETING,
   loginHoldOver,
-  INVITE_EMAIL_LIMIT_MESSAGE,
+  inviteLimitMessage,
+  INVITE_BUSY_MESSAGE,
+  InviteBusyError,
   refusedAt,
   INVITE_JUST_SENT_MESSAGE,
+  createCognitoLogin,
+  isInviteLimit,
   resendInvite,
 } from "../staff-logins";
 
@@ -202,6 +204,11 @@ managersRouter.post("/", async (req, res) => {
     return;
   }
   const fields = body as Record<string, unknown>;
+  const extra = unknownKey(fields, ["email", "storeIds"]);
+  if (extra !== null) {
+    res.status(400).json({ error: `Unknown field: ${extra}` });
+    return;
+  }
 
   const rawEmail = fields.email;
   const email = typeof rawEmail === "string" ? rawEmail.trim().toLowerCase() : "";
@@ -227,7 +234,11 @@ managersRouter.post("/", async (req, res) => {
   // An email that already signs in here as staff becomes a manager: same login and password,
   // their shift links stay, no email is sent, and the staff count goes down by one
   const existingLogin = await findLoginByEmail(email);
-  if (existingLogin !== null && existingLogin !== "noRecord") {
+  if (existingLogin === "noRecord") {
+    res.status(409).json({ error: `That email has an Eebra sign up that was never finished. Use a different email, or contact Eebra support at ${SUPPORT_EMAIL}` });
+    return;
+  }
+  if (existingLogin !== null) {
     if (existingLogin.orgId !== caller.orgId) {
       res.status(409).json({
         error: `That email already has an Eebra account with another business. Use a different email, or contact Eebra support at ${SUPPORT_EMAIL} if that's a problem`,
@@ -282,33 +293,23 @@ managersRouter.post("/", async (req, res) => {
   }
 
   // Cognito emails the temporary password itself
-  let cognitoSub: string | undefined;
+  let cognitoSub: string;
   try {
-    const created = await cognito.send(
-      new AdminCreateUserCommand({
-        UserPoolId: userPoolId,
-        Username: email,
-        UserAttributes: [
-          { Name: "email", Value: email },
-          { Name: "email_verified", Value: "true" },
-        ],
-        DesiredDeliveryMediums: ["EMAIL"],
-      }),
-    );
-    cognitoSub = created.User?.Attributes?.find((attribute) => attribute.Name === "sub")?.Value;
+    cognitoSub = await createCognitoLogin(caller.orgId, email);
   } catch (err) {
     if (err instanceof UsernameExistsException) {
       res.status(409).json({ error: "That email already has an Eebra account" });
       return;
     }
-    if (err instanceof LimitExceededException || err instanceof TooManyRequestsException) {
-      res.status(429).json({ error: INVITE_EMAIL_LIMIT_MESSAGE });
+    if (isInviteLimit(err)) {
+      res.status(429).json({ error: inviteLimitMessage(err) });
+      return;
+    }
+    if (err instanceof InviteBusyError) {
+      res.status(409).json({ error: INVITE_BUSY_MESSAGE });
       return;
     }
     throw err;
-  }
-  if (!cognitoSub) {
-    throw new Error("Cognito created the user without a sub");
   }
 
   const timestamp = new Date().toISOString();
@@ -334,7 +335,7 @@ managersRouter.post("/", async (req, res) => {
     ]);
   } catch (err) {
     // Undo the Cognito account so the email can be invited again
-    await cognito.send(new AdminDeleteUserCommand({ UserPoolId: userPoolId, Username: email })).catch((undoErr) => {
+    await deleteCognitoLogin(email, cognitoSub).catch((undoErr: unknown) => {
       console.error("Could not undo the Cognito user after a failed invite:", describeError(undoErr));
     });
     throw err;
@@ -477,8 +478,12 @@ managersRouter.post("/:userId/invite", async (req, res) => {
       res.status(409).json({ error: `${record.email} has already set their password and can sign in` });
       return;
     }
-    if (err instanceof LimitExceededException || err instanceof TooManyRequestsException) {
-      res.status(429).json({ error: INVITE_EMAIL_LIMIT_MESSAGE });
+    if (isInviteLimit(err)) {
+      res.status(429).json({ error: inviteLimitMessage(err) });
+      return;
+    }
+    if (err instanceof InviteBusyError) {
+      res.status(409).json({ error: INVITE_BUSY_MESSAGE });
       return;
     }
     throw err;

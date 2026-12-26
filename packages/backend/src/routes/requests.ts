@@ -1,6 +1,6 @@
 import { Router, type Request, type Response } from "express";
 import { DynamoDBClient, ConditionalCheckFailedException, TransactionCanceledException } from "@aws-sdk/client-dynamodb";
-import { DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import { DynamoDBDocumentClient, GetCommand, QueryCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { ulid } from "ulid";
 import type { StaffRecord } from "@eebra/core/types";
 import { addDays, isCalendarDate } from "@eebra/core/roster-week";
@@ -27,6 +27,7 @@ import { readBrowserToday } from "../browser-today";
 import { readLiveStore } from "../live-stores";
 import { queryAllPages } from "../query-pages";
 import { ID_PATTERN, readBody, readParam } from "../route-helpers";
+import { ASKED_TOO_MUCH_MESSAGE, ASK_CLASH_MESSAGE, askPut, askedTooMuch, isAskClash, readAskState, type AskState } from "../ask-guard";
 
 const requestDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 const requestTableName = process.env.EEBRA_TABLE_NAME!;
@@ -107,9 +108,15 @@ async function personsRequestsNear(storeId: string, staffId: string, draft: Requ
 }
 
 // Null when fine, otherwise the plain reason the request can't be saved
-async function findProblemWithOthers(storeId: string, staffId: string, draft: RequestDraft): Promise<string | null> {
-  const near = await personsRequestsNear(storeId, staffId, draft);
-  if (near.some((other) => isActiveStatus(other.status) && requestsOverlap(other, draft))) {
+async function findProblemWithOthers(storeId: string, staffId: string, draft: RequestDraft, asked: AskState): Promise<string | null> {
+  const [near, last] = await Promise.all([
+    personsRequestsNear(storeId, staffId, draft),
+    asked.lastRequestSK === null
+      ? null
+      : requestDocClient.send(new GetCommand({ TableName: requestTableName, Key: { PK: `STORE#${storeId}`, SK: asked.lastRequestSK }, ConsistentRead: true })),
+  ]);
+  const newest = last?.Item as StaffRequestRecord | undefined;
+  if ([...near.filter((other) => other.SK !== newest?.SK), ...(newest ? [newest] : [])].some((other) => isActiveStatus(other.status) && requestsOverlap(other, draft))) {
     return "There is already a request for some of those days";
   }
   return null;
@@ -123,18 +130,6 @@ async function countPending(storeId: string, staffId: string): Promise<number> {
     ExpressionAttributeValues: { ":person": `REQ#${storeId}#${staffId}` },
   });
   return all.filter((record) => record.status === "pending").length;
-}
-
-async function saveNewRequest(record: StaffRequestRecord): Promise<boolean> {
-  try {
-    await requestDocClient.send(
-      new PutCommand({ TableName: requestTableName, Item: record, ConditionExpression: "attribute_not_exists(PK)" }),
-    );
-    return true;
-  } catch (caught) {
-    if (caught instanceof ConditionalCheckFailedException) return false;
-    throw caught;
-  }
 }
 
 // ---------------------------------------------------------------- staff: their own requests
@@ -202,12 +197,17 @@ myRequestsRouter.post("/", async (req, res) => {
     readLiveStore(orgId, storeId),
     requestDocClient.send(new GetCommand({ TableName: requestTableName, Key: { PK: `STORE#${storeId}`, SK: `STAFF#${link.staffId}` } })),
   ]);
-  if (!store || !staffLookup.Item) {
+  if (!store || (staffLookup.Item as StaffRecord | undefined)?.userId !== userId) {
     res.status(404).json({ error: "You are not on that store's Staff list" });
     return;
   }
 
-  const problem = await findProblemWithOthers(storeId, link.staffId, draftReading.draft);
+  const asked = await readAskState(storeId, link.staffId);
+  if (askedTooMuch(asked)) {
+    res.status(429).json({ error: ASKED_TOO_MUCH_MESSAGE });
+    return;
+  }
+  const problem = await findProblemWithOthers(storeId, link.staffId, draftReading.draft, asked);
   if (problem) {
     res.status(409).json({ error: problem });
     return;
@@ -229,8 +229,14 @@ myRequestsRouter.post("/", async (req, res) => {
     byEmail: email,
     byManager: false,
   });
-  if (!(await saveNewRequest(record))) {
-    res.status(409).json({ error: "Try again" });
+  try {
+    await saveTogether([
+      { Put: { TableName: requestTableName, Item: record, ConditionExpression: "attribute_not_exists(PK)" } },
+      askPut(asked, record, { bySelf: true, requestSK: record.SK }),
+    ]);
+  } catch (caught) {
+    if (!isAskClash(caught)) throw caught;
+    res.status(409).json({ error: ASK_CLASH_MESSAGE });
     return;
   }
   res.status(201).json(toRequestView(record));
@@ -333,9 +339,11 @@ storeRequestsRouter.get("/", async (req, res) => {
   const recentFrom = addDays(today, -INBOX_HISTORY_DAYS);
   const shown = records
     .filter((record) => record.endDate >= recentFrom && (statusFilter === undefined || record.status === statusFilter))
-    .sort((left, right) => (left.startDate === right.startDate ? left.requestId.localeCompare(right.requestId) : left.startDate.localeCompare(right.startDate)))
-    .slice(0, INBOX_CEILING);
-  res.json({ requests: shown.map((record) => toRequestView(record, names.get(record.staffId) ?? "Removed person")) });
+    // Waiting ones first, so a long list never hides one that needs an answer
+    .sort((left, right) => Number(right.status === "pending") - Number(left.status === "pending") || left.startDate.localeCompare(right.startDate) || left.requestId.localeCompare(right.requestId));
+  const listed = shown.slice(0, INBOX_CEILING);
+  listed.sort((left, right) => left.startDate.localeCompare(right.startDate) || left.requestId.localeCompare(right.requestId));
+  res.json({ requests: listed.map((record) => toRequestView(record, names.get(record.staffId) ?? "Removed person")) });
 });
 
 // An owner or manager enters a request for someone (a phone call, a note on the fridge). It is approved straight away.
@@ -380,7 +388,8 @@ storeRequestsRouter.post("/", async (req, res) => {
     res.status(403).json(OWN_ITEM_REFUSAL);
     return;
   }
-  const problem = await findProblemWithOthers(storeId, staffId, draftReading.draft);
+  const asked = await readAskState(storeId, staffId);
+  const problem = await findProblemWithOthers(storeId, staffId, draftReading.draft, asked);
   if (problem) {
     res.status(409).json({ error: problem });
     return;
@@ -413,6 +422,7 @@ storeRequestsRouter.post("/", async (req, res) => {
   const person = { staffId, name: (staffLookup.Item as StaffRecord).fullName };
   const items: TransactItem[] = [
     { Put: { TableName: requestTableName, Item: record, ConditionExpression: "attribute_not_exists(PK)" } },
+    askPut(asked, record, { bySelf: false, requestSK: record.SK }),
     activityPut(req.auth!, store, activityOf.requestEntered(person, record, at), at, ruling),
     ...(ruling.usesAdminAccess ? [adminAccessCheck(req.auth!)] : []),
   ];
@@ -424,7 +434,7 @@ storeRequestsRouter.post("/", async (req, res) => {
       return;
     }
     if (caught instanceof TransactionCanceledException) {
-      res.status(409).json({ error: "Try again" });
+      res.status(409).json({ error: ASK_CLASH_MESSAGE });
       return;
     }
     throw caught;

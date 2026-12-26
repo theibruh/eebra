@@ -1,6 +1,6 @@
 import { Router, type Request, type Response } from "express";
 import { DynamoDBClient, ConditionalCheckFailedException, TransactionCanceledException } from "@aws-sdk/client-dynamodb";
-import { DynamoDBDocumentClient, GetCommand, PutCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import { DynamoDBDocumentClient, GetCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { ulid } from "ulid";
 import type { StaffRecord } from "@eebra/core/types";
 import { addDays, isCalendarDate } from "@eebra/core/roster-week";
@@ -19,6 +19,7 @@ import { readBrowserToday } from "../browser-today";
 import { readLiveStore } from "../live-stores";
 import { queryAllPages } from "../query-pages";
 import { ID_PATTERN, readBody, readParam } from "../route-helpers";
+import { ASKED_TOO_MUCH_MESSAGE, ASK_CLASH_MESSAGE, askPut, askedTooMuch, isAskClash, readAskState } from "../ask-guard";
 
 const availabilityDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 const availabilityTableName = process.env.EEBRA_TABLE_NAME!;
@@ -80,6 +81,7 @@ async function personsChanges(storeId: string, staffId: string): Promise<Availab
     TableName: availabilityTableName,
     KeyConditionExpression: "PK = :store AND begins_with(SK, :person)",
     ExpressionAttributeValues: { ":store": `STORE#${storeId}`, ":person": `AVAIL#${staffId}#` },
+    ConsistentRead: true,
   });
 }
 
@@ -93,18 +95,6 @@ async function findProblem(storeId: string, staffId: string, effectiveFrom: stri
     return "There is already availability starting on that day";
   }
   return null;
-}
-
-async function saveNew(record: AvailabilityRecord): Promise<boolean> {
-  try {
-    await availabilityDocClient.send(
-      new PutCommand({ TableName: availabilityTableName, Item: record, ConditionExpression: "attribute_not_exists(PK)" }),
-    );
-    return true;
-  } catch (caught) {
-    if (caught instanceof ConditionalCheckFailedException) return false;
-    throw caught;
-  }
 }
 
 // ---------------------------------------------------------------- staff: their own availability
@@ -164,8 +154,13 @@ myAvailabilityRouter.post("/", async (req, res) => {
     readLiveStore(orgId, storeId),
     availabilityDocClient.send(new GetCommand({ TableName: availabilityTableName, Key: { PK: `STORE#${storeId}`, SK: `STAFF#${link.staffId}` } })),
   ]);
-  if (!store || !staffLookup.Item) {
+  if (!store || (staffLookup.Item as StaffRecord | undefined)?.userId !== userId) {
     res.status(404).json({ error: "You are not on that store's Staff list" });
+    return;
+  }
+  const asked = await readAskState(storeId, link.staffId);
+  if (askedTooMuch(asked)) {
+    res.status(429).json({ error: ASKED_TOO_MUCH_MESSAGE });
     return;
   }
   const problem = await findProblem(storeId, link.staffId, draftReading.draft.effectiveFrom);
@@ -185,8 +180,14 @@ myAvailabilityRouter.post("/", async (req, res) => {
     byEmail: email,
     byManager: false,
   });
-  if (!(await saveNew(record))) {
-    res.status(409).json({ error: "Try again" });
+  try {
+    await saveTogether([
+      { Put: { TableName: availabilityTableName, Item: record, ConditionExpression: "attribute_not_exists(PK)" } },
+      askPut(asked, record, { bySelf: true }),
+    ]);
+  } catch (caught) {
+    if (!isAskClash(caught)) throw caught;
+    res.status(409).json({ error: ASK_CLASH_MESSAGE });
     return;
   }
   res.status(201).json(toAvailabilityView(record));
@@ -290,9 +291,11 @@ storeAvailabilityRouter.get("/", async (req, res) => {
       if (record.status === "approved") return record.effectiveFrom > today || inForce.get(record.staffId) === record.effectiveFrom;
       return record.updatedAt.slice(0, 10) >= closedFrom;
     })
-    .sort((left, right) => left.effectiveFrom.localeCompare(right.effectiveFrom) || left.availabilityId.localeCompare(right.availabilityId))
-    .slice(0, LIST_CEILING);
-  res.json({ changes: shown.map((record) => toAvailabilityView(record, names.get(record.staffId) ?? "Removed person")) });
+    // Waiting ones first, so a long list never hides one that needs an answer
+    .sort((left, right) => Number(right.status === "pending") - Number(left.status === "pending") || left.effectiveFrom.localeCompare(right.effectiveFrom) || left.availabilityId.localeCompare(right.availabilityId));
+  const listed = shown.slice(0, LIST_CEILING);
+  listed.sort((left, right) => left.effectiveFrom.localeCompare(right.effectiveFrom) || left.availabilityId.localeCompare(right.availabilityId));
+  res.json({ changes: listed.map((record) => toAvailabilityView(record, names.get(record.staffId) ?? "Removed person")) });
 });
 
 // An owner or manager sets someone's availability (a chat at the counter). It is approved straight away.
@@ -337,6 +340,7 @@ storeAvailabilityRouter.post("/", async (req, res) => {
     res.status(403).json(OWN_ITEM_REFUSAL);
     return;
   }
+  const asked = await readAskState(storeId, staffId);
   const problem = await findProblem(storeId, staffId, draftReading.draft.effectiveFrom);
   if (problem) {
     res.status(409).json({ error: problem });
@@ -369,6 +373,7 @@ storeAvailabilityRouter.post("/", async (req, res) => {
   const person = { staffId, name: (staffLookup.Item as StaffRecord).fullName };
   const items: TransactItem[] = [
     { Put: { TableName: availabilityTableName, Item: record, ConditionExpression: "attribute_not_exists(PK)" } },
+    askPut(asked, record, { bySelf: false }),
     activityPut(req.auth!, store, activityOf.availabilitySet(person, record.effectiveFrom, record.shortNotice, at), at, ruling),
     ...(ruling.usesAdminAccess ? [adminAccessCheck(req.auth!)] : []),
   ];
@@ -380,7 +385,7 @@ storeAvailabilityRouter.post("/", async (req, res) => {
       return;
     }
     if (caught instanceof TransactionCanceledException) {
-      res.status(409).json({ error: "Try again" });
+      res.status(409).json({ error: ASK_CLASH_MESSAGE });
       return;
     }
     throw caught;

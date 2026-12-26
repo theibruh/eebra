@@ -20,6 +20,7 @@ import { partTimeAgreedHoursMatter } from "@eebra/core/store-wage-settings";
 import { classificationLevels } from "@eebra/core/staff-wage-settings";
 import { EMPLOYMENT_TYPE_LABELS } from "../employment-labels";
 import { useOwnerStores } from "../hooks/use-owner-stores";
+import { ownerDecidesFor } from "../own-items";
 import { usePageTip } from "../hooks/use-first-tip";
 import { FirstTimeTip } from "../components/FirstTimeTip";
 import { EMPLOYMENT_TYPES, type EmploymentType } from "@eebra/core/types";
@@ -34,7 +35,6 @@ import {
   removeStaffMember,
   updateStaffMember,
   type ShiftTemplateView,
-  type StaffDetails,
   type StaffView,
 } from "../api-client";
 import { FormField } from "../components/FormField";
@@ -370,7 +370,7 @@ export function StaffPage() {
       setFormProblem("Give the staff member a name.");
       return;
     }
-    if (draft.dateOfBirth === "") {
+    if (draft.dateOfBirth === "" && !ownerSetsPay) {
       setFormProblem("Date of birth is needed to work out their pay rate.");
       return;
     }
@@ -385,13 +385,13 @@ export function StaffPage() {
       }
     }
 
-    if (draft.employmentType === "") {
+    if (draft.employmentType === "" && !ownerSetsPay) {
       setFormProblem("Choose whether they are casual, part time or full time.");
       return;
     }
 
     const storeAward = chosenStore?.awardCode ?? null;
-    const payProblem = findPayProblem(payDraft, storeAward, chosenStore?.weekStartDay ?? 1, draft.employmentType);
+    const payProblem = ownerSetsPay ? null : findPayProblem(payDraft, storeAward, chosenStore?.weekStartDay ?? 1, draft.employmentType);
     const today = new Date().toISOString().slice(0, 10);
     if (payProblem) {
       setFormProblem(payProblem);
@@ -400,15 +400,23 @@ export function StaffPage() {
     const savedRow =
       formTarget.kind === "editing" ? (staffRows.find((row) => row.staffId === formTarget.staffId) ?? null) : null;
 
-    const details: StaffDetails = {
+    const openDetails = {
       fullName: cleanName,
-      dateOfBirth: draft.dateOfBirth,
       positionTitle: textOrNull(draft.positionTitle),
       maxWeeklyHours: hoursValue,
-      employmentType: draft.employmentType,
       contactEmail: textOrNull(draft.contactEmail),
       contactPhone: textOrNull(draft.contactPhone),
     };
+
+    // What pay is worked out from. Left out for a manager's own entry, since the owner sets it.
+    const payDetails =
+      ownerSetsPay || draft.employmentType === ""
+        ? {}
+        : {
+            dateOfBirth: draft.dateOfBirth,
+            employmentType: draft.employmentType,
+            ...payChanges(payDraft, savedRow, storeAward, draft.employmentType, draft.dateOfBirth, today),
+          };
 
     const target = formTarget;
     setSaving(true);
@@ -416,15 +424,17 @@ export function StaffPage() {
     try {
       if (formTarget.kind === "editing") {
         const changed = await updateStaffMember(selectedStoreId, formTarget.staffId, {
-          ...details,
-          ...payChanges(payDraft, savedRow, storeAward, draft.employmentType, draft.dateOfBirth, today),
+          ...openDetails,
+          ...payDetails,
         });
         setStaffRows((current) =>
           sortByFullName(current.map((row) => (row.staffId === changed.staffId ? changed : row))),
         );
-      } else if (formTarget.kind === "adding") {
+      } else if (formTarget.kind === "adding" && draft.employmentType !== "") {
         const made = await createStaffMember(selectedStoreId, {
-          ...details,
+          ...openDetails,
+          dateOfBirth: draft.dateOfBirth,
+          employmentType: draft.employmentType,
           ...payChanges(payDraft, null, storeAward, draft.employmentType, draft.dateOfBirth, today),
         });
         // Another store may be on screen by now, and its list must not show this person
@@ -465,6 +475,9 @@ export function StaffPage() {
   // Part timers with no agreed shifts stay listed until each one has some, so the notice can't be lost.
   // Every award needs them: agreed hours (Retail, Fast Food) or guaranteed hours (Restaurant, Hospitality).
   const missingAgreed = staffRows.filter((row) => row.employmentType === "partTime" && agreedMinutes(row) === 0);
+
+  // A manager editing their own entry, without admin access
+  const ownerSetsPay = formTarget.kind === "editing" && ownerDecidesFor(profile, selectedStoreId, formTarget.staffId);
 
   // The header line stays quiet while loading, so the page only says "Loading" once, in the body
   let subtitle = "";
@@ -620,6 +633,7 @@ export function StaffPage() {
               templates={templates}
               onSaved={replaceStaffRow}
               awardCode={chosenStore?.awardCode ?? null}
+              ownerDecides={(staffId) => ownerDecidesFor(profile, selectedStoreId, staffId)}
             />
           )}
 
@@ -635,6 +649,9 @@ export function StaffPage() {
                       {formProblem}
                     </p>
                   )}
+                  {ownerSetsPay && (
+                    <p className="fieldHint">This is you. The owner sets your date of birth, employment type and pay details. You can change the rest.</p>
+                  )}
                   <div className="staffFormGrid">
                     <FormField
                       fieldId="staffFullName"
@@ -644,6 +661,7 @@ export function StaffPage() {
                       autoFocus
                       onChange={(next) => setDraftField("fullName", next)}
                     />
+                    <fieldset className="staffPayBasics" disabled={ownerSetsPay}>
                     <FormField
                       fieldId="staffBirthDate"
                       label="Date of birth"
@@ -683,6 +701,7 @@ export function StaffPage() {
                             : "Decides casual loading and penalty rates. Their guaranteed hours are the shifts you give them on the Standing shifts tab. Extra rostered hours are paid at normal rates."}
                       </p>
                     </div>
+                    </fieldset>
                     <FormField
                       fieldId="staffPosition"
                       label="Position title (optional)"
@@ -721,7 +740,7 @@ export function StaffPage() {
                     storeId={selectedStoreId}
                     draft={payDraft}
                     onChange={setPayDraft}
-                    disabled={saving}
+                    disabled={saving || ownerSetsPay}
                     awardCode={chosenStore?.awardCode ?? null}
                     employmentType={draft.employmentType}
                     dateOfBirth={draft.dateOfBirth}

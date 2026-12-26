@@ -281,7 +281,7 @@ describe("attention", () => {
       assert.equal((await call("GET", `/attention?today=${value}`, { token })).status, 400, value);
     }
     assert.equal((await call("GET", `/attention?today=${today()}&today=${today()}`, { token })).status, 400, "a repeated date");
-    assert.equal((await call("GET", `/attention?today=${addDaysTo(today(), 1)}`, { token })).status, 200, "a day ahead is fine");
+    assert.equal((await call("GET", `/attention?today=${addDaysTo(new Date().toISOString().slice(0, 10), 1)}`, { token })).status, 200, "a day ahead is fine");
   });
 
   it("returns every store's staff and the shifts from three weeks back to the end of the week after next", async () => {

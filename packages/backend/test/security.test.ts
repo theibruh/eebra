@@ -183,37 +183,22 @@ describe("tenant isolation and roles", () => {
     assert.equal(unlock.status, 403);
   });
 
-  it("ignores any org or store id the client tries to send in a body", async () => {
-    const stored = await call("POST", "/stores", {
-      token: world.a.owner.token,
-      body: { name: "Sneaky", orgId: world.b.orgId, PK: `ORG#${world.b.orgId}`, SK: "STORE#X", storeId: world.storeB1, awardCode: "MA000004", jurisdiction: "NSW" },
-    });
-    assert.equal(stored.status, 201);
-    const record = dynamo.get(`ORG#${world.a.orgId}`, `STORE#${stored.body.storeId}`);
-    assert.ok(record, "saved in the caller's org");
-    assert.equal(record.orgId, world.a.orgId);
-    assert.notEqual(stored.body.storeId, world.storeB1);
-    assert.equal(dynamo.partition(`ORG#${world.b.orgId}`, "STORE#").length, 1);
-
-    const staff = await call("POST", `/stores/${world.storeA1}/staff`, {
-      token: world.a.owner.token,
-      body: {
-        fullName: "Eve",
-        dateOfBirth: "1990-01-01",
-        employmentType: "casual",
-        orgId: world.b.orgId,
-        storeId: world.storeB1,
-        userId: world.managerA1.userId,
-        role: "owner",
-        PK: `STORE#${world.storeB1}`,
-      },
-    });
-    assert.equal(staff.status, 201);
-    const saved = dynamo.get(`STORE#${world.storeA1}`, `STAFF#${staff.body.staffId}`)!;
-    assert.equal(saved.orgId, world.a.orgId);
-    assert.equal(saved.storeId, world.storeA1);
-    assert.equal(saved.userId, undefined);
-    assert.equal(saved.role, undefined);
+  it("refuses any org, store, login or role the client tries to send in a body, and saves nothing", async () => {
+    const before = JSON.stringify(dynamo.all());
+    const sneaky = { orgId: world.b.orgId, storeId: world.storeB1, userId: world.managerA1.userId, role: "owner", PK: `STORE#${world.storeB1}` };
+    const bodies: [string, Record<string, unknown>][] = [
+      ["/stores", { name: "Sneaky", awardCode: "MA000004", jurisdiction: "NSW" }],
+      [`/stores/${world.storeA1}/staff`, { fullName: "Eve", dateOfBirth: "1990-01-01", employmentType: "casual" }],
+      [`/stores/${world.storeA1}/shift-templates`, { name: "Late", startTime: "10:00", endTime: "18:00" }],
+      ["/managers", { email: "eve@example.com", storeIds: [world.storeA1] }],
+    ];
+    for (const [path, body] of bodies) {
+      for (const [key, value] of Object.entries(sneaky)) {
+        const reply = await call("POST", path, { token: world.a.owner.token, body: { ...body, [key]: value } });
+        assert.equal(reply.status, 400, `${path} ${key}: ${reply.text}`);
+      }
+    }
+    assert.equal(JSON.stringify(dynamo.all()), before);
   });
 
   it("does not leak that a store exists in another business when removing, restoring or deleting", async () => {
