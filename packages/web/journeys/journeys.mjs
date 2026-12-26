@@ -133,7 +133,7 @@ export const journeys = {
     await tablet.sees("Done");
     await tablet.click("Done");
     await punch(tablet, at, "12:30", "~Meal break");
-    await punch(tablet, at, "13:00", "~End meal break");
+    await punch(tablet, at, "13:01", "~End meal break");
     await punch(tablet, at, "17:40", "~End shift");
 
     step("the owner reads the clock times and approves the late finish");
