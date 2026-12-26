@@ -94,7 +94,7 @@ flowchart TB
   guard --> me["/me<br/>caller profile"]
   guard --> attention["/attention<br/>every store the caller can access:<br/>hours, staff, shifts from 3 weeks back<br/>to the week after next"]
   guard --> gate["requireStoreAccess<br/>owner or manager, store scope, store in caller org"]
-  guard --> staffGate["staff.ts own store check<br/>same rules, to be replaced by requireStoreAccess"]
+  guard --> staffGate["staff.ts, staff-access-routes.ts<br/>requireStoreAccess"]
   guard --> owners["ownersOnly"]
   guard --> managers["/managers<br/>owner only: invite, list, change stores, remove"]
   managers -- "AdminCreateUser, AdminGetUser, AdminDeleteUser" --> pool["Cognito user pool"]
@@ -147,7 +147,7 @@ flowchart TB
 
   authPages --> amplify["Amplify Auth<br/>Cognito sign in, sign up, tokens"]
   dashboard -. "collectAttention" .-> coreWeb["@eebra/core attention<br/>runs in the browser"]
-  dashboard --> client["api-client.ts<br/>callApi, one function per endpoint"]
+  dashboard --> client["api-client.ts, split by subject in src/api<br/>callApi, one function per endpoint"]
   storesPage --> client
   picker --> client
   staffPage --> client
