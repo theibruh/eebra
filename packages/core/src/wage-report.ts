@@ -16,11 +16,11 @@
 import type { WeekShiftCost } from "./awards/week-cost.ts";
 import { costClockedWeek, mealBreakExtraWords, recordPay, workedBreakOf, workedBreakWords, type ClockedShift, type ClockedWeekCost, type PayClockRecord, type PayDecision, type RecordPayStatus, type RosterTicks, type WorkedBreak } from "./clock-pay.ts";
 import { localMomentIn, type StoreTimeZone } from "./kiosk.ts";
-import { costRosterWeek, shiftKey, type PersonCost, type RosterCost, type RosterCostInput, type RosterCostShift } from "./roster-cost.ts";
+import { costRosterWeek, realPaidMinutes, shiftKey, type PersonCost, type RosterCost, type RosterCostInput, type RosterCostShift } from "./roster-cost.ts";
 import { addDays, isCalendarDate, isWithinWeek, weekStartFor } from "./roster-week.ts";
 import { rosterUsedWords, type RosterSource, type RosteredWeekInfo } from "./rostered-side.ts";
 import { isWorkedShift } from "./shift-absence.ts";
-import { formatClockTime, formatDuration, measureShift } from "./shift-math.ts";
+import { formatClockTime, formatDuration } from "./shift-math.ts";
 import { writeXlsx, type XlsxCell, type XlsxColumn } from "./xlsx.ts";
 
 // The longest range one report reads: a calendar month touches at most 6 roster weeks
@@ -73,6 +73,7 @@ export interface ReportWeek {
   // Edits since publishing that the rostered side leaves out
   changesNotCounted: number;
   rostered: RosterCost;
+  jurisdiction: ReportInput["store"]["jurisdiction"];
   // This week's roster shifts, worked or not, for the hours of people who can't be costed
   rosterShifts: RosterCostShift[];
   // Null when the week has no clock records (or the store has no state)
@@ -124,7 +125,7 @@ export function costReportWeeks(input: ReportInput): ReportWeek[] {
       rosterShifts.filter((shift) => isWorkedShift(shift) && !clockedDays.has(`${shift.staffId}|${shift.date}`)).map((shift) => shift.staffId),
     );
     const info = input.rosterWeeks?.find((week) => week.weekStart === weekStart);
-    return { weekStart, weekEnd, rosterSource: info?.source ?? "draft", changesNotCounted: info?.changesNotCounted ?? 0, today, rostered, rosterShifts, clocked, finished, waitingRecords, undecidedRecords, noClockIn };
+    return { weekStart, weekEnd, rosterSource: info?.source ?? "draft", changesNotCounted: info?.changesNotCounted ?? 0, today, rostered, jurisdiction: input.store.jurisdiction, rosterShifts, clocked, finished, waitingRecords, undecidedRecords, noClockIn };
   });
 }
 
@@ -177,12 +178,12 @@ function personSlice(cost: RosterCost, person: PersonCost & { status: "costed" }
 }
 
 // Paid hours of the worked shifts given, inside the range, for people Eebra can't cost
-function plainHours(shifts: readonly RosterCostShift[], staffId: string, range: ReportRange): number {
+function plainHours(shifts: readonly RosterCostShift[], staffId: string, range: ReportRange, jurisdiction: ReportWeek["jurisdiction"]): number {
   let minutes = 0;
   for (const shift of shifts) {
     if (shift.staffId !== staffId || shift.date < range.from || shift.date > range.to) continue;
     if (!isWorkedShift(shift)) continue;
-    minutes += measureShift(shift.startTime, shift.endTime, shift.unpaidBreakMinutes).paidMinutes;
+    minutes += realPaidMinutes(shift, jurisdiction);
   }
   return minutes / 60;
 }
@@ -284,7 +285,7 @@ export function summarisePeriod(weeks: readonly ReportWeek[], range: ReportRange
         if (person?.status === "costed") {
           slice = personSlice(cost, person, week.weekEnd, range);
         } else {
-          slice = { ...emptySlice(), hours: plainHours(shifts, staffId, range) };
+          slice = { ...emptySlice(), hours: plainHours(shifts, staffId, range, week.jurisdiction) };
           if (slice.hours > 0) {
             const target = entry(staffId);
             target.costed = false;
@@ -425,7 +426,7 @@ export function personLines(weeks: readonly ReportWeek[], input: Pick<ReportInpu
     } else {
       shifts.forEach((shift, index) => {
         if (shift.staffId !== staffId || !inRange(shift.date) || !isWorkedShift(shift)) return;
-        const hours = measureShift(shift.startTime, shift.endTime, shift.unpaidBreakMinutes).paidMinutes / 60;
+        const hours = realPaidMinutes(shift, week.jurisdiction) / 60;
         lines.push({ key: `${week.weekStart}|${index}`, date: shift.date, title: titleOf(shift, shift.date), source: sourceOf(shift.date, shift.startTime), hours, cents: null, why: [] });
       });
     }
@@ -689,7 +690,7 @@ export function payrollExport(weeks: readonly ReportWeek[], range: ReportRange):
         payType: "Hours worked (not costed)",
         percent: null,
         baseHourlyCents: null,
-        hours: measureShift(shift.startTime, shift.endTime, shift.unpaidBreakMinutes).paidMinutes / 60,
+        hours: realPaidMinutes(shift, week.jurisdiction) / 60,
         amountCents: null,
         estimateCents: null,
         note: `${shift.startTime} to ${shift.endTime}. Not costed: ${reasons.get(shift.staffId) || "Removed from the Staff list"}`,

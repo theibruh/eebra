@@ -5,7 +5,7 @@ import { localMomentIn, type StoreTimeZone } from "./kiosk.ts";
 import { costRosterWeek, type RosterCost, type RosterCostInput, type RosterCostShift } from "./roster-cost.ts";
 import { isWithinWeek } from "./roster-week.ts";
 import { isWorkedShift } from "./shift-absence.ts";
-import { formatClockTime, formatDuration, measureShift } from "./shift-math.ts";
+import { formatClockTime, formatDuration } from "./shift-math.ts";
 import type { MealBreakPenalty, WeekShiftCost } from "./awards/week-cost.ts";
 
 // Clocked times into pay: which part of each clock record is paid once a manager's decisions are applied, and
@@ -204,6 +204,7 @@ export interface ClockedProblem {
 export interface ClockedShift extends RosterCostShift {
   // The clock records it was made from
   timeIds: string[];
+  clockedPaidMinutes: number;
   // The rostered day the records belong to (the shift itself is dated by when it started)
   recordDate: string;
 }
@@ -338,6 +339,7 @@ export function clockedShifts(
       startTime: startLocal.time,
       endTime: endLocal.time,
       unpaidBreakMinutes: unpaid,
+      clockedPaidMinutes: spanMinutes - unpaid,
       timeIds: run.map((piece) => piece.record.timeId),
       recordDate: first.record.date,
       // What was really taken, so awards that pay extra for a late or missed meal break can cost it. The time between
@@ -358,18 +360,20 @@ export function clockedShifts(
       } else {
         problems.push({ staffId, date: first.record.date, kind: "rosterDayDiffers" });
       }
+      // Real minutes, not the clock face's: the shift itself is costed that way on the nights the clocks change
+      const rosteredPaid = Math.max(0, (Date.parse(rostered.endAt) - Date.parse(rostered.startAt)) / MINUTE - rostered.unpaidBreakMinutes);
       const ticks = rosterTicks.find((entry) => entry.staffId === staffId && entry.date === rostered.date && !entry.absence);
       if (ticks?.extraHoursAgreed) {
         shift.extraHoursAgreed = true;
         // What was agreed in writing is the rostered shift, never whatever was clocked
-        shift.agreedPaidMinutes = measureShift(rostered.startTime, rostered.endTime, rostered.unpaidBreakMinutes).paidMinutes;
+        shift.agreedPaidMinutes = rosteredPaid;
       }
       const planned = rostered.unpaidBreakMinutes;
       const offWork = (run.reduce((sum, piece) => sum + offWorkMillis(piece), 0) + awayMillis) / MINUTE;
       const worked = planned - Math.ceil(offWork);
       if (worked > 0 && runsOf.get(rosteredKey(first.record)) === 1) {
         const confirmed = run.some((piece) => decisions.some((made) => made.timeId === piece.record.timeId && made.kind === "noMealBreak"));
-        shift.workedBreak = { minutes: worked, plannedMinutes: planned, rosteredPaidMinutes: measureShift(rostered.startTime, rostered.endTime, planned).paidMinutes, confirmed };
+        shift.workedBreak = { minutes: worked, plannedMinutes: planned, rosteredPaidMinutes: rosteredPaid, confirmed };
       }
       if (ticks?.noSchoolToday) shift.noSchoolToday = true;
       if (ticks?.dayOffMoved) shift.dayOffMoved = true;
@@ -423,7 +427,12 @@ export function costClockedWeek(input: ClockedWeekInput): ClockedWeekCost {
   const recordState = new Map<string, "closed" | "stillIn">();
   // The rostered shift each open record is for, and the finished, paid parts to compare it with
   const openOn = new Map<string, NonNullable<PayClockRecord["rostered"]>>();
-  const finished = input.records.filter((record) => record.outAt && recordPay(record, input.decisions, input.nowMillis).status === "paid");
+  // A finish a manager set for a forgotten clock out counts like a clocked one. A part that pays nothing isn't one, so
+  // the roster still stands in.
+  const finished = input.records.flatMap((record) => {
+    const pay = recordPay(record, input.decisions, input.nowMillis);
+    return pay.status === "paid" && pay.paidMinutes > 0 ? [{ record, inAt: Date.parse(record.inAt), outAt: Date.parse(record.outAt ?? pay.paidEndAt!) }] : [];
+  });
   for (const record of input.records) {
     // One marked as not worked says nothing about the shift: they may still clock in for it today
     if (!record.rostered || record.notWorked) continue;
@@ -440,9 +449,9 @@ export function costClockedWeek(input: ClockedWeekInput): ClockedWeekCost {
     const open = openOn.get(`${shift.staffId}|${shift.date}`);
     if (!open) return false;
     return finished.some(
-      (part) =>
+      ({ record: part, inAt, outAt }) =>
         part.staffId === shift.staffId &&
-        (part.rostered?.startAt === open.startAt || ((!part.rostered || Date.parse(part.rostered.endAt) > Date.parse(open.startAt)) && Date.parse(part.inAt) < Date.parse(open.endAt) && Date.parse(part.outAt!) > Date.parse(open.startAt))),
+        (part.rostered?.startAt === open.startAt || ((!part.rostered || Date.parse(part.rostered.endAt) > Date.parse(open.startAt)) && inAt < Date.parse(open.endAt) && outAt > Date.parse(open.startAt))),
     );
   };
   const usesRoster = (shift: RosterCostShift) => {
@@ -547,7 +556,7 @@ export function workedBreakOf(week: ClockedWeekCost, timeId: string): WorkedBrea
   if (!shift?.workedBreak || !cost) return null;
   const { minutes, plannedMinutes, rosteredPaidMinutes, confirmed } = shift.workedBreak;
   const overtimeMinutes = Math.round(cost.workedBreakOvertimeHours * 60);
-  if (overtimeMinutes <= 0 && measureShift(shift.startTime, shift.endTime, shift.unpaidBreakMinutes).paidMinutes <= rosteredPaidMinutes) return null;
+  if (overtimeMinutes <= 0 && shift.clockedPaidMinutes <= rosteredPaidMinutes) return null;
   return { minutes, plannedMinutes, overtimeMinutes, confirmed };
 }
 
