@@ -191,6 +191,25 @@ async function lateBreakCents(store: StoreRecord, notes: readonly ClockNoteRecor
   return cents;
 }
 
+// Most waiting clock ins with no shift whose finish is looked up from each store at once
+const FINISH_LOOKUPS_PER_STORE = 40;
+
+// When people waiting for approval finished, by note id: the note was written at clock in, and "Approve these hours?"
+// can't be answered without knowing the hours. Corrections count. Someone still in, or past the ceiling, is left out.
+async function finishesFor(store: StoreRecord, notes: readonly ClockNoteRecord[]): Promise<Map<string, string>> {
+  const asking = notes
+    .filter((note) => note.kind === "unrostered" && note.needsDecision && !note.resolvedAt && note.timeSK)
+    .sort((left, right) => right.createdAt.localeCompare(left.createdAt))
+    .slice(0, FINISH_LOOKUPS_PER_STORE);
+  const found = await Promise.all(asking.map((note) => readClockEntry(store.storeId, store.orgId, note.timeSK!)));
+  const finishes = new Map<string, string>();
+  asking.forEach((note, index) => {
+    const outAt = found[index] ? timesOf(found[index]).outAt : null;
+    if (outAt) finishes.set(note.noteId, outAt);
+  });
+  return finishes;
+}
+
 // What a closed note says: the answer, whether it was changed, and whether the times were corrected since
 function resolvedWords(note: ClockNoteRecord): string {
   if (note.kind === "lateMealBreak") return note.correctedAt ? "Times corrected" : "Paid hours changed";
@@ -245,7 +264,7 @@ inboxRouter.get("/", async (req, res) => {
     stores.map(async (store) => {
       const open = await readOpenRecords(store.storeId, nowIso);
       const { notes, waitingCount } = await readStoreNotes(store.storeId, caller);
-      const extras = await lateBreakCents(store, notes);
+      const [extras, finishes] = await Promise.all([lateBreakCents(store, notes), finishesFor(store, notes)]);
       const live = open.flatMap((record) => {
         const past = overstayNow(record, now);
         if (past === null || !record.rostered) return [];
@@ -262,7 +281,7 @@ inboxRouter.get("/", async (req, res) => {
           },
         ];
       });
-      return { notes: notes.map((note) => noteView(note, store.name, caller, extras.get(note.noteId) ?? null)), live, waitingCount };
+      return { notes: notes.map((note) => noteView({ ...note, outAt: finishes.get(note.noteId) ?? note.outAt }, store.name, caller, extras.get(note.noteId) ?? null)), live, waitingCount };
     }),
   );
   const notes = perStore.flatMap((part) => part.notes).sort((left, right) => right.createdAt.localeCompare(left.createdAt) || right.noteId.localeCompare(left.noteId));
