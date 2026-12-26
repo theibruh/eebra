@@ -522,7 +522,10 @@ export function RosterPage() {
       absence: {
         reason: box.reason,
         note: note.length > 0 ? note : null,
-        paidLeave: canBePaidLeave(member, box.reason, ownPay(member)) && box.paidLeave,
+        // A manager keeps the paid leave the owner gave them when they only fix the reason or note
+        paidLeave: ownPay(member)
+          ? box.reason !== "noShow" && shift.absence?.paidLeave === true
+          : canBePaidLeave(member, box.reason, false) && box.paidLeave,
       },
     });
     if (saved) setAbsenceBox((current) => (current && current.cell === box.cell ? { ...current, editing: false } : current));

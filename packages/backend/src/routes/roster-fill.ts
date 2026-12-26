@@ -24,6 +24,7 @@ import {
   isTransactionClash,
   queryEvery,
   toShiftView,
+  storeToday,
   checkWeekStart,
   readWeekAndAround,
 } from "./roster-store";
@@ -132,7 +133,8 @@ rosterFillRouter.post("/:weekStart/fill", async (req, res) => {
   const templates = new Map(templateItems.map((template) => [template.templateId, template]));
   const planInput = {
     weekStart,
-    today: todayReading.today,
+    // The browser's day can be one behind, so a day that has passed at the store is never filled
+    today: storeToday(store) > todayReading.today ? storeToday(store) : todayReading.today,
     awardCode: store.awardCode ?? null,
     openingHours: store.openingHours ?? null,
     people: staffItems.map((member) => {

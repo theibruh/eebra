@@ -132,6 +132,13 @@ describe("a manager's own hours", () => {
       assert.equal(reply.body.ownerDecides, true, way);
     }
     assert.equal(JSON.stringify(dynamo.all()), before);
+    // Leave the owner made paid can't be made longer, but its reason can be put right and it stays paid
+    const paid = putShift(mia, NEXT, { absence: { reason: "sick", paidLeave: true, note: null, recordedAt: stamp, recordedByEmail: org.owner.email } });
+    const stretched = await call("PATCH", `${shiftPath(mia, NEXT)}/details`, { token: manager.token, body: { updatedAt: paid, times: longer } });
+    assert.equal(stretched.status, 403, stretched.text);
+    const reason = await call("PATCH", shiftPath(mia, NEXT), { token: manager.token, body: { updatedAt: paid, absence: { reason: "other", paidLeave: true, note: "Moved" } } });
+    assert.equal(reason.status, 200, reason.text);
+    putShift(mia, NEXT);
     // Someone has to roster the manager, and a sick manager has to be able to find cover
     const away = await call("PATCH", shiftPath(mia, NEXT), { token: manager.token, body: { updatedAt: stamp, absence: { reason: "sick", paidLeave: false, note: null } } });
     assert.equal(away.status, 200, away.text);

@@ -47,6 +47,6 @@ test("every route of the API is in the table the security sweeps use", () => {
 });
 
 test("every router behind a sign in has the check in front of it, and only the kiosk's own and /health don't", () => {
-  const open = [...source("app.ts").matchAll(/eebraApp\.use\("([^"]+)",\s*([^)]+)\)/g)].filter(([, , handlers]) => !handlers!.trim().startsWith("authGuard")).map(([, path]) => path);
+  const open = [...source("app.ts").matchAll(/eebraApp\.use\("([^"]+)",\s*([^)]+)\)/g)].filter(([, , handlers]) => handlers!.includes("Router") && !handlers!.trim().startsWith("authGuard")).map(([, path]) => path);
   assert.deepEqual(open, ["/health", "/kiosk"]);
 });

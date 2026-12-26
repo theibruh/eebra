@@ -21,7 +21,7 @@ import {
   removeStaffAccess,
   INVITE_JUST_SENT_MESSAGE,
   resendInvite,
-  INVITE_EMAIL_LIMIT_MESSAGE,
+  inviteLimitMessage,
   INVITE_BUSY_MESSAGE,
   InviteBusyError,
   staffLinkUpdate,
@@ -134,7 +134,7 @@ staffAccessRouter.post("/:staffId/access", async (req, res) => {
           return;
         }
         if (isInviteLimit(err)) {
-          res.status(429).json({ error: INVITE_EMAIL_LIMIT_MESSAGE });
+          res.status(429).json({ error: inviteLimitMessage(err) });
           return;
         }
         if (err instanceof InviteBusyError) {
@@ -209,7 +209,7 @@ staffAccessRouter.post("/:staffId/access", async (req, res) => {
           return;
         }
         if (isInviteLimit(err)) {
-          res.status(429).json({ error: INVITE_EMAIL_LIMIT_MESSAGE });
+          res.status(429).json({ error: inviteLimitMessage(err) });
           return;
         }
         if (err instanceof InviteBusyError) {

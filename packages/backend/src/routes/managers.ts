@@ -24,7 +24,7 @@ import {
   isTransactionRefusal,
   LOGIN_NOT_DELETING,
   loginHoldOver,
-  INVITE_EMAIL_LIMIT_MESSAGE,
+  inviteLimitMessage,
   INVITE_BUSY_MESSAGE,
   InviteBusyError,
   refusedAt,
@@ -301,7 +301,7 @@ managersRouter.post("/", async (req, res) => {
       return;
     }
     if (isInviteLimit(err)) {
-      res.status(429).json({ error: INVITE_EMAIL_LIMIT_MESSAGE });
+      res.status(429).json({ error: inviteLimitMessage(err) });
       return;
     }
     if (err instanceof InviteBusyError) {
@@ -478,7 +478,7 @@ managersRouter.post("/:userId/invite", async (req, res) => {
       return;
     }
     if (isInviteLimit(err)) {
-      res.status(429).json({ error: INVITE_EMAIL_LIMIT_MESSAGE });
+      res.status(429).json({ error: inviteLimitMessage(err) });
       return;
     }
     if (err instanceof InviteBusyError) {

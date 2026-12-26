@@ -9,7 +9,7 @@ import { localMomentIn, utcFromLocal, type StoreTimeZone } from "./kiosk.ts";
 import { addDays, isCalendarDate } from "./roster-week.ts";
 import type { BreakLengths } from "./kiosk-countdown.ts";
 import { mealBreakNeededFor } from "./roster-rules.ts";
-import { formatDuration, isClockTime } from "./shift-math.ts";
+import { isClockTime } from "./shift-math.ts";
 import { readReason } from "./staff-requests.ts";
 
 // Correcting clock times. What the kiosk saved is never changed (Fair Work Regulations r.3.44: an error is corrected

@@ -147,13 +147,15 @@ export async function createCognitoLogin(orgId: string, email: string): Promise<
 }
 
 // The default Cognito sender allows about 50 emails a day until SES is set up
-export const INVITE_EMAIL_LIMIT_MESSAGE = `Eebra has sent as many invite emails as it can for now. Try again in a day, or contact Eebra support at ${SUPPORT_EMAIL}`;
+const INVITE_EMAIL_LIMIT_MESSAGE = `Eebra has sent as many invite emails as it can for now. Try again in a day, or contact Eebra support at ${SUPPORT_EMAIL}`;
 
 // Invites go to any address a manager types, so INVITES_PER_DAY and INVITES_PER_ADDRESS_PER_DAY limit them, even when a
 // person is removed and invited again each time.
 const INVITE_CLAIM_ATTEMPTS = 8;
 
+// Its message is for the person sending the invite
 export class InviteLimitError extends Error {}
+const ADDRESS_LIMIT_MESSAGE = "That email has been sent as many invites as it can get in a day. Ask them to check their junk mail, or try again in a day";
 // Many invites at the same moment, so this one was never counted or sent
 export class InviteBusyError extends Error {}
 export const INVITE_BUSY_MESSAGE = "A lot of invites are going out at once. Nothing was sent to this one. Try it again";
@@ -161,6 +163,10 @@ export const INVITE_BUSY_MESSAGE = "A lot of invites are going out at once. Noth
 // Eebra's own daily limit, or Cognito's
 export function isInviteLimit(err: unknown): boolean {
   return err instanceof InviteLimitError || err instanceof LimitExceededException || err instanceof TooManyRequestsException;
+}
+
+export function inviteLimitMessage(err: unknown): string {
+  return err instanceof InviteLimitError ? err.message : INVITE_EMAIL_LIMIT_MESSAGE;
 }
 
 interface InviteCount {
@@ -182,7 +188,8 @@ async function claimInviteEmail(orgId: string, email: string): Promise<void> {
     const saved = lookup.Item as InviteCount | undefined;
     const today: Pick<InviteCount, "total" | "addresses"> = saved?.day === day ? saved : { total: 0, addresses: {} };
     const toAddress = today.addresses[address] ?? 0;
-    if (today.total >= INVITES_PER_DAY || toAddress >= INVITES_PER_ADDRESS_PER_DAY) throw new InviteLimitError("Too many invites today");
+    if (today.total >= INVITES_PER_DAY) throw new InviteLimitError(INVITE_EMAIL_LIMIT_MESSAGE);
+    if (toAddress >= INVITES_PER_ADDRESS_PER_DAY) throw new InviteLimitError(ADDRESS_LIMIT_MESSAGE);
     const next: InviteCount = { day, total: today.total + 1, addresses: { ...today.addresses, [address]: toAddress + 1 }, version: (saved?.version ?? 0) + 1 };
     try {
       await loginDocClient.send(

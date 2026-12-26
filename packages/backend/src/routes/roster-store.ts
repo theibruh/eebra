@@ -6,6 +6,7 @@ import { DynamoDBDocumentClient, QueryCommand, type QueryCommandInput } from "@a
 import type { RosterRecord, RosterShiftRecord } from "@eebra/core/types";
 import { measureShift } from "@eebra/core/shift-math";
 import { WEEKDAY_NAMES, addDays, isCalendarDate, isoWeekday } from "@eebra/core/roster-week";
+import { localMomentIn, storeTimeZone } from "@eebra/core/kiosk";
 import { readGatedStore } from "../middleware/store-gate";
 
 // What every roster route shares: the keys, the refusals, and reading a week.
@@ -127,6 +128,12 @@ export function toShiftView(record: RosterShiftRecord) {
     coversStaffId: record.coversStaffId ?? null,
     updatedAt: record.updatedAt,
   };
+}
+
+// A store with no state set yet goes by UTC, which is behind Australia, so today is never read as passed
+export function storeToday(store: Parameters<typeof storeTimeZone>[0]): string {
+  const zone = storeTimeZone(store);
+  return zone ? localMomentIn(zone, Date.now()).date : new Date().toISOString().slice(0, 10);
 }
 
 // Plain Request types a param as string or string[], so keep only a real string

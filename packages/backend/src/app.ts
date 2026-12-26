@@ -37,6 +37,8 @@ eebraApp.use((_req, res, next) => {
   res.set({ "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
   next();
 });
+// A store of 1,000 people has a longer list of payroll names than the usual 100 KB
+eebraApp.use("/stores/:storeId/payroll-match", express.json({ limit: "300kb" }));
 eebraApp.use(express.json());
 
 eebraApp.use("/health", healthRouter);

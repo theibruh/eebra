@@ -134,7 +134,9 @@ export function AbsenceBox({
             {member.employmentType === "casual"
               ? "Casuals aren't paid for shifts they don't work."
               : ownerDecides && box.reason !== "noShow"
-                ? "Saved without paid leave for now. The owner decides whether yours is paid."
+                ? shift.absence?.paidLeave
+                  ? "The owner made this paid leave. It stays paid."
+                  : "Saved without paid leave for now. The owner decides whether yours is paid."
                 : "A shift they didn't turn up for isn't paid."}
           </p>
         )}
