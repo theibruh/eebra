@@ -321,6 +321,7 @@ export function storeRecordsSheets(start: StoreRecordsStart, days: readonly Stor
       now?.absence ? ABSENCE_REASON_LABELS[now.absence.reason] : null,
       clean([
         change,
+        shift.staffNote && `Note for them: ${shift.staffNote}`,
         now?.absence && now.absence.paidLeave && "Paid leave",
         now?.absence?.note,
         now?.absence && `Recorded by ${now.absence.recordedByEmail}, ${moment(now.absence.recordedAt)}`,
@@ -336,7 +337,7 @@ export function storeRecordsSheets(start: StoreRecordsStart, days: readonly Stor
       ? [...published].map((shift) => {
           const now = draftByCell.get(`${shift.date}|${shift.staffId}`);
           draftByCell.delete(`${shift.date}|${shift.staffId}`);
-          const same = now && now.startTime === shift.startTime && now.endTime === shift.endTime && sameBreaks(now, shift) && now.templateName === shift.templateName;
+          const same = now && now.startTime === shift.startTime && now.endTime === shift.endTime && sameBreaks(now, shift) && now.templateName === shift.templateName && (now.staffNote ?? null) === (shift.staffNote ?? null);
           return { shift, cells: row(shift, now, status, !now ? "Taken off since, not published yet" : !same && `Changed since to ${shiftWords(now)}, not published yet`) };
         })
       : [];

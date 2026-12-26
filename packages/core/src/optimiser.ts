@@ -43,7 +43,7 @@ export interface OptimiserPerson extends RosterCostPerson {
 
 // A shift in the week being optimised
 export interface OptimiserShift extends RosterCostShift {
-  // Null only for an odd record without one; such a shift is never moved
+  // Null for a shift made or changed by hand, which is never moved
   templateId: string | null;
   // Set on a shift covering someone's sick call
   coversStaffId?: string | null;

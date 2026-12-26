@@ -1,5 +1,6 @@
 // Standing shifts: each person's usual week, and the plan for copying it into a roster week.
 // Pure, so the fill route and the browser use the same rules, and it is unit tested.
+import type { PlannedBreak } from "./shift-breaks.ts";
 import { WEEKDAY_KEYS, type OpeningHours, type StandingShifts, type WeekdayKey } from "./types.ts";
 import type { AwardCode } from "./awards/award-types.ts";
 import { addDays, isoWeekday, weekDates } from "./roster-week.ts";
@@ -65,13 +66,26 @@ export type FillSkipReason =
   | "wasCover"
   | "leftStaff";
 
-export interface PlannedShift {
+interface PlannedCell {
   date: string;
   staffId: string;
-  templateId: string;
+  // Null for a shift made or changed by hand
+  templateId: string | null;
 }
 
-export interface SkippedShift extends PlannedShift {
+// What goes into the box
+export interface FillShift extends StandingTemplateTimes {
+  unpaidBreakMinutes: number;
+  breaks?: PlannedBreak[] | null;
+}
+
+export interface PlannedShift extends PlannedCell {
+  shift: FillShift;
+  // Only on a shift copied as it was. Otherwise the name is the saved shift's.
+  templateName?: string;
+}
+
+export interface SkippedShift extends PlannedCell {
   reason: FillSkipReason;
   // More about it in plain words: the hours they would reach, or the roster rule
   detail?: string;
@@ -90,7 +104,7 @@ export interface StandingFillInput {
   openingHours: OpeningHours | null;
   people: readonly StandingFillPerson[];
   // Templates that still exist in the store
-  templates: ReadonlyMap<string, StandingTemplateTimes & { unpaidBreakMinutes: number }>;
+  templates: ReadonlyMap<string, FillShift>;
   // Every shift from three weeks before the week to the end of the week after it, sick calls included. The week's own
   // fill their cells; all of them count for the roster rules.
   shifts: readonly PlacementShift[];
@@ -110,6 +124,24 @@ export interface StandingTemplateTimes {
 // person's days go in date order and every shift added counts for the next one, so someone whose usual week is too
 // long gets the days that fit and the last ones are skipped.
 export function planStandingFill(input: StandingFillInput): { add: PlannedShift[]; skipped: SkippedShift[] } {
+  const patterns = new Map(input.people.map((person) => [person.staffId, normalizeStandingShifts(person.standingShifts)]));
+  return planFill(input, (staffId, weekdayKey) => {
+    const templateId = patterns.get(staffId)![weekdayKey];
+    return templateId === null ? null : { templateId, shift: input.templates.get(templateId) };
+  });
+}
+
+// What a fill wants in one box. No shift when its saved shift was deleted.
+interface FillWish {
+  templateId: string | null;
+  shift: FillShift | undefined;
+  templateName?: string;
+}
+
+function planFill(
+  input: Omit<StandingFillInput, "people"> & { people: readonly PlacementPerson[] },
+  wishFor: (staffId: string, weekdayKey: WeekdayKey) => FillWish | null,
+): { add: PlannedShift[]; skipped: SkippedShift[] } {
   const add: PlannedShift[] = [];
   const skipped: SkippedShift[] = [];
   const days = weekDates(input.weekStart);
@@ -127,15 +159,14 @@ export function planStandingFill(input: StandingFillInput): { add: PlannedShift[
   }
 
   for (const person of input.people) {
-    const pattern = normalizeStandingShifts(person.standingShifts);
     let own = shiftsByPerson.get(person.staffId) ?? [];
     // Worked out only when a shift gets as far as the award rules
     let rules: PersonRules | null = null;
     for (const date of days) {
       const weekdayKey = weekdayKeyOf(date);
-      const templateId = pattern[weekdayKey];
-      if (templateId === null) continue;
-      const planned = { date, staffId: person.staffId, templateId };
+      const wish = wishFor(person.staffId, weekdayKey);
+      if (wish === null) continue;
+      const planned = { date, staffId: person.staffId, templateId: wish.templateId };
       const skip = (reason: FillSkipReason, detail?: string) => skipped.push(detail === undefined ? { ...planned, reason } : { ...planned, reason, detail });
 
       if (date < input.today) {
@@ -155,7 +186,7 @@ export function planStandingFill(input: StandingFillInput): { add: PlannedShift[
         skip("today");
         continue;
       }
-      const template = input.templates.get(templateId);
+      const template = wish.shift;
       if (!template) {
         skip("templateRemoved");
         continue;
@@ -183,7 +214,7 @@ export function planStandingFill(input: StandingFillInput): { add: PlannedShift[
         skip("rosterRule", added.mustFix);
         continue;
       }
-      add.push(planned);
+      add.push({ ...planned, shift: template, ...(wish.templateName === undefined ? {} : { templateName: wish.templateName }) });
       own = withIt;
       rules = rulesAfter;
     }
@@ -195,22 +226,24 @@ export function planStandingFill(input: StandingFillInput): { add: PlannedShift[
 export const FILL_SOURCES = ["standing", "lastWeek"] as const;
 export type FillSource = (typeof FILL_SOURCES)[number];
 
-export interface LastWeekShift {
+export interface LastWeekShift extends FillShift {
   staffId: string;
   date: string;
-  templateId: string;
+  templateId: string | null;
+  templateName: string;
   // On a cover shift, the person it was for
   coversStaffId?: string | null;
 }
 
 // Copies the week before into this one, on the same weekdays and by the same rules as a fill from standing shifts.
-// Someone who called in sick keeps their shift, and the person who covered for them doesn't get it again. The shifts
-// are copied by template, so one whose times were changed since goes in with today's times.
+// Someone who called in sick keeps their shift, and the person who covered for them doesn't get it again. A saved
+// shift goes in as it is on the Shifts page today, so new times there are used. One made or changed by hand goes in
+// exactly as it was, breaks and all. Notes for staff stay behind: "Bring the keys" was for that day.
 export function planLastWeekCopy(
   input: Omit<StandingFillInput, "people"> & { people: readonly PlacementPerson[]; lastWeek: readonly LastWeekShift[] },
 ): { add: PlannedShift[]; skipped: SkippedShift[] } {
   const firstDay = addDays(input.weekStart, -7);
-  const patterns = new Map(input.people.map((person) => [person.staffId, emptyStandingShifts()]));
+  const patterns = new Map(input.people.map((person) => [person.staffId, new Map<WeekdayKey, LastWeekShift>()]));
   const setAside: SkippedShift[] = [];
   const taken = new Set(input.shifts.map((shift) => `${shift.date}|${shift.staffId}`));
   for (const shift of input.lastWeek) {
@@ -218,12 +251,18 @@ export function planLastWeekCopy(
     const pattern = patterns.get(shift.staffId);
     const date = addDays(shift.date, 7);
     if (pattern && !shift.coversStaffId) {
-      pattern[weekdayKeyOf(shift.date)] = shift.templateId;
+      pattern.set(weekdayKeyOf(shift.date), shift);
     } else if (date > input.today && !taken.has(`${date}|${shift.staffId}`)) {
       setAside.push({ date, staffId: shift.staffId, templateId: shift.templateId, reason: pattern ? "wasCover" : "leftStaff" });
     }
   }
-  const plan = planStandingFill({ ...input, people: input.people.map((person) => ({ ...person, standingShifts: patterns.get(person.staffId) })) });
+  const plan = planFill(input, (staffId, weekdayKey) => {
+    const was = patterns.get(staffId)?.get(weekdayKey);
+    if (!was) return null;
+    if (was.templateId !== null) return { templateId: was.templateId, shift: input.templates.get(was.templateId) };
+    const { startTime, endTime, unpaidBreakMinutes, breaks } = was;
+    return { templateId: null, templateName: was.templateName, shift: { startTime, endTime, unpaidBreakMinutes, breaks } };
+  });
   return { add: plan.add, skipped: [...plan.skipped, ...setAside] };
 }
 

@@ -547,6 +547,7 @@ kioskRouter.post("/status", async (req, res) => {
           templateName: matched.templateName,
           unpaidBreakMinutes: matched.unpaidBreakMinutes,
           breaks: matched.breaks ?? null,
+          staffNote: matched.staffNote ?? null,
           // The real moments, so the kiosk can draw the shift against the time worked
           startAt: matched.startAt,
           endAt: matched.endAt,

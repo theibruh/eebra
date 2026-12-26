@@ -74,6 +74,7 @@ function toMyShift(shift: PublishedShift) {
     endTime: shift.endTime,
     unpaidBreakMinutes: shift.unpaidBreakMinutes,
     breaks: shift.breaks ?? null,
+    staffNote: shift.staffNote ?? null,
     paidMinutes: span.paidMinutes,
     crossesMidnight: span.crossesMidnight,
     period: span.period,

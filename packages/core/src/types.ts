@@ -254,6 +254,8 @@ export interface PublishedShift {
   unpaidBreakMinutes: number;
   // Missing on records saved before breaks had kinds and times
   breaks?: PlannedBreak[] | null;
+  // A short note from the manager that the person sees. Missing when there is none.
+  staffNote?: string | null;
 }
 
 // Saved on the week header each time it is published
@@ -304,7 +306,8 @@ export interface RosterShiftRecord {
   date: string;
   staffId: string;
   // Reference only. The fields below are a copy taken at assign time, so later template edits never change this shift.
-  templateId: string;
+  // Null for a shift made or changed by hand (one-off-shift.ts).
+  templateId: string | null;
   templateName: string;
   startTime: string;
   endTime: string;
@@ -312,6 +315,8 @@ export interface RosterShiftRecord {
   unpaidBreakMinutes: number;
   // Missing on records saved before breaks had kinds and times
   breaks?: PlannedBreak[];
+  // A short note from the manager that the person sees. Missing when there is none.
+  staffNote?: string;
   // Ticks used by the wage estimate, missing means false. A new assign writes a fresh record, so they clear.
   // Part time: the hours past this day's agreed shift were agreed in writing.
   extraHoursAgreed?: boolean;

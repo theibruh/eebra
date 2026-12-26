@@ -248,6 +248,8 @@ export interface RosteredCandidate {
   endTime: string;
   unpaidBreakMinutes: number;
   breaks?: PlannedBreak[];
+  // The manager's note, shown on the kiosk after the PIN
+  staffNote?: string;
   templateName: string;
   // A shift marked as a sick call (or other absence) is not one they're rostered to work
   absent: boolean;
@@ -259,6 +261,7 @@ interface RosterCellShape {
   endTime: string;
   unpaidBreakMinutes: number;
   breaks?: PlannedBreak[] | null;
+  staffNote?: string | null;
   templateName: string;
 }
 
@@ -282,6 +285,7 @@ export function rosterCandidateFor(
     endTime: source.endTime,
     unpaidBreakMinutes: source.unpaidBreakMinutes,
     ...copiedBreaks(source),
+    ...(source.staffNote ? { staffNote: source.staffNote } : {}),
     templateName: source.templateName,
     absent,
   };
@@ -294,6 +298,8 @@ export interface RosteredMatch {
   unpaidBreakMinutes: number;
   // When the breaks were planned for, only to remind. What was clocked decides pay.
   breaks?: PlannedBreak[];
+  // Only while looking up the shift. A clock record never keeps it.
+  staffNote?: string;
   templateName: string;
   startAt: string;
   endAt: string;
@@ -332,6 +338,7 @@ export function matchRosteredShift(zone: StoreTimeZone, nowMillis: number, candi
         endTime: shift.endTime,
         unpaidBreakMinutes: shift.unpaidBreakMinutes,
         ...copiedBreaks(shift),
+        ...(shift.staffNote ? { staffNote: shift.staffNote } : {}),
         templateName: shift.templateName,
         startAt: new Date(startAt).toISOString(),
         endAt: new Date(endAt).toISOString(),

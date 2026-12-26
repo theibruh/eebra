@@ -1,4 +1,4 @@
-import { breaksInWords, type PlannedBreak } from "./shift-breaks.ts";
+import { breaksInWords, sameBreaks, type PlannedBreak, type ShiftWithBreaks } from "./shift-breaks.ts";
 import type { DecisionChoice } from "./clock-inbox.ts";
 import type { EebraAccessTier } from "./constants.ts";
 import { localMomentIn, type StoreTimeZone } from "./kiosk.ts";
@@ -312,6 +312,8 @@ export function changedFieldLabels(before: object, sent: object, labels: Record<
   return found;
 }
 
+type ChangedShift = ShiftWithBreaks & { endTime: string; staffNote?: string | null };
+
 export const activityOf = {
   // ---- time off and availability
   requestDecided(person: Person, action: Decided, request: { kind: RequestKind; startDate: string; endDate: string; shortNotice: boolean }, at: string): ActivityEvent {
@@ -451,8 +453,21 @@ export const activityOf = {
     if (marks.covering === false) parts.push("took the cover label off {whose} shift");
     return { kind: "roster", action: "roster.mark", what: `${parts.join(", ")}, ${activityDay(date, at)}`, about: person };
   },
-  shiftBreaksChanged(person: Person, date: string, before: Parameters<typeof breaksInWords>[0], after: Parameters<typeof breaksInWords>[0], at: string): ActivityEvent {
-    return { kind: "roster", action: "roster.breaks", what: `changed the breaks on {whose} shift, ${activityDay(date, at)}`, about: person, before: breaksInWords(before), after: breaksInWords(after) };
+  // Times, breaks or the note for staff of one shift, changed by hand
+  shiftChanged(person: Person, date: string, before: ChangedShift, after: ChangedShift, at: string): ActivityEvent {
+    const sameTimes = before.startTime === after.startTime && before.endTime === after.endTime;
+    const breaksMoved = !sameBreaks(before, after);
+    const noteChanged = (before.staffNote ?? null) !== (after.staffNote ?? null);
+    const parts = [!sameTimes && "times", breaksMoved && "breaks", noteChanged && "note"].filter((part) => part !== false);
+    const words = (shift: ChangedShift) =>
+      [
+        !sameTimes && `${formatClockTime(shift.startTime)} to ${formatClockTime(shift.endTime)}`,
+        breaksMoved && breaksInWords(shift),
+        noteChanged && (shift.staffNote ? `note "${shift.staffNote}"` : "no note"),
+      ]
+        .filter((part) => part !== false)
+        .join(", ");
+    return { kind: "roster", action: "roster.change", what: `changed the ${listWords(parts)} on {whose} shift, ${activityDay(date, at)}`, about: person, before: words(before), after: words(after) };
   },
   weekFilled(weekStart: string, planned: number, at: string, from: "standing" | "lastWeek"): ActivityEvent {
     return { kind: "roster", action: "roster.fill", what: `filled ${weekWords(weekStart, at)} from ${from === "standing" ? "usual shifts" : "the week before"}, ${countOf(planned, "shift", "shifts")}` };

@@ -30,7 +30,8 @@ import {
 } from "@eebra/core/roster-lifecycle";
 import { readAbsenceDraft, type AbsenceDraft, type ShiftAbsence } from "@eebra/core/shift-absence";
 import type { ChangeAgreementRecord } from "@eebra/core/my-roster";
-import { breaksProblem, copiedBreaks, readPlannedBreaks, sameBreaks, unpaidMinutesOf } from "@eebra/core/shift-breaks";
+import { copiedBreaks, sameBreaks } from "@eebra/core/shift-breaks";
+import { ONE_OFF_NAME, readShiftTimes, readStaffNote, type ShiftTimes } from "@eebra/core/one-off-shift";
 import { activityOf, shiftWords } from "@eebra/core/activity";
 import { UNLOCK_MESSAGE, mayUnlockWeek } from "@eebra/core/manager-access";
 import { ADMIN_GONE_REFUSAL, activityPut, adminAccessCheck, adminAccessGone, saveTogether, type TransactItem } from "../activity-log";
@@ -158,6 +159,8 @@ function toShiftView(record: RosterShiftRecord) {
     unpaidBreakMinutes: record.unpaidBreakMinutes,
     // Null on a shift saved before breaks had kinds and times
     breaks: record.breaks ?? null,
+    // What the manager wants this person to know, which they see too
+    staffNote: record.staffNote ?? null,
     // Calculated from the copied times, never stored
     paidMinutes: span.paidMinutes,
     crossesMidnight: span.crossesMidnight,
@@ -304,6 +307,7 @@ function toNearbyShift(record: RosterShiftRecord) {
   return {
     // Which shift it was, and whether it covered for someone, to copy last week into this one
     templateId: record.templateId,
+    templateName: record.templateName,
     coversStaffId: record.coversStaffId ?? null,
     staffId: record.staffId,
     date: record.date,
@@ -429,7 +433,8 @@ function readExpectedStamp(raw: unknown): ExpectedStamp {
   return { ok: false, message: "expectUpdatedAt must be null or the shift's updatedAt" };
 }
 
-// Assigns a template to one cell. With coversStaffId the cell must be empty and the covered person's
+// Puts a shift in one cell: a saved shift ({ templateId }), one with its own times ({ times }), or, with coversStaffId and
+// neither, the same shift the covered person had that day. staffNote is optional. With coversStaffId the cell must be empty and the covered person's
 // shift that day must be marked absent, both checked in the same transaction.
 rostersRouter.put("/:weekStart/shifts/:date/:staffId", async (req, res) => {
   const weekStart = checkWeekStart(req.params.weekStart, res);
@@ -439,12 +444,31 @@ rostersRouter.put("/:weekStart/shifts/:date/:staffId", async (req, res) => {
 
   const body: unknown = req.body;
   const fields = typeof body === "object" && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
-  const templateId = fields.templateId;
-  if (typeof templateId !== "string" || !ULID_PATTERN.test(templateId)) {
+  const { templateId } = fields;
+  let times: ShiftTimes | null = null;
+  if (fields.times !== undefined) {
+    if (templateId !== undefined) {
+      res.status(400).json({ error: "Send templateId or times, not both" });
+      return;
+    }
+    const reading = readShiftTimes(fields.times);
+    if (!reading.ok) {
+      res.status(400).json({ error: reading.message });
+      return;
+    }
+    times = reading.times;
+  }
+  const sameAsCovered = times === null && templateId === undefined && typeof fields.coversStaffId === "string";
+  if (times === null && !sameAsCovered && (typeof templateId !== "string" || !ULID_PATTERN.test(templateId))) {
     res.status(400).json({ error: "A valid template id is required" });
     return;
   }
-  const unknownKey = Object.keys(fields).find((key) => key !== "templateId" && key !== "coversStaffId" && key !== "expectUpdatedAt");
+  const noteReading = readStaffNote(fields.staffNote ?? null);
+  if (!noteReading.ok) {
+    res.status(400).json({ error: noteReading.message });
+    return;
+  }
+  const unknownKey = Object.keys(fields).find((key) => !["templateId", "times", "staffNote", "coversStaffId", "expectUpdatedAt"].includes(key));
   if (unknownKey !== undefined) {
     res.status(400).json({ error: `Unknown field: ${unknownKey}` });
     return;
@@ -474,21 +498,37 @@ rostersRouter.put("/:weekStart/shifts/:date/:staffId", async (req, res) => {
 
   const store = readGatedStore(res);
   const storePartition = `STORE#${store.storeId}`;
-  const [cell, templateLookup] = await Promise.all([
+  // The saved shift, or the shift of the person being covered
+  const sourceKey = sameAsCovered ? rosterShiftKey(weekStart, shiftPath.date, coversStaffId!) : `TEMPLATE#${templateId as string}`;
+  const [cell, sourceLookup] = await Promise.all([
     readCell(storePartition, weekStart, shiftPath.date, shiftPath.staffId),
-    rosterDocClient.send(
-      new GetCommand({ TableName: rosterTableName, Key: { PK: storePartition, SK: `TEMPLATE#${templateId}` } }),
-    ),
+    times === null
+      ? rosterDocClient.send(new GetCommand({ TableName: rosterTableName, Key: { PK: storePartition, SK: sourceKey }, ConsistentRead: sameAsCovered }))
+      : null,
   ]);
   const { staffMember } = cell;
   if (!staffMember) {
     res.status(404).json({ error: "Staff member not found in this store" });
     return;
   }
-  const template = templateLookup.Item as ShiftTemplateRecord | undefined;
-  if (!template) {
-    res.status(404).json({ error: "Shift template not found in this store" });
-    return;
+  let filling: Pick<RosterShiftRecord, "templateId" | "templateName" | "startTime" | "endTime" | "unpaidBreakMinutes" | "breaks">;
+  if (times !== null) {
+    filling = { templateId: null, templateName: ONE_OFF_NAME, ...times };
+  } else if (sameAsCovered) {
+    const covered = sourceLookup?.Item as RosterShiftRecord | undefined;
+    if (!covered?.absence) {
+      res.status(409).json({ error: NOT_ABSENT_MESSAGE });
+      return;
+    }
+    // Their note stays with them: it may have been meant for them only
+    filling = covered;
+  } else {
+    const template = sourceLookup?.Item as ShiftTemplateRecord | undefined;
+    if (!template) {
+      res.status(404).json({ error: "Shift template not found in this store" });
+      return;
+    }
+    filling = { ...template, templateName: template.name };
   }
 
   const stamp = new Date().toISOString();
@@ -500,12 +540,13 @@ rostersRouter.put("/:weekStart/shifts/:date/:staffId", async (req, res) => {
     weekStart,
     date: shiftPath.date,
     staffId: shiftPath.staffId,
-    templateId: template.templateId,
-    templateName: template.name,
-    startTime: template.startTime,
-    endTime: template.endTime,
-    unpaidBreakMinutes: template.unpaidBreakMinutes,
-    ...copiedBreaks(template),
+    templateId: filling.templateId,
+    templateName: filling.templateName,
+    startTime: filling.startTime,
+    endTime: filling.endTime,
+    unpaidBreakMinutes: filling.unpaidBreakMinutes,
+    ...copiedBreaks(filling),
+    ...(noteReading.note === null ? {} : { staffNote: noteReading.note }),
     ...(coversStaffId !== null ? { coversStaffId } : {}),
     createdAt: stamp,
     updatedAt: stamp,
@@ -681,9 +722,11 @@ rostersRouter.patch("/:weekStart/shifts/:date/:staffId", async (req, res) => {
   res.json(toShiftView(saved.Item as RosterShiftRecord));
 });
 
-// Changes the breaks of one person's shift on one day, whatever its template says. Body { updatedAt, breaks }. Staff see
-// break times, so unlike the ticks this moves the week's updatedAt and waits for "Publish changes". Everything else on
-// the shift stays, except the "extra hours agreed" tick when the paid hours change: that was agreed for other hours.
+// Changes one person's shift on one day by hand: its times and breaks, the note they see, or both. Body
+// { updatedAt, times?: { startTime, endTime, breaks }, staffNote? }. Staff see all of it, so unlike the ticks this moves the
+// week's updatedAt and waits for "Publish changes". A shift with changed times or breaks keeps its name but no longer
+// points at its saved shift, so nothing later puts the old times back. Everything else on the shift stays, except the
+// "extra hours agreed" tick when the times or paid hours change: that was agreed for other hours.
 rostersRouter.patch("/:weekStart/shifts/:date/:staffId/details", async (req, res) => {
   const weekStart = checkWeekStart(req.params.weekStart, res);
   if (!weekStart) return;
@@ -691,11 +734,11 @@ rostersRouter.patch("/:weekStart/shifts/:date/:staffId/details", async (req, res
   if (!shiftPath) return;
   const body: unknown = req.body;
   if (typeof body !== "object" || body === null || Array.isArray(body)) {
-    res.status(400).json({ error: "Send the shift's updatedAt and its breaks" });
+    res.status(400).json({ error: "Send the shift's updatedAt with its times or note" });
     return;
   }
   const fields = body as Record<string, unknown>;
-  const unknownKey = Object.keys(fields).find((key) => key !== "updatedAt" && key !== "breaks");
+  const unknownKey = Object.keys(fields).find((key) => key !== "updatedAt" && key !== "times" && key !== "staffNote");
   if (unknownKey !== undefined) {
     res.status(400).json({ error: `Unknown field: ${unknownKey}` });
     return;
@@ -705,9 +748,18 @@ rostersRouter.patch("/:weekStart/shifts/:date/:staffId/details", async (req, res
     res.status(400).json({ error: "updatedAt must be the shift's updatedAt" });
     return;
   }
-  const reading = readPlannedBreaks(fields.breaks);
-  if (!reading.ok) {
-    res.status(400).json({ error: reading.message });
+  if (fields.times === undefined && fields.staffNote === undefined) {
+    res.status(400).json({ error: "Send at least one change" });
+    return;
+  }
+  const timesReading = fields.times === undefined ? null : readShiftTimes(fields.times);
+  if (timesReading && !timesReading.ok) {
+    res.status(400).json({ error: timesReading.message });
+    return;
+  }
+  const noteReading = fields.staffNote === undefined ? null : readStaffNote(fields.staffNote);
+  if (noteReading && !noteReading.ok) {
+    res.status(400).json({ error: noteReading.message });
     return;
   }
 
@@ -722,35 +774,43 @@ rostersRouter.patch("/:weekStart/shifts/:date/:staffId/details", async (req, res
     res.status(409).json({ error: SHIFT_CHANGED_MESSAGE });
     return;
   }
-  const problem = breaksProblem(shift.startTime, shift.endTime, reading.breaks);
-  if (problem) {
-    res.status(400).json({ error: problem });
-    return;
+
+  const stamp = new Date().toISOString();
+  const after: RosterShiftRecord = { ...shift, updatedAt: stamp };
+  if (timesReading) {
+    const { times } = timesReading;
+    const timesMoved = times.startTime !== shift.startTime || times.endTime !== shift.endTime;
+    // An old shift with only a total gets its breaks written down even when they read the same
+    if (timesMoved || !shift.breaks || !sameBreaks(shift, times)) {
+      Object.assign(after, times);
+      if (timesMoved || !sameBreaks(shift, times)) after.templateId = null;
+      if (timesMoved || times.unpaidBreakMinutes !== shift.unpaidBreakMinutes) delete after.extraHoursAgreed;
+    }
   }
-  const after = { ...shift, breaks: reading.breaks, unpaidBreakMinutes: unpaidMinutesOf(reading.breaks) };
+  if (noteReading) {
+    if (noteReading.note === null) delete after.staffNote;
+    else after.staffNote = noteReading.note;
+  }
   // Nothing different, so nothing to publish and no line in the history
-  if (shift.breaks && sameBreaks(shift, after)) {
+  if (after.breaks === shift.breaks && after.staffNote === shift.staffNote) {
     res.json(toShiftView(shift));
     return;
   }
-  const clearsAgreement = after.unpaidBreakMinutes !== shift.unpaidBreakMinutes && shift.extraHoursAgreed === true;
-  if (clearsAgreement) delete after.extraHoursAgreed;
-  const stamp = new Date().toISOString();
   try {
     await rosterDocClient.send(
       new TransactWriteCommand({
         TransactItems: [
           { Update: headerTouch(storePartition, weekStart, req.auth!.orgId, store.storeId, stamp) },
           {
-            Update: {
+            Put: {
               TableName: rosterTableName,
-              Key: { PK: storePartition, SK: rosterShiftKey(weekStart, shiftPath.date, shiftPath.staffId) },
-              UpdateExpression: `SET breaks = :breaks, unpaidBreakMinutes = :unpaid, updatedAt = :stamp${clearsAgreement ? " REMOVE extraHoursAgreed" : ""}`,
+              Item: after,
+              // Every save moves updatedAt, so nothing saved meanwhile can be lost by writing the whole shift
               ConditionExpression: "attribute_exists(PK) AND updatedAt = :seenStamp",
-              ExpressionAttributeValues: { ":breaks": after.breaks, ":unpaid": after.unpaidBreakMinutes, ":stamp": stamp, ":seenStamp": seenStamp },
+              ExpressionAttributeValues: { ":seenStamp": seenStamp },
             },
           },
-          activityPut(req.auth!, store, activityOf.shiftBreaksChanged(person, shiftPath.date, shift, after, stamp), stamp),
+          activityPut(req.auth!, store, activityOf.shiftChanged(person, shiftPath.date, shift, after, stamp), stamp),
         ],
       }),
     );
@@ -769,7 +829,7 @@ rostersRouter.patch("/:weekStart/shifts/:date/:staffId/details", async (req, res
     }
     throw caught;
   }
-  res.json(toShiftView({ ...after, updatedAt: stamp }));
+  res.json(toShiftView(after));
 });
 
 rostersRouter.delete("/:weekStart/shifts/:date/:staffId", async (req, res) => {
@@ -991,7 +1051,7 @@ rostersRouter.post("/:weekStart/fill", async (req, res) => {
       const batch = plan.add.slice(start, start + FILL_WRITE_BATCH);
       await Promise.all(
         batch.map(async (planned) => {
-          const template = templates.get(planned.templateId)!;
+          const { shift: filling } = planned;
           const shiftRecord: RosterShiftRecord = {
             PK: storePartition,
             SK: rosterShiftKey(weekStart, planned.date, planned.staffId),
@@ -1000,19 +1060,19 @@ rostersRouter.post("/:weekStart/fill", async (req, res) => {
             weekStart,
             date: planned.date,
             staffId: planned.staffId,
-            templateId: template.templateId,
-            templateName: template.name,
-            startTime: template.startTime,
-            endTime: template.endTime,
-            unpaidBreakMinutes: template.unpaidBreakMinutes,
-            ...copiedBreaks(template),
+            templateId: planned.templateId,
+            templateName: planned.templateName ?? templates.get(planned.templateId ?? "")?.name ?? ONE_OFF_NAME,
+            startTime: filling.startTime,
+            endTime: filling.endTime,
+            unpaidBreakMinutes: filling.unpaidBreakMinutes,
+            ...copiedBreaks(filling),
             createdAt: stamp,
             updatedAt: stamp,
           };
           const outcome = await writeFilledShift(storePartition, weekStart, shiftRecord);
           if (outcome === "added") added.push(shiftRecord);
           else if (outcome === "locked") lockedPartWay = true;
-          else skipped.push({ ...planned, reason: "filled" });
+          else skipped.push({ date: planned.date, staffId: planned.staffId, templateId: planned.templateId, reason: "filled" });
         }),
       );
     }
