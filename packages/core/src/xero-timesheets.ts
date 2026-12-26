@@ -276,8 +276,11 @@ export function xeroPreview(input: { exported: PayrollExport; match: XeroMatch; 
   const blocks: XeroBlock[] = [];
   if (exported.weeksLeftOut.some((week) => week.reason === "noState")) blocks.push({ kind: "noState" });
   for (const week of exported.weeksLeftOut) if (week.reason === "notFinished") blocks.push({ kind: "notFinished", weekStart: week.weekStart });
-  if (exported.waitingRecords > 0) blocks.push({ kind: "waiting", count: exported.waitingRecords });
-  if (exported.undecidedRecords > 0) blocks.push({ kind: "undecided", count: exported.undecidedRecords });
+  // A question on another day of a week that is partly in this period can still move its overtime
+  const waiting = exported.waitingRecords + (exported.besideRange?.waiting ?? 0);
+  const undecided = exported.undecidedRecords + (exported.besideRange?.undecided ?? 0);
+  if (waiting > 0) blocks.push({ kind: "waiting", count: waiting });
+  if (undecided > 0) blocks.push({ kind: "undecided", count: undecided });
   if (unmatched.length > 0) blocks.push({ kind: "people", staffIds: unmatched });
   if (payKeys.length > 0) blocks.push({ kind: "payTypes", payKeys });
   if (blocks.length === 0 && drafts.length === 0) blocks.push({ kind: "nothing" });

@@ -39,6 +39,7 @@ test("hours are added up before they are rounded", () => {
 });
 
 test("nothing goes while hours wait, a week isn't over, or something isn't matched", () => {
+  assert.deepEqual(preview([row({})], { besideRange: { waiting: 1, undecided: 0 } }).blocks, [{ kind: "waiting", count: 1 }]);
   assert.deepEqual(preview([row({})], { waitingRecords: 2, undecidedRecords: 1 }).blocks, [{ kind: "waiting", count: 2 }, { kind: "undecided", count: 1 }]);
   assert.deepEqual(preview([row({})], { weeksLeftOut: [{ weekStart: "2027-03-01", reason: "notFinished" }] }).blocks, [{ kind: "notFinished", weekStart: "2027-03-01" }]);
   assert.deepEqual(preview([row({ payType: "Sunday", percent: 175 })]).blocks, [{ kind: "payTypes", payKeys: ["Sunday|175"] }]);

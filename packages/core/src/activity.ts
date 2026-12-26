@@ -672,10 +672,10 @@ export const activityOf = {
     return { kind: "store", action: "xero.match", what: "changed which pay types and people are which in Xero", before: words(before), after: words(after) };
   },
   xeroSending(period: { from: string; to: string }, people: number, hours: number, again: boolean, at: string): ActivityEvent {
-    return { kind: "store", action: again ? "xero.sendAgain" : "xero.send", what: `${again ? "tried again to send" : "sent"} ${countOf(people, "timesheet", "timesheets")} to Xero for ${activityRange(period.from, period.to, at)}, ${hours}h` };
+    return { kind: "store", action: again ? "xero.sendAgain" : "xero.send", what: `${again ? "sent again" : "sent"} ${countOf(people, "timesheet", "timesheets")} to Xero for ${activityRange(period.from, period.to, at)}, ${hours}h` };
   },
   xeroNotSent(period: { from: string; to: string }, names: readonly string[], at: string): ActivityEvent {
-    return { kind: "store", action: "xero.failed", what: `sent to Xero for ${activityRange(period.from, period.to, at)}, but ${listWords(names)} ${names.length === 1 ? "isn't" : "aren't"} confirmed` };
+    return { kind: "store", action: "xero.failed", what: `tried to send ${listWords(names)} to Xero for ${activityRange(period.from, period.to, at)}, and Xero hasn't confirmed ${names.length === 1 ? "it" : "them"}` };
   },
   storeRemoved(name: string): ActivityEvent {
     return { kind: "store", action: "store.remove", what: `removed the store ${name}` };

@@ -492,6 +492,9 @@ export interface PayrollExport {
   // Across the included weeks: records not in the export yet, and early or late times paid as clocked until decided
   waitingRecords: number;
   undecidedRecords: number;
+  // The same two on the other days of those weeks. Their hours aren't in the range, but answering them can move the
+  // week's overtime inside it.
+  besideRange?: { waiting: number; undecided: number };
 }
 
 const HOURS_EPSILON = 1e-9;
@@ -548,6 +551,7 @@ function leftOutReason(week: ReportWeek): LeftOutReason | null {
 // Worked hours from clock times for every finished week touching the range, cut to the range's days
 export function payrollExport(weeks: readonly ReportWeek[], range: ReportRange): PayrollExport {
   const result: PayrollExport = { range, rows: [], weeksIncluded: [], weeksLeftOut: [], waitingRecords: 0, undecidedRecords: 0 };
+  const beside = { waiting: 0, undecided: 0 };
   const inRange = (date: string) => date >= range.from && date <= range.to;
   for (const week of weeks) {
     if (week.weekEnd < range.from || week.weekStart > range.to) continue;
@@ -559,6 +563,9 @@ export function payrollExport(weeks: readonly ReportWeek[], range: ReportRange):
     result.weeksIncluded.push(week.weekStart);
     result.waitingRecords += week.waitingRecords.filter(inRange).length;
     result.undecidedRecords += week.undecidedRecords.filter(inRange).length;
+    beside.waiting += week.waitingRecords.filter((date) => !inRange(date)).length;
+    beside.undecided += week.undecidedRecords.filter((date) => !inRange(date)).length;
+    if (beside.waiting + beside.undecided > 0) result.besideRange = beside;
     const { cost, shifts: clockedShifts } = week.clocked;
     const base = { weekStart: week.weekStart };
     const costedIds = new Set<string>();
@@ -887,6 +894,13 @@ export const LEFT_OUT_WORDS: Record<LeftOutReason, string> = {
   noClockTimes: "has no clock times",
 };
 
+// Questions on days outside the range that share a week with it, or null when there are none
+export function besideRangeWords(exported: Pick<PayrollExport, "besideRange">): string | null {
+  const open = (exported.besideRange?.waiting ?? 0) + (exported.besideRange?.undecided ?? 0);
+  if (open === 0) return null;
+  return `${open === 1 ? "1 clock time" : `${open} clock times`} just outside these days ${open === 1 ? "waits" : "wait"} for a decision, in a week that is partly in this file. The answer can change the overtime here, so decide first.`;
+}
+
 export function payrollXlsx(exported: PayrollExport, storeName: string, nameOf: (staffId: string) => string): Uint8Array<ArrayBuffer> {
   const about: XlsxCell[][] = [
     ["Store", storeName],
@@ -897,6 +911,8 @@ export function payrollXlsx(exported: PayrollExport, storeName: string, nameOf: 
   for (const week of exported.weeksLeftOut) about.push(["Week left out", `The week of ${longDay(week.weekStart)} ${LEFT_OUT_WORDS[week.reason]}.`]);
   if (exported.waitingRecords > 0) about.push(["Not in this file", `Clock times waiting for a decision: ${exported.waitingRecords}`]);
   if (exported.undecidedRecords > 0) about.push(["At the clock times", `Early starts or late finishes with no decision yet: ${exported.undecidedRecords}`]);
+  const beside = besideRangeWords(exported);
+  if (beside) about.push(["Could still change", beside]);
   return writeXlsx([
     {
       name: "Worked hours",
