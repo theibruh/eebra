@@ -1,3 +1,4 @@
+import { CopyrightLine } from "../components/CopyrightLine";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { SUPPORT_EMAIL } from "@eebra/core/constants";
@@ -100,6 +101,7 @@ export function HelpPage() {
           </div>
 
           <SupportCard isStaff={profile.role === "staff"} />
+          <CopyrightLine />
         </div>
       )}
     </AppFrame>

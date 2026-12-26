@@ -30,6 +30,8 @@ function kioskFileList(): Plugin {
 
 export default defineConfig({
   plugins: [react(), kioskFileList()],
+  // The open source packages in the build ask for their licences to travel with it
+  build: { license: { fileName: "licences.txt" } },
   server: {
     port: 5173,
     // Lets a Cloudflare quick tunnel reach the dev server for phone testing. Only affects pnpm dev, never a build.
