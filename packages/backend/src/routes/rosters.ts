@@ -245,15 +245,18 @@ function coveredShiftCheck(storePartition: string, weekStart: string, date: stri
   };
 }
 
+// A store with no state set yet goes by UTC, which is behind Australia, so today is never read as passed
+function storeToday(store: Parameters<typeof storeTimeZone>[0]): string {
+  const zone = storeTimeZone(store);
+  return zone ? localMomentIn(zone, Date.now()).date : new Date().toISOString().slice(0, 10);
+}
+
 // What the caller may do to this shift when it is their own (ownShiftProblem). `checks` goes at the end of the
 // transaction, so admin access taken away a moment ago counts too.
 function ownShiftRuling(caller: AuthenticatedContext, res: Response, path: { date: string; staffId: string }, marksPay = false) {
   const store = readGatedStore(res);
   const ruling = ownItemRuling(caller, { storeId: store.storeId, staffId: path.staffId });
-  const zone = storeTimeZone(store);
-  // A store with no state set yet goes by UTC, which is behind Australia, so today is never read as passed
-  const today = zone ? localMomentIn(zone, Date.now()).date : new Date().toISOString().slice(0, 10);
-  const change = { marksPay, dayPassed: path.date < today };
+  const change = { marksPay, dayPassed: path.date < storeToday(store) };
   const usesAdminAccess = ruling.usesAdminAccess && (change.marksPay || change.dayPassed);
   return {
     problem: ownShiftProblem(ruling, change),
@@ -661,14 +664,6 @@ rostersRouter.patch("/:weekStart/shifts/:date/:staffId", async (req, res) => {
     return;
   }
   const change = reading.change;
-  // Marking themselves away unpaid is fine: a manager who is sick has to be able to find cover
-  const marksPay = Object.keys(change.ticks).length > 0 || change.absence?.paidLeave === true;
-  const own = ownShiftRuling(req.auth!, res, shiftPath, marksPay);
-  if (own.problem) {
-    res.status(403).json({ error: own.problem, ownerDecides: true });
-    return;
-  }
-
   const editStamp = new Date().toISOString();
   const setClauses = ["updatedAt = :editStamp"];
   const removeClauses: string[] = [];
@@ -693,6 +688,14 @@ rostersRouter.patch("/:weekStart/shifts/:date/:staffId", async (req, res) => {
   const storePartition = `STORE#${readGatedStore(res).storeId}`;
   const shiftKey = { PK: storePartition, SK: rosterShiftKey(weekStart, shiftPath.date, shiftPath.staffId) };
   const { person, shift: before } = await readCell(storePartition, weekStart, shiftPath.date, shiftPath.staffId);
+  // Marking themselves away unpaid is fine: a manager who is sick has to be able to find cover. So is changing the
+  // reason on leave the owner already made paid.
+  const marksPay = Object.keys(change.ticks).length > 0 || (change.absence?.paidLeave === true && before?.absence?.paidLeave !== true);
+  const own = ownShiftRuling(req.auth!, res, shiftPath, marksPay);
+  if (own.problem) {
+    res.status(403).json({ error: own.problem, ownerDecides: true });
+    return;
+  }
   const event = activityOf.shiftMarked(
     person,
     shiftPath.date,
@@ -813,14 +816,15 @@ rostersRouter.patch("/:weekStart/shifts/:date/:staffId/details", async (req, res
     return;
   }
 
-  const own = ownShiftRuling(req.auth!, res, shiftPath);
+  const store = readGatedStore(res);
+  const storePartition = `STORE#${store.storeId}`;
+  const { shift, person } = await readCell(storePartition, weekStart, shiftPath.date, shiftPath.staffId);
+  // Paid leave is paid for the shift's own hours, so longer times would be more leave
+  const own = ownShiftRuling(req.auth!, res, shiftPath, timesReading !== null && shift?.absence?.paidLeave === true);
   if (own.problem) {
     res.status(403).json({ error: own.problem, ownerDecides: true });
     return;
   }
-  const store = readGatedStore(res);
-  const storePartition = `STORE#${store.storeId}`;
-  const { shift, person } = await readCell(storePartition, weekStart, shiftPath.date, shiftPath.staffId);
   if (!shift) {
     res.status(404).json({ error: "There is no shift in this cell" });
     return;
@@ -1073,7 +1077,8 @@ rostersRouter.post("/:weekStart/fill", async (req, res) => {
   const templates = new Map(templateItems.map((template) => [template.templateId, template]));
   const planInput = {
     weekStart,
-    today: todayReading.today,
+    // The browser's day can be one behind, so a day that has passed at the store is never filled
+    today: storeToday(store) > todayReading.today ? storeToday(store) : todayReading.today,
     awardCode: store.awardCode ?? null,
     openingHours: store.openingHours ?? null,
     people: staffItems.map((member) => {

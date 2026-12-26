@@ -845,7 +845,10 @@ export function RosterPage() {
       absence: {
         reason: box.reason,
         note: note.length > 0 ? note : null,
-        paidLeave: canBePaidLeave(member, box.reason) && box.paidLeave,
+        // A manager keeps the paid leave the owner gave them when they only fix the reason or note
+        paidLeave: ownerDecidesFor(profile, selectedStoreId, member.staffId)
+          ? box.reason !== "noShow" && shift.absence?.paidLeave === true
+          : canBePaidLeave(member, box.reason) && box.paidLeave,
       },
     });
     if (saved) setAbsenceBox((current) => (current && current.cell === box.cell ? { ...current, editing: false } : current));
@@ -1038,7 +1041,9 @@ export function RosterPage() {
           ) : (
             <p className="rosterAbsenceHint">
               {ownerDecidesFor(profile, selectedStoreId, member.staffId) && member.employmentType !== "casual" && box.reason !== "noShow"
-                ? "Saved without paid leave for now. The owner decides whether yours is paid."
+                ? shift.absence?.paidLeave
+                  ? "The owner made this paid leave. It stays paid."
+                  : "Saved without paid leave for now. The owner decides whether yours is paid."
                 : member.employmentType === "casual"
                 ? "Casuals aren't paid for shifts they don't work."
                 : "A shift they didn't turn up for isn't paid."}

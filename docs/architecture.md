@@ -781,10 +781,9 @@ BROWSER                                       AWS
 - Access is read from the `USER#` item on every request, never from the token. That read goes through an index that can run a moment behind, so a change allowed only because of admin access also checks the item itself inside its transaction: taking it away stops the very next change.
 - It never lets a manager add, remove or delete stores, invite, change or remove managers, or give admin access. It only works at the manager's own stores.
 - **Their own pay (27 Dec 2026).** Without admin access a manager can put themselves on the roster and change shifts to come, but can't give themselves paid leave, set the pay ticks, or change their own shift once its day has passed (`ownShiftProblem`). On their own Staff list entry they can change name, position, hour limit and contact details, nothing that decides pay. The link between a manager's login and their entry can only be cut by the owner or a manager with admin access. `backend/test/own-hours.test.ts` tries every way.
-- What this can't stop: a manager adding a second entry for themselves under another name. It shows on the Activity page.
+- What this can't stop: a manager changing the times of a saved shift that is one of their own usual shifts, since that is everyday work. It shows on the Activity page with the times before and after.
 - A manager without it can't enter approved time off or availability for themselves either. No manager, with or without it, can cut their own link to the Staff list (delete their own entry or sign in), since that would get around the rule.
 - Known gap: Eebra only knows an entry is a manager's own when it is linked to their login. A manager with an unlinked entry (or a second one in their name) is treated as deciding for someone else. Every step still shows on the Activity page. Owners should link managers who work shifts.
-- Marking your own shift on the roster (away, paid leave, extra hours agreed) is not limited, only recorded as their own.
 - Own items a manager can't decide are left out of their bell and Dashboard counts. The inbox marks them `ownerDecides`.
 
 ### Activity history

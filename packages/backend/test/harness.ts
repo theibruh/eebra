@@ -7,6 +7,7 @@ process.env.USER_POOL_ID = "ap-southeast-2_TESTPOOL";
 process.env.USER_POOL_CLIENT_ID = "testclientid";
 process.env.AWS_REGION = "ap-southeast-2";
 
+import { localMomentIn } from "@eebra/core/kiosk";
 import { randomUUID } from "node:crypto";
 import { Agent, request, type IncomingMessage, type Server } from "node:http";
 import { tmpdir } from "node:os";
@@ -302,7 +303,7 @@ export function seedStaffLogin(org: Org, link: { storeId: string; staffId: strin
 }
 
 export function today(): string {
-  return new Date().toISOString().slice(0, 10);
+  return localMomentIn("Australia/Sydney", Date.now()).date;
 }
 
 // The Monday of the week that holds the given date, as YYYY-MM-DD

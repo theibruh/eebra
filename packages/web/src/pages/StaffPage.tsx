@@ -35,7 +35,6 @@ import {
   removeStaffMember,
   updateStaffMember,
   type ShiftTemplateView,
-  type StaffDetails,
   type StaffView,
 } from "../api-client";
 import { FormField } from "../components/FormField";
@@ -371,7 +370,7 @@ export function StaffPage() {
       setFormProblem("Give the staff member a name.");
       return;
     }
-    if (draft.dateOfBirth === "") {
+    if (draft.dateOfBirth === "" && !ownerSetsPay) {
       setFormProblem("Date of birth is needed to work out their pay rate.");
       return;
     }
@@ -386,13 +385,13 @@ export function StaffPage() {
       }
     }
 
-    if (draft.employmentType === "") {
+    if (draft.employmentType === "" && !ownerSetsPay) {
       setFormProblem("Choose whether they are casual, part time or full time.");
       return;
     }
 
     const storeAward = chosenStore?.awardCode ?? null;
-    const payProblem = findPayProblem(payDraft, storeAward, chosenStore?.weekStartDay ?? 1, draft.employmentType);
+    const payProblem = ownerSetsPay ? null : findPayProblem(payDraft, storeAward, chosenStore?.weekStartDay ?? 1, draft.employmentType);
     const today = new Date().toISOString().slice(0, 10);
     if (payProblem) {
       setFormProblem(payProblem);
@@ -401,15 +400,23 @@ export function StaffPage() {
     const savedRow =
       formTarget.kind === "editing" ? (staffRows.find((row) => row.staffId === formTarget.staffId) ?? null) : null;
 
-    const details: StaffDetails = {
+    const openDetails = {
       fullName: cleanName,
-      dateOfBirth: draft.dateOfBirth,
       positionTitle: textOrNull(draft.positionTitle),
       maxWeeklyHours: hoursValue,
-      employmentType: draft.employmentType,
       contactEmail: textOrNull(draft.contactEmail),
       contactPhone: textOrNull(draft.contactPhone),
     };
+
+    // What pay is worked out from. Left out for a manager's own entry, since the owner sets it.
+    const payDetails =
+      ownerSetsPay || draft.employmentType === ""
+        ? {}
+        : {
+            dateOfBirth: draft.dateOfBirth,
+            employmentType: draft.employmentType,
+            ...payChanges(payDraft, savedRow, storeAward, draft.employmentType, draft.dateOfBirth, today),
+          };
 
     const target = formTarget;
     setSaving(true);
@@ -417,15 +424,17 @@ export function StaffPage() {
     try {
       if (formTarget.kind === "editing") {
         const changed = await updateStaffMember(selectedStoreId, formTarget.staffId, {
-          ...details,
-          ...payChanges(payDraft, savedRow, storeAward, draft.employmentType, draft.dateOfBirth, today),
+          ...openDetails,
+          ...payDetails,
         });
         setStaffRows((current) =>
           sortByFullName(current.map((row) => (row.staffId === changed.staffId ? changed : row))),
         );
-      } else if (formTarget.kind === "adding") {
+      } else if (formTarget.kind === "adding" && draft.employmentType !== "") {
         const made = await createStaffMember(selectedStoreId, {
-          ...details,
+          ...openDetails,
+          dateOfBirth: draft.dateOfBirth,
+          employmentType: draft.employmentType,
           ...payChanges(payDraft, null, storeAward, draft.employmentType, draft.dateOfBirth, today),
         });
         // Another store may be on screen by now, and its list must not show this person
