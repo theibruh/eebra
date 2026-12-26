@@ -724,3 +724,42 @@ test("coming back after a forgotten clock out never counts the roster on top of 
   // Until a manager sets that finish, nothing of it is counted, so the roster still stands in
   assert.equal(costClockedWeek({ ...input, decisions: [] }).standingIn.size, 1);
 });
+
+// Engine audit gate for the nights the clocks change (27 Dec 2026): each hand costed by two checkers
+// working alone, from the award text only. See "Working through an unpaid break" in sources.md. All rostered 10pm to 6am.
+const CLOCK_CHANGE_SHIFTS: { id: string; award: "MA000003" | "MA000119" | "MA000009"; type: "fullTime" | "partTime" | "casual"; date: string; out: string; unpaid: number; agreed?: boolean; hand: [ordinary: number, overtime: number, dollars: number] }[] = [
+  { id: "CC1 Fast Food full time, forward, break worked", award: "MA000003", type: "fullTime", date: "2026-10-03", out: "06:00", unpaid: 30, hand: [6.5, 0.5, 253.76625] },
+  { id: "CC2 Restaurant full time, forward, break worked", award: "MA000119", type: "fullTime", date: "2026-10-03", out: "06:00", unpaid: 30, hand: [6.5, 0.5, 286.6925] },
+  { id: "CC3 Hospitality full time, forward, break worked", award: "MA000009", type: "fullTime", date: "2026-10-03", out: "06:00", unpaid: 30, hand: [6.5, 0.5, 286.6925] },
+  { id: "CC4 Fast Food casual, forward, break worked", award: "MA000003", type: "casual", date: "2026-10-03", out: "06:00", unpaid: 30, hand: [7, 0, 292.005] },
+  { id: "CC5 Restaurant full time, back, break worked and left 30 minutes early", award: "MA000119", type: "fullTime", date: "2027-04-03", out: "05:30", unpaid: 30, hand: [8.5, 0, 342.6325] },
+  // On an agreed 8h 30m day. With the usual 7h 36m day the engine counts the rest of that night as overtime too.
+  { id: "CC6 Hospitality full time, back, break worked", award: "MA000009", type: "fullTime", date: "2027-04-03", out: "06:00", unpaid: 30, hand: [8.5, 0.5, 370.6025] },
+  { id: "CC7 Fast Food part time, back, extra hours agreed in writing", award: "MA000003", type: "partTime", date: "2027-04-03", out: "06:00", unpaid: 0, agreed: true, hand: [9, 0, 312.8625] },
+  { id: "CC8 Restaurant casual, back, break worked and left 30 minutes early", award: "MA000119", type: "casual", date: "2027-04-03", out: "05:30", unpaid: 30, hand: [8.5, 0, 402.06875] },
+];
+
+for (const one of CLOCK_CHANGE_SHIFTS) {
+  test(`Clock change night ${one.id}`, () => {
+    const next = addDays(one.date, 1);
+    const rostered = { date: one.date, startTime: "22:00", endTime: "06:00", unpaidBreakMinutes: one.unpaid, startAt: at(one.date, "22:00"), endAt: at(next, "06:00") };
+    const input = {
+      ...changeNight(one.date, "22:00", one.out, { rostered }),
+      store: { ...weekInput().store, awardCode: one.award },
+      people: [
+        person({
+          employmentType: one.type,
+          classification: { awardCode: one.award, levelId: one.award === "MA000003" ? "L1" : "L3" },
+          ...(one.award === "MA000009" && one.date === "2027-04-03" ? { fullTimeDailyMinutes: 510 } : {}),
+          ...(one.agreed ? { standingShifts: { ...emptyStandingShifts(), "6": "T4" } } : {}),
+        }),
+      ],
+      shifts: [rosterShift(one.date, "22:00", "06:00", { unpaidBreakMinutes: one.unpaid, extraHoursAgreed: one.agreed })],
+      // Offered a meal break and declined, so the extra for a missed one isn't part of this
+      decisions: [decision("noMealBreak", "declined")],
+    };
+    const cost = nightCost(input);
+    assert.deepEqual([Math.round(cost.ordinaryHours * 1e6) / 1e6, Math.round(cost.overtimeHours * 1e6) / 1e6], one.hand.slice(0, 2));
+    near(cost.totalCents, one.hand[2] * 100);
+  });
+}
