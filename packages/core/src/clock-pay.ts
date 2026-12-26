@@ -403,6 +403,9 @@ export interface ClockedWeekCost {
   problems: ClockedProblem[];
   // True when some shifts still use the roster (later days, or today's not finished yet)
   usesRosterForLaterDays: boolean;
+  // Clock ins that add nothing to the cost yet, so a page can say why it looks low: people still in with no rostered
+  // shift standing in for them, and records waiting for a manager's answer
+  notCountedYet: { stillIn: number; waiting: number };
 }
 
 // The week costed from clocked times with the same engine as the roster. Shifts someone didn't work (sick calls)
@@ -455,8 +458,16 @@ export function costClockedWeek(input: ClockedWeekInput): ClockedWeekCost {
     weekClocked.push(shift);
     shifts.push(shift);
   }
+  const standingIn = new Set(shifts.map((shift) => `${shift.staffId}|${shift.date}`));
+  const notCountedYet = { stillIn: 0, waiting: 0 };
+  for (const record of input.records) {
+    if (record.notWorked || !inWeek(record.date)) continue;
+    const { status } = recordPay(record, input.decisions, input.nowMillis);
+    if (status === "stillIn" && !(record.rostered && standingIn.has(`${record.staffId}|${record.rostered.date}`))) notCountedYet.stillIn += 1;
+    else if (status === "waitingApproval" || status === "waitingFinish") notCountedYet.waiting += 1;
+  }
   const cost = costRosterWeek({ ...input, shifts });
-  return { cost, shifts: weekClocked, problems: problems.filter((problem) => inWeek(problem.date)), usesRosterForLaterDays };
+  return { cost, shifts: weekClocked, problems: problems.filter((problem) => inWeek(problem.date)), usesRosterForLaterDays, notCountedYet };
 }
 
 // What the shift a clock record belongs to costs, or null when it costs nothing or the person can't be costed. A shift
@@ -487,6 +498,16 @@ export interface WorkedBreak {
   overtimeMinutes: number;
   // A manager answered that they had none. Otherwise it only wasn't clocked.
   confirmed: boolean;
+}
+
+// "3 people still clocked in with no shift and 1 clock time waiting for an answer aren't counted yet". Null when everything is counted.
+export function notCountedYetWords({ stillIn, waiting }: ClockedWeekCost["notCountedYet"]): string | null {
+  const parts = [
+    stillIn > 0 && `${stillIn} ${stillIn === 1 ? "person" : "people"} still clocked in with no shift`,
+    waiting > 0 && `${waiting} ${waiting === 1 ? "clock time" : "clock times"} waiting for an answer`,
+  ].filter((part) => part !== false);
+  if (parts.length === 0) return null;
+  return `${parts.join(" and ")} ${stillIn + waiting === 1 ? "isn't" : "aren't"} counted yet`;
 }
 
 // The roster's unpaid break they worked through on that shift. Null when they took it, can't be costed, or worked no
