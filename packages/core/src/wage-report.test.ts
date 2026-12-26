@@ -556,3 +556,22 @@ test("someone Eebra can't cost, back in on the same shift, shows only the part t
   const [sam] = summarisePeriod(weeks, RANGE).people;
   assert.equal(sam?.clocked?.hours, 1);
 });
+
+test("someone still in on their rostered shift is told it counts from the roster", () => {
+  const open = clock(TUESDAY, "09:00", "13:00", { outAt: null, status: "open" });
+  const report = input({ shifts: [shift(TUESDAY, "09:00", "13:00")], records: [open], nowMillis: Date.parse(at(TUESDAY, "11:00")) });
+  const weeks = costReportWeeks(report);
+  const lines = personLines(weeks, report, RANGE, summarisePeriod(weeks, RANGE).people[0]!);
+  assert.deepEqual(lines.map((line) => [line.source, line.hours]), [["roster", 4], ["notPaid", null]]);
+  assert.match(lines[1]!.why[0]!, /counted from the roster until they clock out/);
+});
+
+test("hours of someone Eebra can't cost aren't doubled when they clock in the night before their week starts", () => {
+  const { rostered } = clock(WEEK, "00:00", "08:00");
+  const sunday = "2027-03-07";
+  const first = { ...clock(WEEK, "00:00", "04:00", { rostered }), date: sunday, inAt: at(sunday, "23:50") };
+  const back = clock(WEEK, "04:40", "08:00", { timeId: "T2", outAt: null, status: "open", rostered });
+  const weeks = costReportWeeks(input({ weekStarts: ["2027-03-01", WEEK], people: [person({ classification: null })], shifts: [shift(WEEK, "00:00", "08:00")], records: [first, back], nowMillis: Date.parse(at(WEEK, "05:00")) }));
+  const [sam] = summarisePeriod(weeks, { from: "2027-03-01", to: "2027-03-31" }).people;
+  assert.equal(Math.round(sam!.clocked!.hours * 60), 250);
+});
