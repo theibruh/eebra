@@ -11,10 +11,12 @@
 
 /* Two lines a break on a phone, with Remove beside the kind */
 @media (max-width: 1024px), (pointer: coarse) and (max-width: 1400px) {
-  .breaksRows li { grid-template-columns: 1fr 1fr; padding-bottom: var(--gap-sm); border-bottom: 1px solid var(--border-hairline); }
-  .breaksRows li > :nth-child(1) { order: 1; }
+  .breaksRows li { grid-template-columns: repeat(4, minmax(0, 1fr)); padding-bottom: var(--gap-sm); border-bottom: 1px solid var(--border-hairline); }
+  .breaksRows li > :nth-child(1) { order: 1; grid-column: span 3; }
   .breaksRows li > :nth-child(4) { order: 2; justify-self: end; }
-  .breaksRows li > :nth-child(2) { order: 3; }
-  .breaksRows li > :nth-child(3) { order: 4; }
+  .breaksRows li > :nth-child(2) { order: 3; grid-column: span 2; }
+  .breaksRows li > :nth-child(3) { order: 4; grid-column: span 2; }
 }
 .breaksFields legend { padding: 0; }
+/* Room for AM and PM on the smallest phones */
+@media (max-width: 360px) { .breaksRows input[type="time"], .rosterShiftTimes input[type="time"] { padding-inline: 6px 4px; } }

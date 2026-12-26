@@ -248,6 +248,8 @@ export interface RosteredCandidate {
   endTime: string;
   unpaidBreakMinutes: number;
   breaks?: PlannedBreak[];
+  // The manager's published note, shown on the kiosk after the PIN. Never part of a match, so a clock record never keeps it.
+  staffNote?: string;
   templateName: string;
   // A shift marked as a sick call (or other absence) is not one they're rostered to work
   absent: boolean;
@@ -259,6 +261,7 @@ interface RosterCellShape {
   endTime: string;
   unpaidBreakMinutes: number;
   breaks?: PlannedBreak[] | null;
+  staffNote?: string | null;
   templateName: string;
 }
 
@@ -282,6 +285,8 @@ export function rosterCandidateFor(
     endTime: source.endTime,
     unpaidBreakMinutes: source.unpaidBreakMinutes,
     ...copiedBreaks(source),
+    // Staff only ever see a published note, even where the draft decides the times
+    ...(published?.staffNote && published.startTime === source.startTime && published.endTime === source.endTime ? { staffNote: published.staffNote } : {}),
     templateName: source.templateName,
     absent,
   };

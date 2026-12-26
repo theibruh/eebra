@@ -74,6 +74,7 @@ function toMyShift(shift: PublishedShift) {
     endTime: shift.endTime,
     unpaidBreakMinutes: shift.unpaidBreakMinutes,
     breaks: shift.breaks ?? null,
+    staffNote: shift.staffNote ?? null,
     paidMinutes: span.paidMinutes,
     crossesMidnight: span.crossesMidnight,
     period: span.period,
@@ -275,7 +276,7 @@ myRosterRouter.post("/agreements", async (req, res) => {
     return;
   }
   if (refusal === "noNeed") {
-    res.status(409).json({ error: "Only the break times changed, so there is nothing to agree to" });
+    res.status(409).json({ error: "Your hours stayed the same, so there is nothing to agree to" });
     return;
   }
   if (refusal === "replaced") {

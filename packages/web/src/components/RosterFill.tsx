@@ -16,7 +16,6 @@ interface RosterFillProps {
   onSource: (source: FillSource) => void;
   plans: Record<FillSource, FillPlan>;
   staffNames: ReadonlyMap<string, string>;
-  templates: ReadonlyMap<string, { name: string; startTime: string; endTime: string }>;
   // The week before the one on screen, in words: "4 to 10 Jan"
   weekBefore: string;
   // The boxes ("date|staffId") whose shift has had its times or break changed on the Shifts page since the week before
@@ -31,7 +30,7 @@ function count(howMany: number, one: string, many: string): string {
   return `${howMany} ${howMany === 1 ? one : many}`;
 }
 
-export function RosterFill({ source, onSource, plans, staffNames, templates, weekBefore, changedSince, empty, busy, onFill }: RosterFillProps) {
+export function RosterFill({ source, onSource, plans, staffNames, weekBefore, changedSince, empty, busy, onFill }: RosterFillProps) {
   const plan = plans[source];
   const skips = fillSkipsToName(plan.skipped);
   const nameOf = (staffId: string) => staffNames.get(staffId) ?? "Someone removed";
@@ -42,8 +41,7 @@ export function RosterFill({ source, onSource, plans, staffNames, templates, wee
   const day = (date: string) => formatDay(date, { weekday: "short", day: "numeric", month: "short" });
 
   const shiftWords = (planned: PlannedShift) => {
-    const template = templates.get(planned.templateId);
-    const times = template ? ` ${shortClockTime(template.startTime)} to ${shortClockTime(template.endTime)}` : "";
+    const times = ` ${shortClockTime(planned.shift.startTime)} to ${shortClockTime(planned.shift.endTime)}`;
     return `${formatDay(planned.date, { weekday: "short" })}${times}${source === "lastWeek" && changedSince.has(`${planned.date}|${planned.staffId}`) ? " (new times)" : ""}`;
   };
 

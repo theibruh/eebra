@@ -11,6 +11,7 @@ import {
   standingAvailabilityNotes,
   standingShiftFitsPattern,
   type FillSkipReason,
+  type LastWeekShift,
   type SkippedShift,
   type StandingFillInput,
   type StandingFillPerson,
@@ -73,9 +74,9 @@ function input(overrides: Partial<StandingFillInput> = {}): StandingFillInput {
 test("fills each standing day of a future week", () => {
   const plan = planStandingFill(input());
   assert.deepEqual(plan.add, [
-    { date: "2026-12-21", staffId: "A", templateId: "OPEN" },
-    { date: "2026-12-23", staffId: "A", templateId: "OPEN" },
-    { date: "2026-12-25", staffId: "A", templateId: "MID" },
+    { date: "2026-12-21", staffId: "A", templateId: "OPEN", shift: TEMPLATES.get("OPEN") },
+    { date: "2026-12-23", staffId: "A", templateId: "OPEN", shift: TEMPLATES.get("OPEN") },
+    { date: "2026-12-25", staffId: "A", templateId: "MID", shift: TEMPLATES.get("MID") },
   ]);
   assert.deepEqual(plan.skipped, []);
 });
@@ -99,7 +100,7 @@ test("skips closed days, and treats every day as open when hours are not set", (
   const closed = planStandingFill(input({ people: [sunday] }));
   assert.deepEqual(closed.skipped.map((item) => item.reason), ["closed"]);
   const noHours = planStandingFill(input({ people: [sunday], openingHours: null }));
-  assert.deepEqual(noHours.add, [{ date: "2026-12-27", staffId: "B", templateId: "OPEN" }]);
+  assert.deepEqual(noHours.add, [{ date: "2026-12-27", staffId: "B", templateId: "OPEN", shift: TEMPLATES.get("OPEN") }]);
 });
 
 test("skips a standing shift whose template was deleted", () => {
@@ -220,7 +221,16 @@ test("a deleted template is reported as removed, never as outside availability",
 function copy(lastWeek: Parameters<typeof planLastWeekCopy>[0]["lastWeek"], overrides: Partial<StandingFillInput> = {}) {
   return planLastWeekCopy({ ...input(overrides), lastWeek });
 }
-const worked = (date: string, extra: object = {}) => ({ staffId: "A", date, templateId: "OPEN", ...extra });
+const worked = (date: string, extra: Partial<LastWeekShift> = {}): LastWeekShift => ({ staffId: "A", date, templateId: "OPEN", templateName: "Open", startTime: "06:00", endTime: "14:00", unpaidBreakMinutes: 30, ...extra });
+
+test("a saved shift is copied as it is today, and one changed by hand exactly as it was, whatever became of its saved shift", () => {
+  const lunch = [{ kind: "meal" as const, minutes: 45, startTime: "11:15" }];
+  const plan = copy([worked("2026-12-15"), worked("2026-12-16", { templateId: null, templateName: "Gone", startTime: "10:00", endTime: "15:00", unpaidBreakMinutes: 45, breaks: lunch })]);
+  assert.deepEqual(plan.add.map(({ templateId, templateName, shift }) => ({ templateId, templateName, shift })), [
+    { templateId: "OPEN", templateName: undefined, shift: template("07:00", "15:00") },
+    { templateId: null, templateName: "Gone", shift: { startTime: "10:00", endTime: "15:00", unpaidBreakMinutes: 45, breaks: lunch } },
+  ]);
+});
 
 test("last week goes onto the same weekdays, and standing shifts play no part", () => {
   const plan = copy([worked("2026-12-15"), worked("2026-12-18", { templateId: "MID" }), worked("2026-12-08"), worked("2026-12-21")]);

@@ -205,4 +205,5 @@
   color: var(--text-secondary);
 }
 
+.myShiftNote { margin: 4px 0 0; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
 .myShiftBreak { margin: 2px 0 0; font-size: 13px; color: #5c584c; }

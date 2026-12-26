@@ -25,7 +25,7 @@ function cellKey(shift: { date: string; staffId: string }): string {
 }
 
 // The same shift, whatever its breaks are timed for
-export function sameWork(left: PublishedShift, right: PublishedShift): boolean {
+export function sameWork(left: Omit<PublishedShift, "staffId">, right: Omit<PublishedShift, "staffId">): boolean {
   return (
     left.templateName === right.templateName &&
     left.startTime === right.startTime &&
@@ -35,13 +35,18 @@ export function sameWork(left: PublishedShift, right: PublishedShift): boolean {
 }
 
 function sameShift(left: PublishedShift, right: PublishedShift): boolean {
-  return sameWork(left, right) && sameBreaks(left, right);
+  return sameWork(left, right) && sameBreaks(left, right) && (left.staffNote ?? null) === (right.staffNote ?? null);
 }
 
-// A change of break times only: the same shift and the same unpaid minutes. Staff see it, but it changes no hours and no
+// A change of break times or of the note only: the same shift and the same unpaid minutes. Staff see it, but it changes no hours and no
 // pay, so it needs no notice and no agreement.
 export function isSmallChange(change: Pick<PublishedChange, "before" | "after">): boolean {
   return change.before !== undefined && change.after !== undefined && sameWork(change.before, change.after);
+}
+
+// Only the note for staff is different
+export function isNoteOnly(left: Omit<PublishedShift, "staffId">, right: Omit<PublishedShift, "staffId">): boolean {
+  return sameWork(left, right) && sameBreaks(left, right) && (left.staffNote ?? null) !== (right.staffNote ?? null);
 }
 
 // Keeps only the fields staff see, so extra fields on a record never count as a change
@@ -54,6 +59,7 @@ export function toPublishedShift(shift: PublishedShift): PublishedShift {
     endTime: shift.endTime,
     unpaidBreakMinutes: shift.unpaidBreakMinutes,
     ...copiedBreaks(shift),
+    ...(shift.staffNote ? { staffNote: shift.staffNote } : {}),
   };
 }
 

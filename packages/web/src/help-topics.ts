@@ -64,16 +64,27 @@ export const HELP_GROUPS: HelpGroup[] = [
       {
         id: "add-shift",
         question: "How do I give someone a shift?",
-        answer: ["Open the Roster page and pick the week.", "Click an empty box in their row and pick a shift.", "To change or take off a shift, click it again."],
+        answer: ["Open the Roster page and pick the week.", "Click an empty box in their row and pick a shift.", "For times that aren't on your Shifts page, pick Other times. It adds a shift just for that day.", "To change or take off a shift, click it again."],
         link: { to: "/roster", label: "Open Roster" },
-        also: "assign rostering change remove",
+        also: "assign rostering change remove one-off once custom different times",
+      },
+      {
+        id: "change-one-day",
+        question: "How do I change someone's times, or leave them a note, for one day?",
+        answer: [
+          "Click their shift on the Roster and pick Change times, breaks or note. It changes that day only.",
+          "The person sees the note on My shifts, and on the tablet after their PIN, once the roster is published. Notes aren't on the printed roster and aren't copied to other weeks.",
+          "If the week is already published, press Publish changes so they see it. New times may need them to agree. A note or a moved break doesn't.",
+        ],
+        link: { to: "/roster", label: "Open Roster" },
+        also: "message start later finish early edit shift one-off",
       },
       {
         id: "set-breaks",
         question: "How do I set meal and rest breaks?",
         answer: [
           "On the Shifts page, open a shift and press Add break, or press Suggest breaks to fill in what your award asks for. Everyone given that shift gets those breaks.",
-          "To move one person's break on one day, click their shift on the Roster and pick Change breaks. That way not everyone is at lunch at once.",
+          "To move one person's break on one day, click their shift on the Roster and pick Change times, breaks or note. That way not everyone is at lunch at once.",
           "Meal breaks are unpaid and rest breaks are paid. The planned times are a reminder. What people clock on the tablet decides their pay.",
         ],
         link: { to: "/shifts", label: "Open Shifts" },
@@ -95,6 +106,7 @@ export const HELP_GROUPS: HelpGroup[] = [
         answer: [
           "Open the new week on the Roster page, press Fill the week and pick the week before. Check what goes in, then press Fill.",
           "It only fills empty boxes from tomorrow on, and leaves out anyone who is away or can't work. If someone called in sick, their own shift is copied and the cover shift isn't.",
+          "A saved shift goes in with its times on the Shifts page today. One-off shifts, and shifts you changed for one day, go in as they were last week. Notes aren't copied.",
         ],
         link: { to: "/roster", label: "Open Roster" },
         also: "duplicate repeat previous same again",
@@ -350,7 +362,7 @@ export const HELP_GROUPS: HelpGroup[] = [
       {
         id: "my-shifts",
         question: "Where are my shifts?",
-        answer: ["On My shifts. They show once your manager publishes the roster.", "Your breaks are listed under each shift. If a break moves, the new time shows here.", "If a week is empty, it may not be published yet. Ask your manager."],
+        answer: ["On My shifts. They show once your manager publishes the roster.", "Your breaks are listed under each shift. If a break moves, the new time shows here, and so does any note from your manager.", "If a week is empty, it may not be published yet. Ask your manager."],
         link: { to: "/my", label: "Open My shifts" },
         also: "roster when work",
       },

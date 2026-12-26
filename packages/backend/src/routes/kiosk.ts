@@ -547,6 +547,8 @@ kioskRouter.post("/status", async (req, res) => {
           templateName: matched.templateName,
           unpaidBreakMinutes: matched.unpaidBreakMinutes,
           breaks: matched.breaks ?? null,
+          // Read from the roster each time, so a note taken off is gone for someone already clocked in too
+          staffNote: nearby.find((shift) => shift.date === matched.date)?.staffNote ?? null,
           // The real moments, so the kiosk can draw the shift against the time worked
           startAt: matched.startAt,
           endAt: matched.endAt,

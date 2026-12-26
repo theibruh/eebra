@@ -496,13 +496,16 @@ export async function removeShiftTemplate(storeId: string, templateId: string): 
 export interface RosterShiftView {
   staffId: string;
   date: string;
-  templateId: string;
+  // Null for a shift with its own times, made or changed by hand
+  templateId: string | null;
   // Copied from the template when the shift was assigned, so it can differ from the template today
   templateName: string;
   startTime: string;
   endTime: string;
   unpaidBreakMinutes: number;
   breaks: PlannedBreak[] | null;
+  // A note the person sees too
+  staffNote: string | null;
   paidMinutes: number;
   crossesMidnight: boolean;
   period: ShiftPeriod;
@@ -530,7 +533,8 @@ export interface NearbyShiftView {
   dayOffMoved: boolean;
   absence: { reason: AbsenceReason; paidLeave: boolean } | null;
   // To copy last week into this one
-  templateId: string;
+  templateId: string | null;
+  templateName: string;
   coversStaffId: string | null;
 }
 
@@ -578,14 +582,26 @@ export function assignRosterShift(
   date: string,
   staffId: string,
   templateId: string,
-  // Set when this shift covers for someone marked absent that day; the cell must still be empty
-  coversStaffId?: string,
+  // The note already in that box, which stays when the person's shift is swapped for another
+  staffNote: string | null,
 ): Promise<RosterShiftView> {
-  return callApi<RosterShiftView>(
-    rosterShiftRoute(storeId, weekStart, date, staffId),
-    "PUT",
-    coversStaffId ? { templateId, coversStaffId } : { templateId },
-  );
+  return callApi<RosterShiftView>(rosterShiftRoute(storeId, weekStart, date, staffId), "PUT", { templateId, ...(staffNote === null ? {} : { staffNote }) });
+}
+
+// Gives someone the same shift as a person marked absent that day. The box must still be empty.
+export function assignCoverShift(storeId: string, weekStart: string, date: string, staffId: string, coversStaffId: string): Promise<RosterShiftView> {
+  return callApi<RosterShiftView>(rosterShiftRoute(storeId, weekStart, date, staffId), "PUT", { coversStaffId });
+}
+
+export interface ShiftDetailsChange {
+  times?: { startTime: string; endTime: string; breaks: PlannedBreak[] };
+  // Null takes the note off
+  staffNote?: string | null;
+}
+
+// A shift with its own times, for this one day. The box must still be empty.
+export function addOneOffShift(storeId: string, weekStart: string, date: string, staffId: string, details: ShiftDetailsChange): Promise<RosterShiftView> {
+  return callApi<RosterShiftView>(rosterShiftRoute(storeId, weekStart, date, staffId), "PUT", { ...details, expectUpdatedAt: null });
 }
 
 // For changes worked out from an earlier view of the week: expectUpdatedAt null means the box must still be
@@ -634,9 +650,9 @@ export function tickRosterShift(
   return callApi<RosterShiftView>(rosterShiftRoute(storeId, weekStart, date, staffId), "PATCH", { updatedAt, ...ticks });
 }
 
-// Changes one shift's breaks for that person and day only. Staff see them once the changes are published.
-export function changeShiftBreaks(storeId: string, weekStart: string, shift: Pick<RosterShiftView, "date" | "staffId" | "updatedAt">, breaks: PlannedBreak[]): Promise<RosterShiftView> {
-  return callApi<RosterShiftView>(`${rosterShiftRoute(storeId, weekStart, shift.date, shift.staffId)}/details`, "PATCH", { updatedAt: shift.updatedAt, breaks });
+// Changes one shift's times, breaks or note for that person and day only. Staff see them once the changes are published.
+export function changeShiftDetails(storeId: string, weekStart: string, shift: Pick<RosterShiftView, "date" | "staffId" | "updatedAt">, details: ShiftDetailsChange): Promise<RosterShiftView> {
+  return callApi<RosterShiftView>(`${rosterShiftRoute(storeId, weekStart, shift.date, shift.staffId)}/details`, "PATCH", { updatedAt: shift.updatedAt, ...details });
 }
 
 export async function clearRosterShift(
@@ -694,6 +710,8 @@ export interface MyShiftView {
   endTime: string;
   unpaidBreakMinutes: number;
   breaks: PlannedBreak[] | null;
+  // From the manager
+  staffNote: string | null;
   paidMinutes: number;
   crossesMidnight: boolean;
   period: "AM" | "PM";
@@ -1056,7 +1074,7 @@ export interface KioskStatus {
   state: KioskClockState;
   allowedActions: KioskClockAction[];
   open: KioskClockSummary | null;
-  shift: { date: string; startTime: string; endTime: string; templateName: string; unpaidBreakMinutes: number; breaks: PlannedBreak[] | null; startAt: string; endAt: string } | null;
+  shift: { date: string; startTime: string; endTime: string; templateName: string; unpaidBreakMinutes: number; breaks: PlannedBreak[] | null; staffNote: string | null; startAt: string; endAt: string } | null;
   missedClockOut: string | null;
   serverTime: string;
   timeZone: string;

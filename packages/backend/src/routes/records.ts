@@ -219,7 +219,7 @@ recordsRouter.get("/days", async (req, res) => {
   for (const item of rosterItems) {
     // ROSTER#<weekStart> is the header, ROSTER#<weekStart>#SHIFT#... a shift
     if ("staffId" in item) {
-      const { date, staffId, templateName, startTime, endTime, unpaidBreakMinutes, breaks } = item;
+      const { date, staffId, templateName, startTime, endTime, unpaidBreakMinutes, breaks, staffNote } = item;
       const absence = item.absence;
       weekOf(item.weekStart).draft.push({
         date,
@@ -229,6 +229,7 @@ recordsRouter.get("/days", async (req, res) => {
         endTime,
         unpaidBreakMinutes,
         breaks,
+        staffNote,
         extraHoursAgreed: item.extraHoursAgreed === true,
         noSchoolToday: item.noSchoolToday === true,
         dayOffMoved: item.dayOffMoved === true,
