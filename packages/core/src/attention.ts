@@ -11,6 +11,7 @@ import { partTimeAgreedHoursMatter } from "./store-wage-settings.ts";
 import { availabilityConflicts, type AvailabilityPattern } from "./staff-availability.ts";
 import { timeOffConflicts, type TimeOffItem } from "./staff-requests.ts";
 import type { PayChange } from "./pay-changes.ts";
+import type { PlannedBreak } from "./shift-breaks.ts";
 import { checkRosterRules, type RosterRuleKind, type RosterRuleSeverity } from "./roster-rules.ts";
 
 export interface AttentionStaff {
@@ -38,6 +39,7 @@ export interface AttentionShift {
   startTime: string;
   endTime: string;
   unpaidBreakMinutes: number;
+  breaks?: PlannedBreak[] | null;
   // The person didn't work it (sick, caring, no show). Missing reads as worked.
   absent?: boolean;
 }
@@ -255,6 +257,8 @@ function weekItems(
     });
     for (const warning of warnings) {
       if (warning.date !== null && warning.date < today) continue;
+      // Missing rest breaks are often on every shift at once, so they stay on the Roster page where they are fixed
+      if (warning.kind === "restBreak") continue;
       items.push({
         kind: "rosterRule",
         weekStart,

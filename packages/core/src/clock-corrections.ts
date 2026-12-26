@@ -1,3 +1,4 @@
+import type { PlannedBreak } from "./shift-breaks.ts";
 import { AWARDS } from "./awards/base-rate.ts";
 import type { AwardCode } from "./awards/award-types.ts";
 import type { DecisionChoice } from "./clock-inbox.ts";
@@ -583,13 +584,19 @@ export function spanWords(times: { inAt: string; outAt: string }): string {
 // How long a break the kiosk counts down from. The first meal break is as long as the roster planned; anything the
 // roster doesn't say (no shift, nothing planned, a second meal break, or a plan that is really two breaks) is the
 // store's award length. A store with no award yet uses the shortest lengths any of them has.
-export function breakLengths(awardCode: AwardCode | null, plannedUnpaidMinutes: number | null, mealBreaksBefore: number, shiftPaidMinutes = 0): BreakLengths {
+export function breakLengths(awardCode: AwardCode | null, plannedUnpaidMinutes: number | null, mealBreaksBefore: number, shiftPaidMinutes = 0, planned?: { breaks: readonly PlannedBreak[]; restsBefore: number }): BreakLengths {
   const rules = AWARDS.find((award) => award.code === awardCode)?.breaks ?? null;
   const shortest = rules?.mealBreakMinMinutes ?? PAID_BREAK_UNDER_MINUTES;
   const longest = rules?.mealBreakMaxMinutes ?? 60;
   const hours = shiftPaidMinutes / 60;
   const needsTwo = !!rules?.bands.some((band) => band.unpaidMealBreaks > 1 && (band.minInclusive ? hours >= band.minHours : hours > band.minHours));
-  const planned = plannedUnpaidMinutes ?? 0;
-  const fromRoster = mealBreaksBefore === 0 && planned >= shortest && planned <= longest && !(needsTwo && planned >= shortest * 2);
-  return { meal: fromRoster ? planned : shortest, rest: rules?.restBreakMinutes ?? 10 };
+  const usualRest = rules?.restBreakMinutes ?? 10;
+  // With each break written on the shift, the next one of its kind is as long as it says
+  if (planned) {
+    const next = (kind: PlannedBreak["kind"], before: number) => planned.breaks.filter((one) => one.kind === kind)[before]?.minutes;
+    return { meal: next("meal", mealBreaksBefore) ?? shortest, rest: next("rest", planned.restsBefore) ?? usualRest };
+  }
+  const total = plannedUnpaidMinutes ?? 0;
+  const fromRoster = mealBreaksBefore === 0 && total >= shortest && total <= longest && !(needsTwo && total >= shortest * 2);
+  return { meal: fromRoster ? total : shortest, rest: usualRest };
 }

@@ -1,3 +1,4 @@
+import { breaksInWords, type PlannedBreak } from "./shift-breaks.ts";
 import type { DecisionChoice } from "./clock-inbox.ts";
 import type { EebraAccessTier } from "./constants.ts";
 import { localMomentIn, type StoreTimeZone } from "./kiosk.ts";
@@ -213,9 +214,10 @@ function countOf(count: number, one: string, many: string): string {
 }
 
 // "Morning, 9:00am to 5:00pm"
-export function shiftWords(shift: { name: string; startTime: string; endTime: string; unpaidBreakMinutes?: number }): string {
+export function shiftWords(shift: { name: string; startTime: string; endTime: string; unpaidBreakMinutes?: number; breaks?: PlannedBreak[] }): string {
   const times = `${shift.name}, ${formatClockTime(shift.startTime)} to ${formatClockTime(shift.endTime)}`;
   if (shift.unpaidBreakMinutes === undefined) return times;
+  if (shift.breaks) return `${times}, ${breaksInWords({ ...shift, unpaidBreakMinutes: shift.unpaidBreakMinutes })}`;
   return shift.unpaidBreakMinutes === 0 ? `${times}, no unpaid break` : `${times}, ${shift.unpaidBreakMinutes} min unpaid break`;
 }
 
@@ -448,6 +450,9 @@ export const activityOf = {
     if (marks.covering === true) parts.push("marked {whose} shift as covering for someone away");
     if (marks.covering === false) parts.push("took the cover label off {whose} shift");
     return { kind: "roster", action: "roster.mark", what: `${parts.join(", ")}, ${activityDay(date, at)}`, about: person };
+  },
+  shiftBreaksChanged(person: Person, date: string, before: Parameters<typeof breaksInWords>[0], after: Parameters<typeof breaksInWords>[0], at: string): ActivityEvent {
+    return { kind: "roster", action: "roster.breaks", what: `changed the breaks on {whose} shift, ${activityDay(date, at)}`, about: person, before: breaksInWords(before), after: breaksInWords(after) };
   },
   weekFilled(weekStart: string, planned: number, at: string, from: "standing" | "lastWeek"): ActivityEvent {
     return { kind: "roster", action: "roster.fill", what: `filled ${weekWords(weekStart, at)} from ${from === "standing" ? "usual shifts" : "the week before"}, ${countOf(planned, "shift", "shifts")}` };

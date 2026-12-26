@@ -7,6 +7,7 @@ import { localMomentIn, type StoreTimeZone } from "./kiosk.ts";
 import { publishHistorySummary, type PublishedChange } from "./roster-lifecycle.ts";
 import { addDays, WEEKDAY_NAMES } from "./roster-week.ts";
 import { formatClockTime, measureShift } from "./shift-math.ts";
+import { breakLines, breaksInWords, sameBreaks, type PlannedBreak } from "./shift-breaks.ts";
 import type { SettingWords } from "./store-settings-words.ts";
 import { ABSENCE_REASON_LABELS, type ShiftAbsence } from "./shift-absence.ts";
 import { describeWindowTimes, type WeekAvailability } from "./staff-availability.ts";
@@ -35,7 +36,7 @@ export interface StoreRecordsStart {
   staff: RecordsPerson[];
   // People no longer on the Staff list whose name the activity history still has
   formerStaff: { staffId: string; fullName: string }[];
-  shiftTemplates: { templateId: string; name: string; startTime: string; endTime: string; unpaidBreakMinutes: number }[];
+  shiftTemplates: { templateId: string; name: string; startTime: string; endTime: string; unpaidBreakMinutes: number; breaks?: PlannedBreak[] }[];
   availability: RecordsAvailability[];
 }
 
@@ -277,7 +278,7 @@ export function storeRecordsSheets(start: StoreRecordsStart, days: readonly Stor
 
   const templates = new Map(start.shiftTemplates.map((one) => [one.templateId, one]));
   const timesOf = (shift: Pick<PublishedShift, "startTime" | "endTime">) => `${formatClockTime(shift.startTime)} to ${formatClockTime(shift.endTime)}`;
-  const shiftWords = (shift: PublishedShift | undefined) => (shift ? `${shift.templateName}, ${timesOf(shift)}, ${shift.unpaidBreakMinutes} min unpaid break` : null);
+  const shiftWords = (shift: PublishedShift | undefined) => (shift ? `${shift.templateName}, ${timesOf(shift)}, ${shift.breaks ? breaksInWords(shift) : `${shift.unpaidBreakMinutes} min unpaid break`}` : null);
   const paidHours = (shift: Pick<PublishedShift, "startTime" | "endTime" | "unpaidBreakMinutes">) => inHours(measureShift(shift.startTime, shift.endTime, shift.unpaidBreakMinutes).paidMinutes);
 
   const staffRows = staff.map((person): XlsxCell[] => {
@@ -314,6 +315,7 @@ export function storeRecordsSheets(start: StoreRecordsStart, days: readonly Stor
       formatClockTime(shift.startTime),
       formatClockTime(shift.endTime),
       shift.unpaidBreakMinutes,
+      breakLines(shift).join("; ") || null,
       paidHours(shift),
       status,
       now?.absence ? ABSENCE_REASON_LABELS[now.absence.reason] : null,
@@ -334,7 +336,7 @@ export function storeRecordsSheets(start: StoreRecordsStart, days: readonly Stor
       ? [...published].map((shift) => {
           const now = draftByCell.get(`${shift.date}|${shift.staffId}`);
           draftByCell.delete(`${shift.date}|${shift.staffId}`);
-          const same = now && now.startTime === shift.startTime && now.endTime === shift.endTime && now.unpaidBreakMinutes === shift.unpaidBreakMinutes && now.templateName === shift.templateName;
+          const same = now && now.startTime === shift.startTime && now.endTime === shift.endTime && sameBreaks(now, shift) && now.templateName === shift.templateName;
           return { shift, cells: row(shift, now, status, !now ? "Taken off since, not published yet" : !same && `Changed since to ${shiftWords(now)}, not published yet`) };
         })
       : [];
@@ -487,10 +489,10 @@ export function storeRecordsSheets(start: StoreRecordsStart, days: readonly Stor
     },
     {
       name: "Shifts",
-      columns: [text("Shift", 24), text("Starts", 12), text("Finishes", 12), { header: "Unpaid break, minutes", kind: "text", width: 14 }, hours("Paid hours")],
+      columns: [text("Shift", 24), text("Starts", 12), text("Finishes", 12), { header: "Unpaid break, minutes", kind: "text", width: 14 }, text("Planned breaks", 40), hours("Paid hours")],
       rows: [...start.shiftTemplates]
         .sort((left, right) => left.startTime.localeCompare(right.startTime) || left.name.localeCompare(right.name))
-        .map((one) => [one.name, formatClockTime(one.startTime), formatClockTime(one.endTime), one.unpaidBreakMinutes, paidHours(one)]),
+        .map((one) => [one.name, formatClockTime(one.startTime), formatClockTime(one.endTime), one.unpaidBreakMinutes, breakLines(one).join("; ") || null, paidHours(one)]),
     },
     {
       name: "Roster",
@@ -502,6 +504,7 @@ export function storeRecordsSheets(start: StoreRecordsStart, days: readonly Stor
         text("Starts", 12),
         text("Finishes", 12),
         { header: "Unpaid break, minutes", kind: "text", width: 14 },
+        text("Planned breaks", 40),
         hours("Rostered hours"),
         text("Roster", 28),
         text("Away", 20),
