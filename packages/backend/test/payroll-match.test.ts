@@ -37,6 +37,18 @@ describe("MYOB names for the payroll file", () => {
     assert.equal(history().length, 1);
     // The history says it changed, never the employee numbers
     assert.ok(!JSON.stringify(history()).includes("EMP1"));
+    // but the pay items it was and is, and how many people
+    const changed = await call("PUT", path(), { token: org.owner.token, body: { match: matchOf("Overtime"), expectUpdatedAt: saved.body.updatedAt } });
+    assert.equal(changed.status, 200, changed.text);
+    const entry = history().at(-1)!;
+    assert.ok(entry.before && String(entry.after).includes("Overtime") && entry.before !== entry.after);
+  });
+
+  it("refuses a name a spreadsheet would run as a formula", async () => {
+    for (const start of ["=", "+", "-", "@"]) {
+      const reply = await call("PUT", path(), { token: org.owner.token, body: { match: matchOf(`${start}1+1`), expectUpdatedAt: null } });
+      assert.equal(reply.status, 400, start);
+    }
   });
 
   it("never lets one save quietly undo another", async () => {

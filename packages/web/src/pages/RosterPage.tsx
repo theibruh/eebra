@@ -1,3 +1,4 @@
+import { ownerDecidesFor } from "../own-items";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { formatDuration } from "@eebra/core/shift-math";
@@ -476,7 +477,9 @@ export function RosterPage() {
     }
   }
 
-  // Only permanent staff can be paid leave; a casual's sick call is never paid
+  // A manager's own paid leave and pay ticks, which the owner sets
+  const ownPay = (member: StaffView) => ownerDecidesFor(profile, selectedStoreId, member.staffId);
+
   // Opens the sick call box: the form for a new one, or the saved sick call with the cover list
   function openAbsenceBox(member: StaffView, shift: RosterShiftView) {
     setOpenTick(null);
@@ -490,7 +493,7 @@ export function RosterPage() {
       confirmUndo: false,
       reason,
       note: saved?.note ?? "",
-      paidLeave: saved ? saved.paidLeave : canBePaidLeave(member, reason) && defaultPaidLeave(reason),
+      paidLeave: saved ? saved.paidLeave : canBePaidLeave(member, reason, ownPay(member)) && defaultPaidLeave(reason),
     });
   }
 
@@ -519,7 +522,7 @@ export function RosterPage() {
       absence: {
         reason: box.reason,
         note: note.length > 0 ? note : null,
-        paidLeave: canBePaidLeave(member, box.reason) && box.paidLeave,
+        paidLeave: canBePaidLeave(member, box.reason, ownPay(member)) && box.paidLeave,
       },
     });
     if (saved) setAbsenceBox((current) => (current && current.cell === box.cell ? { ...current, editing: false } : current));
@@ -666,6 +669,7 @@ export function RosterPage() {
         box={box}
         onBox={setAbsenceBox}
         member={member}
+        ownerDecides={ownPay(member)}
         shift={shift}
         busy={busyCells.includes(`${weekKey}|tick|${box.cell}`)}
         weekLocked={weekLocked}
@@ -799,6 +803,7 @@ export function RosterPage() {
       <ShiftTickBox
         key={`${idPrefix}|${shift.date}|${shift.staffId}`}
         member={member}
+        ownerDecides={ownPay(member)}
         shift={shift}
         offers={offers}
         idPrefix={idPrefix}

@@ -6,6 +6,7 @@ import {
   QueryCommand,
 } from "@aws-sdk/lib-dynamodb";
 import { ulid } from "ulid";
+import { unknownKey } from "../route-helpers";
 import { listLiveStores, readStoreEvenRemoved } from "../live-stores";
 import { activityOf } from "@eebra/core/activity";
 import { activityPut, saveTogether } from "../activity-log";
@@ -23,7 +24,8 @@ import {
 import { mergeStorePolicies, readStorePoliciesPatch, storePoliciesOf, type SavedStorePolicies } from "@eebra/core/store-policies";
 import { kioskSettingsOf, mergeKioskSettings, readKioskSettingsPatch, type SavedKioskSettings } from "@eebra/core/clock-times";
 import { storeTimeZone } from "@eebra/core/kiosk";
-import { SUPPORT_EMAIL } from "@eebra/core/constants";
+import { STORE_CEILING, SUPPORT_EMAIL } from "@eebra/core/constants";
+import { holdsAtLeast } from "../query-pages";
 
 const storeDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 const storeTableName = process.env.EEBRA_TABLE_NAME!;
@@ -159,11 +161,18 @@ function readOpeningHours(rawHours: unknown): HoursOutcome {
   return { ok: true, hours };
 }
 
+const STORE_FIELDS = [
+  "name", "address", "weekStartDay", "openingHours", "policies", "kioskSettings",
+  "awardCode", "jurisdiction", "holidayRegion", "spanException", "inBrokenHill", "hospitalityBusiness",
+];
+
 function readStoreFields(rawBody: unknown): ParseOutcome {
   if (typeof rawBody !== "object" || rawBody === null) {
     return { ok: false, message: "Request body must be a JSON object" };
   }
   const body = rawBody as Record<string, unknown>;
+  const extra = unknownKey(body, STORE_FIELDS);
+  if (extra !== null) return { ok: false, message: `Unknown field: ${extra}` };
   const wageReading = readStoreWageSettingsPatch(body);
   if (!wageReading.ok) {
     return wageReading;
@@ -279,6 +288,10 @@ storesRouter.post("/", ownersOnly, async (req, res) => {
   }
 
   const orgId = req.auth!.orgId;
+  if (await holdsAtLeast(storeDocClient, storeTableName, `ORG#${orgId}`, "STORE#", STORE_CEILING)) {
+    res.status(409).json({ error: `A business can have up to ${STORE_CEILING} stores. To add more, contact Eebra support at ${SUPPORT_EMAIL}` });
+    return;
+  }
   const storeId = ulid();
   const stamp = new Date().toISOString();
   const freshRecord: StoreRecord = {

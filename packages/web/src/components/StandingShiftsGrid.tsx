@@ -3,6 +3,7 @@ import { formatClockTime, formatDuration } from "@eebra/core/shift-math";
 import { FULL_TIME_WEEK_MINUTES } from "@eebra/core/constants";
 import { WEEKDAY_NAMES } from "@eebra/core/roster-week";
 import type { OpeningHours, WeekdayKey } from "@eebra/core/types";
+import { OWNER_DECIDES_WORDS } from "@eebra/core/manager-access";
 import type { AwardCode } from "@eebra/core/awards/award-types";
 import { partTimeAgreedHoursMatter } from "@eebra/core/store-wage-settings";
 import { standingAvailabilityNotes, type StandingAvailabilityNote } from "@eebra/core/standing-shifts";
@@ -24,6 +25,8 @@ interface StandingShiftsGridProps {
   // Under Retail and Fast Food a part timer's standing shifts are their agreed hours (past them is
   // overtime). Under Restaurant and Hospitality they are guaranteed hours, a weekly floor.
   awardCode: AwardCode | null;
+  // A manager's own row, which only the owner changes
+  ownerDecides: (staffId: string) => boolean;
 }
 
 // A day pointing at a deleted template gets its own option, so it shows and can be cleared
@@ -63,6 +66,7 @@ export function StandingShiftsGrid({
   templates,
   onSaved,
   awardCode,
+  ownerDecides,
 }: StandingShiftsGridProps) {
   // A store with no award yet keeps the agreed shifts wording, the stricter reading
   const agreedHoursMatter = awardCode === null || partTimeAgreedHoursMatter(awardCode);
@@ -180,6 +184,8 @@ export function StandingShiftsGrid({
         className={className}
         aria-label={`${member.fullName}, ${dayName(dayKey)}`}
         value={value === null ? "" : removed ? REMOVED : value}
+        disabled={ownerDecides(member.staffId)}
+        title={ownerDecides(member.staffId) ? OWNER_DECIDES_WORDS : undefined}
         onChange={(event) => pick(member, dayKey, event.target.value)}
       >
         <option value="">Off</option>

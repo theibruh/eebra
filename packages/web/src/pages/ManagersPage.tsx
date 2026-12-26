@@ -449,7 +449,7 @@ export function ManagersPage() {
                         </p>
                         <p className="fieldHint">
                           {row.adminAccess
-                            ? `Since ${row.adminAccessSince ? formatInviteDate(row.adminAccessSince) : "earlier"}. They can approve their own time off, availability and clock times, and unlock a locked week, at their stores.`
+                            ? `Since ${row.adminAccessSince ? formatInviteDate(row.adminAccessSince) : "earlier"}. They can approve their own time off, availability and clock times, change their own pay details, and unlock a locked week, at their stores.`
                             : "You decide their own time off, availability and clock times. Turn it on if you want them to decide these themselves."}
                         </p>
                       </div>
@@ -464,7 +464,7 @@ export function ManagersPage() {
                         <p>
                           {row.adminAccess
                             ? "Take away admin access? It stops straight away. You go back to deciding their own time off, availability and clock times, and unlocking weeks."
-                            : "Give admin access? They will be able to approve their own time off, availability and clock times, which can change what they are paid, and unlock a locked week, only at the stores they manage. They still can't add or remove stores, or change managers. Everything they do shows on the Activity page."}
+                            : "Give admin access? They will be able to approve their own time off, availability and clock times and change their own pay details, which can change what they are paid, and unlock a locked week, only at the stores they manage. They still can't add or remove stores, or change managers. Everything they do shows on the Activity page."}
                         </p>
                         <div className="requestActions">
                           <button type="button" className="primaryButton" disabled={savingAccess} onClick={() => void confirmAccess(row)}>

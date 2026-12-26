@@ -178,3 +178,8 @@
 .staffPersonActions {
   justify-content: flex-start;
 }
+
+/* Groups fields so they can be switched off together, without changing the form's grid */
+.staffPayBasics {
+  display: contents;
+}

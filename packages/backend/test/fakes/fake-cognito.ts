@@ -17,6 +17,8 @@ export interface FakeCognitoUser {
   sub: string;
   email: string;
   status: "FORCE_CHANGE_PASSWORD" | "CONFIRMED";
+  // False once the person changes their own email and hasn't confirmed the new one
+  emailVerified: boolean;
 }
 
 const meta = { $metadata: {} };
@@ -41,7 +43,7 @@ export class FakeCognito {
 
   // Direct setup: a person who already exists in the pool
   add(email: string, status: FakeCognitoUser["status"] = "CONFIRMED", sub: string = randomUUID()): FakeCognitoUser {
-    const user = { sub, email: email.toLowerCase(), status };
+    const user: FakeCognitoUser = { sub, email: email.toLowerCase(), status, emailVerified: true };
     this.users.set(user.email, user);
     return user;
   }
@@ -76,6 +78,7 @@ export class FakeCognito {
           UserAttributes: [
             { Name: "sub", Value: user.sub },
             { Name: "email", Value: user.email },
+            { Name: "email_verified", Value: String(user.emailVerified) },
           ],
         };
       }

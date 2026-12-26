@@ -22,6 +22,8 @@ interface AbsenceBoxProps {
   box: AbsenceBoxState;
   onBox: (next: AbsenceBoxState) => void;
   member: StaffView;
+  // Their own shift, so the owner decides whether it is paid
+  ownerDecides: boolean;
   shift: RosterShiftView;
   busy: boolean;
   weekLocked: boolean;
@@ -40,8 +42,9 @@ interface AbsenceBoxProps {
   onClose: () => void;
 }
 
-export function canBePaidLeave(member: StaffView, reason: AbsenceReason): boolean {
-  return member.employmentType !== "casual" && reason !== "noShow";
+// Only permanent staff can be paid leave; a casual's sick call is never paid. A manager's own is for the owner to decide.
+export function canBePaidLeave(member: StaffView, reason: AbsenceReason, ownerDecides: boolean): boolean {
+  return member.employmentType !== "casual" && reason !== "noShow" && !ownerDecides;
 }
 
 // The sick call box: the form for a new one, or the saved sick call and who can cover
@@ -50,6 +53,7 @@ export function AbsenceBox({
   box,
   onBox,
   member,
+  ownerDecides,
   shift,
   busy,
   weekLocked,
@@ -73,7 +77,7 @@ export function AbsenceBox({
   if (box.editing) {
     const noteId = `${idPrefix}-absenceNote`;
     const paidId = `${idPrefix}-absencePaid`;
-    const showPaid = canBePaidLeave(member, box.reason);
+    const showPaid = canBePaidLeave(member, box.reason, ownerDecides);
     return (
       <div className="rosterTickBox rosterAbsenceBox">
         <div className="rosterTickHead">
@@ -89,7 +93,7 @@ export function AbsenceBox({
                 value={reason}
                 checked={box.reason === reason}
                 onChange={() =>
-                  onBox({ ...box, reason, paidLeave: canBePaidLeave(member, reason) && defaultPaidLeave(reason) })
+                  onBox({ ...box, reason, paidLeave: canBePaidLeave(member, reason, ownerDecides) && defaultPaidLeave(reason) })
                 }
               />
               {ABSENCE_REASON_LABELS[reason]}
@@ -129,7 +133,9 @@ export function AbsenceBox({
           <p className="rosterAbsenceHint">
             {member.employmentType === "casual"
               ? "Casuals aren't paid for shifts they don't work."
-              : "A shift they didn't turn up for isn't paid."}
+              : ownerDecides && box.reason !== "noShow"
+                ? "Saved without paid leave for now. The owner decides whether yours is paid."
+                : "A shift they didn't turn up for isn't paid."}
           </p>
         )}
         <div className="rosterAbsenceActions">

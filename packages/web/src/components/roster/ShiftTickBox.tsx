@@ -1,3 +1,4 @@
+import { OWNER_DECIDES_WORDS } from "@eebra/core/manager-access";
 import { formatDuration } from "@eebra/core/shift-math";
 import { formatDay } from "../../dates";
 import type { ShiftCost, ShiftTickOffers } from "@eebra/core/roster-cost";
@@ -6,6 +7,8 @@ import { formatCents, formatEngineHours } from "./roster-words";
 
 interface ShiftTickBoxProps {
   member: StaffView;
+  // Their own shift, so the owner sets the tick
+  ownerDecides: boolean;
   shift: RosterShiftView;
   offers: ShiftTickOffers;
   // Keeps ids unique between the wide and phone views, which are both on the page
@@ -18,7 +21,7 @@ interface ShiftTickBoxProps {
 }
 
 // The box that explains a shift's tick and saves it.
-export function ShiftTickBox({ member, shift, offers, idPrefix, cost, busy, weekLocked, onTick, onClose }: ShiftTickBoxProps) {
+export function ShiftTickBox({ member, ownerDecides, shift, offers, idPrefix, cost, busy, weekLocked, onTick, onClose }: ShiftTickBoxProps) {
   const dayName = formatDay(shift.date, { weekday: "long" });
   const inputId = `${idPrefix}-${shift.date}-${shift.staffId}`;
   let intro: string;
@@ -75,11 +78,12 @@ export function ShiftTickBox({ member, shift, offers, idPrefix, cost, busy, week
           id={inputId}
           type="checkbox"
           checked={checked}
-          disabled={busy || weekLocked}
+          disabled={busy || weekLocked || ownerDecides}
           onChange={() => onTick(change)}
         />
         {label}
       </label>
+      {ownerDecides && <p className="rosterAbsenceHint">{OWNER_DECIDES_WORDS}</p>}
       {cost && (
         <p className="rosterTickResult">
           Shift cost {formatCents(cost.totalCents)},{" "}
