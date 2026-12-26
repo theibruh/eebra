@@ -434,14 +434,15 @@ export function costClockedWeek(input: ClockedWeekInput): ClockedWeekCost {
   }
   // They clocked out and came back on the same shift: the part they worked is counted from the clock, so the roster
   // must not be counted on top of it. The rest is added when they clock out. A part that overlaps the shift counts
-  // too, since a manager may have changed its times in between. A separate shift earlier that day doesn't.
+  // too, since a manager may have changed its times in between. A separate shift that was due to end before this one
+  // starts doesn't, even when they stayed a few minutes over.
   const cameBack = (shift: RosterCostShift) => {
     const open = openOn.get(`${shift.staffId}|${shift.date}`);
     if (!open) return false;
     return finished.some(
       (part) =>
         part.staffId === shift.staffId &&
-        (part.rostered?.startAt === open.startAt || (Date.parse(part.inAt) < Date.parse(open.endAt) && Date.parse(part.outAt!) > Date.parse(open.startAt))),
+        (part.rostered?.startAt === open.startAt || ((!part.rostered || Date.parse(part.rostered.endAt) > Date.parse(open.startAt)) && Date.parse(part.inAt) < Date.parse(open.endAt) && Date.parse(part.outAt!) > Date.parse(open.startAt))),
     );
   };
   const usesRoster = (shift: RosterCostShift) => {
