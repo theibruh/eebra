@@ -1662,7 +1662,7 @@ Known gaps:
 
 ## Working through an unpaid break (26 Dec 2026)
 
-Researched by two independent agents (`C:\Users\dr402\eebra-research\worked-through-break\A.md` and `B.md`) from the saved award texts. Example: rostered 9:00 to 17:00 with 30 minutes unpaid (7.5 paid hours), worked straight through, finished 17:00.
+Researched by two independent agents from the saved award texts. Example: rostered 9:00 to 17:00 with 30 minutes unpaid (7.5 paid hours), worked straight through, finished 17:00.
 
 | Who | The 30 minutes | Clauses | How sure |
 |---|---|---|---|
