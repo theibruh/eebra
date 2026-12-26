@@ -512,6 +512,30 @@ export const activityOf = {
         .join(", ");
     return { kind: "roster", action: "roster.change", what: `changed the ${listWords(parts)} on {whose} shift, ${activityDay(date, at)}`, about: person, before: words(before), after: words(after) };
   },
+  // Open shifts and shifts staff offer. `words` is the shift, "Close, 2:00pm to 10:00pm".
+  shiftLeftOpen(date: string, words: string, at: string): ActivityEvent {
+    return { kind: "roster", action: "roster.open", what: `left a shift open for staff to ask for on ${activityDay(date, at)}`, after: words };
+  },
+  shiftOfferClosed(owner: Person | null, date: string, words: string, at: string): ActivityEvent {
+    return {
+      kind: "roster",
+      action: "roster.openClose",
+      what: owner ? `said no to {who} giving away their shift on ${activityDay(date, at)}` : `closed the open shift on ${activityDay(date, at)}`,
+      ...(owner ? { about: owner } : {}),
+      before: words,
+    };
+  },
+  shiftOfferFilled(taker: Person, ownerName: string | null, date: string, words: string, at: string): ActivityEvent {
+    return {
+      kind: "roster",
+      action: "roster.openFill",
+      what: `gave {who} ${ownerName === null ? "the open shift" : "a shift someone else couldn't work"} on ${activityDay(date, at)}, as they asked`,
+      about: taker,
+      // Names stay out of the sentence, where only one can be filled in safely
+      before: ownerName === null ? null : `${ownerName}: ${words}`,
+      after: `${taker.name}: ${words}`,
+    };
+  },
   weekFilled(weekStart: string, planned: number, at: string, from: "standing" | "lastWeek"): ActivityEvent {
     return { kind: "roster", action: "roster.fill", what: `filled ${weekWords(weekStart, at)} from ${from === "standing" ? "usual shifts" : "the week before"}, ${countOf(planned, "shift", "shifts")}` };
   },
