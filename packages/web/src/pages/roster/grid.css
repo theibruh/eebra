@@ -484,3 +484,25 @@
 .rosterCostWarnTitle {
   font-weight: 600;
 }
+
+/* Shifts that need someone, above the people. They aren't on anyone yet, so they look like an outline, not a shift. */
+.rosterOffer {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  margin-bottom: 4px;
+  min-height: 44px;
+  border: 2px dashed var(--teal-bright);
+  border-radius: var(--radius-sm);
+  background: #ffffff;
+  color: var(--teal-ink);
+  font-size: 12px;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.rosterOfferAsked { border-style: solid; background: #e8f4f2; }
+.rosterOffer:hover { background: #dff0ed; }
+.rosterDayOffers { display: flex; flex-direction: column; margin: 12px 0; }
+.rosterDayOffers .rosterOffer { font-size: 14px; }

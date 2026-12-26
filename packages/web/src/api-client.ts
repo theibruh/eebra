@@ -8,6 +8,7 @@ export * from "./api/shift-templates";
 export * from "./api/rosters";
 export * from "./api/my-roster";
 export * from "./api/attention";
+export * from "./api/shift-offers";
 export * from "./api/requests";
 export * from "./api/availability";
 export * from "./api/kiosks";

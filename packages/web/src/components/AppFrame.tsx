@@ -47,6 +47,7 @@ const TEAM_GROUP: NavGroup = {
   label: "Team",
   entries: [
     { label: "Staff", to: "/staff", hint: "Their details, pay, usual shifts and sign ins" },
+    { label: "Open shifts", to: "/open-shifts", hint: "Shifts that need someone, and who asked" },
     { label: "Requests", to: "/requests", hint: "Time off to approve or turn down" },
     { label: "Availability", to: "/availability", hint: "The hours each person can work" },
   ],

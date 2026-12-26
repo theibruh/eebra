@@ -230,6 +230,15 @@ function toLine(storeId: string, item: AttentionItem, isOwner: boolean): Attenti
         to: `/requests?store=${encodeURIComponent(storeId)}`,
         goWords: "Open requests",
       };
+    case "pendingShiftAsks":
+      return {
+        key: "shiftAsks",
+        dot: "attentionDotShort",
+        text: `Someone asked for ${item.count === 1 ? "a shift" : `${item.count} shifts`} that ${item.count === 1 ? "needs" : "need"} a person`,
+        detail: "Pick who gets it. Nothing on the roster moves until you do",
+        to: `/open-shifts?store=${encodeURIComponent(storeId)}`,
+        goWords: "Open shifts",
+      };
     case "pendingAvailability":
       return {
         key: "availability",

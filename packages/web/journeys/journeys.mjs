@@ -249,6 +249,58 @@ export const journeys = {
     await ann.sees("Now 10:00am to 4:00pm", "Was 10:00am to 3:00pm");
   },
 
+  // A staff member can't work a shift, someone else asks for it, and a manager decides
+  "giving a shift away": async ({ open, server, step }) => {
+    const { managerSub, staffSub, benSub, storeId } = await server("/__shop", { today: sydneyDay() });
+    const nextWeek = sydneyDay(7);
+    const manager = await open("manager", DESK);
+    await manager.signIn(managerSub);
+    await manager.go(`/roster?store=${storeId}&week=${nextWeek}`);
+    const day = new Date(`${nextWeek}T00:00:00Z`).toLocaleDateString("en-AU", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" });
+    await manager.choose(`Ann Nguyen, ${day}`, "~Day");
+    await manager.sees("9:00am to 5:00pm");
+    await manager.click("Publish week");
+    await manager.sees("Publish 1 shift?");
+    await manager.click("Publish week");
+    await manager.sees("History");
+
+    step("offering a shift");
+    const ann = await open("Ann", PHONE);
+    await ann.signIn(staffSub);
+    await ann.go("/my");
+    await ann.click("Can't work it? Offer it");
+    await ann.sees("Anyone who could work it (1 person)");
+    await ann.doubleClick("Offer this shift");
+    await ann.sees("You offered this to everyone who could work it", "It's still your shift");
+    await ann.fits();
+
+    step("someone else asking for it");
+    const ben = await open("Ben", PHONE);
+    await ben.signIn(benSub);
+    await ben.go("/my");
+    await ben.sees("Shifts you can ask for", "Ann Nguyen can't work it");
+    await ben.doubleClick("Ask for this shift");
+    await ben.sees("You asked for this. Waiting for a manager.");
+    await ben.fits();
+
+    step("the manager giving it to them");
+    await manager.go("/");
+    await manager.sees("Someone asked for a shift that needs a person");
+    await manager.go(`/open-shifts?store=${storeId}`);
+    await manager.sees("Ben Okoro", "Costs the same as now");
+    await manager.doubleClick("Give them the shift");
+    await manager.sees("Ben Okoro has the shift", "staff can see it now");
+    await manager.go(`/roster?store=${storeId}&week=${nextWeek}`);
+    await manager.seesNot("unpublished change");
+
+    step("both people seeing it, with nothing left to agree to");
+    await ben.go("/my");
+    await ben.sees("Your manager gave you this shift", "Nothing waiting for you to agree to");
+    await ann.go("/my");
+    await ann.sees("Nothing waiting for you to agree to");
+    await ann.seesNot("Can't work it? Offer it");
+  },
+
   // Each person only reaches what is theirs
   "who can see what": async ({ open, server, step }) => {
     const { otherStoreId, managerSub, staffSub } = await server("/__shop", { today: sydneyDay() });

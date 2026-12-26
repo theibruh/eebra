@@ -8,13 +8,16 @@ import { MY_ROSTER_WEEKS_BACK } from "@eebra/core/my-roster";
 import { AppFrame } from "../components/AppFrame";
 import { OwnerContact } from "../components/OwnerContact";
 import { FirstTimeTip } from "../components/FirstTimeTip";
+import { MyShiftOffers, OfferOwnShift } from "../components/MyShiftOffers";
 import { MyClockedHours } from "../components/MyClockedHours";
 import { usePageTip } from "../hooks/use-first-tip";
 import {
   ApiRejection,
   agreeToChange,
+  fetchMyOffers,
   fetchMyRoster,
   fetchWhoAmI,
+  type MyOffersPayload,
   type MyRosterChange,
   type MyRosterPayload,
   type MyRosterPlace,
@@ -105,7 +108,19 @@ function isWaiting(change: MyRosterChange): boolean {
   return change.agreedAt === null && change.cannotAgree === null;
 }
 
-function ShiftCard({ shift, today }: { shift: MyShiftView; today: string }) {
+// Offering a shift, for the cards of shifts still to come
+interface Offering {
+  offers: MyOffersPayload;
+  onChanged: () => Promise<void>;
+}
+
+function hasStarted(shift: MyShiftView, today: string): boolean {
+  const now = new Date();
+  const clock = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+  return shift.date < today || (shift.date === today && shift.startTime <= clock);
+}
+
+function ShiftCard({ shift, today, storeId, offering }: { shift: MyShiftView; today: string; storeId: string; offering: Offering | null }) {
   const tone = shift.period === "AM" ? "myShiftAm" : "myShiftPm";
   return (
     <li className={`myShiftCard ${shift.away ? "myShiftAway" : tone}${shift.date < today ? " myShiftPast" : ""}`}>
@@ -116,6 +131,9 @@ function ShiftCard({ shift, today }: { shift: MyShiftView; today: string }) {
       <p className="myShiftTimes">{shiftDetail(shift)}</p>
       {!shift.away && breakLines(shift).map((line, index) => <p key={index} className="myShiftBreak">{line}</p>)}
       {!shift.away && shift.staffNote && <p className="myShiftNote">{shift.staffNote}</p>}
+      {offering && !shift.away && !hasStarted(shift, today) && (
+        <OfferOwnShift storeId={storeId} date={shift.date} offer={offering.offers.mine.find((mine) => mine.storeId === storeId && mine.date === shift.date)} onChanged={offering.onChanged} />
+      )}
       {shift.away && <p className="myShiftAwayWords">{shift.date < today ? "You were marked as not working" : "You're marked as not working this shift. If that's wrong, tell your manager"}</p>}
     </li>
   );
@@ -127,12 +145,14 @@ function WeekBlock({
   week,
   currentWeek,
   today,
+  offering,
 }: {
   place: MyRosterPlace;
   weekStart: string;
   week: MyRosterWeek | undefined;
   currentWeek: string;
   today: string;
+  offering: Offering | null;
 }) {
   const minutes = week ? week.shifts.reduce((total, shift) => total + (shift.away ? 0 : shift.paidMinutes), 0) : 0;
   let summary = "Not published yet";
@@ -147,7 +167,7 @@ function WeekBlock({
       {week && week.shifts.length > 0 && (
         <ul className="myShiftList">
           {week.shifts.map((shift) => (
-            <ShiftCard key={shift.date} shift={shift} today={today} />
+            <ShiftCard key={shift.date} shift={shift} today={today} storeId={place.storeId} offering={week.status === "locked" ? null : offering} />
           ))}
         </ul>
       )}
@@ -211,6 +231,8 @@ export function MyShiftsPage() {
   const [loadPhase, setLoadPhase] = useState<LoadPhase>("loading");
   const [profile, setProfile] = useState<WhoAmIPayload | null>(null);
   const [roster, setRoster] = useState<MyRosterPayload | null>(null);
+  // Null while they load or if they fail: the shifts themselves still show
+  const [offers, setOffers] = useState<MyOffersPayload | null>(null);
   const [failureText, setFailureText] = useState("");
   const [attemptCount, setAttemptCount] = useState(0);
   // Stores whose earlier weeks are open
@@ -229,6 +251,8 @@ export function MyShiftsPage() {
         setProfile(who);
         setRoster(mine);
         setLoadPhase("ready");
+        // Someone on no Staff list has none
+        if (mine.places.length > 0) void loadOffers(() => abandoned);
       })
       .catch((caught: unknown) => {
         if (abandoned) return;
@@ -239,6 +263,22 @@ export function MyShiftsPage() {
       abandoned = true;
     };
   }, [attemptCount]);
+
+  async function loadOffers(isAbandoned: () => boolean = () => false) {
+    try {
+      const found = await fetchMyOffers();
+      if (!isAbandoned()) setOffers(found);
+    } catch {
+      // The shifts above are what people came for
+    }
+  }
+
+  // After asking for a shift or offering one. The roster is read again too, since a manager may have answered meanwhile.
+  async function refreshAfterOffer() {
+    const [, fresh] = await Promise.all([loadOffers(), fetchMyRoster(localToday()).catch(() => null)]);
+    if (fresh) setRoster(fresh);
+  }
+  const offering: Offering | null = offers && { offers, onChanged: refreshAfterOffer };
 
   async function agree(change: MyRosterChange) {
     if (agreeing !== null) return;
@@ -340,6 +380,8 @@ export function MyShiftsPage() {
             </FirstTimeTip>
           )}
 
+          {offers && <MyShiftOffers offers={offers.offers} manyStores={manyStores} onChanged={refreshAfterOffer} />}
+
           {changes.length > 0 && (
             <section className="readCard myChanges">
               <h2 className="cardTitle">Changes to your shifts</h2>
@@ -408,7 +450,7 @@ export function MyShiftsPage() {
                       {dayRange(from, addDays(to, 6))} isn't published yet
                     </p>
                   ) : (
-                    <WeekBlock key={from} place={place} weekStart={from} week={weekOf(from)} currentWeek={currentWeek} today={today} />
+                    <WeekBlock key={from} place={place} weekStart={from} week={weekOf(from)} currentWeek={currentWeek} today={today} offering={offering} />
                   ),
                 )}
                 <button
@@ -428,7 +470,7 @@ export function MyShiftsPage() {
                 </button>
                 {earlierShown &&
                   behind.map((weekStart) => (
-                    <WeekBlock key={weekStart} place={place} weekStart={weekStart} week={weekOf(weekStart)} currentWeek={currentWeek} today={today} />
+                    <WeekBlock key={weekStart} place={place} weekStart={weekStart} week={weekOf(weekStart)} currentWeek={currentWeek} today={today} offering={null} />
                   ))}
               </section>
             );
