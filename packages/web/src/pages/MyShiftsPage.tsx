@@ -105,7 +105,7 @@ function ShiftCard({ shift, today }: { shift: MyShiftView; today: string }) {
         {shift.date === today && <span className="myShiftToday">Today</span>}
       </p>
       <p className="myShiftTimes">{shiftDetail(shift)}</p>
-      {!shift.away && breakLines(shift).map((line) => <p key={line} className="myShiftBreak">{line}</p>)}
+      {!shift.away && breakLines(shift).map((line, index) => <p key={index} className="myShiftBreak">{line}</p>)}
       {shift.away && <p className="myShiftAwayWords">{shift.date < today ? "You were marked as not working" : "You're marked as not working this shift. If that's wrong, tell your manager"}</p>}
     </li>
   );

@@ -53,6 +53,9 @@ test("a planned break is mentioned in the hour before it, and stays until it is 
   // The rest break is done, and the meal isn't close yet
   assert.equal(plannedBreakReminder(shift, { meal: 0, rest: 1 }, at(95)), null);
   assert.equal(plannedBreakReminder(shift, { meal: 0, rest: 1 }, at(200))?.words, "Your 30m meal break is at 2:00am, in 40m");
+  // Saved in any order, they are had in time order
+  const mixed = { ...shift, breaks: [shift.breaks[2]!, { kind: "rest" as const, minutes: 10, startTime: "04:00" }, shift.breaks[0]!] };
+  assert.equal(plannedBreakReminder(mixed, { meal: 0, rest: 1 }, at(330))?.words, "Your 10m rest break is at 4:00am, in 30m");
   // A break with no time never reminds, and neither does a shift from before breaks had times
   assert.equal(plannedBreakReminder(shift, { meal: 1, rest: 1 }, at(300)), null);
   assert.equal(plannedBreakReminder({ startAt: T, startTime: "22:00", breaks: null }, none, at(100)), null);
@@ -70,5 +73,8 @@ test("break lengths come from the roster for the first meal break, and from the 
   // Retail over 10 hours needs two meal breaks, so 60 minutes planned there is two of 30
   assert.equal(breakLengths("MA000004", 60, 0, 600).meal, 30);
   assert.equal(breakLengths("MA000004", 60, 0, 480).meal, 60);
+  const two = { startTime: "12:00", restsBefore: 0, breaks: [{ kind: "meal" as const, minutes: 60, startTime: "18:00" }, { kind: "meal" as const, minutes: 30, startTime: "13:00" }] };
+  assert.equal(breakLengths("MA000004", 90, 0, 600, two).meal, 30);
+  assert.equal(breakLengths("MA000004", 90, 1, 600, two).meal, 60);
   assert.deepEqual(breakLengths(null, null, 0), { meal: 30, rest: 10 });
 });

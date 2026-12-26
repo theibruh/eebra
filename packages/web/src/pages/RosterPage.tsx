@@ -35,7 +35,7 @@ import {
   type AbsenceReason,
 } from "@eebra/core/shift-absence";
 import type { AbsenceCost } from "@eebra/core/roster-cost";
-import { breakLines, breaksLeavingNobody, type PlannedBreak } from "@eebra/core/shift-breaks";
+import { breakLines, breaksLeavingNobody, sameBreaks, type PlannedBreak } from "@eebra/core/shift-breaks";
 import { AppFrame } from "../components/AppFrame";
 import { NoStoresYet } from "../components/NoStoresYet";
 import { OwnerContact } from "../components/OwnerContact";
@@ -353,7 +353,7 @@ function ShiftSelect({ className, label, title, shift, templates, busy, onPick }
     current.name === shift.templateName &&
     current.startTime === shift.startTime &&
     current.endTime === shift.endTime &&
-    current.unpaidBreakMinutes === shift.unpaidBreakMinutes;
+    sameBreaks(current, shift);
   const absence = shift?.absence ?? null;
   const value = !shift ? "" : absence ? ABSENCE_SHOWN : matchesTemplate ? shift.templateId : SAVED_COPY;
 
@@ -737,12 +737,21 @@ export function RosterPage() {
     return saveShift(shift, () => tickRosterShift(selectedStoreId, weekStart, shift.date, shift.staffId, shift.updatedAt, change));
   }
 
-  function saveBreaks(shift: RosterShiftView, breaks: PlannedBreak[]): Promise<boolean> {
-    return saveShift(shift, () => changeShiftBreaks(selectedStoreId, weekStart, shift, breaks));
+  // Null when saved, or why not, which the box shows beside its button
+  function saveBreaks(shift: RosterShiftView, breaks: PlannedBreak[]): Promise<string | null> {
+    return trySavingShift(shift, () => changeShiftBreaks(selectedStoreId, weekStart, shift, breaks));
   }
 
-  // Runs one save on a shift already there, and shows what came back
+  // Runs one save on a shift already there, with any problem shown above the grid. True when it saved.
   async function saveShift(shift: RosterShiftView, send: () => Promise<RosterShiftView>): Promise<boolean> {
+    const savingFor = weekKey;
+    const problem = await trySavingShift(shift, send);
+    if (problem !== null && shownWeekKey.current === savingFor) setSaveProblem(problem);
+    return problem === null;
+  }
+
+  // Runs one save on a shift already there. Null when it saved, or the problem in words.
+  async function trySavingShift(shift: RosterShiftView, send: () => Promise<RosterShiftView>): Promise<string | null> {
     const key = cellKey(shift.staffId, shift.date);
     const savingFor = weekKey;
     const savingWeek = weekStart;
@@ -757,28 +766,21 @@ export function RosterPage() {
         const others = current.shifts.filter((row) => cellKey(row.staffId, row.date) !== key);
         return { ...current, shifts: [...others, saved] };
       });
-      return true;
+      return null;
     } catch (caught) {
-      if (shownWeekKey.current !== savingFor) return false;
       // Someone changed or cleared the shift meanwhile, so load the week again and say why
       if (caught instanceof ApiRejection && (caught.statusCode === 409 || caught.statusCode === 404)) {
         try {
           const fetched = await fetchRosterWeek(selectedStoreId, savingWeek);
           setWeek((current) => (current.key !== savingFor ? current : { ...current, ...weekPartsOf(fetched) }));
-          if (shownWeekKey.current === savingFor) {
-            setSaveProblem(
-              caught.statusCode === 409 && !caught.message.startsWith("This shift was just changed")
-                ? caught.message
-                : "That shift was changed somewhere else, so the roster was reloaded. Check it and try again.",
-            );
-          }
-          return false;
+          return caught.statusCode === 409 && !caught.message.startsWith("This shift was just changed")
+            ? caught.message
+            : "That shift was changed somewhere else, so the roster was reloaded. Check it and try again.";
         } catch {
           // Fall through to the original message
         }
       }
-      if (shownWeekKey.current === savingFor) setSaveProblem(describeFailure(caught));
-      return false;
+      return describeFailure(caught);
     } finally {
       setBusyCells((current) => current.filter((id) => id !== busyId));
     }
@@ -919,14 +921,16 @@ export function RosterPage() {
     if (!shift || !member || shift.absence) return null;
     return (
       <RosterShiftBox
-        key={`${idPrefix}|${shiftBox.cell}|${shift.updatedAt}`}
+        // Kept while the same shift changes underneath, so nothing typed is lost. Saving uses the shift as it is now.
+        key={`${idPrefix}|${shiftBox.key}|${shiftBox.cell}`}
         idPrefix={idPrefix}
         fullName={member.fullName}
         shift={shift}
         awardCode={chosenStore?.awardCode ?? null}
         isShiftworker={member.isShiftworker}
         onSave={(breaks) => saveBreaks(shift, breaks)}
-        onClose={() => setShiftBox(null)}
+        // A slow save must not close a box opened for someone else meanwhile
+        onClose={() => setShiftBox((now) => (now && now.key === shiftBox.key && now.cell === shiftBox.cell ? null : now))}
       />
     );
   }

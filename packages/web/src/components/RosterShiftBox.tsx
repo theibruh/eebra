@@ -12,8 +12,8 @@ interface RosterShiftBoxProps {
   shift: RosterShiftView;
   awardCode: AwardCode | null;
   isShiftworker: boolean;
-  // Saves the breaks. True when saved, which closes the box; a refusal is shown above the grid.
-  onSave: (breaks: PlannedBreak[]) => Promise<boolean>;
+  // Saves the breaks. Null when saved, which closes the box, or why not.
+  onSave: (breaks: PlannedBreak[]) => Promise<string | null>;
   onClose: () => void;
 }
 
@@ -45,10 +45,11 @@ export function RosterShiftBox({ idPrefix, fullName, shift, awardCode, isShiftwo
     setProblem("");
     sending.current = true;
     setSaving(true);
-    const saved = await onSave(reading.breaks);
+    const refusal = await onSave(reading.breaks);
     sending.current = false;
     setSaving(false);
-    if (saved) onClose();
+    if (refusal === null) onClose();
+    else setProblem(refusal);
   }
 
   return (

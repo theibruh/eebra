@@ -1,5 +1,5 @@
 import type { BreakKind } from "./clock-times.ts";
-import type { PlannedBreak } from "./shift-breaks.ts";
+import { inShiftOrder, type PlannedBreak } from "./shift-breaks.ts";
 import { formatClockTime, formatDuration, minuteOfDay } from "./shift-math.ts";
 
 // The time left the kiosk shows after a PIN: until the shift starts or ends, and of the break someone is on. Only
@@ -59,7 +59,7 @@ export function plannedBreakReminder(
 ): Countdown | null {
   const seen = { meal: 0, rest: 0 };
   const waiting: { one: PlannedBreak; at: number }[] = [];
-  for (const one of shift.breaks ?? []) {
+  for (const one of inShiftOrder(shift.startTime, shift.breaks ?? [])) {
     seen[one.kind] += 1;
     if (seen[one.kind] <= had[one.kind] || one.startTime === null) continue;
     const minutesIn = (minuteOfDay(one.startTime) - minuteOfDay(shift.startTime) + 1440) % 1440;
