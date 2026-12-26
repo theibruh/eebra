@@ -69,3 +69,7 @@
   .reportsTable .reportsEmptyCell, .reportsTable td[data-label="Difference"]:empty { display: none; }
   .reportsTable .reportsLinesRow { display: block; border-top: none; padding-top: 0; }
 }
+
+/* One box for everything the totals leave out, so the table stays near the top on a phone */
+.reportsNotCounted ul { margin: 2px 0 0; padding-left: 18px; }
+.reportsNotCounted li { margin-top: 2px; }

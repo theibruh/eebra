@@ -176,6 +176,9 @@ export function ReportsPage() {
   }
 
   const people = period ? [...period.people].sort((left, right) => nameOf(left.staffId).localeCompare(nameOf(right.staffId))) : [];
+  const uncostedCount = people.filter((person) => !person.costed).length;
+  // Clock ins that will add to the clocked cost later, once someone finishes or a manager answers
+  const waitingCount = period ? period.stillInNotCounted + period.waitingRecords : 0;
   // The headline is clocked only when every week has clock times; otherwise it would leave out the weeks without
   const allClocked = !!period?.clocked && period.weeksWithClockTimes === period.weekCount;
   const shown = period ? (allClocked ? period.clocked : period.rostered) : null;
@@ -286,28 +289,34 @@ export function ReportsPage() {
                   {period.weeksWithClockTimes} of {period.weekCount} weeks have clock times. Clocked figures and the difference cover only those weeks.
                 </p>
               )}
-              {people.some((person) => !person.costed) && (
-                <p className="bannerNotice">
-                  Totals are for people Eebra can cost. Others show their hours only. <Link to={`/staff?store=${encodeURIComponent(selectedStoreId)}`}>Fix their pay details</Link>
-                </p>
-              )}
-              {period.stillInNotCounted > 0 && (
-                <p className="bannerNotice">
-                  {period.stillInNotCounted === 1 ? "1 person is" : `${period.stillInNotCounted} people are`} still clocked in with no rostered shift, so they aren't in the clocked cost yet.
-                </p>
-              )}
-              {period.waitingRecords > 0 && (
-                <p className="bannerNotice">
-                  {period.waitingRecords === 1 ? "1 clock time waits" : `${period.waitingRecords} clock times wait`} for a decision and {period.waitingRecords === 1 ? "costs" : "cost"} nothing until then.{" "}
-                  <Link to={`/inbox?store=${encodeURIComponent(selectedStoreId)}`}>Open the inbox</Link>
-                </p>
+              {(uncostedCount > 0 || waitingCount > 0) && (
+                <div className="bannerNotice reportsNotCounted">
+                  <strong id="reportsNotCounted">Not in the cost</strong>
+                  <ul aria-labelledby="reportsNotCounted">
+                    {uncostedCount > 0 && (
+                      <li>
+                        {uncostedCount === 1 ? "1 person" : `${uncostedCount} people`} Eebra can't cost, shown as hours only.{" "}
+                        <Link to={`/staff?store=${encodeURIComponent(selectedStoreId)}`}>Check their pay details</Link>
+                      </li>
+                    )}
+                    {period.stillInNotCounted > 0 && (
+                      <li>{period.stillInNotCounted === 1 ? "1 person" : `${period.stillInNotCounted} people`} still clocked in with no rostered shift</li>
+                    )}
+                    {period.waitingRecords > 0 && (
+                      <li>
+                        {period.waitingRecords === 1 ? "1 clock time" : `${period.waitingRecords} clock times`} waiting for an answer.{" "}
+                        <Link to={`/inbox?store=${encodeURIComponent(selectedStoreId)}`}>Open the inbox</Link>
+                      </li>
+                    )}
+                  </ul>
+                </div>
               )}
 
               {people.length === 0 ? (
                 <section className="readCard">
-                  <h2 className="cardTitle">{period.stillInNotCounted + period.waitingRecords > 0 ? "Nothing to cost yet" : "Nothing to cost"}</h2>
+                  <h2 className="cardTitle">{waitingCount > 0 ? "Nothing to cost yet" : "Nothing to cost"}</h2>
                   <p>
-                    Nobody is rostered{period.stillInNotCounted + period.waitingRecords > 0 ? "" : " or clocked in"} for {mode === "week" ? "this week" : "this month"}.
+                    Nobody is rostered{waitingCount > 0 ? "" : " or clocked in"} for {mode === "week" ? "this week" : "this month"}.
                   </p>
                 </section>
               ) : (
