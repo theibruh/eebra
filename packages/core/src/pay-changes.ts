@@ -2,9 +2,9 @@ import { moreThanSixMonths } from "./awards/base-rate.ts";
 import { addDays, ageOn, weekStartFor } from "./roster-week.ts";
 import { apprenticeFor, baseRateOn, type RosterCostPerson, type RosterCostStore } from "./roster-cost.ts";
 
-// Base rates that move by themselves: a junior's birthday, six months in the job at 18 to 20, or an
-// apprenticeship starting, moving on or finishing. Eebra's own costs follow without anyone doing anything, but the store's payroll software may not, so
-// the Dashboard says so around the day. Worked out on the server, which already holds the award data.
+// Base rates that move by themselves: a junior's birthday, six months in the job at 18 to 20, or an apprenticeship
+// starting, moving on or finishing. Eebra's own costs follow without anyone doing anything, but the store's payroll
+// software may not, so the Dashboard says so around the day. Worked out on the server, which already holds the award data.
 
 export const PAY_CHANGE_DAYS_AHEAD = 7;
 export const PAY_CHANGE_DAYS_AFTER = 7;
