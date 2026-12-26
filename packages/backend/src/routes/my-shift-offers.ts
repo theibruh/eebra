@@ -1,9 +1,10 @@
 import { Router, type Response } from "express";
-import type { StaffRecord } from "@eebra/core/types";
+import type { StaffRecord, StoreRecord } from "@eebra/core/types";
 import { myRosterWeekStarts } from "@eebra/core/my-roster";
 import { isCalendarDate, weekStartFor } from "@eebra/core/roster-week";
 import { copiedBreaks } from "@eebra/core/shift-breaks";
 import { OPEN_OFFERS_CEILING, offerBlockWords, offerSortKey, offerStarted, type OfferBlock, type OfferedShift, type ShiftOfferRecord } from "@eebra/core/shift-offers";
+import { areaNameOf, copiedArea } from "@eebra/core/job-areas";
 import { saveTogether } from "../activity-log";
 import { ASKED_TOO_MUCH_MESSAGE, askPut, askedTooMuch, readAskState } from "../ask-guard";
 import { ID_PATTERN, readBody } from "../route-helpers";
@@ -50,13 +51,14 @@ function readDate(raw: unknown, res: Response): string | null {
   return null;
 }
 
-function toShiftView(shift: OfferedShift, withNote: boolean) {
+function toShiftView(shift: OfferedShift, areas: StoreRecord["areas"], withNote: boolean) {
   return {
     templateName: shift.templateName,
     startTime: shift.startTime,
     endTime: shift.endTime,
     unpaidBreakMinutes: shift.unpaidBreakMinutes,
     breaks: shift.breaks ?? null,
+    area: shift.area ? { areaId: shift.area.areaId, name: areaNameOf(shift.area, areas)! } : null,
     staffNote: withNote ? (shift.staffNote ?? null) : null,
   };
 }
@@ -113,7 +115,7 @@ async function readMine(place: Place) {
           storeName: store.name,
           date: offer.date,
           offerId: offer.offerId,
-          shift: toShiftView(offer.shift, offer.kind === "open"),
+          shift: toShiftView(offer.shift, store.areas, offer.kind === "open"),
           fromName: offer.owner ? (names.get(offer.owner.staffId) ?? "Someone") : null,
           toMe: offer.toStaffId === person.staffId,
           asked,
@@ -179,6 +181,7 @@ async function ownShiftToOffer(place: Place, date: string, res: Response): Promi
     endTime: published.endTime,
     unpaidBreakMinutes: published.unpaidBreakMinutes,
     ...copiedBreaks(published),
+    ...copiedArea(published),
   };
   if (!offerStands({ kind: "offered", date, offerId: person.staffId, shift }, around)) {
     // Never says what the unpublished change is

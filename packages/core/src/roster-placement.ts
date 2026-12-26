@@ -10,6 +10,7 @@
 import type { AwardCode, CalendarDate } from "./awards/award-types.ts";
 import { checkRosterRules, type RosterRulesPerson } from "./roster-rules.ts";
 import { addDays, isWithinWeek } from "./roster-week.ts";
+import { worksInArea } from "./job-areas.ts";
 import { isWorkedShift } from "./shift-absence.ts";
 import { MINUTES_PER_DAY, measureShift } from "./shift-math.ts";
 import { shiftInsideAvailability, type AvailabilityPattern } from "./staff-availability.ts";
@@ -21,6 +22,8 @@ export interface PlacementPerson extends RosterRulesPerson {
   maxWeeklyHours: number | null;
   // Rostered days off as saved. Whether they count depends on the award and the person's type, worked out here.
   dayOffPattern: DayOffPattern | null;
+  // The store's areas they can work in, empty for anywhere. Left out where a manager already chose the person (a fill).
+  areaIds?: readonly string[];
 }
 
 export interface PlacementShift {
@@ -31,6 +34,7 @@ export interface PlacementShift {
   unpaidBreakMinutes: number;
   // Set when they didn't work it, so it counts for nothing here
   absence?: object | null;
+  areaId?: string | null;
 }
 
 export interface PlacementWeek {
@@ -48,6 +52,7 @@ export type PlacementBlock =
   | { reason: "timeOffWaiting" }
   | { reason: "outsideAvailability" }
   | { reason: "overlap" }
+  | { reason: "otherArea" }
   // The minutes they would reach, and their limit in minutes
   | { reason: "maxHours"; wouldBeMinutes: number; limitMinutes: number };
 
@@ -83,6 +88,7 @@ export function placementBlock(
   if (!shiftInsideAvailability({ staffId: person.staffId, date: shift.date, startTime: shift.startTime, endTime: shift.endTime }, week.availability)) {
     return { reason: "outsideAvailability" };
   }
+  if (!worksInArea(person.areaIds, shift.areaId)) return { reason: "otherArea" };
   const placed = spanOf(shift);
   let weekMinutes = span.paidMinutes;
   for (const other of ownShifts) {

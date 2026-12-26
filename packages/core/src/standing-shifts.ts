@@ -48,6 +48,7 @@ export function weekdayKeyOf(calendarDate: string): WeekdayKey {
 // outsideAvailability: outside the hours the person's approved availability allows that day.
 // overlap: it would run into another of their own shifts, such as one past midnight.
 // maxHours: it would take them past their max weekly hours.
+// otherArea: in an area they don't work in. A fill never asks, since a manager gave them that usual shift.
 // rosterRule: it would break a roster rule the award says must not be broken, or make a broken one worse.
 // Only when copying last week: wasCover, a shift taken for someone who was away, and leftStaff, someone since removed.
 export type FillSkipReason =
@@ -62,6 +63,7 @@ export type FillSkipReason =
   | "outsideAvailability"
   | "overlap"
   | "maxHours"
+  | "otherArea"
   | "rosterRule"
   | "wasCover"
   | "leftStaff";
@@ -279,6 +281,7 @@ const FILL_SKIP_COUNT_WORDS: Record<FillSkipReason, string> = {
   outsideAvailability: "outside the hours the person said they can work",
   overlap: "overlapping another of the person's shifts",
   maxHours: "past the person's max weekly hours",
+  otherArea: "in an area the person doesn't work in",
   rosterRule: "that would break a roster rule",
   wasCover: "that covered for someone away",
   leftStaff: "for someone no longer on the Staff list",
@@ -297,6 +300,7 @@ const FILL_SKIP_WORDS: Record<FillSkipReason, string> = {
   outsideAvailability: "outside the hours they said they can work",
   overlap: "it would overlap another of their shifts",
   maxHours: "it would take them past their max weekly hours",
+  otherArea: "in an area they don't work in",
   rosterRule: "it would break a roster rule",
   wasCover: "they were covering for someone who was away",
   leftStaff: "not on the Staff list any more",

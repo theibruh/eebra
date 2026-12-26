@@ -1,3 +1,4 @@
+import { liveAreaIds, type JobArea } from "@eebra/core/job-areas";
 import { Router, type Response } from "express";
 import { TransactionCanceledException } from "@aws-sdk/client-dynamodb";
 import { GetCommand, QueryCommand } from "@aws-sdk/lib-dynamodb";
@@ -127,6 +128,12 @@ async function findUpcomingShiftDate(storeId: string, staffId: string): Promise<
   return earliestFound;
 }
 
+const AREA_GONE_MESSAGE = "One of those areas is not in this store any more. Reload and try again";
+
+function namesUnknownArea(areaIds: readonly string[] | undefined, store: { areas?: JobArea[] }): boolean {
+  return areaIds !== undefined && liveAreaIds(areaIds, store.areas).length < areaIds.length;
+}
+
 export const staffRouter = Router({ mergeParams: true });
 staffRouter.use(requireStoreAccess);
 
@@ -142,7 +149,7 @@ staffRouter.get("/", async (req, res) => {
   const logins = await readLinkedLogins(req.auth!.orgId, records);
   res.json({
     staff: records.map((record) =>
-      toStaffView(record, storeAwardFrom(res), record.userId ? accessViewOf(logins.get(record.userId)) : NO_ACCESS),
+      toStaffView(record, readGatedStore(res), record.userId ? accessViewOf(logins.get(record.userId)) : NO_ACCESS),
     ),
   });
 });
@@ -175,6 +182,11 @@ staffRouter.post("/", async (req, res) => {
     return;
   }
 
+  if (namesUnknownArea(outcome.fields.areaIds, readGatedStore(res))) {
+    res.status(400).json({ error: AREA_GONE_MESSAGE });
+    return;
+  }
+
   const extrasOutcome = mergeStaffWageExtras(
     NO_WAGE_EXTRAS,
     outcome.fields,
@@ -203,6 +215,7 @@ staffRouter.post("/", async (req, res) => {
     positionTitle: outcome.fields.positionTitle ?? null,
     maxWeeklyHours: outcome.fields.maxWeeklyHours ?? null,
     employmentType,
+    ...(outcome.fields.areaIds && outcome.fields.areaIds.length > 0 ? { areaIds: outcome.fields.areaIds } : {}),
     classificationLevel: outcome.fields.classificationLevel ?? null,
     classification,
     startDate,
@@ -217,7 +230,7 @@ staffRouter.post("/", async (req, res) => {
     { Put: { TableName: staffTableName, Item: freshRecord, ConditionExpression: "attribute_not_exists(PK)" } },
     activityPut(req.auth!, readGatedStore(res), activityOf.staffAdded({ staffId, name: fullName }), stamp),
   ]);
-  res.status(201).json(toStaffView(freshRecord, storeAwardFrom(res), NO_ACCESS));
+  res.status(201).json(toStaffView(freshRecord, readGatedStore(res), NO_ACCESS));
 });
 
 staffRouter.patch("/:staffId", async (req, res) => {
@@ -241,6 +254,11 @@ staffRouter.patch("/:staffId", async (req, res) => {
   const awardProblem = checkClassificationFitsStore(changes.classification, storeAwardFrom(res));
   if (awardProblem) {
     res.status(409).json({ error: awardProblem });
+    return;
+  }
+
+  if (namesUnknownArea(changes.areaIds, readGatedStore(res))) {
+    res.status(400).json({ error: AREA_GONE_MESSAGE });
     return;
   }
 
@@ -300,7 +318,7 @@ staffRouter.patch("/:staffId", async (req, res) => {
 
   // What a person is paid by comes from their own entry, so a manager without admin access can only fix their own name,
   // contact details, position and hour limit. Sending the rest unchanged, as the form does, is fine.
-  const savedAsRead = { ...saved, ...staffWageExtrasOf(saved), standingShifts: normalizeStandingShifts(saved.standingShifts) };
+  const savedAsRead = { ...saved, areaIds: saved.areaIds ?? [], ...staffWageExtrasOf(saved), standingShifts: normalizeStandingShifts(saved.standingShifts) };
   const ruling = ownItemRuling(req.auth!, { storeId: storeIdFrom(res), staffId });
   const payChanged = changedFieldLabels(
     savedAsRead,
@@ -353,7 +371,7 @@ staffRouter.patch("/:staffId", async (req, res) => {
     await saveTogether(items);
     const changedRecord =
       (await readStaffRecord(storeIdFrom(res), staffId)) ?? ({ ...saved, ...changes, updatedAt: editStamp } as StaffRecord);
-    res.json(toStaffView(changedRecord, storeAwardFrom(res), await accessOfRecord(req.auth!.orgId, changedRecord)));
+    res.json(toStaffView(changedRecord, readGatedStore(res), await accessOfRecord(req.auth!.orgId, changedRecord)));
   } catch (caught) {
     if (adminAccessGone(caught, items)) {
       res.status(403).json(ADMIN_GONE_REFUSAL);

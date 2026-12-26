@@ -1,3 +1,4 @@
+import type { JobArea } from "./job-areas.ts";
 import type { PlannedBreak } from "./shift-breaks.ts";
 import type { SavedStorePolicies } from "./store-policies.ts";
 import type { SavedKioskSettings } from "./clock-times.ts";
@@ -114,6 +115,8 @@ export interface StoreRecord {
   policies?: SavedStorePolicies;
   // Kiosk clock in window and overstay minutes. Missing keys read as 10.
   kioskSettings?: SavedKioskSettings;
+  // The parts of the store people work in (job-areas.ts). Missing or empty means the store doesn't use them.
+  areas?: JobArea[];
   // Set while the store is removed: hidden everywhere, nothing deleted, taken off again by a restore
   removedAt?: string;
   removedByUserId?: string;
@@ -168,6 +171,8 @@ export interface StaffRecord extends Partial<StaffWageExtras> {
   // Older records may still hold a typed contractedWeeklyHours, which nothing reads and any edit removes.
   // Their usual week, a shift template per weekday. Missing on older records, which means none.
   standingShifts?: StandingShifts | null;
+  // The store's areas they can work in. Missing or empty means anywhere.
+  areaIds?: string[];
   // Old free text, kept until the Staff form moves to the pick list. The wage engine never reads it.
   classificationLevel: string | null;
   // Their level under the award it was picked from. Missing on older records, which means not set.
@@ -197,6 +202,8 @@ export interface ShiftTemplateRecord {
   unpaidBreakMinutes: number;
   // Missing on records saved before breaks had kinds and times
   breaks?: PlannedBreak[];
+  // Where a roster shift made from it goes, null or missing for no area
+  areaId?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -218,6 +225,8 @@ export interface PublishedShift {
   breaks?: PlannedBreak[] | null;
   // A short note from the manager that the person sees. Missing when there is none.
   staffNote?: string | null;
+  // Where in the store they work, null or missing for a shift with no area
+  area?: JobArea | null;
 }
 
 // Saved on the week header each time it is published
@@ -279,6 +288,8 @@ export interface RosterShiftRecord {
   breaks?: PlannedBreak[];
   // A short note from the manager that the person sees. Missing when there is none.
   staffNote?: string;
+  // Where in the store they work, missing for a shift with no area
+  area?: JobArea;
   // Ticks used by the wage estimate, missing means false. A new assign writes a fresh record, so they clear.
   // Part time: the hours past this day's agreed shift were agreed in writing.
   extraHoursAgreed?: boolean;

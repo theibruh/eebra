@@ -1,8 +1,7 @@
 // A staff member's own roster: the weeks they see, the changes made to their shifts after a week was
 // published, and their agreement to each change. Pure, used by the API and the browser.
 import type { PublishedShift } from "./types.ts";
-import { isSmallChange, sameWork, type PublishedChange, type PublishHistoryEntry } from "./roster-lifecycle.ts";
-import { sameBreaks } from "./shift-breaks.ts";
+import { isSmallChange, sameDetails, sameWork, type PublishedChange, type PublishHistoryEntry } from "./roster-lifecycle.ts";
 import { addDays, isWithinWeek, weekStartFor } from "./roster-week.ts";
 
 // Staff see the week holding today, this many weeks before it and this many after it
@@ -50,7 +49,7 @@ export function agreementSortKey(weekStart: string, publishAt: string, date: str
 // only about those (detailsToo) is old news once they change again.
 function sameShift(left: PublishedShift | undefined, right: PublishedShift | undefined, detailsToo: boolean): boolean {
   if (left === undefined || right === undefined) return left === right;
-  return sameWork(left, right) && (!detailsToo || (sameBreaks(left, right) && (left.staffNote ?? null) === (right.staffNote ?? null)));
+  return sameWork(left, right) && (!detailsToo || sameDetails(left, right));
 }
 
 // A publish of one week, as read from its history record

@@ -17,6 +17,7 @@ import {
   type ShiftTemplateDetails,
   type ShiftTemplateView,
 } from "../api-client";
+import { AreaSelect } from "../components/AreaFields";
 import { FormField } from "../components/FormField";
 import { TapList, useBackToRow } from "../components/TapList";
 import { usePhoneLayout } from "../hooks/use-phone-layout";
@@ -35,15 +36,17 @@ interface TemplateFormDraft {
   startTime: string;
   endTime: string;
   breaks: BreakRow[];
+  areaId: string | null;
 }
 
-type DraftKey = Exclude<keyof TemplateFormDraft, "breaks">;
+type DraftKey = Exclude<keyof TemplateFormDraft, "breaks" | "areaId">;
 
 const BLANK_DRAFT: TemplateFormDraft = {
   name: "",
   startTime: "",
   endTime: "",
   breaks: [],
+  areaId: null,
 };
 
 const NAME_CEILING = 60;
@@ -64,6 +67,7 @@ function draftFromTemplate(row: ShiftTemplateView): TemplateFormDraft {
     startTime: row.startTime,
     endTime: row.endTime,
     breaks: breakRowsOf(row),
+    areaId: row.areaId,
   };
 }
 
@@ -121,6 +125,8 @@ export function ShiftTemplatesPage() {
       abandoned = true;
     };
   }, [selectedStoreId, templateAttempt]);
+
+  const areaName = (areaId: string) => chosenStore?.areas.find((area) => area.areaId === areaId)?.name;
 
   function setDraftField(key: DraftKey, nextValue: string) {
     setDraft((current) => ({ ...current, [key]: nextValue }));
@@ -211,6 +217,7 @@ export function ShiftTemplatesPage() {
       startTime: draft.startTime,
       endTime: draft.endTime,
       breaks: reading.breaks,
+      areaId: draft.areaId,
     };
 
     const target = formTarget;
@@ -400,6 +407,14 @@ export function ShiftTemplatesPage() {
                       hint="An end time earlier than the start means the shift runs past midnight."
                       onChange={(next) => setDraftField("endTime", next)}
                     />
+                    <AreaSelect
+                      fieldId="shiftArea"
+                      areas={chosenStore?.areas ?? []}
+                      value={draft.areaId}
+                      disabled={saving}
+                      hint="Shifts made from this one start in this area. You can change it on the Roster."
+                      onChange={(areaId) => setDraft((current) => ({ ...current, areaId }))}
+                    />
                   </div>
                   <BreaksFields
                     idPrefix="shiftBreaks"
@@ -468,6 +483,12 @@ export function ShiftTemplatesPage() {
                         {row.crossesMidnight ? " (next day)" : ""}
                         <br />
                         {formatDuration(row.paidMinutes)} paid, {breakLines(row).join(", ") || "no breaks"}
+                        {row.areaId !== null && (
+                          <>
+                            <br />
+                            {areaName(row.areaId)}
+                          </>
+                        )}
                       </>
                     ),
                     onOpen: () => openShift(row),
@@ -497,7 +518,10 @@ export function ShiftTemplatesPage() {
                               <span className={`shiftChip ${row.period === "AM" ? "shiftChipAm" : "shiftChipPm"}`}>
                                 {row.period}
                               </span>
-                              <span>{row.name}</span>
+                              <span>
+                                {row.name}
+                                {row.areaId !== null && <span className="storeAreasUnder">{areaName(row.areaId)}</span>}
+                              </span>
                             </div>
                           </td>
                           <td className="storeDateCell">

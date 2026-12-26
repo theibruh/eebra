@@ -1,4 +1,5 @@
 // Open shifts and shifts staff offer: the manager's list, and a staff member's own side of it
+import type { JobArea } from "@eebra/core/job-areas";
 import type { PlannedBreak } from "@eebra/core/shift-breaks";
 import type { OfferedShift, ShiftOfferKind, ShiftOfferStatus } from "@eebra/core/shift-offers";
 import type { ShiftDetailsChange } from "./rosters";
@@ -41,7 +42,7 @@ export async function fetchShiftOffers(storeId: string): Promise<ShiftOfferView[
 
 export function leaveShiftOpen(
   storeId: string,
-  shift: { date: string; staffNote: string | null } & ({ templateId: string } | { times: NonNullable<ShiftDetailsChange["times"]> }),
+  shift: { date: string; staffNote: string | null; areaId?: string | null } & ({ templateId: string } | { times: NonNullable<ShiftDetailsChange["times"]> }),
 ): Promise<{ date: string; offerId: string }> {
   return callApi(offersRoute(storeId), "POST", shift);
 }
@@ -61,7 +62,7 @@ export interface MyOfferView {
   storeName: string;
   date: string;
   offerId: string;
-  shift: { templateName: string; startTime: string; endTime: string; unpaidBreakMinutes: number; breaks: PlannedBreak[] | null; staffNote: string | null };
+  shift: { templateName: string; startTime: string; endTime: string; unpaidBreakMinutes: number; breaks: PlannedBreak[] | null; staffNote: string | null; area: JobArea | null };
   // Whose shift it is, null for one a manager left open
   fromName: string | null;
   // Offered to them only

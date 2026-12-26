@@ -822,9 +822,9 @@ One DynamoDB table, keys `PK` and `SK`, plus index `gsi1` on `GSI1PK` and `GSI1S
 | Org | `ORG#<orgId>` | `META` | post confirmation Lambda. Holds `ownerEmail` and `staffAccountCount` |
 | User | `ORG#<orgId>` | `USER#<userId>` (gsi1 `SUB#<sub>` / `USER`) | post confirmation Lambda (owners), `/managers` (managers), the staff access route (staff). Optional `staffLinks`, `firstSignedInAt`, `inviteSentAt` (an invite is sent again at most once in 5 minutes), `adminAccess`, `seenTips`, `showTips` and `homeStoreId` |
 | Activity record | `ORG#<orgId>` | `ACTIVITY#<at>#<id>` (gsi1 `ACT#<storeId>` / `<at>#<id>`, none for managers' records) | every owner and manager change, in the same transaction. Never changed or deleted |
-| Store | `ORG#<orgId>` | `STORE#<storeId>` | `/stores`, includes optional `openingHours` Optional `removedAt`, `removedByUserId`, `removedByEmail` while removed, and `deletingSince`, `deletingByUserId`, `deletingByEmail` once a delete for good has started |
-| Staff | `STORE#<storeId>` | `STAFF#<staffId>` | `/stores/:storeId/staff`, includes optional `standingShifts` and `userId` (the linked login) |
-| Shift template | `STORE#<storeId>` | `TEMPLATE#<templateId>` | `/stores/:storeId/shift-templates` |
+| Store | `ORG#<orgId>` | `STORE#<storeId>` | `/stores`, includes optional `openingHours` and `areas` (`{ areaId, name }`, at most 12). Optional `removedAt`, `removedByUserId`, `removedByEmail` while removed, and `deletingSince`, `deletingByUserId`, `deletingByEmail` once a delete for good has started |
+| Staff | `STORE#<storeId>` | `STAFF#<staffId>` | `/stores/:storeId/staff`, includes optional `standingShifts`, `areaIds` (missing means anywhere) and `userId` (the linked login) |
+| Shift template | `STORE#<storeId>` | `TEMPLATE#<templateId>` | `/stores/:storeId/shift-templates`, includes optional `areaId` |
 | Roster week | `STORE#<storeId>` | `ROSTER#<weekStart>` | `/stores/:storeId/rosters`, created on the first assign or publish. Holds `status`, the `published` copy and `lockedAt` |
 | Roster shift | `STORE#<storeId>` | `ROSTER#<weekStart>#SHIFT#<date>#<staffId>` | `/stores/:storeId/rosters`, including the fill |
 | Publish history | `STORE#<storeId>` | `PUBLISH#<weekStart>#<at>` | the publish route, one per publish, never changed |
@@ -967,6 +967,22 @@ A manager can leave a shift open for staff to ask for, and a person can offer th
 - **Refused** when the shift has started, the week is locked, the shift changed since it was offered, or someone else got it first. A manager without admin access can't approve anything they are part of.
 - **Limits:** 200 open at once in a store. Asking and offering count towards the 20 a day a person can send. Staff see names only, never emails or a change nobody published, and nothing further than six weeks ahead. No messages are sent, and the screens say so.
 - **To swap two shifts on different days**, each person offers theirs. On the same day a manager changes both on the Roster, since each person has a shift that day already. An open shift can't be edited: close it and make another.
+
+## Where someone works: job areas (27 Dec 2026)
+
+```mermaid
+flowchart LR
+  store["Store form (owner)<br/>areas: Kitchen, Bar"] --> pick
+  person["Staff form<br/>areas this person works in"] --> pick
+  saved["Saved shift<br/>optional area"] --> pick
+  pick["shiftAreaFor in @eebra/core/job-areas<br/>picked one, else the saved shift's, else the person's only one"] --> shift["Roster shift<br/>copy of areaId and name"]
+  shift --> published["Published copy"] --> seen["My shifts, tablet, print"]
+```
+
+- **Optional.** A store without areas sees nothing new, and a person with none ticked can work anywhere.
+- **A copy, like the times.** A shift keeps the area's id and its name. Renaming an area isn't a change staff are told about, and an area taken off the list stays on shifts that already have it.
+- **Warns, never blocks a manager.** They can put anyone in any area and the roster marks it. Fill puts usual shifts in as they were set, Suggest only adds people to their own areas and never moves a shift that has an area, and an open shift in an area is only offered to people who work there.
+- **Publishing:** a new area is shown to staff and needs no agreement. It never changes pay.
 
 ## Click-through tests (27 Dec 2026)
 

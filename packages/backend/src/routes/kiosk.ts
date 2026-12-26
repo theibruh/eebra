@@ -49,6 +49,7 @@ import {
   type SavedPunchAction,
 } from "@eebra/core/clock-times";
 import { addDays, weekStartFor } from "@eebra/core/roster-week";
+import { areaNameOf } from "@eebra/core/job-areas";
 import type { RosterRecord, RosterShiftRecord, StaffRecord } from "@eebra/core/types";
 import { kioskGuard, readKiosk, type KioskContext } from "../middleware/kiosk-guard";
 import { pinMatches } from "../kiosk-secrets";
@@ -549,6 +550,7 @@ kioskRouter.post("/status", async (req, res) => {
           breaks: matched.breaks ?? null,
           // Read from the roster each time, so a note taken off is gone for someone already clocked in too
           staffNote: nearby.find((shift) => shift.date === matched.date)?.staffNote ?? null,
+          areaName: areaNameOf(nearby.find((shift) => shift.date === matched.date)?.area, kiosk.store.areas),
           // The real moments, so the kiosk can draw the shift against the time worked
           startAt: matched.startAt,
           endAt: matched.endAt,

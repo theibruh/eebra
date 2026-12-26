@@ -33,6 +33,7 @@ export function DayOffers({ storeId, offers }: { storeId: string; offers: ShiftO
           <span>
             {formatClockTime(offer.shift.startTime)} to {formatClockTime(offer.shift.endTime)}
           </span>
+          {offer.shift.area && <span>{offer.shift.area.name}</span>}
           {offer.ownerName && <span>{offer.ownerName} can't work it</span>}
           <strong>{askedWords(offer)}</strong>
         </Link>

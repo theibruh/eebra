@@ -179,6 +179,20 @@ test("with rearrange on, never moves a sick call, a cover shift, a ticked shift,
   assert.ok(touched.has(`${WEDNESDAY}|D`));
 });
 
+test("only puts people on shifts in their own areas, except a usual shift, and never moves a shift in an area", () => {
+  const kitchen: OptimiserTemplate = { ...DAY_SHIFT, areaId: "KITCHEN" };
+  const cook = person("COOK", { areaIds: ["KITCHEN"] });
+  // Cheaper, but works the bar
+  const junior = person("JUNIOR", { dateOfBirth: "2010-06-01", areaIds: ["BAR"] });
+  const result = optimiseRoster(input({ people: [cook, junior], templates: [kitchen] }));
+  assert.deepEqual([...new Set(result.changes.map((change) => change.staffId))], ["COOK"]);
+  const usual = person("JUNIOR", { dateOfBirth: "2010-06-01", areaIds: ["BAR"], employmentType: "partTime", standingShifts: { ...emptyStandingShifts(), "1": kitchen.templateId } });
+  assert.deepEqual(optimiseRoster(input({ people: [usual], templates: [kitchen] })).changes.map((change) => change.why), ["standing"]);
+  const draft = [shiftFrom("COOK", MONDAY, kitchen, { area: { areaId: "KITCHEN", name: "Kitchen" } })];
+  const everyone = person("ANYWHERE", { dateOfBirth: "2010-06-01" });
+  assert.deepEqual(optimiseRoster(input({ rearrange: true, people: [cook, everyone], templates: [kitchen], shifts: draft })).changes, []);
+});
+
 test("puts a part timer's standing shifts in first, and nobody else's", () => {
   const partTimer = person("PT", { employmentType: "partTime", standingShifts: { ...emptyStandingShifts(), "2": "T_DAY" } });
   const casual = person("CAS", { standingShifts: { ...emptyStandingShifts(), "3": "T_DAY" } });

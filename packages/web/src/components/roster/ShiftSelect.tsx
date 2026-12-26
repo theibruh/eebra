@@ -12,10 +12,12 @@ interface ShiftSelectProps {
   shift: RosterShiftView | undefined;
   templates: ShiftTemplateView[];
   busy: boolean;
+  // The store has its own areas, so the box behind this can change one
+  hasAreas: boolean;
   onPick: (templateId: string) => void;
 }
 
-export function ShiftSelect({ className, label, title, shift, templates, busy, onPick }: ShiftSelectProps) {
+export function ShiftSelect({ className, label, title, shift, templates, busy, hasAreas, onPick }: ShiftSelectProps) {
   const current = shift && templates.find((option) => option.templateId === shift.templateId);
   const matchesTemplate =
     !!shift &&
@@ -47,7 +49,7 @@ export function ShiftSelect({ className, label, title, shift, templates, busy, o
         </option>
       ))}
       {!shift && <option value={OTHER_TIMES}>Other times...</option>}
-      {shift && !absence && <option value={CHANGE_SHIFT}>Change times, breaks or note...</option>}
+      {shift && !absence && <option value={CHANGE_SHIFT}>{hasAreas ? "Change times, breaks, area or note..." : "Change times, breaks or note..."}</option>}
       {shift && !absence && <option value={ABSENCE_NEW}>Called in sick...</option>}
     </select>
   );

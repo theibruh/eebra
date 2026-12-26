@@ -1,6 +1,7 @@
 import { TransactionCanceledException } from "@aws-sdk/client-dynamodb";
 import { GetCommand } from "@aws-sdk/lib-dynamodb";
 import type { StaffRecord, StoreRecord } from "@eebra/core/types";
+import { liveAreaIds } from "@eebra/core/job-areas";
 import { localMomentIn, storeTimeZone } from "@eebra/core/kiosk";
 import { staffWageExtrasOf } from "@eebra/core/staff-wage-settings";
 import type { PlacementPerson, PlacementShift } from "@eebra/core/roster-placement";
@@ -83,6 +84,7 @@ export function blockFor(store: StoreRecord, around: WeekAround, person: StaffRe
     isShiftworker: extras.isShiftworker,
     dayOffPattern: extras.dayOffPattern,
     maxWeeklyHours: person.maxWeeklyHours ?? null,
+    areaIds: liveAreaIds(person.areaIds, store.areas),
   };
   const shift: PlacementShift = {
     staffId: person.staffId,
@@ -90,6 +92,8 @@ export function blockFor(store: StoreRecord, around: WeekAround, person: StaffRe
     startTime: offer.shift.startTime,
     endTime: offer.shift.endTime,
     unpaidBreakMinutes: offer.shift.unpaidBreakMinutes,
+    // One taken off the store's list no longer keeps anyone out
+    areaId: liveAreaIds(offer.shift.area ? [offer.shift.area.areaId] : [], store.areas)[0] ?? null,
   };
   const own = [...around.shifts, ...around.otherShifts].filter((other) => other.staffId === person.staffId);
   return offerBlock({ awardCode: store.awardCode ?? null, weekStart: offer.weekStart, timeOff: around.timeOff, availability: around.availability }, placed, shift, own);

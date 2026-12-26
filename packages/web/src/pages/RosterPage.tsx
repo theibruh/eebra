@@ -9,6 +9,7 @@ import { dayListWords, describeGap, groupSameGaps, minuteClock } from "@eebra/co
 import { planLastWeekCopy, planStandingFill, type FillSource } from "@eebra/core/standing-shifts";
 import { changesNeedingNotice, publishedChanges } from "@eebra/core/roster-lifecycle";
 import { RosterFill, type FillPlan } from "../components/RosterFill";
+import "../components/area-fields.css";
 import { RosterPrint } from "../components/RosterPrint";
 import { formatDay } from "../dates";
 import { dayOffPatternThatCounts, isDayOffOn } from "@eebra/core/staff-wage-settings";
@@ -24,6 +25,7 @@ import { AppFrame } from "../components/AppFrame";
 import { NoStoresYet } from "../components/NoStoresYet";
 import { OwnerContact } from "../components/OwnerContact";
 import { RosterStatusBar } from "../components/RosterStatusBar";
+import { areaNameOf, worksInArea, type JobArea } from "@eebra/core/job-areas";
 import { RosterShiftBox } from "../components/RosterShiftBox";
 import { RosterSuggest } from "../components/RosterSuggest";
 import type { OptimiserChange, OptimiserInput } from "@eebra/core/optimiser";
@@ -97,6 +99,9 @@ import {
 import "./stores-page.css";
 import "./roster-page.css";
 
+// Picked on the area row to see the shifts that have none
+const NO_AREA = "none";
+
 export function RosterPage() {
   const { phase, failure, profile, isOwner, canManage, stores, selectedStoreId, pickStore, retry } =
     useOwnerStores();
@@ -110,6 +115,8 @@ export function RosterPage() {
   const [week, setWeek] = useState<WeekData>(NO_WEEK);
   const [teamAttempt, setTeamAttempt] = useState(0);
   const [weekAttempt, setWeekAttempt] = useState(0);
+  // Which area is on show, null for everyone. Kept with its store, so another store starts on everyone.
+  const [areaPick, setAreaPick] = useState<{ storeId: string; area: string } | null>(null);
   const [busyCells, setBusyCells] = useState<string[]>([]);
   const [saveProblem, setSaveProblem] = useState("");
   const [filling, setFilling] = useState(false);
@@ -245,6 +252,18 @@ export function RosterPage() {
   const staffIds = new Set(team.staff.map((member) => member.staffId));
   const shifts = ready ? week.shifts.filter((shift) => staffIds.has(shift.staffId)) : [];
   const orphanCount = ready ? week.shifts.length - shifts.length : 0;
+  // One area at a time: the people who work there and anyone with a shift in it. Cost and cover stay the whole store's.
+  const areas = chosenStore?.areas ?? [];
+  // An area taken off the list since counts as none
+  const areaIdOf = (shift: { area?: JobArea | null }) => areas.find((area) => area.areaId === shift.area?.areaId)?.areaId ?? null;
+  const withoutArea = areas.length === 0 ? 0 : shifts.filter((shift) => areaIdOf(shift) === null).length;
+  const areaNow = areaPick?.storeId === selectedStoreId && ((areaPick.area === NO_AREA && withoutArea > 0) || areas.some((area) => area.areaId === areaPick.area)) ? areaPick.area : null;
+  const inAreaNow = (shift: { area?: JobArea | null }) => areaNow === null || (areaIdOf(shift) ?? NO_AREA) === areaNow;
+  const shownStaff =
+    areaNow === null
+      ? team.staff
+      : team.staff.filter((member) => shifts.some((shift) => shift.staffId === member.staffId && inAreaNow(shift)) || (areaNow !== NO_AREA && worksInArea(member.areaIds, areaNow)));
+  const areaNowName = areas.find((area) => area.areaId === areaNow)?.name ?? null;
   const shiftByCell = new Map(shifts.map((shift) => [cellKey(shift.staffId, shift.date), shift]));
   // Shifts someone is actually coming in for. A sick call keeps the shift on the grid, but it no longer
   // counts toward cover, hours or roster rules.
@@ -399,7 +418,7 @@ export function RosterPage() {
 
     try {
       const saved = templateId
-        ? await assignRosterShift(selectedStoreId, weekStart, date, staffId, templateId, shiftByCell.get(key)?.staffNote ?? null)
+        ? await assignRosterShift(selectedStoreId, weekStart, date, staffId, templateId, shiftByCell.get(key)?.staffNote ?? null, areaToSend(templateId, shiftByCell.get(key)))
         : (await clearRosterShift(selectedStoreId, weekStart, date, staffId), undefined);
       setWeek((current) => {
         if (current.key !== savingFor) return current;
@@ -414,6 +433,13 @@ export function RosterPage() {
     } finally {
       setBusyCells((current) => current.filter((id) => id !== busyId));
     }
+  }
+
+  // A saved shift with no area of its own keeps the area the box had, or goes in the one on show
+  function areaToSend(templateId: string, replaced: RosterShiftView | undefined): string | undefined {
+    if (team.templates.find((template) => template.templateId === templateId)?.areaId) return undefined;
+    const wanted = replaced ? replaced.area?.areaId : areaNow;
+    return areas.find((area) => area.areaId === wanted)?.areaId;
   }
 
   // Loads the week again after the server refused a change, keeping any message on screen
@@ -624,6 +650,9 @@ export function RosterPage() {
         fullName={member.fullName}
         date={date}
         shift={shift}
+        areas={areas}
+        areaIds={member.areaIds}
+        startAreaId={areaNowName === null ? null : areaNow}
         awardCode={chosenStore?.awardCode ?? null}
         isShiftworker={member.isShiftworker}
         onSave={(details, filledFrom) => saveDetails({ staffId, date }, filledFrom, details)}
@@ -636,8 +665,12 @@ export function RosterPage() {
   // Small grey lines under a shift's times, like "Meal 12:30pm, 30m", then the note for staff
   function renderBreaks(shift: RosterShiftView) {
     const lines = breakLines(shift);
+    const areaName = areaNameOf(shift.area, areas);
+    const elsewhere = areaName !== null && !worksInArea(team.staff.find((member) => member.staffId === shift.staffId)?.areaIds, areaIdOf(shift));
     return (
       <>
+        {areaName !== null && <span className="rosterArea">{areaName}</span>}
+        {elsewhere && <span className="rosterAreaCheck">Not one of their areas</span>}
         {lines.length > 0 && (
           <span className="rosterBreaks">
             {lines.map((line, index) => (
@@ -835,6 +868,7 @@ export function RosterPage() {
         }${timeOffOn(week.timeOff, member.staffId, date) ? ", on time off" : ""}`}
         shift={shiftByCell.get(key)}
         templates={team.templates}
+        hasAreas={areas.length > 0}
         busy={weekLocked || busyCells.includes(`${weekKey}|${key}`)}
         onPick={(templateId) => void pickShift(member.staffId, date, templateId)}
       />
@@ -1414,10 +1448,11 @@ export function RosterPage() {
           {ready && hasTeam && (
             <RosterPrint
               storeName={chosenStore?.name ?? ""}
+              areaName={areaNow === NO_AREA ? "No area" : areaNowName}
               days={days}
               closedDays={new Set(openingHours ? days.filter((date) => openingHours[String(isoWeekday(date)) as WeekdayKey] === null) : [])}
-              people={team.staff}
-              shifts={printShifts}
+              people={areaNow === null ? team.staff : team.staff.filter((member) => printShifts.some((shift) => shift.staffId === member.staffId && inAreaNow(shift)))}
+              shifts={printShifts.map((shift) => ({ ...shift, areaName: areaNameOf(shift.area, areas), elsewhere: !inAreaNow(shift) }))}
               publishedOn={published ? new Date(published.at).toLocaleDateString("en-AU", { day: "numeric", month: "long" }) : null}
             />
           )}
@@ -1577,6 +1612,32 @@ export function RosterPage() {
 
           {tip.tipId && <FirstTimeTip again={tip.again} onDismiss={tip.dismiss}>{tipWords[tip.tipId]}</FirstTimeTip>}
 
+          {ready && hasTeam && areas.length > 0 && (
+            <div className="areaFilter" role="group" aria-label="Area">
+              {[{ areaId: null, name: "Everyone" }, ...areas, ...(withoutArea > 0 ? [{ areaId: NO_AREA, name: "No area" }] : [])].map((choice) => (
+                <button
+                  key={choice.areaId ?? "all"}
+                  type="button"
+                  className="areaFilterButton"
+                  aria-pressed={areaNow === choice.areaId}
+                  onClick={() => setAreaPick(choice.areaId === null ? null : { storeId: selectedStoreId, area: choice.areaId })}
+                >
+                  {choice.name}
+                </button>
+              ))}
+              {areaNow !== null && (
+                <p className="areaFilterWords">
+                  {areaNow === NO_AREA
+                    ? "People with a shift that has no area."
+                    : shownStaff.length === 0
+                      ? `Nobody works in ${areaNowName} yet. Pick areas for people on the Staff page.`
+                      : `People who can work in ${areaNowName}. Shifts somewhere else are grey.`}{" "}
+                  Costs and cover are for the whole store.
+                </p>
+              )}
+            </div>
+          )}
+
           {ready && hasTeam && (
             <>
               <div className="rosterWide rosterGridScroller">
@@ -1609,7 +1670,7 @@ export function RosterPage() {
                         ))}
                       </tr>
                     )}
-                    {team.staff.map((member) => (
+                    {shownStaff.map((member) => (
                       <tr key={member.staffId}>
                         <th scope="row">
                           <span className="rosterRowName">{member.fullName}</span>
@@ -1628,7 +1689,7 @@ export function RosterPage() {
                           const shift = shiftByCell.get(cellKey(member.staffId, date));
                           // A shift saved before the day was marked closed still shows, so it can be cleared
                           return (
-                            <td key={date} className={closed ? "rosterCellClosed" : undefined}>
+                            <td key={date} className={closed ? "rosterCellClosed" : shift && !inAreaNow(shift) ? "rosterOtherArea" : undefined}>
                               {closed && !shift ? (
                                 <span className="rosterClosedText">Closed</span>
                               ) : (
@@ -1715,10 +1776,10 @@ export function RosterPage() {
                   </div>
                 )}
                 <ul className="rosterDayList">
-                  {team.staff.map((member) => {
+                  {shownStaff.map((member) => {
                     const shift = shiftByCell.get(cellKey(member.staffId, day));
                     return (
-                      <li key={member.staffId}>
+                      <li key={member.staffId} className={shift && !inAreaNow(shift) ? "rosterOtherArea" : undefined}>
                         <div className="rosterPerson">
                           <span className="rosterPersonName">{member.fullName}</span>
                           <HoursLine

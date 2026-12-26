@@ -164,3 +164,5 @@
 .storeOwnPage .detailLine:first-child { border-top: none; }
 /* Something to set before the store works fully */
 .storeUnset { color: #8a5a00; font-weight: 500; }
+
+.storeAreasUnder { display: block; margin-top: 2px; font-size: 13px; font-weight: 400; color: var(--text-secondary); max-width: 220px; overflow-wrap: anywhere; }

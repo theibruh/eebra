@@ -219,3 +219,5 @@
 .myOfferForm { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; padding: 12px; background: #ffffff; border-radius: var(--radius-sm); font-size: 14px; }
 .myOfferButtons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
 .myOfferButtons button { flex: 1 1 140px; }
+
+.myShiftArea { margin: 0; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
