@@ -1,5 +1,5 @@
 // Drives a real Chrome the way a person would: it looks for words on the screen, scrolls to them and clicks the mouse
-// there. A button that is covered, greyed out or missing fails, as it would for them. No packages needed.
+// there. A button that is missing, greyed out or behind something else fails, as it would for them. No packages needed.
 import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -16,11 +16,18 @@ const CHROMES = [
 export const chromePath = CHROMES.find((path) => path && existsSync(path));
 
 const PATIENCE = 10000;
+// Longer than anything Chrome should take to answer, so a Chrome that died fails the run instead of hanging it
+const ANSWER_WAIT = 30000;
 export const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // Runs in the page. Finds things by the words a person sees.
 const FINDER = `window.journey = {
   words: (e) => (e.innerText ?? "").replace(/\\s+/g, " ").trim(),
+  screen: () => {
+    let text = document.body?.innerText ?? "";
+    for (const list of document.querySelectorAll("select")) if (list.innerText) text = text.replace(list.innerText, () => list.selectedOptions[0]?.text ?? "");
+    return text.replace(/\\s+/g, " ");
+  },
   shown: (e) => e.getClientRects().length > 0 && getComputedStyle(e).visibility !== "hidden",
   matches: (text, want) => want.startsWith("~") ? text.includes(want.slice(1)) : text === want,
   scope: (inside) => {
@@ -54,16 +61,36 @@ const FINDER = `window.journey = {
   },
 };`;
 
-export async function openBrowser({ width, height, touch, site, name }) {
+export async function openBrowser(options) {
   const folder = mkdtempSync(join(tmpdir(), "eebra-journey-"));
   const chrome = spawn(
     chromePath,
-    ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${folder}`, `--window-size=${width},${height}`, "--no-first-run", "--disable-gpu", ...(process.env.CI ? ["--no-sandbox"] : []), "about:blank"],
+    ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${folder}`, `--window-size=${options.width},${options.height}`, "--no-first-run", "--disable-gpu", ...(process.env.CI ? ["--no-sandbox"] : []), "about:blank"],
     { stdio: ["ignore", "ignore", "pipe"] },
   );
+  async function stop() {
+    if (chrome.pid !== undefined && chrome.exitCode === null && chrome.signalCode === null) {
+      const gone = new Promise((resolve) => chrome.once("exit", resolve));
+      chrome.kill();
+      await gone;
+    }
+    // Windows can hold the files a moment longer
+    rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+  try {
+    return await drive(chrome, stop, options);
+  } catch (caught) {
+    await stop();
+    throw caught;
+  }
+}
+
+async function drive(chrome, stop, { width, height, touch, site, name }) {
   const port = await new Promise((resolve, reject) => {
     let said = "";
     const late = setTimeout(() => reject(new Error(`Chrome didn't start: ${said.slice(0, 300)}`)), 30000);
+    chrome.once("error", reject);
+    chrome.once("exit", () => reject(new Error(`Chrome stopped while starting: ${said.slice(0, 300)}`)));
     chrome.stderr.on("data", (chunk) => {
       said += chunk;
       const ready = /ws:\/\/127\.0\.0\.1:(\d+)\//.exec(said);
@@ -77,27 +104,47 @@ export async function openBrowser({ width, height, touch, site, name }) {
     tab = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((target) => target.type === "page");
     if (!tab) await pause(100);
   }
+  if (!tab) throw new Error("Chrome started without a page");
   const socket = new WebSocket(tab.webSocketDebuggerUrl);
-  await new Promise((resolve) => (socket.onopen = resolve));
+  await new Promise((resolve, reject) => {
+    socket.onopen = resolve;
+    socket.onerror = () => reject(new Error("Chrome wouldn't connect"));
+  });
   let count = 0;
   const waiting = new Map();
   const crashes = [];
   socket.onmessage = ({ data }) => {
     const message = JSON.parse(data);
     if (message.id) {
-      waiting.get(message.id)?.(message);
+      waiting.get(message.id)?.resolve(message);
       waiting.delete(message.id);
     } else if (message.method === "Fetch.requestPaused") {
       // Signing out tells Amazon. These sign ins are made up, so that stays on this computer.
-      void send("Fetch.fulfillRequest", { requestId: message.params.requestId, responseCode: 200, responseHeaders: [{ name: "access-control-allow-origin", value: "*" }, { name: "access-control-allow-headers", value: "*" }], body: "e30=" });
+      void send("Fetch.fulfillRequest", { requestId: message.params.requestId, responseCode: 200, responseHeaders: [{ name: "access-control-allow-origin", value: "*" }, { name: "access-control-allow-headers", value: "*" }], body: "e30=" }).catch(() => {});
     } else if (message.method === "Runtime.exceptionThrown") {
       crashes.push((message.params.exceptionDetails.exception?.description ?? message.params.exceptionDetails.text).slice(0, 300));
     }
   };
+  let closed = false;
+  socket.onclose = () => {
+    closed = true;
+    for (const { reject } of waiting.values()) reject(new Error("Chrome closed"));
+    waiting.clear();
+  };
   const send = (method, params = {}) =>
-    new Promise((resolve) => {
-      waiting.set(++count, resolve);
-      socket.send(JSON.stringify({ id: count, method, params }));
+    new Promise((resolve, reject) => {
+      if (closed) return reject(new Error("Chrome closed"));
+      const id = ++count;
+      const late = setTimeout(() => {
+        waiting.delete(id);
+        reject(new Error(`Chrome didn't answer ${method}`));
+      }, ANSWER_WAIT);
+      const settle = (done) => (answer) => {
+        clearTimeout(late);
+        done(answer);
+      };
+      waiting.set(id, { resolve: settle(resolve), reject: settle(reject) });
+      socket.send(JSON.stringify({ id, method, params }));
     });
   const run = async (expression) => {
     const { result } = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
@@ -114,7 +161,8 @@ export async function openBrowser({ width, height, touch, site, name }) {
   await send("Emulation.setTouchEmulationEnabled", { enabled: touch, maxTouchPoints: 5 });
 
   const j = JSON.stringify;
-  const screen = () => run("document.body ? document.body.innerText.replace(/\\s+/g, ' ') : ''");
+  // The words on the page. A list only shows the choice picked, not the ones it offers.
+  const screen = () => run("journey.screen()");
 
   async function until(what, check) {
     const end = Date.now() + PATIENCE;
@@ -146,7 +194,7 @@ export async function openBrowser({ width, height, touch, site, name }) {
         if (box.top < 80 || box.bottom > innerHeight - 80) e.scrollIntoView({ block: "center", behavior: "instant" });
         const now = e.getBoundingClientRect(), x = now.left + now.width / 2, y = now.top + now.height / 2;
         const top = document.elementFromPoint(x, y);
-        if (!top || !(e.contains(top) || top.contains(e) || e.labels?.[0]?.contains(top))) return "covered by " + (top ? top.className || top.tagName : "nothing");
+        if (!top || !(e.contains(top) || e.labels?.[0]?.contains(top))) return "covered by " + (top ? top.className || top.tagName : "nothing");
         return { x, y };
       })()`);
       if (found === null) return "not on the screen";
@@ -209,6 +257,8 @@ export async function openBrowser({ width, height, touch, site, name }) {
           return text.includes(words) || `the screen says "${text.slice(0, 700)}"`;
         })),
       ),
+    // For words that hold a time or an amount that can differ by a minute
+    seesLike: (pattern) => until(`Can't see ${pattern}`, async () => pattern.test(await screen()) || `the screen says "${(await screen()).slice(0, 700)}"`),
     async seesNot(words) {
       await until(`Still sees "${words}"`, async () => !(await screen()).includes(words));
     },
@@ -229,11 +279,7 @@ export async function openBrowser({ width, height, touch, site, name }) {
     },
     async close() {
       socket.close();
-      const gone = new Promise((resolve) => chrome.once("exit", resolve));
-      chrome.kill();
-      await gone;
-      // Windows can hold the files a moment longer
-      rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+      await stop();
     },
   };
   return person;

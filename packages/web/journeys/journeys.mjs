@@ -107,13 +107,16 @@ export const journeys = {
     await ann.doubleClick("Send request");
     await ann.sees("Family wedding", "Waiting");
     await ann.fits();
+    await ann.seesNot("already");
+    await ann.go("/my/requests");
+    await ann.sees("Family wedding");
     if ((await ann.count("Family wedding")) !== 1) throw new Error("A double tap sent the request twice");
 
     step("the owner approves the day off");
     await owner.go("/requests");
     await owner.sees("Ann Nguyen", "Family wedding");
     await owner.click("Approve");
-    await owner.sees("Approved");
+    await owner.sees("Nothing waiting");
     await ann.go("/my/requests");
     await ann.sees("Approved");
 
@@ -146,8 +149,11 @@ export const journeys = {
     await owner.sees("Nothing needs an answer", "Clocked 8:58am to 5:40pm");
     await owner.go("/reports");
     await owner.sees("Store total", "Ann Nguyen");
+    await owner.seesLike(/Ann Nguyen.*8h 1[0-3]m/);
     await ann.go("/my");
-    await ann.sees("Clocked 8:58am to 5:40pm", "Paid 8h");
+    await ann.sees("Clocked 8:58am to 5:40pm");
+    // 8h 42m less the meal break of half an hour and a bit
+    await ann.seesLike(/Paid 8h 1[0-3]m/);
     await ann.seesNot("your manager may still check the times");
   },
 

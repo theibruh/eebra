@@ -81,7 +81,7 @@ jobs:
         run: pnpm --filter @eebra/web journeys
 
       - name: Keep the screens of a failed journey
-        if: failure()
+        if: failure() || cancelled()
         uses: actions/upload-artifact@v4
         with:
           name: journey-screens

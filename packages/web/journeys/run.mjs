@@ -56,9 +56,14 @@ for (const [title, journey] of Object.entries(journeys)) {
       server: ask,
       // Moves the server to this time today in Sydney
       at: (time) => {
-        const now = new Intl.DateTimeFormat("en-GB", { timeZone: "Australia/Sydney", hour: "2-digit", minute: "2-digit", second: "2-digit" }).format(new Date());
+        const clock = new Intl.DateTimeFormat("en-GB", { timeZone: "Australia/Sydney", hour: "2-digit", minute: "2-digit", second: "2-digit" });
         const seconds = (text) => text.split(":").reduce((sum, part) => sum * 60 + Number(part), 0);
-        return ask("/__clock", { shiftSeconds: seconds(`${time}:02`) - seconds(now) });
+        const wanted = seconds(`${time}:02`);
+        const now = Date.now();
+        let shiftSeconds = wanted - seconds(clock.format(now));
+        // An hour out when the clocks change between now and then
+        shiftSeconds += wanted - seconds(clock.format(now + shiftSeconds * 1000));
+        return ask("/__clock", { shiftSeconds });
       },
       step: (words) => (step = words),
       open: async (name, size) => {

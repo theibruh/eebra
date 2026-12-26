@@ -934,7 +934,7 @@ WAGE ENGINE (Ticket 7)
 
 ## Click-through tests (27 Dec 2026)
 
-`pnpm --filter @eebra/web journeys` builds the website, starts it beside the real backend on the tests' in memory table (`packages/web/journeys/server.mjs`), and drives a real Chrome through whole jobs: a new business from its first store to its first report, a one-off shift, a server that is down, an answer lost on the way back, double taps, a wrong PIN, and what a manager or staff member must not reach. It looks for the words a person would, and fails when a button is covered, greyed out or missing. It needs Chrome and no packages, AWS or sign in. The sign ins are made up tokens that only the tests' fake checker accepts, and calls to Amazon are answered inside the browser. GitHub runs it on every push. Add a journey with each new screen.
+`pnpm --filter @eebra/web journeys` builds the website, starts it beside the real backend on the tests' in memory table (`packages/web/journeys/server.mjs`), and drives a real Chrome through whole jobs: a new business from its first store to its first report, a one-off shift, a server that only answers with errors, an answer lost on the way back, double taps, a wrong PIN, and which pages a manager and a staff member are kept out of (what the API refuses is in the backend tests). It looks for the words a person would, and fails when a button is missing, greyed out or behind something else. It needs Chrome and no packages, AWS or sign in. The sign ins are made up tokens that only the tests' fake checker accepts, and calls to Amazon are answered inside the browser. GitHub runs it on every push. Add a journey with each new screen.
 
 ```mermaid
 flowchart LR
