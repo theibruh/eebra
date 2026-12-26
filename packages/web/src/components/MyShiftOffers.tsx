@@ -24,7 +24,8 @@ export function MyShiftOffers({ offers, manyStores, onChanged }: { offers: MyOff
   const [busy, setBusy] = useState<string | null>(null);
   const [problem, setProblem] = useState("");
   const sending = useRef(false);
-  if (offers.length === 0) return null;
+  // What went wrong stays up even when that shift was the only one and is gone now
+  if (offers.length === 0 && problem === "") return null;
 
   async function send(offer: MyOfferView, answer: "ask" | "takeBack" | "no") {
     if (sending.current) return;
@@ -139,7 +140,7 @@ export function OfferOwnShift({ storeId, date, offer, onChanged }: { storeId: st
 
   const waiting = offer?.status === "open";
   let standing = "";
-  if (waiting && offer.changed) standing = "Your manager changed this shift since you offered it, so nobody can take it now.";
+  if (waiting && offer.changed) standing = "This shift can't be given away now, so talk to your manager. It's still yours.";
   else if (waiting) {
     const asked = offer.askedCount === 0 ? "" : offer.askedCount === 1 ? " 1 person wants it." : ` ${offer.askedCount} people want it.`;
     standing = offer.saidNo
@@ -150,7 +151,8 @@ export function OfferOwnShift({ storeId, date, offer, onChanged }: { storeId: st
     <div className="myOffer">
       {waiting && (
         <>
-          <p className="myOfferWords">{standing} It's still your shift until a manager gives it to someone.</p>
+          <p className="myOfferWords">{standing}
+            {!offer.changed && " It's still your shift until a manager gives it to someone."}</p>
           <button type="button" className="linkButton myOfferLink" disabled={busy} onClick={() => void run(() => keepMyShift(storeId, date))}>
             {busy ? "Saving" : "Keep my shift"}
           </button>

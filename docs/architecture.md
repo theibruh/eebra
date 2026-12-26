@@ -965,8 +965,8 @@ A manager can leave a shift open for staff to ask for, and a person can offer th
 - **Who can take it:** same store, no shift that day, not on approved leave, inside approved availability, no overlap with the night before or the next morning. The same rules (`offerBlock`) run when it is shown, when someone asks and when a manager approves. Passing the person's own weekly hour limit only warns.
 - **Approving** is one transaction: the new roster shift (only if that box is empty), the old one removed (only if unchanged), the offer marked `filled` (only at the version the manager saw), and an activity record. In a published week it also changes just those two boxes in the published copy, adds a `PUBLISH#` record and saves an `AGREE#` record for both people, because both asked for it. Someone's other unpublished changes stay unpublished.
 - **Refused** when the shift has started, the week is locked, the shift changed since it was offered, or someone else got it first. A manager without admin access can't approve anything they are part of.
-- **Limits:** 200 open at once in a store. Asking and offering count towards the 20 a day a person can send. Staff see names only, never emails, and nothing further than six weeks ahead. No messages are sent, and the screens say so.
-- **To swap two shifts**, each person offers theirs. An open shift can't be edited: close it and make another.
+- **Limits:** 200 open at once in a store. Asking and offering count towards the 20 a day a person can send. Staff see names only, never emails or a change nobody published, and nothing further than six weeks ahead. No messages are sent, and the screens say so.
+- **To swap two shifts on different days**, each person offers theirs. On the same day a manager changes both on the Roster, since each person has a shift that day already. An open shift can't be edited: close it and make another.
 
 ## Click-through tests (27 Dec 2026)
 

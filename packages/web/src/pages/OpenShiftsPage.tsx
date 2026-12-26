@@ -55,9 +55,12 @@ async function loadStore(storeId: string): Promise<Loaded> {
   };
 }
 
-function costWords(preview: OfferPreview, isSwap: boolean): string {
+function costWords(preview: OfferPreview, isSwap: boolean, staff: StaffView[]): string {
   const cents = preview.extraCents;
-  if (cents === null) return isSwap ? "Can't cost it: pay details are missing for one of them" : "Can't cost it: their pay details are missing";
+  if (cents === null) {
+    const who = staff.find((person) => person.staffId === preview.notCosted?.staffId)?.fullName ?? "One of them";
+    return `Can't cost it. ${who}: ${preview.notCosted?.why ?? "pay details not set"}`;
+  }
   if (cents === 0) return isSwap ? "Costs the same as now" : "Adds nothing to the week's wages";
   return cents > 0 ? `Adds ${formatCents(cents)} to the week's wages` : `Takes ${formatCents(-cents)} off the week's wages`;
 }
@@ -72,6 +75,8 @@ export function OpenShiftsPage() {
   const [loadFailure, setLoadFailure] = useState("");
   const [attempt, setAttempt] = useState(0);
   const [doneWords, setDoneWords] = useState("");
+  // Kept here, since a refused shift often leaves the list when it loads again
+  const [refusal, setRefusal] = useState("");
   const [showAnswered, setShowAnswered] = useState(false);
 
   // A link from the Dashboard or Roster opens on its store, and on the form when it names a day
@@ -111,6 +116,7 @@ export function OpenShiftsPage() {
     pickStore(nextStoreId);
     setFormDate(null);
     setDoneWords("");
+    setRefusal("");
   }
 
   return (
@@ -142,6 +148,11 @@ export function OpenShiftsPage() {
           {doneWords && (
             <p className="bannerNotice" role="status">
               {doneWords}
+            </p>
+          )}
+          {refusal && (
+            <p className="bannerProblem" role="alert">
+              {refusal}
             </p>
           )}
           {loadFailure && (
@@ -190,9 +201,14 @@ export function OpenShiftsPage() {
                   isOwnersCall={(staffId) => ownerDecidesFor(profile, selectedStoreId, staffId)}
                   onDone={(words) => {
                     setDoneWords(words);
+                    setRefusal("");
                     reload();
                   }}
-                  onRefused={reload}
+                  onRefused={(words) => {
+                    setDoneWords("");
+                    setRefusal(words);
+                    reload();
+                  }}
                 />
               ))}
             </ul>
@@ -212,7 +228,7 @@ export function OpenShiftsPage() {
                       </strong>
                       <span>
                         {offer.status === "filled"
-                          ? `${offer.filledByName} has it${offer.ownerName ? `, it was ${offer.ownerName}'s` : ""}`
+                          ? `Given to ${offer.filledByName}${offer.ownerName ? `, it was ${offer.ownerName}'s` : ""}`
                           : offer.ownerName
                             ? `${offer.ownerName} keeps it`
                             : "Closed, nobody got it"}
@@ -241,14 +257,14 @@ interface OfferCardProps {
   loaded: Loaded;
   isOwnersCall: (staffId: string) => boolean;
   onDone: (words: string) => void;
-  onRefused: () => void;
+  onRefused: (words: string) => void;
 }
 
 function OfferCard({ offer, store, loaded, isOwnersCall, onDone, onRefused }: OfferCardProps) {
   const [busy, setBusy] = useState(false);
   const [closing, setClosing] = useState(false);
-  const [problem, setProblem] = useState("");
   const sending = useRef(false);
+  const day = dayLabel(offer.date);
   const week = loaded.weeks.get(offer.weekStart);
   const previews = useMemo(() => {
     const found = new Map<string, OfferPreview>();
@@ -271,12 +287,10 @@ function OfferCard({ offer, store, loaded, isOwnersCall, onDone, onRefused }: Of
     if (sending.current) return;
     sending.current = true;
     setBusy(true);
-    setProblem("");
     try {
       onDone(await work());
     } catch (caught) {
-      setProblem(describeFailure(caught));
-      onRefused();
+      onRefused(`${day}, ${timesOf(offer)}: ${describeFailure(caught)}`);
     } finally {
       sending.current = false;
       setBusy(false);
@@ -284,7 +298,6 @@ function OfferCard({ offer, store, loaded, isOwnersCall, onDone, onRefused }: Of
     }
   }
 
-  const day = dayLabel(offer.date);
   const ownersCall = offer.ownerStaffId !== null && isOwnersCall(offer.ownerStaffId);
   const stuck = offer.changed || offer.locked;
   const paid = measureShift(offer.shift.startTime, offer.shift.endTime, offer.shift.unpaidBreakMinutes).paidMinutes;
@@ -328,7 +341,7 @@ function OfferCard({ offer, store, loaded, isOwnersCall, onDone, onRefused }: Of
                   {ask.block && <span className="openWarn">{ask.block}</span>}
                   {preview && (
                     <>
-                      <span>{costWords(preview, offer.ownerStaffId !== null)}</span>
+                      <span>{costWords(preview, offer.ownerStaffId !== null, loaded.staff)}</span>
                       <span>
                         {formatDuration(preview.weekMinutes)} that week with this shift
                         {preview.pastLimitMinutes !== null && <b className="openWarn">, past their limit of {formatDuration(preview.pastLimitMinutes)}</b>}
@@ -367,11 +380,6 @@ function OfferCard({ offer, store, loaded, isOwnersCall, onDone, onRefused }: Of
             );
           })}
         </ul>
-      )}
-      {problem && (
-        <p className="bannerProblem" role="alert">
-          {problem}
-        </p>
       )}
       <div className="requestActions">
         {closing ? (
