@@ -1687,3 +1687,10 @@ How Eebra applies it (`workedBreak` on a shift in `week-cost.ts`, the `workedThr
 - **Known gap, the night the clocks go forward.** The rostered paid hours are read off the clock face, so a shift across the change has an hour less of real work than they say and a worked break that night is ordinary. Clock times warns that such a shift can be out by up to an hour.
 
 **Audit gate.** 25 scenarios (`oracle-worked-break-scenarios.ts`, WR, WF, WS and WH) each hand costed by two agents that never saw the code (`worked-through-break\audit\`). They agreed on all 25, and the engine is within 3 cents on wages, the extra and super, with hours exact. Without the new input nothing changes, and every earlier audit figure still holds.
+
+## Planned break times (27 Dec 2026)
+
+A shift can say when its breaks are planned. The planned time is a reminder and never changes pay: the clocked breaks decide.
+
+- **Restaurant 16.5.** When the employer doesn't allow the unpaid meal break at its rostered time, 50% extra can be owed from that time until the break starts. Eebra counts it from 6 hours after the start, not from an earlier planned time, so a planned break that was refused can owe more than Eebra shows. The kiosk can't tell a refused break from one the person chose to take later. Hospitality counts from 6 hours whatever time was rostered, so nothing differs there.
+- A planned meal break under 30 minutes doesn't count as the meal break an award asks for, but it is still unpaid.

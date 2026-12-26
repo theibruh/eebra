@@ -253,7 +253,7 @@ export interface PublishedShift {
   // Always the sum of the meal breaks
   unpaidBreakMinutes: number;
   // Missing on records saved before breaks had kinds and times
-  breaks?: PlannedBreak[];
+  breaks?: PlannedBreak[] | null;
 }
 
 // Saved on the week header each time it is published

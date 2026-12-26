@@ -258,7 +258,7 @@ interface RosterCellShape {
   startTime: string;
   endTime: string;
   unpaidBreakMinutes: number;
-  breaks?: PlannedBreak[];
+  breaks?: PlannedBreak[] | null;
   templateName: string;
 }
 
