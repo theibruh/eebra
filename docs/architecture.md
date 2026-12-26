@@ -838,6 +838,7 @@ One DynamoDB table, keys `PK` and `SK`, plus index `gsi1` on `GSI1PK` and `GSI1S
 | Clock decision | `STORE#<storeId>` | `DECISION#<date>#<staffId>#<timeId>#<kind>` | `POST /stores/:storeId/times/.../decision`. `choice`, `reason`, `finishAt`, who and when, `about` (the times it was about). A changed answer is another item with `#<nn>` on the end and `number`. Never changed |
 | Clock correction | `STORE#<storeId>` | `CORRECT#<date>#<staffId>#<timeId>#<nn>` | `POST /stores/:storeId/times/.../corrections`. `number`, `at`, `byEmail`, `reason`, `before`, `after` (null: not worked). At most 20 a record, never changed |
 | Clock edit count | `STORE#<storeId>` | `TIMEEDIT#<staffId>` | `count`, moved by every correction and added record, so two managers can't save overlapping times at once |
+| Shift offer | `STORE#<storeId>` | `OFFER#<date>#<offerId>` | `/stores/:storeId/open-shifts` and `/my/open-shifts`. `offerId` is the person's staff id for a shift they offered, or a new id for one a manager left open. `kind`, a copy of the `shift`, `owner`, `toStaffId`, `asks`, `status` (`open`, `filled`, `closed`, `withdrawn`), who answered, `version` |
 | Asking count | `STORE#<storeId>` | `ASK#<staffId>` | `version`, `day`, `sent`, `lastRequestSK`. Moved by every new time off request and availability change, so a double tap saves one, and a person can send 20 a day at most |
 | Invite count | `ORG#<orgId>` | `INVITECOUNT` | `day`, `total`, `addresses` (hashed), `version`. At most 30 invite emails a business a day and 5 to one address |
 
@@ -934,6 +935,38 @@ WAGE ENGINE (Ticket 7)
 - Nothing on record means free any time. The pattern in force on a day is the latest approved one that has started.
 - The roster week answer carries the approved patterns in force that week, and the browser flags shifts outside them (`availabilityConflicts`): amber "check" for most people, red "must fix" for Restaurant and Hospitality part timers (clause 10.7(a)).
 - Needs attention counts waiting changes per store. Routes: `/my/availability` (staff) and `/stores/:storeId/availability` (owners and managers).
+
+## Open shifts and giving a shift away (27 Dec 2026)
+
+```mermaid
+flowchart LR
+  subgraph browser["Browser"]
+    my["My shifts<br/>offer my shift, ask for one, say yes or no"]
+    page["Open shifts page<br/>who asked, extra cost, rules broken"]
+    grid["Roster<br/>Open shifts row on top"]
+  end
+  subgraph aws["AWS"]
+    mine["/my/open-shifts<br/>only the caller's own Staff entries"]
+    shop["/stores/:storeId/open-shifts<br/>requireStoreAccess"]
+    table[("EebraTable<br/>OFFER#date#offerId")]
+  end
+  my -- "1. offer or ask" --> mine --> table
+  grid -- "or leave a shift open" --> shop
+  page -- "2. see who asked" --> shop
+  page -- "3. give it to one person" --> shop --> table
+  core["@eebra/core/shift-offers<br/>who can take it, what it would cost"]
+  page -. "previewOffer, in the browser" .-> core
+  shop -. "offerBlock" .-> core
+  mine -. "offerBlock" .-> core
+```
+
+A manager can leave a shift open for staff to ask for, and a person can offer their own published shift to one person or to everyone who could work it. Nothing on the roster moves until a manager gives the shift to someone.
+
+- **Who can take it:** same store, no shift that day, not on approved leave, inside approved availability, no overlap with the night before or the next morning. The same rules (`offerBlock`) run when it is shown, when someone asks and when a manager approves. Passing the person's own weekly hour limit only warns.
+- **Approving** is one transaction: the new roster shift (only if that box is empty), the old one removed (only if unchanged), the offer marked `filled` (only at the version the manager saw), and an activity record. In a published week it also changes just those two boxes in the published copy, adds a `PUBLISH#` record and saves an `AGREE#` record for both people, because both asked for it. Someone's other unpublished changes stay unpublished.
+- **Refused** when the shift has started, the week is locked, the shift changed since it was offered, or someone else got it first. A manager without admin access can't approve anything they are part of.
+- **Limits:** 200 open at once in a store. Asking and offering count towards the 20 a day a person can send. Staff see names only, never emails, and nothing further than six weeks ahead. No messages are sent, and the screens say so.
+- **To swap two shifts**, each person offers theirs. An open shift can't be edited: close it and make another.
 
 ## Click-through tests (27 Dec 2026)
 
