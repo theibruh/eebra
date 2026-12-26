@@ -13,6 +13,8 @@ export interface ShiftTemplateDetails {
   endTime: string;
   // The unpaid total follows from the meal breaks
   breaks: PlannedBreak[];
+  // Where a shift made from it goes, null for no area
+  areaId: string | null;
 }
 
 export type ShiftTemplateChanges = Partial<ShiftTemplateDetails>;

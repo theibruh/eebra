@@ -24,6 +24,8 @@ export interface StaffDetails {
   dateOfBirth: string;
   positionTitle: string | null;
   maxWeeklyHours: number | null;
+  // The store's areas they can work in, empty for anywhere
+  areaIds: string[];
   employmentType: EmploymentType;
   contactEmail: string | null;
   contactPhone: string | null;

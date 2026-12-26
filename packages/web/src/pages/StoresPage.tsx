@@ -33,6 +33,7 @@ import {
   type PolicyDraft,
 } from "../components/StorePolicyFields";
 import { WEEKDAY_NAMES } from "@eebra/core/roster-week";
+import { StoreAreasFields, areaPayload, areaRowsOf, findAreaProblem, type AreaRow } from "../components/AreaFields";
 import { DEFAULT_STORE_POLICIES } from "@eebra/core/store-policies";
 import { DEFAULT_KIOSK_SETTINGS } from "@eebra/core/clock-times";
 import {
@@ -130,6 +131,7 @@ export function StoresPage() {
   const [wageDraft, setWageDraft] = useState<WageDraft>(() => wageDraftFromSaved(null));
   const [policyDraft, setPolicyDraft] = useState<PolicyDraft>(() => policyDraftFromSaved(DEFAULT_STORE_POLICIES));
   const [kioskDraft, setKioskDraft] = useState<KioskSettingsDraft>(() => kioskDraftFromSaved(DEFAULT_KIOSK_SETTINGS));
+  const [areaRows, setAreaRows] = useState<AreaRow[]>([]);
   const [moreOpen, setMoreOpen] = useState(false);
   const [formProblem, setFormProblem] = useState("");
   const [saving, setSaving] = useState(false);
@@ -187,6 +189,7 @@ export function StoresPage() {
     setHoursDraft(draftFromSaved(null, true));
     setWageDraft(wageDraftFromSaved(null));
     setPolicyDraft(policyDraftFromSaved(DEFAULT_STORE_POLICIES));
+    setAreaRows([]);
     setKioskDraft(kioskDraftFromSaved(DEFAULT_KIOSK_SETTINGS));
     setHoursProblem(null);
     setFormProblem("");
@@ -209,6 +212,7 @@ export function StoresPage() {
     openAtHours.current = startWithHours;
     setWageDraft(wageDraftFromSaved(row));
     setPolicyDraft(policyDraftFromSaved(row.policies));
+    setAreaRows(areaRowsOf(row.areas));
     setKioskDraft(kioskDraftFromSaved(row.kioskSettings ?? DEFAULT_KIOSK_SETTINGS));
     setHoursProblem(null);
     setFormProblem("");
@@ -232,6 +236,11 @@ export function StoresPage() {
     const foundWageProblem = findWageProblem(wageDraft, formTarget.kind === "adding");
     if (foundWageProblem) {
       setFormProblem(foundWageProblem);
+      return;
+    }
+    const foundAreaProblem = findAreaProblem(areaRows);
+    if (foundAreaProblem) {
+      setFormProblem(foundAreaProblem);
       return;
     }
     const foundPolicyProblem = findPolicyProblem(policyDraft);
@@ -262,7 +271,9 @@ export function StoresPage() {
         ? (storeRows.find((row) => row.storeId === formTarget.storeId)?.kioskSettings ?? DEFAULT_KIOSK_SETTINGS)
         : DEFAULT_KIOSK_SETTINGS;
     const kioskChanges = kioskSettingsPayload(kioskDraft, savedKioskSettings);
+    const areaChanges = areaPayload(areaRows, formTarget.kind === "editing" ? (storeRows.find((row) => row.storeId === formTarget.storeId)?.areas ?? []) : []);
     const details = {
+      ...(areaChanges ? { areas: areaChanges } : {}),
       ...(policyChanges ? { policies: policyChanges } : {}),
       ...(kioskChanges ? { kioskSettings: kioskChanges } : {}),
       name: cleanName,
@@ -565,6 +576,7 @@ export function StoresPage() {
                   }}
                 />
               </div>
+              <StoreAreasFields rows={areaRows} disabled={saving} onRows={setAreaRows} />
               <details
                 className="moreSettings"
                 open={moreOpen}
@@ -647,6 +659,7 @@ export function StoresPage() {
           <section className="readCard">
             <DetailLine label="Opening hours">{renderHours(openRow)}</DetailLine>
             <DetailLine label="Award">{renderAward(openRow)}</DetailLine>
+            {openRow.areas.length > 0 && <DetailLine label="Areas">{openRow.areas.map((area) => area.name).join(", ")}</DetailLine>}
             <DetailLine label="Address">{openRow.address ?? <span className="storeMutedCell">No address</span>}</DetailLine>
             <DetailLine label="Week starts">{weekDayLabel(openRow.weekStartDay)}</DetailLine>
             <DetailLine label="Notice staff give">
@@ -683,7 +696,10 @@ export function StoresPage() {
             <tbody>
               {storeRows.map((row) => (
                 <tr key={row.storeId}>
-                  <td className="storeNameCell">{row.name}</td>
+                  <td className="storeNameCell">
+                    {row.name}
+                    {row.areas.length > 0 && <div className="storeAreasUnder">{row.areas.map((area) => area.name).join(", ")}</div>}
+                  </td>
                   <td className="storeHoursCell">
                     {renderHours(row)}
                   </td>

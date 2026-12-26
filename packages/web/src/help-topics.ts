@@ -91,6 +91,19 @@ export const HELP_GROUPS: HelpGroup[] = [
         also: "lunch break time unpaid paid smoko suggest",
       },
       {
+        id: "areas",
+        question: "How do I show where someone works, like Kitchen or Bar?",
+        answer: [
+          "The owner adds the store's areas on the Stores page: press Edit, then Add an area.",
+          "On the Staff page, edit a person and tick the areas they work in. Leave them all empty if they can work anywhere.",
+          "Give a saved shift an area on the Shifts page, or change it for one day: click the shift on the Roster and pick Change times, breaks, area or note. If nobody picks one and the person works in just one area, the shift goes there.",
+          "On the Roster, pick an area above the week to see only those people. Staff see their area on My shifts, on the tablet and on the printed roster.",
+          "You can still put anyone in any area. Eebra marks it so you can check. Fill, Suggest cheapest roster and open shifts keep to the areas people work in.",
+        ],
+        link: { to: "/staff", label: "Open Staff" },
+        also: "department section station role position kitchen bar floor counter filter",
+      },
+      {
         id: "same-every-week",
         question: "Someone works the same shifts every week. Do I add them each time?",
         answer: [

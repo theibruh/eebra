@@ -1,5 +1,6 @@
 import { createPortal } from "react-dom";
 import { BREAK_KIND_LABELS, inShiftOrder, type PlannedBreak } from "@eebra/core/shift-breaks";
+import type { JobArea } from "@eebra/core/job-areas";
 import { formatDuration } from "@eebra/core/shift-math";
 import { formatDay, shortClockTime } from "../dates";
 import "./roster-print.css";
@@ -14,10 +15,13 @@ export interface PrintedShift {
   endTime: string;
   unpaidBreakMinutes: number;
   breaks?: PlannedBreak[] | null;
+  area?: JobArea | null;
 }
 
 interface RosterPrintProps {
   storeName: string;
+  // Only this area's shifts are on the page, null for the whole roster
+  areaName: string | null;
   days: readonly string[];
   closedDays: ReadonlySet<string>;
   // In the order of the Staff list
@@ -38,7 +42,7 @@ function printSize(names: readonly string[], offWords: string, breakLines: numbe
   return names.length + breakRoom + extraLines * 0.7 + offLines <= 24 ? "snug" : "tight";
 }
 
-export function RosterPrint({ storeName, days, closedDays, people, shifts, publishedOn }: RosterPrintProps) {
+export function RosterPrint({ storeName, areaName, days, closedDays, people, shifts, publishedOn }: RosterPrintProps) {
   const byCell = new Map(shifts.map((shift) => [`${shift.staffId}|${shift.date}`, shift]));
   const working = people.filter((person) => shifts.some((shift) => shift.staffId === person.staffId));
   const off = people.filter((person) => !working.includes(person));
@@ -56,8 +60,10 @@ export function RosterPrint({ storeName, days, closedDays, people, shifts, publi
       return [`${BREAK_KIND_LABELS[kind]} ${words}`];
     });
   };
-  // The most breaks on any one day of each person, since that decides how tall their row is
-  const breakLines = working.reduce((sum, person) => sum + Math.max(0, ...shifts.filter((shift) => shift.staffId === person.staffId).map((shift) => breaksOf(shift).length)), 0);
+  // Which area comes first, unless the whole page is one
+  const linesOf = (shift: PrintedShift) => [...(shift.area && areaName === null ? [shift.area.name] : []), ...breaksOf(shift)];
+  // The most lines on any one day of each person, since that decides how tall their row is
+  const breakLines = working.reduce((sum, person) => sum + Math.max(0, ...shifts.filter((shift) => shift.staffId === person.staffId).map((shift) => linesOf(shift).length)), 0);
   const size = printSize(working.map((person) => person.fullName), offWords, breakLines);
   const words = (shift: PrintedShift) => `${shortClockTime(shift.startTime)} to ${shortClockTime(shift.endTime)}`;
   // "10:30am to 6:30pm" needs smaller print to stay on one line
@@ -67,7 +73,10 @@ export function RosterPrint({ storeName, days, closedDays, people, shifts, publi
       {/* Here and not in the stylesheet, which stays loaded and would turn every other page's print sideways */}
       <style>{"@page { size: A4 landscape; margin: 10mm; }"}</style>
       <header>
-        <h1>{storeName}</h1>
+        <h1>
+          {storeName}
+          {areaName === null ? "" : `, ${areaName}`}
+        </h1>
         <p>
           {formatDay(days[0]!, { day: "numeric", month: "long" })} to {formatDay(days[days.length - 1]!, { day: "numeric", month: "long", year: "numeric" })}
         </p>
@@ -94,7 +103,7 @@ export function RosterPrint({ storeName, days, closedDays, people, shifts, publi
                   <td key={date}>
                     {shift ? words(shift) : closedDays.has(date) ? <span>Closed</span> : ""}
                     {shift &&
-                      breaksOf(shift).map((line) => <small key={line}>{line}</small>)}
+                      linesOf(shift).map((line) => <small key={line}>{line}</small>)}
                   </td>
                 );
               })}

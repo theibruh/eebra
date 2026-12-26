@@ -45,6 +45,8 @@ interface StaffPersonProps {
   onPinChange: (staffId: string, info: PinInfo | null) => void;
   age: number;
   levelText: string | null;
+  // The areas they work in, empty when they can work anywhere
+  areaNames: string;
   // The part timer's agreed (or guaranteed) shifts line, null for anyone else
   agreedText: string | null;
   agreedLabel: string;
@@ -114,6 +116,7 @@ export function StaffPerson(props: StaffPersonProps) {
             </DetailLine>
           )}
           <DetailLine label="Position">{row.positionTitle ?? <Muted words="Not set" />}</DetailLine>
+          {props.areaNames !== "" && <DetailLine label="Areas">{props.areaNames}</DetailLine>}
           <DetailLine label="Level">{levelText ?? <Muted words="Not set" />}</DetailLine>
           <DetailLine label="Age">{age}</DetailLine>
           <DetailLine label="Max hours">{row.maxWeeklyHours ?? <Muted words="No cap" />}</DetailLine>

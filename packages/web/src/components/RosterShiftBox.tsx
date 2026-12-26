@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import type { AwardCode } from "@eebra/core/awards/award-types";
+import { defaultArea, worksInArea, type JobArea } from "@eebra/core/job-areas";
 import { STAFF_NOTE_CEILING, shiftTimesProblem } from "@eebra/core/one-off-shift";
 import { sameBreaks, unpaidMinutesOf } from "@eebra/core/shift-breaks";
 import { formatDuration, measureShift } from "@eebra/core/shift-math";
 import type { RosterShiftView, ShiftDetailsChange } from "../api-client";
 import { formatDay } from "../dates";
 import { BreaksFields, breakRowsOf, readBreakRows, type BreakRow } from "./BreaksFields";
+import { AreaSelect } from "./AreaFields";
 import { FormField } from "./FormField";
 
 interface RosterShiftBoxProps {
@@ -14,6 +16,11 @@ interface RosterShiftBoxProps {
   date: string;
   // Undefined for a new shift with its own times
   shift: RosterShiftView | undefined;
+  areas: readonly JobArea[];
+  // The areas the person works in, empty for anywhere
+  areaIds: readonly string[];
+  // Where a new shift starts out, when the Roster shows one area
+  startAreaId: string | null;
   awardCode: AwardCode | null;
   isShiftworker: boolean;
   // Null when saved, which closes the box, or why not
@@ -23,13 +30,14 @@ interface RosterShiftBoxProps {
 
 // One person's shift on one day: its times, breaks and a note they see. For a shift that isn't on the Shifts page, or to
 // change the one already there. Their usual shift stays as it is.
-export function RosterShiftBox({ idPrefix, fullName, date, shift: latest, awardCode, isShiftworker, onSave, onClose }: RosterShiftBoxProps) {
+export function RosterShiftBox({ idPrefix, fullName, date, shift: latest, areas, areaIds, startAreaId, awardCode, isShiftworker, onSave, onClose }: RosterShiftBoxProps) {
   // The shift as these fields were filled from. A save is checked against it, so it can't undo a newer change unseen.
   const [shift, setShift] = useState(latest);
   const [startTime, setStartTime] = useState(shift?.startTime ?? "");
   const [endTime, setEndTime] = useState(shift?.endTime ?? "");
   const [rows, setRows] = useState<BreakRow[]>(() => (shift ? breakRowsOf(shift) : []));
   const [note, setNote] = useState(shift?.staffNote ?? "");
+  const [areaId, setAreaId] = useState<string | null>(shift ? (shift.area?.areaId ?? null) : (defaultArea(areas, startAreaId, areaIds)?.areaId ?? null));
   const [problem, setProblem] = useState("");
   const [saving, setSaving] = useState(false);
   // A second tap can land before the button greys out, and would be refused as a clash with the first
@@ -50,12 +58,13 @@ export function RosterShiftBox({ idPrefix, fullName, date, shift: latest, awardC
     if (saving || !shift || !latest || latest.updatedAt === shift.updatedAt) return;
     setShift(latest);
     if (note === (shift.staffNote ?? "")) setNote(latest.staffNote ?? "");
+    if (areaId === (shift.area?.areaId ?? null)) setAreaId(latest.area?.areaId ?? null);
     if (latest.startTime === shift.startTime && latest.endTime === shift.endTime && sameBreaks(latest, shift)) return;
     setStartTime(latest.startTime);
     setEndTime(latest.endTime);
     setRows(breakRowsOf(latest));
     setProblem("This shift was just changed somewhere else. Its new times are shown here, so check them before you save.");
-  }, [latest, shift, saving, note]);
+  }, [latest, shift, saving, note, areaId]);
 
   const reading = readBreakRows(rows, startTime, endTime);
   const timesSet = startTime !== "" && endTime !== "" && startTime !== endTime;
@@ -81,6 +90,7 @@ export function RosterShiftBox({ idPrefix, fullName, date, shift: latest, awardC
     const newNote = note.trim() === "" ? null : note;
     const details: ShiftDetailsChange = {
       ...(sameTimes ? {} : { times }),
+      ...((shift ? areaId === (shift.area?.areaId ?? null) : areas.length === 0) ? {} : { areaId }),
       ...(newNote === (shift?.staffNote ?? null) ? {} : { staffNote: newNote }),
     };
     if (Object.keys(details).length === 0) {
@@ -128,6 +138,15 @@ export function RosterShiftBox({ idPrefix, fullName, date, shift: latest, awardC
           yourself.
         </p>
       )}
+      <AreaSelect
+        fieldId={`${idPrefix}-area`}
+        areas={areas}
+        value={areaId}
+        gone={shift?.area}
+        disabled={saving}
+        hint={areaId !== null && !worksInArea(areaIds, areaId) ? `${firstName} isn't set to work here. You can still put them here.` : undefined}
+        onChange={setAreaId}
+      />
       <FormField
         fieldId={`${idPrefix}-note`}
         label={`Note for ${firstName}`}

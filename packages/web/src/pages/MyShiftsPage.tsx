@@ -1,4 +1,5 @@
-import { isNoteOnly } from "@eebra/core/roster-lifecycle";
+import { isAreaOnly, isNoteOnly } from "@eebra/core/roster-lifecycle";
+import { sameArea } from "@eebra/core/job-areas";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { formatClockTime, formatDuration } from "@eebra/core/shift-math";
@@ -83,9 +84,15 @@ function weekHeading(weekStart: string, currentWeek: string): string {
 // What changed, in a line: "Now 12:00pm to 8:00pm" with the old times under it
 function changeWords(change: MyRosterChange): { now: string; was: string | null } {
   const { before, after } = change;
-  const words = shiftChangeWords(change);
+  const words = withArea(change, shiftChangeWords(change));
   if (!after || (before && isNoteOnly(before, after)) || (before?.staffNote ?? null) === (after.staffNote ?? null)) return words;
   return { ...words, now: `${words.now}. ${after.staffNote ? `Note: ${after.staffNote}` : "Note taken off"}` };
+}
+
+// The area is named when it changed along with something else, and for a new shift that has one
+function withArea({ before, after }: MyRosterChange, words: { now: string; was: string | null }): { now: string; was: string | null } {
+  if (!after || (before && isAreaOnly(before, after)) || sameArea(before ?? {}, after)) return words;
+  return { ...words, now: `${words.now}, ${after.area ? `in ${after.area.name}` : "no set area"}` };
 }
 
 function shiftChangeWords(change: MyRosterChange): { now: string; was: string | null } {
@@ -97,6 +104,7 @@ function shiftChangeWords(change: MyRosterChange): { now: string; was: string | 
     if (before.unpaidBreakMinutes !== after.unpaidBreakMinutes) {
       return { now: `Break now ${after.unpaidBreakMinutes} minutes`, was: `Was ${before.unpaidBreakMinutes} minutes` };
     }
+    if (isAreaOnly(before, after)) return { now: after.area ? `Now in ${after.area.name}` : "No set area now", was: before.area ? `Was in ${before.area.name}` : null };
     if (isNoteOnly(before, after)) return { now: after.staffNote ? `Note: ${after.staffNote}` : "Note taken off", was: before.staffNote ? `Was: ${before.staffNote}` : null };
     if (before.templateName === after.templateName) return { now: `Breaks now ${breaksInWords(after)}`, was: `Were ${breaksInWords(before)}` };
     return { now: `Now ${after.templateName}`, was: `Was ${before.templateName}` };
@@ -129,6 +137,7 @@ function ShiftCard({ shift, today, storeId, offering }: { shift: MyShiftView; to
         {shift.date === today && <span className="myShiftToday">Today</span>}
       </p>
       <p className="myShiftTimes">{shiftDetail(shift)}</p>
+      {!shift.away && shift.area && <p className="myShiftArea">{shift.area.name}</p>}
       {!shift.away && breakLines(shift).map((line, index) => <p key={index} className="myShiftBreak">{line}</p>)}
       {!shift.away && shift.staffNote && <p className="myShiftNote">{shift.staffNote}</p>}
       {offering && !shift.away && !hasStarted(shift, today) && (

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { OWNER_DECIDES_WORDS } from "@eebra/core/manager-access";
+import { areaNameOf } from "@eebra/core/job-areas";
 import { breakLines } from "@eebra/core/shift-breaks";
 import { previewOffer, type OfferPreview } from "@eebra/core/shift-offers";
 import { formatClockTime, formatDuration, measureShift } from "@eebra/core/shift-math";
@@ -172,6 +173,7 @@ export function OpenShiftsPage() {
               storeId={selectedStoreId}
               awardCode={store.awardCode}
               templates={loaded.templates}
+              areas={store.areas}
               startDate={formDate}
               onDone={() => {
                 setFormDate(null);
@@ -309,7 +311,8 @@ function OfferCard({ offer, store, loaded, isOwnersCall, onDone, onRefused }: Of
             {day}, {timesOf(offer)}
           </div>
           <div className="requestDays">
-            {offer.shift.templateName} · {formatDuration(paid)} paid
+            {offer.shift.templateName}
+            {offer.shift.area ? ` · ${areaNameOf(offer.shift.area, store.areas)}` : ""} · {formatDuration(paid)} paid
           </div>
         </div>
         <Link className="linkButton" to={`/roster?store=${encodeURIComponent(store.storeId)}&day=${offer.date}`}>

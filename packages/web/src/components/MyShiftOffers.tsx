@@ -62,6 +62,7 @@ export function MyShiftOffers({ offers, manyStores, onChanged }: { offers: MyOff
                 {manyStores ? ` · ${offer.storeName}` : ""}
               </p>
               <p className="myChangeNow">{timesOf(offer.shift)}</p>
+              {offer.shift.area && <p className="myShiftArea">{offer.shift.area.name}</p>}
               {breakLines(offer.shift).map((line, index) => (
                 <p key={index} className="myShiftBreak">
                   {line}
