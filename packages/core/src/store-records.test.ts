@@ -32,6 +32,7 @@ function person(staffId: string, fullName: string, extra: Partial<RecordsPerson>
     contactEmail: null,
     contactPhone: null,
     positionTitle: null,
+    areas: null,
     employmentType: "casual",
     startDate: null,
     level: null,

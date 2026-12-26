@@ -1,4 +1,5 @@
 import { breaksInWords, sameBreaks, type PlannedBreak, type ShiftWithBreaks } from "./shift-breaks.ts";
+import { sameArea, type JobArea } from "./job-areas.ts";
 import type { DecisionChoice } from "./clock-inbox.ts";
 import type { EebraAccessTier } from "./constants.ts";
 import { localMomentIn, type StoreTimeZone } from "./kiosk.ts";
@@ -214,8 +215,8 @@ function countOf(count: number, one: string, many: string): string {
 }
 
 // "Morning, 9:00am to 5:00pm"
-export function shiftWords(shift: { name: string; startTime: string; endTime: string; unpaidBreakMinutes?: number; breaks?: PlannedBreak[] }): string {
-  const times = `${shift.name}, ${formatClockTime(shift.startTime)} to ${formatClockTime(shift.endTime)}`;
+export function shiftWords(shift: { name: string; startTime: string; endTime: string; unpaidBreakMinutes?: number; breaks?: PlannedBreak[]; area?: JobArea | null }): string {
+  const times = `${shift.name}, ${formatClockTime(shift.startTime)} to ${formatClockTime(shift.endTime)}${shift.area ? ` in ${shift.area.name}` : ""}`;
   if (shift.unpaidBreakMinutes === undefined) return times;
   if (shift.breaks) return `${times}, ${breaksInWords({ ...shift, unpaidBreakMinutes: shift.unpaidBreakMinutes })}`;
   return shift.unpaidBreakMinutes === 0 ? `${times}, no unpaid break` : `${times}, ${shift.unpaidBreakMinutes} min unpaid break`;
@@ -268,6 +269,7 @@ const STAFF_FIELD_LABELS: Record<string, string> = {
   maxWeeklyHours: "max weekly hours",
   employmentType: "employment type",
   standingShifts: "usual shifts",
+  areaIds: "areas",
   classificationLevel: "level",
   classification: "level",
   startDate: "start date",
@@ -288,6 +290,7 @@ const STORE_FIELD_LABELS: Record<string, string> = {
   hospitalityBusiness: "business type",
   policies: "notice rules",
   kioskSettings: "kiosk settings",
+  areas: "areas",
 };
 
 function sameValue(left: unknown, right: unknown): boolean {
@@ -353,7 +356,7 @@ function differing(before: Record<string, string>, after: Record<string, string>
   return keys.filter((key) => before[key] !== after[key]).map((key) => [before[key], after[key]]);
 }
 
-type ChangedShift = ShiftWithBreaks & { endTime: string; staffNote?: string | null };
+type ChangedShift = ShiftWithBreaks & { endTime: string; staffNote?: string | null; area?: JobArea | null };
 
 export const activityOf = {
   // ---- time off and availability
@@ -496,16 +499,18 @@ export const activityOf = {
     if (marks.covering === false) parts.push("took the cover label off {whose} shift");
     return { kind: "roster", action: "roster.mark", what: `${parts.join(", ")}, ${activityDay(date, at)}`, about: person, ...awaySides(before?.absence, marks.absence) };
   },
-  // Times, breaks or the note for staff of one shift, changed by hand
+  // Times, breaks, area or the note for staff of one shift, changed by hand
   shiftChanged(person: Person, date: string, before: ChangedShift, after: ChangedShift, at: string): ActivityEvent {
     const sameTimes = before.startTime === after.startTime && before.endTime === after.endTime;
     const breaksMoved = !sameBreaks(before, after);
+    const areaMoved = !sameArea(before, after);
     const noteChanged = (before.staffNote ?? null) !== (after.staffNote ?? null);
-    const parts = [!sameTimes && "times", breaksMoved && "breaks", noteChanged && "note"].filter((part) => part !== false);
+    const parts = [!sameTimes && "times", breaksMoved && "breaks", areaMoved && "area", noteChanged && "note"].filter((part) => part !== false);
     const words = (shift: ChangedShift) =>
       [
         !sameTimes && `${formatClockTime(shift.startTime)} to ${formatClockTime(shift.endTime)}`,
         breaksMoved && breaksInWords(shift),
+        areaMoved && (shift.area?.name ?? "no area"),
         noteChanged && (shift.staffNote ? `note "${shift.staffNote}"` : "no note"),
       ]
         .filter((part) => part !== false)

@@ -2,6 +2,7 @@ import type { EmploymentType, PublishedShift } from "./types.ts";
 import type { AwardCode } from "./awards/award-types.ts";
 import { addDays } from "./roster-week.ts";
 import { copiedBreaks, sameBreaks } from "./shift-breaks.ts";
+import { copiedArea, sameArea } from "./job-areas.ts";
 
 // The awards ask for 7 days' notice of a roster change, unless the person agrees
 // (Retail 10.10 and 15.9(e), Restaurant 15.3(d), Hospitality 15.5(d) and 15.6(a))
@@ -34,11 +35,16 @@ export function sameWork(left: Omit<PublishedShift, "staffId">, right: Omit<Publ
   );
 }
 
-function sameShift(left: PublishedShift, right: PublishedShift): boolean {
-  return sameWork(left, right) && sameBreaks(left, right) && (left.staffNote ?? null) === (right.staffNote ?? null);
+// Everything staff see besides the hours: when the breaks are, where they work and the note
+export function sameDetails(left: Omit<PublishedShift, "staffId">, right: Omit<PublishedShift, "staffId">): boolean {
+  return sameBreaks(left, right) && sameArea(left, right) && (left.staffNote ?? null) === (right.staffNote ?? null);
 }
 
-// A change of break times or of the note only: the same shift and the same unpaid minutes. Staff see it, but it changes no hours and no
+function sameShift(left: PublishedShift, right: PublishedShift): boolean {
+  return sameWork(left, right) && sameDetails(left, right);
+}
+
+// A change of break times, of the area or of the note only: the same shift and the same unpaid minutes. Staff see it, but it changes no hours and no
 // pay, so it needs no notice and no agreement.
 export function isSmallChange(change: Pick<PublishedChange, "before" | "after">): boolean {
   return change.before !== undefined && change.after !== undefined && sameWork(change.before, change.after);
@@ -46,7 +52,12 @@ export function isSmallChange(change: Pick<PublishedChange, "before" | "after">)
 
 // Only the note for staff is different
 export function isNoteOnly(left: Omit<PublishedShift, "staffId">, right: Omit<PublishedShift, "staffId">): boolean {
-  return sameWork(left, right) && sameBreaks(left, right) && (left.staffNote ?? null) !== (right.staffNote ?? null);
+  return sameWork(left, right) && sameBreaks(left, right) && sameArea(left, right) && (left.staffNote ?? null) !== (right.staffNote ?? null);
+}
+
+// Only where in the store they work is different
+export function isAreaOnly(left: Omit<PublishedShift, "staffId">, right: Omit<PublishedShift, "staffId">): boolean {
+  return sameWork(left, right) && sameBreaks(left, right) && !sameArea(left, right) && (left.staffNote ?? null) === (right.staffNote ?? null);
 }
 
 // Keeps only the fields staff see, so extra fields on a record never count as a change
@@ -60,6 +71,7 @@ export function toPublishedShift(shift: PublishedShift): PublishedShift {
     unpaidBreakMinutes: shift.unpaidBreakMinutes,
     ...copiedBreaks(shift),
     ...(shift.staffNote ? { staffNote: shift.staffNote } : {}),
+    ...copiedArea(shift),
   };
 }
 

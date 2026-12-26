@@ -2,6 +2,7 @@
 // work it. People who could work it ask for it, and a manager approves every one. Until then nothing on the roster
 // moves. Pure, so the API and the browser follow the same rules.
 import type { CalendarDate } from "./awards/award-types.ts";
+import type { JobArea } from "./job-areas.ts";
 import type { PlannedBreak } from "./shift-breaks.ts";
 import type { PublishedShift } from "./types.ts";
 import { costRosterWeek, type RosterCostInput, type RosterCostPerson, type RosterCostShift } from "./roster-cost.ts";
@@ -24,6 +25,7 @@ export interface OfferedShift {
   unpaidBreakMinutes: number;
   breaks?: PlannedBreak[];
   staffNote?: string;
+  area?: JobArea;
 }
 
 // The login and email are kept because asking is the person's written agreement to those hours
@@ -105,6 +107,8 @@ export function offerBlockWords(block: OfferBlock, who: string | null): string {
       return `It's ${their} rostered day off`;
     case "outsideAvailability":
       return `It's outside ${their} availability`;
+    case "otherArea":
+      return `It's in an area ${who ?? "you"} ${who === null ? "don't" : "doesn't"} work in`;
     case "maxHours":
       return `It takes ${who ?? "you"} past ${their} weekly limit`;
   }
