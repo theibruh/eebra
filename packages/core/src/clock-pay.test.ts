@@ -589,20 +589,43 @@ test("working more of the break never costs less", () => {
   }
 });
 
-test("clock ins that cost nothing yet are counted, so the page can say why the cost looks low", () => {
+test("clock ins that cost nothing yet are listed, so the page can say why the cost looks low", () => {
   const NOW = Date.parse(at(TUESDAY, "11:00"));
   const open = { outAt: null, status: "open" as const };
-  const live = (records: PayClockRecord[]) => costClockedWeek(weekInput({ records, today: TUESDAY, nowMillis: NOW })).notCountedYet;
+  const live = (changes: Partial<ClockedWeekInput>) => costClockedWeek(weekInput({ today: TUESDAY, nowMillis: NOW, ...changes })).notCountedYet;
   // Rostered and still in: the roster stands in for them
-  assert.deepEqual(live([record(open)]), { stillIn: 0, waiting: 0 });
-  // Rostered when they clocked in, but the shift was taken off since
-  assert.deepEqual(costClockedWeek(weekInput({ records: [record(open)], shifts: [], today: TUESDAY, nowMillis: NOW })).notCountedYet, { stillIn: 1, waiting: 0 });
-  assert.deepEqual(live([record({ ...open, rostered: null, needsDecision: ["unrostered"] })]), { stillIn: 1, waiting: 0 });
+  assert.deepEqual(live({ records: [record(open)] }), { stillIn: [], waiting: [] });
+  // Rostered when they clocked in, but the shift was taken off, or marked as a sick call, since
+  assert.deepEqual(live({ records: [record(open)], shifts: [] }), { stillIn: [TUESDAY], waiting: [] });
+  const sick = rosterShift(TUESDAY, "09:00", "13:00", { absence: { reason: "sick", paidLeave: false } } as Partial<RosterCostShift>);
+  assert.deepEqual(live({ records: [record(open)], shifts: [sick] }), { stillIn: [TUESDAY], waiting: [] });
+  // The morning is finished, the afternoon is open, and the shift was taken off
+  const morning = record({ outAt: at(TUESDAY, "10:00") });
+  const back = record({ ...open, timeId: "T2", inAt: at(TUESDAY, "10:40") });
+  assert.deepEqual(live({ records: [morning, back], shifts: [] }), { stillIn: [TUESDAY], waiting: [] });
+  assert.deepEqual(live({ records: [record({ ...open, rostered: null, needsDecision: ["unrostered"] })] }), { stillIn: [TUESDAY], waiting: [] });
+  // Nothing would ever be added for someone Eebra can't cost, or who left the Staff list
+  assert.deepEqual(live({ records: [record({ ...open, rostered: null })], people: [person({ classification: null })] }), { stillIn: [], waiting: [] });
+  assert.deepEqual(live({ records: [record({ ...open, rostered: null })], people: [] }), { stillIn: [], waiting: [] });
   // Finished with no shift, until a manager answers
   const unrostered = record({ rostered: null, needsDecision: ["unrostered"] });
-  assert.deepEqual(costClockedWeek(weekInput({ records: [unrostered] })).notCountedYet, { stillIn: 0, waiting: 1 });
-  assert.deepEqual(costClockedWeek(weekInput({ records: [unrostered], decisions: [decision("unrostered", "approve")] })).notCountedYet, { stillIn: 0, waiting: 0 });
-  assert.equal(notCountedYetWords({ stillIn: 0, waiting: 0 }), null);
-  assert.equal(notCountedYetWords({ stillIn: 1, waiting: 0 }), "1 person still clocked in with no shift isn't counted yet");
-  assert.equal(notCountedYetWords({ stillIn: 14, waiting: 1 }), "14 people still clocked in with no shift and 1 clock time waiting for an answer aren't counted yet");
+  assert.deepEqual(live({ records: [unrostered], nowMillis: AFTER_WEEK }), { stillIn: [], waiting: [TUESDAY] });
+  assert.deepEqual(live({ records: [unrostered], decisions: [decision("unrostered", "approve")], nowMillis: AFTER_WEEK }), { stillIn: [], waiting: [] });
+  assert.equal(notCountedYetWords({ stillIn: [], waiting: [] }), null);
+  assert.equal(notCountedYetWords({ stillIn: [TUESDAY], waiting: [] }), "1 person still clocked in with no shift isn't counted yet");
+  assert.equal(notCountedYetWords({ stillIn: [TUESDAY, TUESDAY], waiting: [TUESDAY] }), "2 people still clocked in with no shift and 1 clock time waiting for an answer aren't counted yet");
+});
+
+test("someone back in on the same rostered shift is counted once, from the roster, until they finish", () => {
+  const morning = record({ outAt: at(TUESDAY, "10:00") });
+  const back = record({ timeId: "T2", inAt: at(TUESDAY, "10:40"), outAt: null, status: "open" });
+  const now = { today: TUESDAY, nowMillis: Date.parse(at(TUESDAY, "11:00")) };
+  const during = weekInput({ ...now, records: [morning, back] });
+  assert.equal(weekCents(during), costRosterWeek(during).weekCents);
+  // A separate shift that day, already approved, is still counted on top
+  const extra = record({ timeId: "T3", inAt: at(TUESDAY, "05:00"), outAt: at(TUESDAY, "08:00"), rostered: null, needsDecision: ["unrostered"] });
+  assert.ok(weekCents({ ...during, records: [extra, morning, back], decisions: [{ ...decision("unrostered", "approve"), timeId: "T3" }] }) > weekCents(during));
+  // Once they finish, both pieces are counted from the clock
+  const done = costClockedWeek({ ...during, records: [morning, { ...back, outAt: at(TUESDAY, "13:00"), status: "closed" }], nowMillis: AFTER_WEEK, today: "2027-03-20" });
+  assert.deepEqual(done.shifts.flatMap((shift) => shift.timeIds), ["T1", "T2"]);
 });

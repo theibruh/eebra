@@ -81,10 +81,11 @@ export interface ReportWeek {
   today: string | null;
   // The week is over in the store's own time and nobody is still clocked in for it
   finished: boolean;
-  // Clock records this week that cost nothing yet: waiting for approval (no shift) or for a finish time
-  waitingRecords: number;
-  // Early starts or late finishes no manager has decided yet (paid from the real times meanwhile)
-  undecidedRecords: number;
+  // Clock records this week that cost nothing yet: waiting for approval (no shift) or for a finish time. The day of each one, so
+  // a month counts only its own.
+  waitingRecords: readonly string[];
+  // Early starts or late finishes no manager has decided yet (paid from the real times meanwhile), by day too
+  undecidedRecords: readonly string[];
   // People with a rostered shift this week that nobody clocked in for
   noClockIn: ReadonlySet<string>;
 }
@@ -97,14 +98,14 @@ export function costReportWeeks(input: ReportInput): ReportWeek[] {
     const rostered = costRosterWeek(base);
     const weekRecords = input.records.filter((record) => !record.notWorked && isWithinWeek(record.date, weekStart));
     let clocked: ClockedWeekCost | null = null;
-    let waitingRecords = 0;
-    let undecidedRecords = 0;
+    const waitingRecords: string[] = [];
+    const undecidedRecords: string[] = [];
     if (input.zone && today && weekRecords.length > 0) {
       clocked = costClockedWeek({ ...base, zone: input.zone, records: input.records, decisions: input.decisions, rosterTicks: input.rosterTicks, today, nowMillis: input.nowMillis });
       for (const record of weekRecords) {
         const pay = recordPay(record, input.decisions, input.nowMillis);
-        if (pay.status === "waitingApproval" || pay.status === "waitingFinish") waitingRecords += 1;
-        if (pay.undecided.length > 0) undecidedRecords += 1;
+        if (pay.status === "waitingApproval" || pay.status === "waitingFinish") waitingRecords.push(record.date);
+        if (pay.undecided.length > 0) undecidedRecords.push(record.date);
       }
     }
     // Someone still clocked in on a record of this week, or of the day after it (a shift that started on the
@@ -260,6 +261,7 @@ export function summarisePeriod(weeks: readonly ReportWeek[], range: ReportRange
     rosterUsed: rosterUsedWords(touching.map((week) => ({ source: week.rosterSource, changesNotCounted: week.changesNotCounted, hasShifts: week.rosterShifts.some((shift) => shift.date >= range.from && shift.date <= range.to) }))),
   };
 
+  const countInRange = (dates: readonly string[]) => dates.filter((date) => date >= range.from && date <= range.to).length;
   for (const week of touching) {
     const sides: { side: "rostered" | "clocked"; cost: RosterCost; shifts: readonly RosterCostShift[] }[] = [
       { side: "rostered", cost: week.rostered, shifts: week.rosterShifts },
@@ -269,9 +271,9 @@ export function summarisePeriod(weeks: readonly ReportWeek[], range: ReportRange
       sides.push({ side: "clocked", cost: week.clocked.cost, shifts: clockedSideShifts(week) });
       summary.weeksWithClockTimes += 1;
       summary.clockedUsesRoster ||= week.clocked.usesRosterForLaterDays;
-      summary.waitingRecords += week.waitingRecords;
-      summary.stillInNotCounted += week.clocked.notCountedYet.stillIn;
-      summary.undecidedRecords += week.undecidedRecords;
+      summary.waitingRecords += countInRange(week.waitingRecords);
+      summary.stillInNotCounted += countInRange(week.clocked.notCountedYet.stillIn);
+      summary.undecidedRecords += countInRange(week.undecidedRecords);
     }
     for (const { side, cost, shifts } of sides) {
       const byId = new Map(cost.people.map((person) => [person.staffId, person]));
@@ -454,7 +456,10 @@ function clockedSideShifts(week: ReportWeek): RosterCostShift[] {
   const clockedDays = new Set(clocked.shifts.map((shift) => `${shift.staffId}|${shift.recordDate}`));
   const today = week.today ?? "";
   const fromRoster = clocked.usesRosterForLaterDays
-    ? week.rosterShifts.filter((shift) => shift.date >= today && !clockedDays.has(`${shift.staffId}|${shift.date}`))
+    ? week.rosterShifts.filter((shift) => {
+        const key = `${shift.staffId}|${shift.date}`;
+        return clocked.standingIn.has(key) || (shift.date >= today && !clockedDays.has(key));
+      })
     : [];
   return [...clocked.shifts, ...fromRoster];
 }
@@ -559,8 +564,8 @@ export function payrollExport(weeks: readonly ReportWeek[], range: ReportRange):
       continue;
     }
     result.weeksIncluded.push(week.weekStart);
-    result.waitingRecords += week.waitingRecords;
-    result.undecidedRecords += week.undecidedRecords;
+    result.waitingRecords += week.waitingRecords.filter(inRange).length;
+    result.undecidedRecords += week.undecidedRecords.filter(inRange).length;
     const { cost, shifts: clockedShifts } = week.clocked;
     const base = { weekStart: week.weekStart };
     const costedIds = new Set<string>();
