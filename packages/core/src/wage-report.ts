@@ -219,6 +219,8 @@ export interface PeriodCost {
   // Some clocked days still use the roster (later days, today, or someone still clocked in)
   clockedUsesRoster: boolean;
   waitingRecords: number;
+  // People still clocked in with no rostered shift, who cost nothing until they clock out
+  stillInNotCounted: number;
   undecidedRecords: number;
   // Which roster the rostered figures come from, in plain words. Empty when nothing is rostered.
   rosterUsed: string;
@@ -253,6 +255,7 @@ export function summarisePeriod(weeks: readonly ReportWeek[], range: ReportRange
     weekCount: touching.length,
     clockedUsesRoster: false,
     waitingRecords: 0,
+    stillInNotCounted: 0,
     undecidedRecords: 0,
     rosterUsed: rosterUsedWords(touching.map((week) => ({ source: week.rosterSource, changesNotCounted: week.changesNotCounted, hasShifts: week.rosterShifts.some((shift) => shift.date >= range.from && shift.date <= range.to) }))),
   };
@@ -267,6 +270,7 @@ export function summarisePeriod(weeks: readonly ReportWeek[], range: ReportRange
       summary.weeksWithClockTimes += 1;
       summary.clockedUsesRoster ||= week.clocked.usesRosterForLaterDays;
       summary.waitingRecords += week.waitingRecords;
+      summary.stillInNotCounted += week.clocked.notCountedYet.stillIn;
       summary.undecidedRecords += week.undecidedRecords;
     }
     for (const { side, cost, shifts } of sides) {

@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { costWeek } from "./awards/week-cost.ts";
 import {
+  notCountedYetWords,
   PAID_BREAK_UNDER_MINUTES,
   clockedShifts,
   costClockedWeek,
@@ -586,4 +587,22 @@ test("working more of the break never costs less", () => {
       last = cents;
     }
   }
+});
+
+test("clock ins that cost nothing yet are counted, so the page can say why the cost looks low", () => {
+  const NOW = Date.parse(at(TUESDAY, "11:00"));
+  const open = { outAt: null, status: "open" as const };
+  const live = (records: PayClockRecord[]) => costClockedWeek(weekInput({ records, today: TUESDAY, nowMillis: NOW })).notCountedYet;
+  // Rostered and still in: the roster stands in for them
+  assert.deepEqual(live([record(open)]), { stillIn: 0, waiting: 0 });
+  // Rostered when they clocked in, but the shift was taken off since
+  assert.deepEqual(costClockedWeek(weekInput({ records: [record(open)], shifts: [], today: TUESDAY, nowMillis: NOW })).notCountedYet, { stillIn: 1, waiting: 0 });
+  assert.deepEqual(live([record({ ...open, rostered: null, needsDecision: ["unrostered"] })]), { stillIn: 1, waiting: 0 });
+  // Finished with no shift, until a manager answers
+  const unrostered = record({ rostered: null, needsDecision: ["unrostered"] });
+  assert.deepEqual(costClockedWeek(weekInput({ records: [unrostered] })).notCountedYet, { stillIn: 0, waiting: 1 });
+  assert.deepEqual(costClockedWeek(weekInput({ records: [unrostered], decisions: [decision("unrostered", "approve")] })).notCountedYet, { stillIn: 0, waiting: 0 });
+  assert.equal(notCountedYetWords({ stillIn: 0, waiting: 0 }), null);
+  assert.equal(notCountedYetWords({ stillIn: 1, waiting: 0 }), "1 person still clocked in with no shift isn't counted yet");
+  assert.equal(notCountedYetWords({ stillIn: 14, waiting: 1 }), "14 people still clocked in with no shift and 1 clock time waiting for an answer aren't counted yet");
 });

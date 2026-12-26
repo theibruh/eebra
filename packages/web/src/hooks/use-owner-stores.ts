@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { fetchStores, fetchWhoAmI, type StoreView, type WhoAmIPayload } from "../api-client";
+import { keepStoreInHand, storeInHand } from "../store-in-hand";
 
 export type OwnerStoresPhase = "loading" | "ready" | "failed";
 
@@ -52,10 +53,19 @@ export function useOwnerStores(): OwnerStoresState {
     };
   }, [attemptCount]);
 
-  // Until the person picks a store on the page: the one they chose in Settings, else the first, so there is no empty
-  // first render. A chosen store they no longer run is skipped.
+  // Until the person picks a store on the page: the one they last worked in since opening Eebra, else the one they
+  // chose in Settings, else the first, so there is no empty first render. A store they no longer run is skipped.
   const runs = (storeId: string | null | undefined) => stores.some((option) => option.storeId === storeId);
-  const selectedStoreId = runs(chosenStoreId) ? chosenStoreId : runs(profile?.homeStoreId) ? profile!.homeStoreId! : (stores[0]?.storeId ?? "");
+  const userId = profile?.userId;
+  const selectedStoreId = [chosenStoreId, storeInHand(userId), profile?.homeStoreId].find(runs) ?? stores[0]?.storeId ?? "";
+
+  const pickStore = useCallback(
+    (nextStoreId: string) => {
+      setChosenStoreId(nextStoreId);
+      keepStoreInHand(userId, nextStoreId);
+    },
+    [userId],
+  );
 
   const retry = useCallback(() => setAttemptCount((count) => count + 1), []);
 
@@ -67,7 +77,7 @@ export function useOwnerStores(): OwnerStoresState {
     canManage: profile?.role === "owner" || profile?.role === "manager",
     stores,
     selectedStoreId,
-    pickStore: setChosenStoreId,
+    pickStore,
     retry,
   };
 }

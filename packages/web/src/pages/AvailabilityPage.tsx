@@ -228,7 +228,7 @@ export function AvailabilityPage() {
       {phase === "ready" && canManage && stores.length > 0 && (
         <>
           <div className="pageToolbar">
-            <StorePicker fieldId="availabilityStoreSelect" stores={stores} value={selectedStoreId} onChange={pickStore} />
+            <StorePicker fieldId="availabilityStoreSelect" stores={stores} value={selectedStoreId} onChange={pickStore} disabled={saving} />
             {listPhase === "ready" && !formOpen && (
               <button type="button" className="secondaryButton pageToolbarEnd" onClick={openForm} disabled={pickable.length === 0}>
                 Set availability for someone

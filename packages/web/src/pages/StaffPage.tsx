@@ -186,7 +186,12 @@ export function StaffPage() {
     const arrival = openPersonId && personStoreId ? `${openPersonId}|${personStoreId}` : null;
     if (arrivedAtRef.current === arrival) return;
     arrivedAtRef.current = arrival;
-    if (personStoreId && atOtherStore) pickStore(personStoreId);
+    if (personStoreId && atOtherStore) {
+      // A form started for the store on screen must not be saved into this one
+      closeForm();
+      setRowProblem("");
+      pickStore(personStoreId);
+    }
   }, [phase, openPersonId, personStoreId, atOtherStore, pickStore]);
   // True when this page opened the person, so "All staff" can step back instead of adding history
   const personPushedRef = useRef(false);

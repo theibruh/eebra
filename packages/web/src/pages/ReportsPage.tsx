@@ -291,6 +291,11 @@ export function ReportsPage() {
                   Totals are for people Eebra can cost. Others show their hours only. <Link to={`/staff?store=${encodeURIComponent(selectedStoreId)}`}>Fix their pay details</Link>
                 </p>
               )}
+              {period.stillInNotCounted > 0 && (
+                <p className="bannerNotice">
+                  {period.stillInNotCounted === 1 ? "1 person is still clocked in with no rostered shift and costs" : `${period.stillInNotCounted} people are still clocked in with no rostered shift and cost`} nothing here yet.
+                </p>
+              )}
               {period.waitingRecords > 0 && (
                 <p className="bannerNotice">
                   {period.waitingRecords === 1 ? "1 clock time waits" : `${period.waitingRecords} clock times wait`} for a decision and {period.waitingRecords === 1 ? "costs" : "cost"} nothing until then.{" "}
