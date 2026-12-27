@@ -11,6 +11,8 @@ export interface ManagerView {
   invitedAt: string;
   adminAccess: boolean;
   adminAccessSince: string | null;
+  // On a Staff list too, so they can go back to being staff
+  worksShifts?: boolean;
 }
 
 export async function fetchManagers(): Promise<ManagerView[]> {
@@ -38,6 +40,11 @@ export async function setManagerAdminAccess(userId: string, adminAccess: boolean
 // A new temporary password by email, for a manager who hasn't signed in yet
 export async function resendManagerInvite(userId: string): Promise<void> {
   await callApi<{ email: string }>(`/managers/${encodeURIComponent(userId)}/invite`, "POST");
+}
+
+// Back to staff: same sign in, only their own shifts from now on
+export async function makeManagerStaff(userId: string): Promise<void> {
+  await callApi<void>(`/managers/${encodeURIComponent(userId)}/make-staff`, "POST", {});
 }
 
 export async function removeManager(userId: string): Promise<void> {

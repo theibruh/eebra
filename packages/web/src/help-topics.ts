@@ -377,6 +377,13 @@ export const HELP_GROUPS: HelpGroup[] = [
         also: "permission role admin",
       },
       {
+        id: "manager-to-staff",
+        question: "How do I turn a manager back into staff?",
+        answer: ["On their card on the Managers page, press Make staff again. They keep the same sign in, shifts and clock times, and stop seeing the manager pages straight away.", "The button only shows for someone on a Staff list. For anyone else, add them on the Staff page first, or press Remove.", "Remove is different: it deletes their sign in, so they can't see their own shifts either."],
+        link: { to: "/managers", label: "Open Managers" },
+        also: "demote step down remove manager",
+      },
+      {
         id: "manager-invite-again",
         question: "A manager's invite ran out or never came",
         answer: ["Ask them to check their junk folder first.", "Then press Resend invite on their card on the Managers page. They get a new temporary password that lasts 7 days, and the old one stops working.", "Only the owner can do this."],
@@ -486,6 +493,13 @@ export const HELP_GROUPS: HelpGroup[] = [
     title: "Clocking in",
     roles: ["staff"],
     topics: [
+      {
+        id: "my-calendar",
+        question: "Can my shifts go in my phone's calendar?",
+        answer: ["On My shifts, press Add my shifts to my calendar, then open the file. It has every published shift still to come.", "The calendar doesn't change by itself. If your roster changes, press it again and delete any shift you no longer have. My shifts always has the latest."],
+        link: { to: "/my", label: "Open My shifts" },
+        also: "ical google apple outlook sync",
+      },
       {
         id: "my-clock-in",
         question: "How do I clock in?",

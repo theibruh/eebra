@@ -30,6 +30,8 @@ export interface MyRosterPlace {
   storeName: string;
   staffId: string;
   fullName: string;
+  // Null when the store's state isn't set. Older API answers leave it out.
+  timeZone?: StoreTimeZone | null;
   weekStartDay: number;
   // Oldest first: two weeks back, the week holding today, six ahead
   weekStarts: string[];

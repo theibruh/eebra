@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { addDays } from "@eebra/core/roster-week";
 import { formatDuration } from "@eebra/core/shift-math";
 import { dayListWords, describeGap } from "@eebra/core/cover-words";
-import { collectAttention, storesWithoutKiosk, type AttentionItem, type AttentionStoreInput, type StoreAttention } from "@eebra/core/attention";
+import { collectAttention, groupAttention, ruleGroupWords, storesWithoutKiosk, type AttentionItem, type AttentionStoreInput, type StoreAttention } from "@eebra/core/attention";
 import { AppFrame } from "../components/AppFrame";
 import { NoStoresYet } from "../components/NoStoresYet";
 import { OwnerContact } from "../components/OwnerContact";
@@ -273,6 +273,12 @@ function hourly(cents: number): string {
   return `$${(cents / 100).toFixed(2)}`;
 }
 
+// Each person once, so "Ann, Bob and 3 more" is people and not shifts
+function groupNames(items: readonly { staffId: string; fullName: string }[]): string {
+  const names = [...new Map(items.map((item) => [item.staffId, item.fullName])).values()];
+  return names.length <= 3 ? names.join(", ") : `${names.slice(0, 2).join(", ")} and ${names.length - 2} more`;
+}
+
 interface AttentionGroupProps {
   title: string;
   storeId: string;
@@ -283,37 +289,58 @@ interface AttentionGroupProps {
 
 function AttentionGroup({ title, storeId, items, isOwner, ownerEmail }: AttentionGroupProps) {
   if (items.length === 0) return null;
+  const attentionLine = (item: AttentionItem) => {
+    const line = toLine(storeId, item, isOwner);
+    if (line.to === null) {
+      return (
+        <div key={line.key} className="attentionRow">
+          <span className={`attentionDot ${line.dot}`} aria-hidden="true" />
+          <span className="attentionText">
+            {line.text}
+            <small>
+              <OwnerContact ownerEmail={ownerEmail} task={line.detail} />
+            </small>
+          </span>
+        </div>
+      );
+    }
+    return (
+      <Link key={line.key} className="attentionRow" to={line.to}>
+        <span className={`attentionDot ${line.dot}`} aria-hidden="true" />
+        <span className="attentionText">
+          {line.text}
+          {line.detail && <small>{line.detail}</small>}
+        </span>
+        <span className="attentionGo">
+          <span className="attentionGoWords">{line.goWords} </span>›
+        </span>
+      </Link>
+    );
+  };
   return (
     <>
       <h3 className="attentionGroup">{title}</h3>
-      {items.map((item) => {
-        const line = toLine(storeId, item, isOwner);
-        if (line.to === null) {
-          return (
-            <div key={line.key} className="attentionRow">
-              <span className={`attentionDot ${line.dot}`} aria-hidden="true" />
+      {groupAttention(items).map((group) =>
+        group.together ? (
+          <details key={`group|${group.rule}`} className="attentionTogether">
+            <summary className="attentionRow">
+              <span className={`attentionDot ${group.mustFix ? "attentionDotNone" : "attentionDotShort"}`} aria-hidden="true" />
               <span className="attentionText">
-                {line.text}
-                <small>
-                  <OwnerContact ownerEmail={ownerEmail} task={line.detail} />
-                </small>
+                {ruleGroupWords(group.rule)}
+                <small>{groupNames(group.items)}</small>
               </span>
-            </div>
-          );
-        }
-        return (
-          <Link key={line.key} className="attentionRow" to={line.to}>
-            <span className={`attentionDot ${line.dot}`} aria-hidden="true" />
-            <span className="attentionText">
-              {line.text}
-              {line.detail && <small>{line.detail}</small>}
-            </span>
-            <span className="attentionGo">
-              <span className="attentionGoWords">{line.goWords} </span>›
-            </span>
-          </Link>
-        );
-      })}
+              <span className="attentionGo">
+                <span className="attentionGoWords attentionGoShut">Show </span>
+                <span className="attentionGoWords attentionGoOpen">Hide </span>
+                {group.items.length}
+              </span>
+            </summary>
+            {group.items.map((item) => attentionLine(item))}
+          </details>
+        ) : (
+          attentionLine(group.item)
+        ),
+      )}
     </>
   );
 }

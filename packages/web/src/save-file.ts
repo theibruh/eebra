@@ -2,10 +2,11 @@ export function fileSafe(text: string): string {
   return text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "store";
 }
 
-type FileKind = "xlsx" | "csv" | "txt";
+type FileKind = "xlsx" | "csv" | "txt" | "ics";
 const FILE_TYPES: Record<FileKind, string> = {
   xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   csv: "text/csv;charset=utf-8",
+  ics: "text/calendar;charset=utf-8",
   txt: "text/plain;charset=utf-8",
 };
 

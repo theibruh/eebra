@@ -9,6 +9,7 @@ import {
   fetchStores,
   fetchWhoAmI,
   inviteManager,
+  makeManagerStaff,
   removeManager,
   resendManagerInvite,
   setManagerAdminAccess,
@@ -105,6 +106,7 @@ export function ManagersPage() {
   const [editStores, setEditStores] = useState<string[]>([]);
   const [savingEdit, setSavingEdit] = useState(false);
 
+  const [pendingStaffId, setPendingStaffId] = useState<string | null>(null);
   const [pendingRemovalId, setPendingRemovalId] = useState<string | null>(null);
   const [pendingAccessId, setPendingAccessId] = useState<string | null>(null);
   const [savingAccess, setSavingAccess] = useState(false);
@@ -144,6 +146,7 @@ export function ManagersPage() {
     setEditingId(null);
     setPendingRemovalId(null);
     setPendingAccessId(null);
+    setPendingStaffId(null);
     setCardProblem(null);
   }
 
@@ -226,6 +229,13 @@ export function ManagersPage() {
     setPendingRemovalId(userId);
   }
 
+  function askStaff(userId: string) {
+    setInviteOpen(false);
+    setNotice("");
+    clearCardState();
+    setPendingStaffId(userId);
+  }
+
   function askAccess(userId: string) {
     setInviteOpen(false);
     setNotice("");
@@ -278,6 +288,21 @@ export function ManagersPage() {
       setManagers((current) => current.filter((entry) => entry.userId !== row.userId));
       setPendingRemovalId(null);
       setNotice(`Removed ${row.email}. They can't sign in any more.`);
+    } catch (caught) {
+      setCardProblem({ userId: row.userId, message: describeFailure(caught) });
+    } finally {
+      setRemovingId(null);
+    }
+  }
+
+  async function confirmStaff(row: ManagerView) {
+    setRemovingId(row.userId);
+    setCardProblem(null);
+    try {
+      await makeManagerStaff(row.userId);
+      setManagers((current) => current.filter((entry) => entry.userId !== row.userId));
+      setPendingStaffId(null);
+      setNotice(`${row.email} is staff again. They keep the same sign in and see only their own shifts.`);
     } catch (caught) {
       setCardProblem({ userId: row.userId, message: describeFailure(caught) });
     } finally {
@@ -408,6 +433,7 @@ export function ManagersPage() {
               {managers.map((row) => {
                 const isEditing = editingId === row.userId;
                 const isConfirming = pendingRemovalId === row.userId;
+                const isMakingStaff = pendingStaffId === row.userId;
                 const isRemoving = removingId === row.userId;
                 const knownStores = row.storeIds
                   .map((storeId) => ({ storeId, name: storeName(storeId) }))
@@ -453,7 +479,7 @@ export function ManagersPage() {
                             : "You decide their own time off, availability and clock times. Turn it on if you want them to decide these themselves."}
                         </p>
                       </div>
-                      {pendingAccessId !== row.userId && !isEditing && !isConfirming && (
+                      {pendingAccessId !== row.userId && !isEditing && !isConfirming && !isMakingStaff && (
                         <button type="button" className="secondaryButton" onClick={() => askAccess(row.userId)}>
                           {row.adminAccess ? "Take away admin access" : "Give admin access"}
                         </button>
@@ -492,7 +518,9 @@ export function ManagersPage() {
                     <div className="managerCardActions">
                       {isConfirming ? (
                         <>
-                          <span className="managerConfirmText">Remove this manager?</span>
+                          <span className="managerConfirmText">
+                            {row.worksShifts ? "Remove this manager? They won't be able to sign in at all, not even to see their own shifts." : "Remove this manager?"}
+                          </span>
                           <button
                             type="button"
                             className="dangerButtonFilled"
@@ -508,6 +536,16 @@ export function ManagersPage() {
                             onClick={() => setPendingRemovalId(null)}
                           >
                             Keep
+                          </button>
+                        </>
+                      ) : isMakingStaff ? (
+                        <>
+                          <span className="managerConfirmText">Turn them back into staff? They keep their sign in and shifts, and lose every manager page straight away.</span>
+                          <button type="button" className="primaryButton" disabled={isRemoving} onClick={() => void confirmStaff(row)}>
+                            {isRemoving ? "Saving" : "Yes, make them staff"}
+                          </button>
+                          <button type="button" className="secondaryButton" disabled={isRemoving} onClick={() => setPendingStaffId(null)}>
+                            Keep as manager
                           </button>
                         </>
                       ) : isEditing ? (
@@ -547,6 +585,11 @@ export function ManagersPage() {
                           <Link className="secondaryButton" to={`/activity?by=${encodeURIComponent(row.userId)}`}>
                             See activity
                           </Link>
+                          {row.worksShifts && row.status !== "missing" && (
+                            <button type="button" className="secondaryButton" onClick={() => askStaff(row.userId)}>
+                              Make staff again
+                            </button>
+                          )}
                           <button type="button" className="dangerButton" onClick={() => askRemoval(row.userId)}>
                             Remove
                           </button>

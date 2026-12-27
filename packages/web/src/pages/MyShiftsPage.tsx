@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { formatClockTime, formatDuration } from "@eebra/core/shift-math";
 import { breakLines, breaksInWords } from "@eebra/core/shift-breaks";
+import { calendarFile } from "@eebra/core/calendar-file";
 import { addDays } from "@eebra/core/roster-week";
 import { MY_ROSTER_WEEKS_BACK } from "@eebra/core/my-roster";
 import { AppFrame } from "../components/AppFrame";
@@ -27,6 +28,7 @@ import {
   type WhoAmIPayload,
 } from "../api-client";
 import { dayLabel, formatDay, localToday, stampLabel } from "../dates";
+import { saveFile } from "../save-file";
 import "./stores-page.css";
 import "./my-shifts-page.css";
 
@@ -145,6 +147,41 @@ function ShiftCard({ shift, today, storeId, offering }: { shift: MyShiftView; to
       )}
       {shift.away && <p className="myShiftAwayWords">{shift.date < today ? "You were marked as not working" : "You're marked as not working this shift. If that's wrong, tell your manager"}</p>}
     </li>
+  );
+}
+
+// Every published shift still to come, as one file the phone's own calendar opens
+function AddToCalendar({ places, weeks, today }: { places: MyRosterPlace[]; weeks: MyRosterWeek[]; today: string }) {
+  const coming = weeks.flatMap((week) => {
+    const place = places.find((one) => one.storeId === week.storeId);
+    return place ? week.shifts.filter((shift) => !shift.away && !hasStarted(shift, today)).map((shift) => ({ place, shift })) : [];
+  });
+  if (coming.length === 0) return null;
+  function save() {
+    const file = calendarFile(
+      coming.map(({ place, shift }) => ({
+        storeId: place.storeId,
+        storeName: place.storeName,
+        staffId: place.staffId,
+        zone: place.timeZone ?? null,
+        date: shift.date,
+        startTime: shift.startTime,
+        endTime: shift.endTime,
+        name: shift.templateName,
+        area: shift.area?.name ?? null,
+        lines: [...breakLines(shift), ...(shift.staffNote ? [shift.staffNote] : [])],
+      })),
+      Date.now(),
+    );
+    saveFile("my-shifts", "ics", file);
+  }
+  return (
+    <div className="myCalendar">
+      <button type="button" className="secondaryButton" onClick={save}>
+        Add {coming.length === 1 ? "my shift" : `my ${coming.length} shifts`} to my calendar
+      </button>
+      <p className="fieldHint">Opens in your phone's calendar. It won't change by itself, so check here for the latest</p>
+    </div>
   );
 }
 
@@ -442,6 +479,8 @@ export function MyShiftsPage() {
               )}
             </section>
           )}
+
+          <AddToCalendar places={places} weeks={roster?.weeks ?? []} today={today} />
 
           {places.map((place) => {
             const currentWeek = place.weekStarts[MY_ROSTER_WEEKS_BACK] ?? place.weekStarts[0]!;

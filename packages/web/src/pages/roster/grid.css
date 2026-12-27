@@ -457,6 +457,9 @@
 }
 
 .rosterCostCardLabel,
+.rosterCostCardTarget { font-size: 13px; font-weight: 500; color: var(--success); }
+.rosterCostCardTarget.rosterCostCardOver { color: #8a4b00; }
+
 .rosterCostCardSuper {
   font-size: 12px;
   color: var(--text-secondary);
