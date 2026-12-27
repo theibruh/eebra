@@ -537,6 +537,9 @@ flowchart LR
 - **A manager back to staff:** `POST /managers/:userId/make-staff` `{}` (owner only, 204). Same login, links and password; stores and admin access go; the staff sign in count goes up in the same transaction. 409 for someone on no Staff list (`worksShifts` on the manager view says so first).
 - **Dashboard:** three or more of the same roster rule in one week are one line that opens (`groupAttention` in `@eebra/core/attention`). The count at the top still counts each one.
 
+- **Certificates:** a person's optional `certificates`, up to 10 `{ name, expiresOn | null }`, sent whole on staff POST and PATCH (`@eebra/core/certificates`). `GET /attention` returns only the ones that ran out or do within 30 days. Names and dates only: no files, no numbers, and nothing is blocked.
+- **Who is on now:** `GET /attention` returns `onNow` for a store with a kiosk switched on: who is clocked in, who is on a break, and who hasn't clocked in 5 minutes after their published start (`@eebra/core/on-now`). It uses the same choice between the draft and the published copy as the kiosk. The Dashboard reads it again when someone comes back to the page.
+
 ## The kiosk without a connection: kept taps (27 Dec 2026)
 
 A morning with no internet must not lose anyone. The tablet keeps each tap with its own time and sends it later. A manager confirms every one, because the tablet's clock is the only witness.
