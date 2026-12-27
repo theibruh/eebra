@@ -1,6 +1,7 @@
 // What the shared tablet asks, with its own key and a PIN, never a person's sign in
 import type { PlannedBreak } from "@eebra/core/shift-breaks";
 import type { BreakKind, ClockAction } from "@eebra/core/clock-times";
+import type { HeldTap } from "@eebra/core/held-taps";
 import type { BreakLengths } from "@eebra/core/kiosk-countdown";
 import { ApiRejection, apiRoot, UNREACHABLE_MESSAGE } from "./core";
 
@@ -12,6 +13,8 @@ export interface KioskMe {
   storeName: string;
   timeZone: string | null;
   label: string;
+  // Locks a PIN while there is no connection. Missing from an older API.
+  sealKey?: string | null;
   staff: { staffId: string; displayName: string }[];
 }
 
@@ -129,6 +132,21 @@ export function fetchKioskStatus(key: string, staffId: string, pin: string): Pro
 
 export function sendKioskClock(key: string, staffId: string, pin: string, action: KioskClockAction): Promise<KioskClockDone> {
   return kioskPost<KioskClockDone>(key, "/kiosk/clock", { staffId, pin, action });
+}
+
+// A tap kept while there was no connection. The status only: Eebra's answer never says what came of it.
+export async function sendHeldTap(key: string, tap: HeldTap): Promise<number> {
+  try {
+    await kioskPost(key, "/kiosk/held", tap);
+    return 200;
+  } catch (caught) {
+    return caught instanceof KioskRejection ? caught.statusCode : 0;
+  }
+}
+
+// Nothing Eebra said: no connection, or an answer that means Eebra itself is having trouble
+export function isNoAnswer(caught: unknown): boolean {
+  return caught instanceof KioskRejection && (caught.statusCode === 0 || caught.statusCode >= 500);
 }
 
 // The clock time inbox (owners and managers)

@@ -312,6 +312,8 @@ li:nth-child(3n) .wallFace { background: var(--cream-warm); color: var(--charcoa
   gap: var(--wall-gap);
   max-height: 560px;
 }
+/* With no connection there are five, since the tablet can't know which ones fit */
+.wallSlots-keep { grid-template-rows: repeat(3, minmax(104px, 1fr)); grid-template-areas: "start meal end" "start rest end" "start back end"; }
 .wallSlot-start { grid-area: start; }
 .wallSlot-meal { grid-area: meal; }
 .wallSlot-rest { grid-area: rest; }
@@ -340,6 +342,7 @@ li:nth-child(3n) .wallFace { background: var(--cream-warm); color: var(--charcoa
   letter-spacing: -0.03em;
 }
 .wallSlotNote { display: block; margin-top: 6px; font-size: clamp(15px, 1.25vw, 17px); font-weight: 400; line-height: 1.3; }
+.wallSlot-back { grid-area: back; }
 .wallSlot-start { background: var(--teal); }
 .wallSlot-end { background: var(--teal-ink); }
 .wallSlot-meal { background: var(--wall-amber); color: var(--wall-amber-ink); }
@@ -449,6 +452,7 @@ a.wallButton:hover { color: #ffffff; }
   .wall { font-size: 16px; }
   .wallFacts { grid-template-columns: 1fr 1fr; }
   .wallSlots { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: minmax(76px, auto) minmax(104px, auto) minmax(76px, auto); grid-template-areas: "start start" "meal rest" "end end"; flex: 0 0 auto; gap: 10px; }
+  .wallSlots-keep { grid-template-rows: none; grid-auto-rows: minmax(76px, auto); grid-template-areas: "start start" "meal rest" "back back" "end end"; }
   .wallSlot { border-radius: 18px; }
   .wallSlot-start, .wallSlot-end { flex-direction: row; align-items: center; justify-content: flex-start; gap: 14px; }
   .wallNames, .wallNames-roomy { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }

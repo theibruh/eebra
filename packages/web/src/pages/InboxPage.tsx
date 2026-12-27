@@ -44,7 +44,7 @@ function whenWords(iso: string, timeZone: string): string {
 }
 
 // Clock time questions from the kiosk: early starts, late finishes, clock ins with no shift, forgotten clock outs,
-// missing and late meal breaks, kiosk lockouts, and who is still clocked in past their finish. Each answer is saved with the person's name.
+// missing and late meal breaks, times a tablet kept without a connection, kiosk lockouts, and who is still clocked in past their finish. Each answer is saved with the person's name.
 export function InboxPage() {
   const { phase, failure, profile, stores, retry } = useOwnerStores();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -247,7 +247,7 @@ export function InboxPage() {
           {shown.length === 0 && (
             <section className="readCard">
               <h2 className="cardTitle">{filter === "waiting" ? "Nothing waiting" : "Nothing here yet"}</h2>
-              <p>Early clock ins, late finishes, clock ins with no shift, forgotten clock outs and missing meal breaks show here for you to decide. You are also told here when a meal break came late or someone is locked out of the kiosk.</p>
+              <p>Early clock ins, late finishes, clock ins with no shift, forgotten clock outs, missing meal breaks and times a tablet kept without a connection show here for you to decide. You are also told here when a meal break came late or someone is locked out of the kiosk.</p>
             </section>
           )}
 
@@ -304,7 +304,7 @@ export function InboxPage() {
                     </div>
                   )}
 
-                  {note.kind === "lateMealBreak" && !note.resolved && note.words.hint && <p className="fieldHint">{note.words.hint}</p>}
+                  {(note.kind === "lateMealBreak" || note.kind === "heldTap") && !note.resolved && note.words.hint && <p className="fieldHint">{note.words.hint}</p>}
 
                   {note.waiting && note.ownerDecides && <p className="requestHint">{OWNER_DECIDES_WORDS}</p>}
                   {note.waiting && note.time && active === null && !note.ownerDecides && (
@@ -352,6 +352,11 @@ export function InboxPage() {
                     />
                   )}
 
+                  {note.day && (
+                    <Link className="inboxTimesLink" to={`/times?store=${encodeURIComponent(note.storeId)}&week=${note.day}`}>
+                      Open clock times
+                    </Link>
+                  )}
                   {note.time && active === null && (
                     <Link className="inboxTimesLink" to={`/times?store=${encodeURIComponent(note.storeId)}&week=${note.time.date}`}>
                       {note.waiting || asksNothing(note.kind) ? "Open clock times" : "Open clock times to change this"}

@@ -256,9 +256,16 @@ export const HELP_GROUPS: HelpGroup[] = [
         also: "timezone clock wrong daylight saving behind",
       },
       {
+        id: "kiosk-offline",
+        question: "What if the internet drops at the tablet?",
+        answer: ["People can still tap their name, type their PIN and say what they're doing. The tablet keeps the time and sends it by itself when the connection is back.", "Those times are marked Tablet time. Your Inbox asks you to check each one, and when several people were caught out you can check the day together.", "If a kept tap can't be used, such as a wrong PIN, your Inbox says so and you add the time on the Clock times page.", "Don't leave kiosk mode or clear the tablet's browser while taps are waiting. Help on the tablet lists them."],
+        link: { to: "/inbox", label: "Open Inbox" },
+        also: "offline wifi connection down no internet outage",
+      },
+      {
         id: "forgot-pin",
         question: "Someone forgot their PIN",
-        answer: ["If they sign in to Eebra, they can choose a new one themselves on the Settings page.", "Or on the Staff page, open the person, press Reset PIN and tell them the new one.", "After 5 wrong tries they have to wait 15 minutes. A new PIN lets them in straight away, and is the only way in if it keeps happening."],
+        answer: ["If they sign in to Eebra, they can choose a new one themselves on the Settings page.", "Or on the Staff page, open the person, press Reset PIN and tell them the new one.", "After 5 wrong tries they have to wait 15 minutes, and after 20 in a day the PIN stops working. A new PIN lets them in straight away, and is the only way in if it keeps happening."],
         link: { to: "/staff", label: "Open Staff" },
         also: "locked out reset",
       },
@@ -482,7 +489,7 @@ export const HELP_GROUPS: HelpGroup[] = [
       {
         id: "my-clock-in",
         question: "How do I clock in?",
-        answer: ["On the tablet at work, tap your name and type your PIN.", "Tap Start shift, and End shift when you finish.", "Tap Meal break or Rest break when it starts, and tap it again when you're back.", "If your manager planned your breaks, the tablet shows when they are."],
+        answer: ["On the tablet at work, tap your name and type your PIN.", "Tap Start shift, and End shift when you finish.", "Tap Meal break or Rest break when it starts, and tap it again when you're back.", "If your manager planned your breaks, the tablet shows when they are.", "No internet? The tablet still keeps your time and sends it later. Tap once, that's enough."],
         also: "kiosk start finish break",
       },
       {

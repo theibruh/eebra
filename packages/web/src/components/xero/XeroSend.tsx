@@ -265,7 +265,7 @@ function BlockLine({ block, storeId, nameOf }: { block: XeroBlock; storeId: stri
   if (block.kind === "noState") return <>Set this store's state. <Link to="/stores">Open Stores</Link></>;
   if (block.kind === "notFinished") return <>The week of {formatDay(block.weekStart, { day: "numeric", month: "short" })} isn't over yet, or someone is still clocked in.</>;
   if (block.kind === "waiting") return <>{count(block.count, "clock time waits", "clock times wait")} for a decision. <Link to={inbox}>Open the inbox</Link></>;
-  if (block.kind === "undecided") return <>{count(block.count, "early start or late finish needs", "early starts or late finishes need")} a yes or no. <Link to={inbox}>Open the inbox</Link></>;
+  if (block.kind === "undecided") return <>{count(block.count, "clock time needs", "clock times need")} a manager to check it. <Link to={inbox}>Open the inbox</Link></>;
   if (block.kind === "nothing") return <>There are no hours Eebra can send in this pay period.</>;
   if (block.kind === "payTypes") return <>Tell Eebra which Xero pay item to use for {count(block.payKeys.length, "kind of pay", "kinds of pay")}.</>;
   const names = block.staffIds.map(nameOf);

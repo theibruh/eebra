@@ -4,7 +4,7 @@ import type { StoreTimeZone } from "@eebra/core/kiosk";
 import { breakCountdown, breakEndsAt, plannedBreakReminder, shiftEndCountdown, shiftStartCountdown, type Countdown } from "@eebra/core/kiosk-countdown";
 import { breaksInWords } from "@eebra/core/shift-breaks";
 import { formatClockTime, formatDuration } from "@eebra/core/shift-math";
-import { KioskRejection, sendKioskClock, type KioskClockAction, type KioskClockDone, type KioskClockSummary, type KioskStatus } from "../api-client";
+import { KioskRejection, isNoAnswer, sendKioskClock, type KioskClockAction, type KioskClockDone, type KioskClockSummary, type KioskStatus } from "../api-client";
 import { useStillShowing } from "./kiosk-hooks";
 import { SlotIcon, storeTime, useEebraNow, type SlotName } from "./WallPanel";
 import { BackArrow } from "./WallPin";
@@ -185,10 +185,12 @@ interface WallDayProps {
   onDone: (done: KioskClockDone) => void;
   onInfo: (message: string) => void;
   onPinAgain: (problem: string) => void;
+  // Keeps the tap on the tablet. False when it couldn't. Missing when this tablet can't.
+  onKeep?: (action: KioskClockAction, atMillis: number, show: boolean) => Promise<boolean>;
 }
 
 // One person's day after their PIN: what they've done so far and the four slots, always in the same places
-export function WallDay({ kioskKey, zone, offset, pin, status: initialStatus, onCancel, onRefused, onNoConnection, onDone, onInfo, onPinAgain }: WallDayProps) {
+export function WallDay({ kioskKey, zone, offset, pin, status: initialStatus, onCancel, onRefused, onNoConnection, onDone, onInfo, onPinAgain, onKeep }: WallDayProps) {
   const [sending, setSending] = useState<KioskClockAction | null>(null);
   const [problem, setProblem] = useState("");
   // Ending a shift while on a break asks once
@@ -203,12 +205,19 @@ export function WallDay({ kioskKey, zone, offset, pin, status: initialStatus, on
   async function act(action: KioskClockAction) {
     if (inFlight.current) return;
     inFlight.current = true;
+    // The moment of the tap, not of giving up on an answer
+    const tappedAt = Date.now() + offset;
     setSending(action);
     setProblem("");
     try {
       const done = await sendKioskClock(kioskKey, status.staffId, pin, action);
       if (showing.current) onDone(done);
     } catch (caught) {
+      // Kept even when the screen has gone back to the names meanwhile: they tapped it. One that did arrive isn't counted twice.
+      if (isNoAnswer(caught) && onKeep) {
+        onNoConnection();
+        if (await onKeep(action, tappedAt, showing.current)) return;
+      }
       if (!showing.current) return;
       inFlight.current = false;
       setSending(null);

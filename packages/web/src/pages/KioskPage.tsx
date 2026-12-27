@@ -1,11 +1,14 @@
 import { Component, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { signOut } from "aws-amplify/auth";
-import type { StoreTimeZone } from "@eebra/core/kiosk";
-import { ApiRejection, fetchKioskMe, forgetWhoAmI, type KioskClockDone, type KioskMe, type KioskStatus } from "../api-client";
+import type { ClockAction } from "@eebra/core/clock-times";
+import { parseKioskKey, type StoreTimeZone } from "@eebra/core/kiosk";
+import { ApiRejection, fetchKioskMe, forgetWhoAmI, sendHeldTap, type KioskClockDone, type KioskMe, type KioskStatus } from "../api-client";
 import { clearKioskKey, readKioskKey } from "../kiosk-key";
 import { useKioskHeadTags, useKioskShell, useSelfUpdate, useStayOnKiosk, useWakeLock } from "../kiosk/kiosk-hooks";
+import { canKeep, forgetTablet, keepTap, readKept, readWall, saveWall, sendKept, type KeptTap } from "../kiosk/held-queue";
 import { WallDay, WallDone, doneTone } from "../kiosk/WallDay";
+import { KeptList, WallKeep, WallKept, tapSlot } from "../kiosk/WallKeep";
 import { WallHelp, WallLeave } from "../kiosk/WallManager";
 import { WallNames } from "../kiosk/WallNames";
 import { WallPanel } from "../kiosk/WallPanel";
@@ -24,6 +27,9 @@ type Screen =
   | { kind: "names" }
   | { kind: "pin"; staffId: string; displayName: string; problem?: string }
   | { kind: "day"; pin: string; status: KioskStatus }
+  // No connection: what they're doing is asked and kept
+  | { kind: "keep"; pin: string; staffId: string; displayName: string }
+  | { kind: "kept"; tap: KeptTap }
   | { kind: "done"; done: KioskClockDone }
   | { kind: "info"; displayName: string; message: string }
   | { kind: "help" }
@@ -55,6 +61,11 @@ function Wall() {
   const loadedAt = useRef(0);
   // Eebra's clock minus the tablet's, so the wall clock matches the time punches are saved with
   const [clockOffset, setClockOffset] = useState(0);
+  const deviceId = parseKioskKey(readKioskKey())?.deviceId ?? "";
+  // Taps kept on this tablet. The tablet's storage is the real list; this only shows it.
+  const [kept, setKept] = useState<KeptTap[]>(() => (deviceId ? readKept(deviceId) : []));
+  const showKept = useCallback(() => setKept(deviceId ? readKept(deviceId) : []), [deviceId]);
+  const waitingCount = kept.filter((tap) => !tap.stuck).length;
   const ready = load.phase === "ready";
   useKioskHeadTags();
   useKioskShell();
@@ -80,7 +91,9 @@ function Wall() {
       .then((me) => {
         if (abandoned) return;
         loadedAt.current = Date.now();
-        if (me.serverTime) setClockOffset(Date.parse(me.serverTime) - Date.now());
+        const offset = me.serverTime ? Date.parse(me.serverTime) - Date.now() : 0;
+        setClockOffset(offset);
+        saveWall(deviceId, { me, offset });
         setOffline(false);
         setLoad({ phase: "ready", me, key });
       })
@@ -89,12 +102,21 @@ function Wall() {
         const refused = caught instanceof ApiRejection && (caught.statusCode === 401 || caught.statusCode === 403);
         // A kiosk already showing names keeps showing them through a short Wi-Fi drop
         setOffline(!refused);
-        setLoad((current) => (refused ? { phase: "refused" } : current.phase === "ready" ? current : { phase: "offline" }));
+        // One that starts again with no connection opens with the names from last time
+        const last = refused ? null : readWall(deviceId);
+        const usable = last && canKeep(last.me) ? last : null;
+        setLoad((current) => {
+          if (refused) return { phase: "refused" };
+          if (current.phase === "ready") return current;
+          return usable ? { phase: "ready", me: usable.me, key } : { phase: "offline" };
+        });
+        // Only on opening: a tablet that has been running has a newer one
+        if (usable && loadedAt.current === 0) setClockOffset(usable.offset);
       });
     return () => {
       abandoned = true;
     };
-  }, [attempt]);
+  }, [attempt, deviceId]);
 
   // Keeps trying by itself after a drop, so nobody has to touch the tablet when the Wi-Fi comes back
   useEffect(() => {
@@ -107,6 +129,24 @@ function Wall() {
       window.removeEventListener("online", again);
     };
   }, [offline]);
+
+  // What is kept goes as soon as Eebra answers again, one at a time, and what has to wait is tried again
+  const sendingKept = useRef(false);
+  const [sendAgain, setSendAgain] = useState(0);
+  useEffect(() => {
+    const key = readKioskKey();
+    if (!ready || offline || waitingCount === 0 || !key || sendingKept.current) return;
+    let timer = 0;
+    sendingKept.current = true;
+    void sendKept(deviceId, (tap) => sendHeldTap(key, tap), showKept).then((outcome) => {
+      sendingKept.current = false;
+      if (outcome === "offline") setOffline(true);
+      else if (outcome === "refused") setLoad({ phase: "refused" });
+      else timer = window.setTimeout(() => setSendAgain((n) => n + 1), outcome === "later" ? RETRY_MS : 0);
+    });
+    return () => window.clearTimeout(timer);
+    // waitingCount only as whether there is anything: the run under way looks at the list itself
+  }, [ready, offline, waitingCount > 0, sendAgain, deviceId, showKept]);
 
   // The tablet notices its own Wi-Fi dropping, and the names are read again when it wakes from sleep
   useEffect(() => {
@@ -143,11 +183,11 @@ function Wall() {
   // manager typing a password, so it gets longer.
   useEffect(() => {
     if (screen.kind === "names") return;
-    const wait = screen.kind === "done" ? DONE_MS : screen.kind === "leave" || screen.kind === "help" ? IDLE_MS * 6 : IDLE_MS;
+    const wait = screen.kind === "done" || screen.kind === "kept" ? DONE_MS : screen.kind === "leave" || screen.kind === "help" ? IDLE_MS * 6 : IDLE_MS;
     let timer = window.setTimeout(backToNames, wait);
     const restart = () => {
       // The bar on the saved screen runs once, so its timer does too
-      if (screen.kind === "done") return;
+      if (screen.kind === "done" || screen.kind === "kept") return;
       window.clearTimeout(timer);
       timer = window.setTimeout(backToNames, wait);
     };
@@ -168,9 +208,10 @@ function Wall() {
   }, [screen.kind]);
 
   const forget = useCallback(() => {
+    if (deviceId) forgetTablet(deviceId);
     clearKioskKey();
     window.location.replace("/login?next=/kiosks");
-  }, []);
+  }, [deviceId]);
 
   const onRefused = useCallback(() => {
     setLoad({ phase: "refused" });
@@ -198,6 +239,12 @@ function Wall() {
                 <>
                   <h1 className="wallTitle">This kiosk was switched off</h1>
                   <p className="wallSub">It can't clock anyone in. A manager can set it up again on the Kiosk page</p>
+                  {kept.length > 0 && (
+                    <div className="wallPaper">
+                      <p className="wallNotice wallNotice-amber">These were never sent. Write them down, then a manager adds them on the Clock times page</p>
+                      <KeptList zone={null} taps={kept} />
+                    </div>
+                  )}
                   <button type="button" className="wallButton" onClick={forget}>
                     Set it up again
                   </button>
@@ -223,10 +270,20 @@ function Wall() {
   const zone = (me.timeZone as StoreTimeZone | null) ?? null;
   const showHelp = () => setScreen({ kind: "help" });
   const noConnection = () => setOffline(true);
+  const keeps = canKeep(me);
+  const lastKept = (staffId: string) => kept.filter((tap) => tap.staffId === staffId && !tap.stuck).at(-1) ?? null;
+  async function keep(person: { staffId: string; displayName: string }, action: ClockAction, pin: string, atMillis: number, show = true): Promise<boolean> {
+    const tap = await keepTap(deviceId, me, person, action, pin, atMillis);
+    showKept();
+    // One lost answer isn't an outage, so it's worth asking again straight away
+    if (tap) setAttempt((n) => n + 1);
+    if (tap && show) setScreen({ kind: "kept", tap });
+    return tap !== null;
+  }
 
   function body(): ReactNode {
-    if (screen.kind === "help") return <WallHelp me={me} zone={zone} offset={clockOffset} wakeLockHeld={wakeLockHeld} onClose={backToNames} onLeave={() => setScreen({ kind: "leave" })} />;
-    if (screen.kind === "leave") return <WallLeave me={me} onClose={backToNames} />;
+    if (screen.kind === "help") return <WallHelp me={me} zone={zone} offset={clockOffset} wakeLockHeld={wakeLockHeld} kept={kept} onClose={backToNames} onLeave={() => setScreen({ kind: "leave" })} />;
+    if (screen.kind === "leave") return <WallLeave me={me} waiting={waitingCount} onClose={backToNames} />;
     if (!zone) {
       return (
         <div className="wallCentre">
@@ -240,7 +297,7 @@ function Wall() {
     }
     switch (screen.kind) {
       case "names":
-        return <WallNames staff={me.staff} offline={offline} onPick={({ staffId, displayName }) => setScreen({ kind: "pin", staffId, displayName })} />;
+        return <WallNames staff={me.staff} offline={offline} keeps={keeps} waiting={waitingCount} onPick={({ staffId, displayName }) => setScreen({ kind: "pin", staffId, displayName })} />;
       case "pin":
         return (
           <WallPin
@@ -252,8 +309,14 @@ function Wall() {
             onRefused={onRefused}
             onNoConnection={noConnection}
             onStatus={(pin, status) => setScreen({ kind: "day", pin, status })}
+            keepNow={offline || lastKept(screen.staffId) !== null}
+            onKeep={keeps ? (pin) => setScreen({ kind: "keep", pin, staffId: screen.staffId, displayName: screen.displayName }) : undefined}
           />
         );
+      case "keep":
+        return <WallKeep zone={zone} offline={offline} displayName={screen.displayName} last={lastKept(screen.staffId)} onCancel={backToNames} onKeep={(action) => keep(screen, action, screen.pin, Date.now() + clockOffset)} />;
+      case "kept":
+        return <WallKept zone={zone} tap={screen.tap} onClose={backToNames} />;
       case "day":
         return (
           <WallDay
@@ -268,6 +331,7 @@ function Wall() {
             onDone={(done) => setScreen({ kind: "done", done })}
             onInfo={(message) => setScreen({ kind: "info", displayName: screen.status.displayName, message })}
             onPinAgain={(problem) => setScreen({ kind: "pin", staffId: screen.status.staffId, displayName: screen.status.displayName, problem })}
+            onKeep={keeps ? (action, atMillis, show) => keep(screen.status, action, screen.pin, atMillis, show) : undefined}
           />
         );
       case "done":
@@ -289,7 +353,7 @@ function Wall() {
     <main className="wall">
       <WallPanel storeName={me.storeName} zone={zone} offset={clockOffset} onHelp={screen.kind === "names" ? showHelp : undefined} />
       {/* A new key per screen, so each one starts scrolled to the top */}
-      <section key={screen.kind} ref={task} className="wallTask" data-tone={screen.kind === "done" ? doneTone(screen.done) : undefined}>
+      <section key={screen.kind} ref={task} className="wallTask" data-tone={screen.kind === "done" ? doneTone(screen.done) : screen.kind === "kept" ? tapSlot(screen.tap.action) : undefined}>
         <div className="wallBody">{body()}</div>
       </section>
     </main>
