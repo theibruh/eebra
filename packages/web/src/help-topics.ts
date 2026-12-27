@@ -459,7 +459,7 @@ export const HELP_GROUPS: HelpGroup[] = [
       {
         id: "my-shifts",
         question: "Where are my shifts?",
-        answer: ["On My shifts. They show once your manager publishes the roster.", "Your breaks are listed under each shift. If a break moves, the new time shows here, and so does any note from your manager.", "If a week is empty, it may not be published yet. Ask your manager."],
+        answer: ["On My shifts. They show once your manager publishes the roster. Days already gone this week are behind Show earlier days.", "Your breaks are listed under each shift. If a break moves, the new time shows here, and so does any note from your manager.", "If a week is empty, it may not be published yet. Ask your manager."],
         link: { to: "/my", label: "Open My shifts" },
         also: "roster when work",
       },
