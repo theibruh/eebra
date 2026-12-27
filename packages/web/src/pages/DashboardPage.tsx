@@ -1,11 +1,14 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { addDays } from "@eebra/core/roster-week";
-import { formatDuration } from "@eebra/core/shift-math";
+import { formatClockTime, formatDuration } from "@eebra/core/shift-math";
+import { timeWords } from "@eebra/core/clock-inbox";
+import type { OnNow } from "@eebra/core/on-now";
 import { dayListWords, describeGap } from "@eebra/core/cover-words";
 import { collectAttention, groupAttention, ruleGroupWords, storesWithoutKiosk, type AttentionItem, type AttentionStoreInput, type StoreAttention } from "@eebra/core/attention";
 import { AppFrame } from "../components/AppFrame";
 import { NoStoresYet } from "../components/NoStoresYet";
+import { CallLink } from "../components/CallLink";
 import { OwnerContact } from "../components/OwnerContact";
 import { GettingStartedCard } from "../components/GettingStarted";
 import { useFirstTip } from "../hooks/use-first-tip";
@@ -189,6 +192,15 @@ function toLine(storeId: string, item: AttentionItem, isOwner: boolean): Attenti
         goWords: "Open staff",
       };
     }
+    case "certificate":
+      return {
+        key: `certificate|${item.staffId}|${item.name}`,
+        dot: item.ranOut ? "attentionDotNone" : "attentionDotShort",
+        text: `${item.fullName}: ${item.name} ${item.ranOut ? "ran out on" : "is valid until"} ${formatDay(item.expiresOn, { day: "numeric", month: "short", year: "numeric" })}`,
+        detail: "Put the new date on their Staff page once they've renewed it",
+        to: `/staff?person=${encodeURIComponent(item.staffId)}&at=${encodeURIComponent(storeId)}`,
+        goWords: `Open ${item.fullName.split(" ")[0]}`,
+      };
     case "rosterRule":
       // Red for a rule the award says must not be broken, amber for one that can be fine by agreement
       return {
@@ -345,6 +357,38 @@ function AttentionGroup({ title, storeId, items, isOwner, ownerEmail }: Attentio
   );
 }
 
+// Who is at the store, and who to ring. Quiet when the store is empty and nobody is missing.
+function OnNowBox({ now }: { now: OnNow }) {
+  if (now.in.length === 0 && now.late.length === 0) return null;
+  return (
+    <div className="onNow">
+      <p className="onNowTitle">
+        On now <span>at {timeWords(now.timeZone, now.at)}</span>
+      </p>
+      {now.in.length === 0 ? (
+        <p className="onNowNobody">Nobody is clocked in</p>
+      ) : (
+        <ul className="onNowPeople">
+          {now.in.map((person) => (
+            <li key={person.staffId}>
+              {person.fullName} <small>{person.onBreak ? "on a break" : `since ${timeWords(now.timeZone, person.since)}`}</small>
+            </li>
+          ))}
+        </ul>
+      )}
+      {now.late.map((person) => (
+        <p key={person.staffId} className="onNowLate">
+          <span className="attentionDot attentionDotShort" aria-hidden="true" />
+          <span>
+            {person.fullName} {person.finished ? "didn't clock in for" : "hasn't clocked in for"} the {formatClockTime(person.startTime)} start
+          </span>
+          {person.phone && !person.finished && <CallLink phone={person.phone} name={person.fullName} />}
+        </p>
+      ))}
+    </div>
+  );
+}
+
 interface StoreCardProps {
   store: StoreAttention;
   isOwner: boolean;
@@ -360,6 +404,7 @@ function StoreCard({ store, isOwner, ownerEmail }: StoreCardProps) {
           {store.total === 0 ? "All clear" : store.total === 1 ? "1 thing" : `${store.total} things`}
         </span>
       </div>
+      {store.onNow && <OnNowBox now={store.onNow} />}
       {store.total === 0 ? (
         <p className="attentionClearRow">Every open day this week and next has enough people, no roster rules to check, and the rosters are published</p>
       ) : (
@@ -379,6 +424,7 @@ function StoreCard({ store, isOwner, ownerEmail }: StoreCardProps) {
             isOwner={isOwner}
             ownerEmail={ownerEmail}
           />
+          <AttentionGroup title="Certificates" storeId={store.storeId} items={store.certificates} isOwner={isOwner} ownerEmail={ownerEmail} />
           <AttentionGroup title="Setup" storeId={store.storeId} items={store.setup} isOwner={isOwner} ownerEmail={ownerEmail} />
         </>
       )}
@@ -417,6 +463,30 @@ export function DashboardPage() {
       abandoned = true;
     };
   }, [attemptCount]);
+
+  // Coming back to the page after a minute or more reads it again quietly, so who is on now is never an hour old
+  const readAt = useRef(Date.now());
+  useEffect(() => {
+    let abandoned = false;
+    function comeBack() {
+      if (document.visibilityState !== "visible" || loadPhase !== "ready" || Date.now() - readAt.current < 60_000) return;
+      readAt.current = Date.now();
+      const today = localToday();
+      fetchAttention(today)
+        .then((attention) => {
+          if (abandoned) return;
+          setStores(attention.stores.map((store) => collectAttention(store, today)));
+          setRawStores(attention.stores);
+        })
+        // The page still shows what it had, with the time it was read
+        .catch(() => undefined);
+    }
+    document.addEventListener("visibilitychange", comeBack);
+    return () => {
+      abandoned = true;
+      document.removeEventListener("visibilitychange", comeBack);
+    };
+  }, [loadPhase]);
 
   const total = stores.reduce((sum, store) => sum + store.total, 0);
 

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { CallLink } from "./CallLink";
 import { StaffSignInCell } from "./StaffSignIn";
 import { EMPLOYMENT_TYPE_LABELS } from "../employment-labels";
+import { CertificateLines } from "./CertificateFields";
 import { StaffPinCell } from "./StaffPinBox";
 import { BackLink, DetailLine, OpenedHeading, TapList } from "./TapList";
 import type { PinInfo, StaffView } from "../api-client";
@@ -117,6 +118,11 @@ export function StaffPerson(props: StaffPersonProps) {
           )}
           <DetailLine label="Position">{row.positionTitle ?? <Muted words="Not set" />}</DetailLine>
           {props.areaNames !== "" && <DetailLine label="Areas">{props.areaNames}</DetailLine>}
+          {row.certificates.length > 0 && (
+            <DetailLine label="Certificates">
+              <CertificateLines certificates={row.certificates} />
+            </DetailLine>
+          )}
           <DetailLine label="Level">{levelText ?? <Muted words="Not set" />}</DetailLine>
           <DetailLine label="Age">{age}</DetailLine>
           <DetailLine label="Max hours">{row.maxWeeklyHours ?? <Muted words="No cap" />}</DetailLine>

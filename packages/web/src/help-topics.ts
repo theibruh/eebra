@@ -106,6 +106,27 @@ export const HELP_GROUPS: HelpGroup[] = [
         also: "department section station role position kitchen bar floor counter filter",
       },
       {
+        id: "certificates",
+        question: "How do I keep track of an RSA or first aid certificate?",
+        answer: [
+          "On the Staff page, open the person and press Edit details, then Add a certificate. Put in its name and the last day it's valid.",
+          "The Dashboard tells you 30 days before it runs out, and again once it has. When they renew it, change the day there.",
+          "Eebra keeps the name and the day only, not a photo or a number. It never stops you rostering someone, so check it yourself before a shift that needs it.",
+        ],
+        link: { to: "/staff", label: "Open Staff" },
+        also: "rsa responsible service alcohol food safety expiry expire licence license qualification training visa",
+      },
+      {
+        id: "who-is-on",
+        question: "Who is at work right now?",
+        answer: [
+          "The Dashboard shows who is clocked in at each store with a clock in tablet, and who is on a break.",
+          "It also names anyone who hasn't clocked in 5 minutes after their published start, with their phone number so you can ring them. If they're away, mark it on the Roster and the line goes.",
+        ],
+        link: { to: "/", label: "Open Dashboard" },
+        also: "late no show on now working clocked in today missing",
+      },
+      {
         id: "same-every-week",
         question: "Someone works the same shifts every week. Do I add them each time?",
         answer: [

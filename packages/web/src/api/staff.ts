@@ -1,3 +1,4 @@
+import type { Certificate } from "@eebra/core/certificates";
 import type { EmploymentType, StandingShifts } from "@eebra/core/types";
 import type { StaffClassification, StaffWageExtras } from "@eebra/core/staff-wage-settings";
 import { callApi } from "./core";
@@ -26,6 +27,7 @@ export interface StaffDetails {
   maxWeeklyHours: number | null;
   // The store's areas they can work in, empty for anywhere
   areaIds: string[];
+  certificates: Certificate[];
   employmentType: EmploymentType;
   contactEmail: string | null;
   contactPhone: string | null;
