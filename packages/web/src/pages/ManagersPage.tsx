@@ -302,7 +302,7 @@ export function ManagersPage() {
       await makeManagerStaff(row.userId);
       setManagers((current) => current.filter((entry) => entry.userId !== row.userId));
       setPendingStaffId(null);
-      setNotice(`${row.email} is staff again. They keep the same sign in and see only their own shifts.`);
+      setNotice(`${row.email} is now staff. They keep the same sign in and see only their own shifts.`);
     } catch (caught) {
       setCardProblem({ userId: row.userId, message: describeFailure(caught) });
     } finally {
@@ -540,7 +540,7 @@ export function ManagersPage() {
                         </>
                       ) : isMakingStaff ? (
                         <>
-                          <span className="managerConfirmText">Turn them back into staff? They keep their sign in and shifts, and lose every manager page straight away.</span>
+                          <span className="managerConfirmText">Change them to staff? They keep their sign in and shifts, and lose every manager page straight away.</span>
                           <button type="button" className="primaryButton" disabled={isRemoving} onClick={() => void confirmStaff(row)}>
                             {isRemoving ? "Saving" : "Yes, make them staff"}
                           </button>
@@ -587,7 +587,7 @@ export function ManagersPage() {
                           </Link>
                           {row.worksShifts && row.status !== "missing" && (
                             <button type="button" className="secondaryButton" onClick={() => askStaff(row.userId)}>
-                              Make staff again
+                              Change to staff
                             </button>
                           )}
                           <button type="button" className="dangerButton" onClick={() => askRemoval(row.userId)}>

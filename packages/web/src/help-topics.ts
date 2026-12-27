@@ -386,8 +386,8 @@ export const HELP_GROUPS: HelpGroup[] = [
       },
       {
         id: "manager-to-staff",
-        question: "How do I turn a manager back into staff?",
-        answer: ["On their card on the Managers page, press Make staff again. They keep the same sign in, shifts and clock times, and stop seeing the manager pages straight away.", "The button only shows for someone on a Staff list. For anyone else, add them on the Staff page first, or press Remove.", "Remove is different: it deletes their sign in, so they can't see their own shifts either."],
+        question: "How do I change a manager to staff?",
+        answer: ["On their card on the Managers page, press Change to staff. They keep the same sign in, shifts and clock times, and stop seeing the manager pages straight away.", "The button only shows for someone on a Staff list. For anyone else, add them on the Staff page first, or press Remove.", "Remove is different: it deletes their sign in, so they can't see their own shifts either."],
         link: { to: "/managers", label: "Open Managers" },
         also: "demote step down remove manager",
       },

@@ -417,7 +417,7 @@ const RULE_GROUP_WORDS: Record<RosterRuleKind, string> = {
   tooManyDaysInARow: "Too many days in a row",
   sundayWorkerWeekendOff: "Sunday workers due a weekend off",
   eightDaysOffInFourWeeks: "Fewer than 8 days off in 4 weeks",
-  breakAfterLongDays: "No break after several long days",
+  breakAfterLongDays: "Less than 48 hours off after several long days",
   tooManyLongDays: "Too many days over 10 hours",
   fullTimeDaysOff: "Full timers short of days off",
   fullTimeDaysInARow: "Full timers with too many days in a row",

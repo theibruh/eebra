@@ -226,7 +226,7 @@ describe("managers", () => {
     });
   });
 
-  describe("turn a manager back into staff", () => {
+  describe("change a manager to staff", () => {
     const makeStaff = (userId: string) => call("POST", `/managers/${userId}/make-staff`, { token, body: {} });
 
     it("keeps the login, the links and the password, and takes away the stores and admin access", async () => {
@@ -263,6 +263,58 @@ describe("managers", () => {
       });
       assert.equal((await makeStaff(login.userId)).status, 409);
       assert.equal(dynamo.get(...key)!.role, "manager");
+    });
+
+    // A manager who is also on a Staff list
+    const workingManager = () => {
+      const login = seedStaffLogin(org, { storeId, staffId: seedStaff(org, storeId) });
+      const key = [`ORG#${org.orgId}`, `USER#${login.userId}`] as const;
+      dynamo.put({ ...dynamo.get(...key)!, role: "manager", storeIds: [storeId] });
+      return { login, key };
+    };
+
+    it("refuses when their only store was removed, their sign in is gone or being deleted, or the business has the most staff sign ins", async () => {
+      const { login, key } = workingManager();
+      const refused = async (words: RegExp) => {
+        const reply = await makeStaff(login.userId);
+        assert.equal(reply.status, 409, reply.text);
+        assert.match(reply.body.error, words);
+        assert.equal(dynamo.get(...key)!.role, "manager");
+      };
+      const store = dynamo.get(`ORG#${org.orgId}`, `STORE#${storeId}`)!;
+      dynamo.put({ ...store, removedAt: "2026-12-01T00:00:00.000Z" });
+      await refused(/Staff list/);
+      assert.equal((await call("GET", "/managers", { token })).body.managers.find((one: any) => one.userId === login.userId).worksShifts, false);
+      dynamo.put(store);
+
+      const before = dynamo.get(...key)!;
+      dynamo.put({ ...before, loginDeletingAt: new Date().toISOString() });
+      await refused(/changed somewhere else/);
+      dynamo.put(before);
+
+      const meta = dynamo.get(`ORG#${org.orgId}`, "META")!;
+      dynamo.put({ ...meta, staffAccountCount: 100_000 });
+      await refused(/staff sign ins/);
+      dynamo.put(meta);
+
+      const user = cognito.find(login.email)!;
+      const sub = user.sub;
+      user.sub = "someone-else";
+      await refused(/sign in was deleted/);
+      user.sub = sub;
+      assert.equal((await makeStaff(login.userId)).status, 204);
+      const note = dynamo.all().find((item: any) => item.action === "manager.demote");
+      assert.ok(note, "written in Activity");
+    });
+
+    it("Remove at the same moment never deletes the sign in of someone who just became staff", async () => {
+      const { login, key } = workingManager();
+      dynamo.onCommand((command, input: any) => {
+        if (command === "UpdateCommand" && String(input.UpdateExpression).includes("loginDeletingAt")) dynamo.put({ ...dynamo.get(...key)!, role: "staff", storeIds: [] });
+      });
+      assert.equal((await call("DELETE", `/managers/${login.userId}`, { token })).status, 409);
+      assert.ok(cognito.find(login.email));
+      assert.equal(dynamo.get(...key)!.role, "staff");
     });
   });
 

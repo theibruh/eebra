@@ -47,11 +47,11 @@ export function checkWageTarget(target: WageTarget, weekCents: number): WageTarg
   const over = limitDollars !== null && weekCents > Math.round(limitDollars * 100);
   // Cents only when the gap is too small to show in dollars
   const gap = limitDollars === null ? 0 : Math.abs(limitDollars * 100 - weekCents) / 100;
-  const gapWords = gap < 1 ? "less than $1" : dollars(Math.floor(gap));
+  const gapWords = gap === 0 ? "Right on" : `${gap < 1 ? "Less than $1" : dollars(Math.floor(gap))} ${over ? "over" : "under"}`;
   if (target.kind === "budget") {
-    return { words: `${gapWords} ${over ? "over" : "under"} your ${dollars(target.dollars)} budget`, over };
+    return { words: `${gapWords} your ${dollars(target.dollars)} budget`, over };
   }
   const share = weekCents / target.dollars;
   const shareWords = `${share.toFixed(1)}% of ${dollars(target.dollars)} expected sales`;
-  return { words: target.percent === null ? shareWords : `${shareWords}. ${gapWords} ${over ? "over" : "under"} your ${target.percent}% goal`, over };
+  return { words: target.percent === null ? shareWords : `${shareWords}. ${gapWords} your ${target.percent}% goal`, over };
 }

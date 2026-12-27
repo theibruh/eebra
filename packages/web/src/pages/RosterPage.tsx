@@ -1220,7 +1220,12 @@ export function RosterPage() {
             <p className="rosterCostCardLabel">Estimated wage cost</p>
             <p className="rosterCostCardTotal">{formatCents(rosterCost.weekCents)}</p>
             <p className="rosterCostCardSuper">Plus super {formatCents(rosterCost.superCents)}</p>
-            {target && <p className={`rosterCostCardTarget${target.over ? " rosterCostCardOver" : ""}`}>{target.words}</p>}
+            {target && (
+              <p className={`rosterCostCardTarget${target.over ? " rosterCostCardOver" : notCosted.length > 0 ? " rosterCostCardPartly" : ""}`}>
+                {target.words}
+                {notCosted.length > 0 && `, not counting ${notCosted.length === 1 ? "1 person" : `${notCosted.length} people`} who can't be costed`}
+              </p>
+            )}
             {unrosteredCents > 0 && (
               <p className="rosterCostCardSuper">Includes {formatCents(unrosteredCents)} for guaranteed hours not on the roster</p>
             )}

@@ -725,7 +725,7 @@ export const activityOf = {
     return {
       kind: "managers",
       action: "manager.demote",
-      what: "turned {who} from a manager back into staff",
+      what: "changed {who} from a manager to staff",
       about: { userId: manager.userId, name: manager.email },
       before: `Manager of: ${listWords(storeNames)}`,
       after: "Staff only",

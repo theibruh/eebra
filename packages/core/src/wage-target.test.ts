@@ -6,8 +6,8 @@ it("says how far a week is under or over a budget", () => {
   const budget = { kind: "budget", dollars: 3500 } as const;
   assert.deepEqual(checkWageTarget(budget, 312_045), { words: "$379 under your $3,500 budget", over: false });
   assert.deepEqual(checkWageTarget(budget, 360_000), { words: "$100 over your $3,500 budget", over: true });
-  assert.deepEqual(checkWageTarget(budget, 350_000), { words: "less than $1 under your $3,500 budget", over: false });
-  assert.deepEqual(checkWageTarget(budget, 350_001), { words: "less than $1 over your $3,500 budget", over: true });
+  assert.deepEqual(checkWageTarget(budget, 350_000), { words: "Right on your $3,500 budget", over: false });
+  assert.deepEqual(checkWageTarget(budget, 350_001), { words: "Less than $1 over your $3,500 budget", over: true });
 });
 
 it("says what share of the expected sales a week is", () => {

@@ -180,7 +180,7 @@ function AddToCalendar({ places, weeks, today }: { places: MyRosterPlace[]; week
       <button type="button" className="secondaryButton" onClick={save}>
         Add {coming.length === 1 ? "my shift" : `my ${coming.length} shifts`} to my calendar
       </button>
-      <p className="fieldHint">Opens in your phone's calendar. It won't change by itself, so check here for the latest</p>
+      <p className="fieldHint">Saves a file. Open it to put the shifts in your calendar. They won't change there by themselves, so check here for the latest</p>
     </div>
   );
 }

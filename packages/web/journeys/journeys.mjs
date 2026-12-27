@@ -211,7 +211,7 @@ export const journeys = {
   },
 
   // The owner sets a budget, sees it on the roster, and a manager who also works shifts goes back to being staff
-  "a wage budget, and a manager back to staff": async ({ open, server, step }) => {
+  "a wage budget, and a manager changed to staff": async ({ open, server, step }) => {
     const today = sydneyDay();
     const { sub, storeId, staffSub, staffEmail } = await server("/__shop", { today });
     const owner = await open("owner", DESK);
@@ -234,14 +234,14 @@ export const journeys = {
     await owner.fill("Email", staffEmail);
     await owner.tick("Harbour Bistro");
     await owner.click("~Send invite");
-    await owner.sees("Make staff again");
+    await owner.sees("Change to staff");
     const ann = await open("Ann", PHONE);
     await ann.signIn(staffSub);
     await ann.go("/staff");
     await ann.sees("Ann Nguyen");
-    await owner.click("Make staff again");
+    await owner.click("Change to staff");
     await owner.click("Yes, make them staff");
-    await owner.sees("is staff again");
+    await owner.sees("is now staff");
     await ann.go("/my");
     await ann.sees("At Harbour Bistro");
     await ann.fits();

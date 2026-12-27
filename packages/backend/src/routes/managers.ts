@@ -1,8 +1,8 @@
 import { describeError } from "../safe-log";
 import { unknownKey } from "../route-helpers";
 import { Router, type Request, type Response, type NextFunction } from "express";
-import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
-import { DynamoDBDocumentClient, GetCommand } from "@aws-sdk/lib-dynamodb";
+import { ConditionalCheckFailedException, DynamoDBClient } from "@aws-sdk/client-dynamodb";
+import { DynamoDBDocumentClient, GetCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import {
   CognitoIdentityProviderClient,
   AdminGetUserCommand,
@@ -24,6 +24,7 @@ import {
   isTransactionRefusal,
   LOGIN_NOT_DELETING,
   loginHoldOver,
+  readLogin,
   inviteLimitMessage,
   INVITE_BUSY_MESSAGE,
   InviteBusyError,
@@ -166,6 +167,11 @@ async function readCognitoStatus(manager: Pick<UserRecord, "email" | "cognitoSub
   }
 }
 
+// On the Staff list of a store that isn't removed, so as staff they would still have something to see
+function worksSomewhere(record: UserRecord, removedStoreIds: ReadonlySet<string>): boolean {
+  return (record.staffLinks ?? []).some((link) => !removedStoreIds.has(link.storeId));
+}
+
 // A removed store stays on the manager's record, so a restore gives it back, but is never shown
 function toManagerView(record: UserRecord, status: ManagerStatus, removedStoreIds: ReadonlySet<string>): ManagerView {
   return {
@@ -176,7 +182,7 @@ function toManagerView(record: UserRecord, status: ManagerStatus, removedStoreId
     invitedAt: record.createdAt,
     adminAccess: record.adminAccess === true,
     adminAccessSince: record.adminAccess === true ? (record.adminAccessSince ?? null) : null,
-    worksShifts: (record.staffLinks ?? []).length > 0,
+    worksShifts: worksSomewhere(record, removedStoreIds),
   };
 }
 
@@ -466,12 +472,15 @@ managersRouter.post("/:userId/make-staff", async (req, res) => {
     res.status(404).json({ error: "Manager not found" });
     return;
   }
-  const links = current.staffLinks ?? [];
-  if (links.length === 0) {
+  const { names, removedStoreIds } = await readOrgStores(caller.orgId);
+  if (!worksSomewhere(current, removedStoreIds)) {
     res.status(409).json({ error: "They aren't on any store's Staff list, so they'd have nothing to see. Add them on the Staff page first, or remove them" });
     return;
   }
-  const { names } = await readOrgStores(caller.orgId);
+  if ((await readCognitoStatus(current)) === "missing") {
+    res.status(409).json({ error: "Their sign in was deleted. Remove them, then invite them again from the Staff page" });
+    return;
+  }
   const stamp = new Date().toISOString();
   try {
     await saveTogether([
@@ -482,7 +491,7 @@ managersRouter.post("/:userId/make-staff", async (req, res) => {
           UpdateExpression: "SET #role = :staff, storeIds = :none, updatedAt = :now REMOVE adminAccess, adminAccessSince",
           ConditionExpression: `#role = :manager AND staffLinks = :links AND storeIds = :seenStores AND ${LOGIN_NOT_DELETING}`,
           ExpressionAttributeNames: { "#role": "role" },
-          ExpressionAttributeValues: { ":staff": "staff", ":manager": "manager", ":none": [], ":links": links, ":seenStores": current.storeIds, ":holdOver": loginHoldOver(), ":now": stamp },
+          ExpressionAttributeValues: { ":staff": "staff", ":manager": "manager", ":none": [], ":links": current.staffLinks, ":seenStores": current.storeIds, ":holdOver": loginHoldOver(), ":now": stamp },
         },
       },
       {
@@ -572,6 +581,30 @@ managersRouter.delete("/:userId", async (req, res) => {
   const record = await readOrgManager(caller.orgId, userId);
   if (!record) {
     res.status(204).end();
+    return;
+  }
+
+  // Marked first, and only while they are still a manager. Deleting the sign in can't be undone, so someone changed to
+  // staff a moment ago must never get that far, and nobody can be changed to staff once this has started.
+  try {
+    await managerDocClient.send(
+      new UpdateCommand({
+        TableName: managerTableName,
+        Key: { PK: `ORG#${caller.orgId}`, SK: `USER#${userId}` },
+        UpdateExpression: "SET loginDeletingAt = :now",
+        ConditionExpression: "#role = :manager",
+        ExpressionAttributeNames: { "#role": "role" },
+        ExpressionAttributeValues: { ":now": new Date().toISOString(), ":manager": "manager" },
+      }),
+    );
+  } catch (caught) {
+    if (!(caught instanceof ConditionalCheckFailedException)) throw caught;
+    if (!(await readLogin(caller.orgId, userId))) {
+      // Already removed by a tap at the same moment
+      res.status(204).end();
+      return;
+    }
+    res.status(409).json({ error: "That person was just changed somewhere else. Reload and try again" });
     return;
   }
 
