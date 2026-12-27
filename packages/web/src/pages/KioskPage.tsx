@@ -130,15 +130,19 @@ function Wall() {
     };
   }, [offline]);
 
+  // Checked one at a time: a kept tap never goes while someone types a PIN or picks what to do
+  const someoneAtPad = screen.kind === "pin" || screen.kind === "day";
+  const padBusy = useRef(false);
+  padBusy.current = someoneAtPad;
   // What is kept goes as soon as Eebra answers again, one at a time, and what has to wait is tried again
   const sendingKept = useRef(false);
   const [sendAgain, setSendAgain] = useState(0);
   useEffect(() => {
     const key = readKioskKey();
-    if (!ready || offline || waitingCount === 0 || !key || sendingKept.current) return;
+    if (!ready || offline || waitingCount === 0 || someoneAtPad || !key || sendingKept.current) return;
     let timer = 0;
     sendingKept.current = true;
-    void sendKept(deviceId, (tap) => sendHeldTap(key, tap), showKept).then((outcome) => {
+    void sendKept(deviceId, (tap) => sendHeldTap(key, tap), showKept, () => !padBusy.current).then((outcome) => {
       sendingKept.current = false;
       if (outcome === "offline") setOffline(true);
       else if (outcome === "refused") setLoad({ phase: "refused" });
@@ -146,7 +150,7 @@ function Wall() {
     });
     return () => window.clearTimeout(timer);
     // waitingCount only as whether there is anything: the run under way looks at the list itself
-  }, [ready, offline, waitingCount > 0, sendAgain, deviceId, showKept]);
+  }, [ready, offline, waitingCount > 0, someoneAtPad, sendAgain, deviceId, showKept]);
 
   // The tablet notices its own Wi-Fi dropping, and the names are read again when it wakes from sleep
   useEffect(() => {
@@ -207,6 +211,7 @@ function Wall() {
     heading?.focus({ preventScroll: true });
   }, [screen.kind]);
 
+  const [sureForget, setSureForget] = useState(false);
   const forget = useCallback(() => {
     if (deviceId) forgetTablet(deviceId);
     clearKioskKey();
@@ -242,11 +247,12 @@ function Wall() {
                   {kept.length > 0 && (
                     <div className="wallPaper">
                       <p className="wallNotice wallNotice-amber">These were never sent. Write them down, then a manager adds them on the Clock times page</p>
-                      <KeptList zone={null} taps={kept} />
+                      <KeptList zone={(readWall(deviceId)?.me.timeZone ?? null) as StoreTimeZone | null} taps={kept} />
                     </div>
                   )}
-                  <button type="button" className="wallButton" onClick={forget}>
-                    Set it up again
+                  {sureForget && kept.length > 0 && <p className="wallProblem">Have you written them all down? They go for good</p>}
+                  <button type="button" className="wallButton" onClick={() => (kept.length > 0 && !sureForget ? setSureForget(true) : forget())}>
+                    {sureForget && kept.length > 0 ? "Yes, set it up again" : "Set it up again"}
                   </button>
                 </>
               )}
@@ -283,7 +289,7 @@ function Wall() {
 
   function body(): ReactNode {
     if (screen.kind === "help") return <WallHelp me={me} zone={zone} offset={clockOffset} wakeLockHeld={wakeLockHeld} kept={kept} onClose={backToNames} onLeave={() => setScreen({ kind: "leave" })} />;
-    if (screen.kind === "leave") return <WallLeave me={me} waiting={waitingCount} onClose={backToNames} />;
+    if (screen.kind === "leave") return <WallLeave me={me} waiting={kept.length} onClose={backToNames} />;
     if (!zone) {
       return (
         <div className="wallCentre">
@@ -314,7 +320,7 @@ function Wall() {
           />
         );
       case "keep":
-        return <WallKeep zone={zone} offline={offline} displayName={screen.displayName} last={lastKept(screen.staffId)} onCancel={backToNames} onKeep={(action) => keep(screen, action, screen.pin, Date.now() + clockOffset)} />;
+        return <WallKeep offline={offline} displayName={screen.displayName} waiting={lastKept(screen.staffId) !== null} onCancel={backToNames} onKeep={(action) => keep(screen, action, screen.pin, Date.now() + clockOffset)} />;
       case "kept":
         return <WallKept zone={zone} tap={screen.tap} onClose={backToNames} />;
       case "day":

@@ -339,6 +339,7 @@ export function InboxPage() {
                       timeZone={note.timeZone}
                       inAt={note.inAt}
                       replaces={null}
+                      seenAt={note.seenAt}
                       onSaved={() => {
                         setDecidedIds((current) => new Set([...current, note.noteId]));
                         reload();

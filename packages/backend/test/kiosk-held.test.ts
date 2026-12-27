@@ -97,7 +97,85 @@ describe("taps a kiosk kept without a connection", () => {
     assert.equal(notes("heldTap").length + notes("tabletTime").length, 0);
   });
 
+  // A record as if they had clocked in on the pad, this long ago
+  async function startedOnline(minutes: number) {
+    await took(tap("clockIn", ago(minutes)));
+    const [record] = records();
+    // Through JSON, so what is undefined isn't there at all
+    dynamo.put(JSON.parse(JSON.stringify({ ...record!, tabletUntil: undefined, needsDecision: [], noteKeys: {}, punches: (record!.punches as object[]).map((punch) => ({ ...punch, sentAt: undefined })) })));
+    for (const note of notes("tabletTime")) dynamo.remove(note.PK as string, note.SK as string);
+  }
+
   it("started online, finished with no connection: only then is there something to confirm", async () => {
+    await startedOnline(200);
+    assert.equal(notes("tabletTime").length, 0);
+    await took(tap("clockOut", ago(10)));
+    assert.deepEqual([records()[0]!.status, notes("tabletTime").length], ["closed", 1]);
+    assert.ok((records()[0]!.needsDecision as string[]).includes("tabletTime"));
+  });
+
+  it("an outage that runs overnight: the finish still lands after Eebra closed the shift, and that question goes", async () => {
+    const out = ago(9 * 60);
+    await startedOnline(17 * 60);
+    await call("GET", "/inbox", { token: token() });
+    assert.equal(records()[0]!.status, "noClockOut");
+    assert.equal(notes("missingClockOut").filter((note) => note.GSI1PK).length, 1);
+    await took(tap("clockOut", out));
+    const [record] = records();
+    assert.deepEqual([records().length, record!.status, record!.outAt], [1, "closed", out]);
+    assert.equal((record!.needsDecision as string[]).includes("missingClockOut"), false);
+    assert.equal(notes("missingClockOut").filter((note) => note.GSI1PK).length, 0);
+    assert.equal(notes("heldTap").length, 0);
+    assert.equal(dynamo.partition(`STORE#${world.storeA1}`, "OPENTIME#").length, 0);
+  });
+
+  it("a finish a manager already set stands, and nothing is counted on top of it", async () => {
+    const start = Date.now() - 17 * 60 * MINUTE;
+    await startedOnline(17 * 60);
+    await call("GET", "/inbox", { token: token() });
+    const [record] = records();
+    const finish = new Date(start + 8 * 60 * MINUTE);
+    const parts = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Sydney", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(finish).map((part) => [part.type, part.value]));
+    const answer = await call("POST", `/stores/${world.storeA1}/times/${record!.date}/${world.staffA1}/${record!.timeId}/decision`, { token: token(), body: { kind: "missingClockOut", choice: "setFinish", reason: "Asked", finishDate: `${parts.year}-${parts.month}-${parts.day}`, finishTime: `${parts.hour}:${parts.minute}` } });
+    assert.equal(answer.status, 201, answer.text);
+    const at = (hours: number) => new Date(start + hours * 60 * MINUTE).toISOString();
+    await took(tap("clockOut", at(3.5)));
+    await took(tap("clockIn", at(4)));
+    await took(tap("clockOut", at(7.9)));
+    assert.equal(records().length, 1);
+    assert.equal(notes("heldTap").length, 3);
+  });
+
+  it("a start, an end by mistake and a start again within three minutes are all kept", async () => {
+    await took(tap("clockIn", ago(60)));
+    await took(tap("clockOut", ago(59)));
+    await took(tap("clockIn", ago(58)));
+    await took(tap("clockIn", ago(57)));
+    assert.deepEqual(records().map((record) => record.status).sort(), ["closed", "open"]);
+    assert.equal(notes("heldTap").length, 0);
+  });
+
+  it("someone deleted from the staff list is still named, and it isn't called a wrong PIN", async () => {
+    await took(tap("clockIn", ago(300)));
+    await took(tap("clockOut", ago(200)));
+    const name = dynamo.get(`STORE#${world.storeA1}`, `STAFF#${world.staffA1}`)!.fullName;
+    dynamo.remove(`STORE#${world.storeA1}`, `STAFF#${world.staffA1}`);
+    await took(tap("clockIn", ago(100)));
+    assert.deepEqual(notes("heldTap").map((note) => [note.tapWhy, note.fullName]), [["gone", name]]);
+  });
+
+  it("a manager can't confirm a time that came in after they looked", async () => {
+    await took(tap("clockIn", ago(200)));
+    const note = (await call("GET", "/inbox", { token: token() })).body.notes.find((one: { kind: string }) => one.kind === "tabletTime");
+    await took(tap("clockOut", ago(10)));
+    const path = `/stores/${world.storeA1}/times/${note.time.date}/${world.staffA1}/${note.time.timeId}/decision`;
+    const answer = (seenAt: string) => call("POST", path, { token: token(), body: { kind: "tabletTime", choice: "approve", seenAt } });
+    assert.equal((await answer(note.seenAt)).status, 409);
+    const fresh = (await call("GET", "/inbox", { token: token() })).body.notes.find((one: { kind: string; waiting: boolean }) => one.kind === "tabletTime" && one.waiting);
+    assert.equal((await answer(fresh.seenAt)).status, 201);
+  });
+
+  it("another kept tap after a manager confirmed is asked about again", async () => {
     await took(tap("clockIn", ago(200)));
     const [record] = records();
     const path = `/stores/${world.storeA1}/times/${record!.date}/${world.staffA1}/${record!.timeId}/decision`;
@@ -138,15 +216,14 @@ describe("taps a kiosk kept without a connection", () => {
     assert.equal(records().length, 1);
   });
 
-  it("a manager's own correction ends the question, and nothing goes before it", async () => {
+  it("a manager's own correction ends the question", async () => {
     await took(tap("clockIn", ago(300)));
     await took(tap("clockOut", ago(60)));
-    const week = await call("GET", `/stores/${world.storeA1}/times?weekStart=${records()[0]!.date}`, { token: token() });
-    assert.ok([200, 400].includes(week.status));
     const [record] = records();
     const reply = await call("POST", `/stores/${world.storeA1}/times/${record!.date}/${world.staffA1}/${record!.timeId}/corrections`, { token: token(), body: { version: record!.version, reason: "Tablet clock was wrong", notWorked: true } });
     assert.equal(reply.status, 201, reply.text);
     assert.deepEqual(reply.body.needsDecision, []);
+    assert.equal(notes("tabletTime").filter((note) => note.GSI1PK).length, 0);
   });
 
   it("a switched off tablet can't send, and the private key never leaves", async () => {

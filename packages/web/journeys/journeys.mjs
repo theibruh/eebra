@@ -230,7 +230,7 @@ export const journeys = {
     await tablet.go("/kiosk");
     await tablet.sees("No connection", "1 tap is waiting to send");
     await typePin(tablet, "Ann");
-    await tablet.sees("is waiting to send");
+    await tablet.sees("already kept");
     await tablet.click("~Meal break");
     await tablet.sees("Waiting to send, Ann N");
     if (await tablet.run(`JSON.stringify(localStorage).includes("${PIN}")`)) throw new Error("The PIN can be read on the tablet");

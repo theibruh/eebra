@@ -47,7 +47,7 @@ export function InboxApproveAll({ group, showStore, held, onBusy, onDone }: Inbo
   const running = useRef(false);
   // With the times beside each name, so someone who clocked in twice, or stayed far too long, stands out
   const names = group.notes
-    .map((note) => `${note.fullName}${note.inAt ? ` ${timeWords(note.timeZone, note.inAt)}${note.outAt ? ` to ${timeWords(note.timeZone, note.outAt)}` : ""}` : ""}`)
+    .map((note) => note.timesWords ? `${note.fullName} ${note.timesWords}` : `${note.fullName}${note.inAt ? ` ${timeWords(note.timeZone, note.inAt)}${note.outAt ? ` to ${timeWords(note.timeZone, note.outAt)}` : ""}` : ""}`)
     .sort((left, right) => left.localeCompare(right));
   const total = group.notes.length;
   const fromTablet = group.kind === "tabletTime";
@@ -65,7 +65,7 @@ export function InboxApproveAll({ group, showStore, held, onBusy, onDone }: Inbo
     // One at a time, so a big store never floods the API
     for (const note of group.notes) {
       try {
-        await answerClockQuestion({ storeId: note.storeId, ...note.time! }, { kind: group.kind, choice: "approve" });
+        await answerClockQuestion({ storeId: note.storeId, ...note.time! }, { kind: group.kind, choice: "approve", ...(note.seenAt ? { seenAt: note.seenAt } : {}) });
         answered.push(note.noteId);
         setSaved(answered.length);
       } catch (caught) {
@@ -100,7 +100,7 @@ export function InboxApproveAll({ group, showStore, held, onBusy, onDone }: Inbo
       {asking ? (
         <>
           <p className="inboxQuestion">{fromTablet ? `Are all ${total} right?` : `Approve all ${total}?`}</p>
-          <p className="requestNote">{names.join(", ")}</p>
+          <p className="requestNote">{names.join(fromTablet ? "; " : ", ")}</p>
           <p className="fieldHint">Each one is saved with your name. You can change any of them later on the Clock times page.</p>
           <div className="requestActions">
             <button type="button" className="primaryButton" disabled={saved !== null || held} onClick={() => void approveAll()}>

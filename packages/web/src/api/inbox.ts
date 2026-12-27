@@ -23,6 +23,9 @@ export interface InboxNote {
   time: { date: string; staffId: string; timeId: string } | null;
   // The day to look at, for a tap a tablet kept that couldn't be used
   day?: string | null;
+  // tabletTime only: all the times in words, and the latest of them, sent back with the answer
+  timesWords?: string | null;
+  seenAt?: string | null;
   inAt: string | null;
   outAt: string | null;
   rosteredStartAt: string | null;
@@ -134,4 +137,6 @@ export interface ClockAnswerBody {
   breakEnd?: string;
   // The number of the answer being changed
   replaces?: number;
+  // tabletTime only: the latest time that was on screen, so nobody confirms one that came in since
+  seenAt?: string;
 }
