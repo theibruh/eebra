@@ -437,3 +437,9 @@ test("certificates that ran out or are about to are listed, soonest first, and c
   assert.deepEqual(result.certificates.map((item) => item.kind === "certificate" && [item.name, item.ranOut]), [["RSA", true], ["First aid", false]]);
   assert.equal(result.total, clear + 2);
 });
+
+test("a store with someone missing right now is never all clear", () => {
+  const missing = { staffId: "A", fullName: "Alex", startTime: "09:00", phone: null, finished: false };
+  const now = { timeZone: "Australia/Sydney" as const, at: "2026-12-15T22:10:00.000Z", in: [], late: [missing, { ...missing, staffId: "B", finished: true }] };
+  assert.equal(collectAttention(store({ onNow: now }), TODAY).total, collectAttention(store(), TODAY).total + 1);
+});

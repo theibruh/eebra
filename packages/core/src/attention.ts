@@ -402,7 +402,8 @@ export function collectAttention(store: AttentionStoreInput, today: string): Sto
     certificates,
     onNow: store.onNow ?? null,
     pay,
-    total: thisWeek.length + nextWeek.length + setup.length + requests.length + certificates.length,
+    // Someone who should be there now counts too, so the store never reads as all clear above their name
+    total: thisWeek.length + nextWeek.length + setup.length + requests.length + certificates.length + (store.onNow?.late.filter((person) => !person.finished).length ?? 0),
   };
 }
 

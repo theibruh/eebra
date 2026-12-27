@@ -12,7 +12,7 @@ const read = (over: Partial<Parameters<typeof onNow>[0]> = {}) => {
   const shifts = [shift("ann", "09:00"), shift("bob", "09:00"), shift("cat", "09:06"), shift("dan", "12:00")];
   return onNow({
     timeZone: "Australia/Sydney", nowMillis: NINE_TEN, staff: ["ann", "bob", "cat", "dan"].map((id) => person(id, id === "bob" ? "0400 000 000" : null)),
-    open: [{ staffId: "ann", inAt: at("21:58"), breaks: [] }], clockedToday: new Set(), draft: shifts, published: shifts, ...over,
+    open: [{ staffId: "ann", inAt: at("21:58"), breaks: [] }], clocked: [], isAway: () => false, draft: shifts, published: shifts, ...over,
   });
 };
 
@@ -29,13 +29,32 @@ test("someone on a break is in, and a clock out forgotten yesterday is not", () 
   assert.deepEqual(seen.in.map((one) => [one.staffId, one.onBreak]), [["ann", true]]);
 });
 
-test("nobody is late who is away, taken off, already finished, or never shown a roster", () => {
-  const names = (over: Partial<Parameters<typeof onNow>[0]>) => read(over).late.map((one) => one.staffId);
-  const ann = shift("ann", "09:00");
-  assert.deepEqual(names({ draft: [ann, shift("bob", "09:00", "17:00", { absence: { reason: "sick" } })] }), []);
-  assert.deepEqual(names({ draft: [ann] }), []);
-  assert.deepEqual(names({ clockedToday: new Set(["bob"]) }), []);
-  assert.deepEqual(names({ published: null }), []);
+const names = (over: Partial<Parameters<typeof onNow>[0]>) => read(over).late.map((one) => one.staffId);
+const bobNine = shift("bob", "09:00");
+
+test("nobody is late who is away, on leave, taken off or never shown the shift", () => {
+  assert.deepEqual(names({ draft: [shift("bob", "09:00", "17:00", { absence: { reason: "sick" } })] }), []);
+  assert.deepEqual(names({ isAway: (staffId, date) => staffId === "bob" && date === TODAY }), []);
+  assert.deepEqual(names({ draft: [] }), []);
+  assert.deepEqual(names({ published: [] }), []);
+  assert.deepEqual(names({ draft: [shift("bob", "09:00", "17:00", { coversStaffId: "cat" })], published: [] }), ["bob"], "someone covering was asked directly");
+});
+
+test("only clock times for this shift count as coming", () => {
+  const clocked = (extra: object) => names({ draft: [bobNine], clocked: [{ staffId: "bob", date: TODAY, outAt: null, notWorked: false, ...extra }] });
+  assert.deepEqual(clocked({}), []);
+  assert.deepEqual(clocked({ outAt: at("22:05") }), []);
+  assert.deepEqual(clocked({ notWorked: true }), ["bob"]);
+  assert.deepEqual(clocked({ outAt: at("21:00") }), ["bob"], "went home before it started");
+  assert.deepEqual(clocked({ date: "2027-01-11" }), ["bob"], "yesterday's");
+});
+
+test("a night shift nobody came to stays until it ends", () => {
+  const night = [shift("bob", "22:00", "06:00", { date: "2027-01-11" })];
+  const seen = (time: string, day?: string) => names({ draft: night, published: night, nowMillis: Date.parse(at(time, day)) });
+  assert.deepEqual(seen("11:10"), ["bob"], "10:10pm");
+  assert.deepEqual(seen("15:00"), ["bob"], "2am");
+  assert.deepEqual(seen("19:01"), [], "6:01am");
 });
 
 test("the time staff were shown counts, not a change they can't see yet", () => {

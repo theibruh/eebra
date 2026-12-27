@@ -223,7 +223,15 @@ describe("attention", () => {
     const late = async () => (await read()).body.stores[0].onNow.late.map((one: { staffId: string }) => one.staffId);
     assert.deepEqual(await late(), [], "not published, so nobody was told");
     dynamo.put({ PK: `STORE#${storeId}`, SK: `ROSTER#${mondayOf(day.date)}`, orgId: org.orgId, storeId, weekStart: mondayOf(day.date), status: "published", published: { shifts } });
-    assert.deepEqual(await late(), day.time >= "00:06" ? [staffId] : []);
+    const missing = day.time >= "00:06" ? [staffId] : [];
+    assert.deepEqual(await late(), missing);
+    // Leave approved after the roster went out
+    dynamo.put({
+      PK: `STORE#${storeId}`, SK: `REQUEST#${day.date}#01ARZ3NDEKTSV4RRFFQ69G5FA1`, orgId: org.orgId, storeId, requestId: "01ARZ3NDEKTSV4RRFFQ69G5FA1", staffId, kind: "annualLeave",
+      startDate: day.date, endDate: day.date, note: null, status: "approved", shortNotice: false, createdAt: "x", updatedAt: "x",
+    });
+    assert.deepEqual(await late(), []);
+    dynamo.remove(`STORE#${storeId}`, `REQUEST#${day.date}#01ARZ3NDEKTSV4RRFFQ69G5FA1`);
 
     const person = `/stores/${storeId}/staff/${here}`;
     const held = [{ name: "RSA", expiresOn: addDaysTo(today(), 20) }, { name: "First aid", expiresOn: addDaysTo(today(), 200) }, { name: "Other", expiresOn: null }];

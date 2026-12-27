@@ -21,6 +21,7 @@ import { readBrowserToday } from "../browser-today";
 import { listLiveStores } from "../live-stores";
 import { readPointedRecords } from "./inbox";
 import { offerStarted } from "@eebra/core/shift-offers";
+import { readClockEntries } from "../clock-records";
 import { readOffersFrom, storeNow } from "../shift-offer-store";
 
 const attentionDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
@@ -46,10 +47,11 @@ async function queryAll<Item>(input: QueryCommandInput): Promise<Item[]> {
 async function loadStore(store: StoreRecord, today: string, withSetup: boolean, caller: AuthenticatedContext): Promise<AttentionStoreInput> {
   const weekStartDay = store.weekStartDay ?? DEFAULT_WEEK_START_DAY;
   const storeDay = storeNow(store).date;
+  const lastNight = addDays(storeDay, -1);
   const thisWeekStart = weekStartFor(today, weekStartDay);
   const storePartition = `STORE#${store.storeId}`;
 
-  const [staffItems, rosterItems, requestItems, availabilityItems, setupFound, waitingClockNotes, kiosks, templates, openRecords, offers, clockedToday] = await Promise.all([
+  const [staffItems, rosterItems, requestItems, availabilityItems, setupFound, waitingClockNotes, kiosks, templates, openRecords, offers, clockEntries] = await Promise.all([
     queryAll<StaffRecord>({
       TableName: attentionTableName,
       KeyConditionExpression: "PK = :storePartition AND begins_with(SK, :staffPrefix)",
@@ -109,13 +111,8 @@ async function loadStore(store: StoreRecord, today: string, withSetup: boolean, 
     // Who is clocked in now, to spot a clock out forgotten for 16 hours
     readPointedRecords(store.storeId),
     readOffersFrom(store.storeId, storeDay),
-    // Who has clocked in at all today, finished or not
-    queryAll<{ staffId: string }>({
-      TableName: attentionTableName,
-      KeyConditionExpression: "PK = :storePartition AND begins_with(SK, :todayPrefix)",
-      ExpressionAttributeValues: { ":storePartition": storePartition, ":todayPrefix": `TIME#${storeDay}#` },
-      ProjectionExpression: "staffId",
-    }),
+    // Yesterday's and today's clock times, with a manager's corrections, to see who came
+    readClockEntries({ storeId: store.storeId, orgId: store.orgId, from: lastNight, to: storeDay }),
   ]);
   // A forgotten clock out gets its note when the inbox, or the person's next kiosk tap, closes it. Until then it is
   // counted here, so the Dashboard says so the first time a manager looks. One with its note already isn't counted twice.
@@ -174,7 +171,8 @@ async function loadStore(store: StoreRecord, today: string, withSetup: boolean, 
 
   const hasKiosk = kiosks.some((kiosk) => !kiosk.revokedAt);
   const zone = storeTimeZone(store);
-  const todaysHeader = rosterItems.find((item): item is RosterRecord => item.SK === `ROSTER#${weekStartFor(storeDay, weekStartDay)}`);
+  const isNow = (shift: { date: string }) => shift.date === storeDay || shift.date === lastNight;
+  const headersNow = new Set([lastNight, storeDay].map((date) => `ROSTER#${weekStartFor(date, weekStartDay)}`));
   const here =
     hasKiosk && zone
       ? onNow({
@@ -182,9 +180,10 @@ async function loadStore(store: StoreRecord, today: string, withSetup: boolean, 
           nowMillis: Date.now(),
           staff: staffItems,
           open: openRecords,
-          clockedToday: new Set(clockedToday.map((item) => item.staffId)),
-          draft: shiftRecords.filter((item) => item.date === storeDay),
-          published: todaysHeader?.published ? todaysHeader.published.shifts.filter((shift) => shift.date === storeDay) : null,
+          clocked: clockEntries.map(({ record }) => ({ staffId: record.staffId, date: record.date, outAt: record.outAt, notWorked: record.notWorked === true })),
+          draft: shiftRecords.filter(isNow),
+          published: rosterItems.flatMap((item) => (!("staffId" in item) && headersNow.has(item.SK) ? ((item as RosterRecord).published?.shifts ?? []).filter(isNow) : [])),
+          isAway: (staffId, date) => requestItems.some((item) => item.staffId === staffId && item.status === "approved" && item.startDate <= date && item.endDate >= date),
         })
       : null;
 

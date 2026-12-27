@@ -59,7 +59,7 @@ export async function fetchStaff(storeId: string): Promise<StaffView[]> {
   return listing.staff;
 }
 
-export function createStaffMember(storeId: string, details: StaffDetails & Partial<StaffPay>): Promise<StaffView> {
+export function createStaffMember(storeId: string, details: Omit<StaffDetails, "certificates"> & Partial<Pick<StaffDetails, "certificates">> & Partial<StaffPay>): Promise<StaffView> {
   return callApi<StaffView>(staffRoute(storeId), "POST", details);
 }
 

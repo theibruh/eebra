@@ -157,6 +157,51 @@ export const journeys = {
     await ann.seesNot("your manager may still check the times");
   },
 
+  // The Dashboard names who hasn't come, then who is in, and a certificate about to run out
+  "who is on, and a certificate": async ({ open, server, at, step }) => {
+    const today = sydneyDay();
+    const { sub, storeId, key } = await server("/__shop", { today });
+    await at("08:50");
+    const owner = await open("owner", DESK);
+    await owner.signIn(sub);
+    await owner.go(`/roster?store=${storeId}&week=${today}`);
+    await owner.click("Publish week");
+    await owner.sees("Publish 1 shift?");
+    await owner.click("Publish week");
+    await owner.sees("Published");
+
+    step("Ann is late, then clocks in");
+    await at("09:04");
+    await owner.go("/");
+    await owner.sees("Harbour Bistro");
+    await owner.seesNot("hasn't clocked in");
+    await at("09:06");
+    await owner.go("/");
+    await owner.sees("Ann Nguyen hasn't clocked in for the 9:00am start");
+    const tablet = await open("tablet", TABLET);
+    await tablet.go("/kiosk");
+    await tablet.run(`localStorage.setItem("eebra.kioskKey", ${JSON.stringify(key)})`);
+    await punch(tablet, at, "09:08", "~Start shift");
+    await owner.go("/");
+    await owner.sees("since 9:08am");
+    await owner.seesNot("hasn't clocked in");
+
+    step("an RSA that runs out soon");
+    await owner.go("/staff");
+    await owner.click("Ann Nguyen");
+    await owner.click("Edit details");
+    await owner.click("Add a certificate");
+    await owner.fill("Certificate", "RSA");
+    await owner.fill("Last day it's valid", sydneyDay(12));
+    await owner.click("Save changes");
+    await owner.sees("RSA, valid to");
+    await owner.go("/");
+    await owner.sees("Ann Nguyen: RSA is valid until");
+    await owner.click("~Ann Nguyen: RSA is valid until");
+    await owner.sees("RSA, valid to");
+    await owner.fits();
+  },
+
   // The things that go wrong in a real shop: the server is down, an answer is lost, a wrong PIN, two taps at once
   "when things go wrong": async ({ open, server, at, step }) => {
     const { sub, key } = await server("/__shop", { today: sydneyDay() });

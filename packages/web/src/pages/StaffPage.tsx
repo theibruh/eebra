@@ -414,12 +414,13 @@ export function StaffPage() {
     const savedRow =
       formTarget.kind === "editing" ? (staffRows.find((row) => row.staffId === formTarget.staffId) ?? null) : null;
 
+    const heldNow = certificatePayload(certificateRows, savedRow?.certificates ?? []);
     const openDetails = {
       fullName: cleanName,
       positionTitle: textOrNull(draft.positionTitle),
       maxWeeklyHours: hoursValue,
       areaIds: pickedAreas,
-      certificates: certificatePayload(certificateRows),
+      ...(heldNow ? { certificates: heldNow } : {}),
       contactEmail: textOrNull(draft.contactEmail),
       contactPhone: textOrNull(draft.contactPhone),
     };

@@ -10,29 +10,36 @@ export interface CertificateRow {
   name: string;
   // Empty for one that never runs out
   expiresOn: string;
+  // A date with a part still missing, which the browser hands over as empty
+  halfTyped?: boolean;
 }
 
 export function certificateRowsOf(saved: readonly Certificate[]): CertificateRow[] {
   return saved.map((one) => ({ key: one.name, name: one.name, expiresOn: one.expiresOn ?? "" }));
 }
 
-const isEmpty = (row: CertificateRow) => row.name.trim() === "" && row.expiresOn === "";
+const isEmpty = (row: CertificateRow) => row.name.trim() === "" && row.expiresOn === "" && !row.halfTyped;
 
 export function findCertificateProblem(rows: readonly CertificateRow[]): string | null {
   const names = rows.filter((row) => !isEmpty(row)).map((row) => row.name.trim().toLowerCase());
   if (names.some((name) => name === "")) return "Give each certificate a name, or remove it.";
+  const half = rows.find((row) => row.halfTyped);
+  if (half) return `Finish the date for ${half.name.trim()}, or clear it if it never runs out.`;
   const double = rows.find((row, index) => !isEmpty(row) && rows.findIndex((other) => other.name.trim().toLowerCase() === row.name.trim().toLowerCase()) !== index);
   return double ? `${double.name.trim()} is there twice.` : null;
 }
 
-export function certificatePayload(rows: readonly CertificateRow[]): Certificate[] {
-  return rows.filter((row) => !isEmpty(row)).map((row) => ({ name: row.name.trim(), expiresOn: row.expiresOn === "" ? null : row.expiresOn }));
+// The list to save, or undefined when nothing on it changed, so saving a new phone number never undoes someone else's edit
+export function certificatePayload(rows: readonly CertificateRow[], saved: readonly Certificate[]): Certificate[] | undefined {
+  const next = rows.filter((row) => !isEmpty(row)).map((row) => ({ name: row.name.trim(), expiresOn: row.expiresOn === "" ? null : row.expiresOn }));
+  return JSON.stringify(next) === JSON.stringify(saved.map(({ name, expiresOn }) => ({ name, expiresOn }))) ? undefined : next;
 }
 
 // What one person holds, in the staff form
 export function StaffCertificatesField({ rows, todayIso, disabled, onRows }: { rows: CertificateRow[]; todayIso: string; disabled: boolean; onRows: (next: CertificateRow[]) => void }) {
   const made = useRef(0);
   const list = useRef<HTMLUListElement>(null);
+  const addButton = useRef<HTMLButtonElement>(null);
   const change = (key: string, part: Partial<CertificateRow>) => onRows(rows.map((row) => (row.key === key ? { ...row, ...part } : row)));
 
   function add() {
@@ -40,6 +47,12 @@ export function StaffCertificatesField({ rows, todayIso, disabled, onRows }: { r
     onRows([...rows, { key: `new-${made.current}`, name: "", expiresOn: "" }]);
     // Once the new box is on the page
     requestAnimationFrame(() => list.current?.querySelector<HTMLInputElement>("li:last-child input")?.focus());
+  }
+
+  function remove(key: string, index: number) {
+    onRows(rows.filter((row) => row.key !== key));
+    // The button just pressed is gone, so the keyboard goes on from the next row, or from Add
+    requestAnimationFrame(() => (document.getElementById(`certificateName${index}`) ?? addButton.current)?.focus());
   }
 
   return (
@@ -82,13 +95,18 @@ export function StaffCertificatesField({ rows, todayIso, disabled, onRows }: { r
                     min="2000-01-01"
                     max="2099-12-31"
                     value={row.expiresOn}
-                    onChange={(event) => change(row.key, { expiresOn: event.target.value })}
+                    aria-describedby={state === "ranOut" ? `certificateNote${index}` : undefined}
+                    onChange={(event) => change(row.key, { expiresOn: event.target.value, halfTyped: event.target.validity.badInput })}
+                    // A half typed date never fires a change in some browsers
+                    onBlur={(event) => {
+                      if (event.target.validity.badInput !== (row.halfTyped ?? false)) change(row.key, { expiresOn: event.target.value, halfTyped: event.target.validity.badInput });
+                    }}
                   />
                 </div>
-                <button type="button" className="linkButton" aria-label={`Remove ${row.name.trim() || `certificate ${index + 1}`}`} onClick={() => onRows(rows.filter((other) => other.key !== row.key))}>
+                <button type="button" className="linkButton" aria-label={`Remove ${row.name.trim() || `certificate ${index + 1}`}`} onClick={() => remove(row.key, index)}>
                   Remove
                 </button>
-                {state === "ranOut" && <p className="certificateNote">This one has run out</p>}
+                {state === "ranOut" && <p id={`certificateNote${index}`} className="certificateNote">This one has run out</p>}
               </li>
             );
           })}
@@ -96,7 +114,7 @@ export function StaffCertificatesField({ rows, todayIso, disabled, onRows }: { r
       )}
       {rows.length > 0 && <p className="fieldHint">Leave the day empty for one that never runs out.</p>}
       {rows.length < CERTIFICATE_CEILING && (
-        <button type="button" className="secondaryButton" onClick={add}>
+        <button ref={addButton} type="button" className="secondaryButton" onClick={add}>
           {rows.length === 0 ? "Add a certificate" : "Add another"}
         </button>
       )}
