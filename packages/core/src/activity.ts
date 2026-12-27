@@ -270,6 +270,7 @@ const STAFF_FIELD_LABELS: Record<string, string> = {
   employmentType: "employment type",
   standingShifts: "usual shifts",
   areaIds: "areas",
+  certificates: "certificates",
   classificationLevel: "level",
   classification: "level",
   startDate: "start date",

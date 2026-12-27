@@ -10,6 +10,8 @@ import type { AwardCode } from "./awards/award-types.ts";
 import { partTimeAgreedHoursMatter } from "./store-wage-settings.ts";
 import { availabilityConflicts, type AvailabilityPattern } from "./staff-availability.ts";
 import { timeOffConflicts, type TimeOffItem } from "./staff-requests.ts";
+import { certificateState, type Certificate } from "./certificates.ts";
+import type { OnNow } from "./on-now.ts";
 import type { PayChange } from "./pay-changes.ts";
 import type { PlannedBreak } from "./shift-breaks.ts";
 import { checkRosterRules, type RosterRuleKind, type RosterRuleSeverity } from "./roster-rules.ts";
@@ -78,8 +80,17 @@ export interface AttentionStoreInput {
   hasKiosk?: boolean;
   // Base rates that move by themselves about now, worked out on the server. Missing means not known (older answers).
   payChanges?: PayChange[];
+  // Certificates that ran out or are about to. Missing means not known (older answers).
+  certificates?: AttentionCertificate[];
+  // Who is clocked in and who is late. Only for a store with a clock in tablet.
+  onNow?: OnNow | null;
   // For the owner's Get started checklist. Only sent to an owner who has not finished or hidden it.
   setup?: AttentionStoreSetup;
+}
+
+export interface AttentionCertificate extends Certificate {
+  staffId: string;
+  fullName: string;
 }
 
 export interface AttentionStoreSetup {
@@ -155,6 +166,8 @@ export type AttentionItem =
   | { kind: "removedStaffShifts"; weekStart: string; count: number }
   // A birthday, six months in the job or an apprenticeship stage moves someone's base rate
   | { kind: "payChange"; change: PayChange; past: boolean }
+  // An RSA, a first aid certificate and so on that ran out or is about to
+  | { kind: "certificate"; staffId: string; fullName: string; name: string; expiresOn: string; ranOut: boolean }
   // Part timers whose standing shifts add up to a full time week, sorted by name
   | { kind: "partTimeFullWeek"; fullNames: string[] };
 
@@ -168,6 +181,8 @@ export interface StoreAttention {
   setup: AttentionItem[];
   // Things waiting for the person to answer, such as time off requests
   requests: AttentionItem[];
+  certificates: AttentionItem[];
+  onNow: OnNow | null;
   // Changes to what people are paid, to pass on to payroll. Not in the total: nothing in Eebra makes them go away
   pay: AttentionItem[];
   total: number;
@@ -350,6 +365,13 @@ export function collectAttention(store: AttentionStoreInput, today: string): Sto
 
   const pay: AttentionItem[] = (store.payChanges ?? []).map((change) => ({ kind: "payChange", change, past: change.date <= today }));
 
+  const certificates = (store.certificates ?? [])
+    .flatMap(({ staffId, fullName, name, expiresOn }) => {
+      const state = certificateState({ name, expiresOn }, today);
+      return expiresOn === null || state === "fine" ? [] : [{ kind: "certificate" as const, staffId, fullName, name, expiresOn, ranOut: state === "ranOut" }];
+    })
+    .sort((left, right) => left.expiresOn.localeCompare(right.expiresOn) || left.fullName.localeCompare(right.fullName));
+
   const requests: AttentionItem[] = [];
   if (store.pendingRequests && store.pendingRequests.count > 0) {
     requests.push({ kind: "pendingRequests", count: store.pendingRequests.count, shortNoticeCount: store.pendingRequests.shortNoticeCount });
@@ -377,8 +399,10 @@ export function collectAttention(store: AttentionStoreInput, today: string): Sto
     nextWeek,
     setup,
     requests,
+    certificates,
+    onNow: store.onNow ?? null,
     pay,
-    total: thisWeek.length + nextWeek.length + setup.length + requests.length,
+    total: thisWeek.length + nextWeek.length + setup.length + requests.length + certificates.length,
   };
 }
 
