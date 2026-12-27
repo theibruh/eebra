@@ -204,15 +204,26 @@ function WeekBlock({
   let summary = "Not published yet";
   if (week) summary = week.shifts.length === 0 ? `${weekRange(weekStart)} · no shifts` : `${weekRange(weekStart)} · ${formatDuration(minutes)}`;
   const isCurrent = weekStart === currentWeek;
+  // Late in the week, earlier days would push today off a phone's first screen. Last night's overnight shift stays
+  const [doneShown, setDoneShown] = useState(false);
+  const isDone = (shift: MyShiftView) => shift.date < (shift.crossesMidnight ? addDays(today, -1) : today);
+  const done = isCurrent && week ? week.shifts.filter(isDone) : [];
+  const shown = !week || doneShown || done.length === 0 ? (week?.shifts ?? []) : week.shifts.filter((shift) => !isDone(shift));
   return (
     <section className="myWeek" aria-label={`${weekHeading(weekStart, currentWeek)} at ${place.storeName}`}>
       <div className={`myWeekHead${isCurrent ? " myWeekHeadCurrent" : ""}`}>
         <h3>{weekHeading(weekStart, currentWeek)}</h3>
         <span>{summary}</span>
       </div>
-      {week && week.shifts.length > 0 && (
+      {done.length > 0 && (
+        <button type="button" className="linkButton myToggle" aria-expanded={doneShown} onClick={() => setDoneShown((was) => !was)}>
+          {doneShown ? "Hide earlier days" : `Show ${done.length === 1 ? "1 earlier day" : `${done.length} earlier days`}`}
+        </button>
+      )}
+      {done.length > 0 && shown.length === 0 && <p className="myWeekQuiet">No more shifts this week.</p>}
+      {week && shown.length > 0 && (
         <ul className="myShiftList">
-          {week.shifts.map((shift) => (
+          {shown.map((shift) => (
             <ShiftCard key={shift.date} shift={shift} today={today} storeId={place.storeId} offering={week.status === "locked" ? null : offering} />
           ))}
         </ul>
