@@ -505,6 +505,23 @@ describe("staff", () => {
     });
   });
 
+  it("keeps certificates, writes the change in Activity without the dates, and refuses odd ones", async () => {
+    const rsa = { name: "RSA", expiresOn: "2028-03-01" };
+    const added = await call("POST", `/stores/${storeId}/staff`, { token, body: { ...NEW_PERSON, certificates: [rsa] } });
+    assert.equal(added.status, 201, added.text);
+    assert.deepEqual(added.body.certificates, [rsa]);
+    const path = `/stores/${storeId}/staff/${added.body.staffId}`;
+    const notes = () => dynamo.all().filter((item: any) => item.action === "staff.edit");
+    assert.equal((await call("PATCH", path, { token, body: { certificates: [rsa] } })).status, 200);
+    assert.equal(notes().length, 0, "nothing changed");
+    assert.deepEqual((await call("PATCH", path, { token, body: { certificates: [] } })).body.certificates, []);
+    assert.equal(notes().length, 1);
+    assert.match(String(notes()[0]!.what), /certificates/);
+    for (const bad of [null, "RSA", [{ name: "RSA" }], [{ name: "RSA", expiresOn: "soon" }], [rsa, rsa], [{ ...rsa, number: "1" }]]) {
+      assert.equal((await call("PATCH", path, { token, body: { certificates: bad } })).status, 400, JSON.stringify(bad));
+    }
+  });
+
   it("reads an old person record with no employment type, start date or wage extras", async () => {
     const staffId = seedStaff(org, storeId);
     const record = dynamo.get(`STORE#${storeId}`, `STAFF#${staffId}`)!;

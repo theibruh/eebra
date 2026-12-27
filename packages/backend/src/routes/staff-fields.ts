@@ -1,5 +1,6 @@
 import { EMPLOYMENT_TYPES, WEEKDAY_KEYS, type EmploymentType, type StandingShifts } from "@eebra/core/types";
 import { readAreaIds } from "@eebra/core/job-areas";
+import { readCertificates, type Certificate } from "@eebra/core/certificates";
 import {
   WAGE_EXTRA_KEYS,
   readStaffClassification,
@@ -21,11 +22,11 @@ const POSITION_CEILING = 60;
 const LEVEL_CEILING = 40;
 // Every field the Staff form can send. Anything else is refused, so a typo is never quietly ignored.
 const STAFF_FIELDS = new Set<string>([
-  "fullName", "dateOfBirth", "positionTitle", "maxWeeklyHours", "employmentType", "contractedWeeklyHours", "standingShifts", "areaIds",
+  "fullName", "dateOfBirth", "positionTitle", "maxWeeklyHours", "employmentType", "contractedWeeklyHours", "standingShifts", "areaIds", "certificates",
   "classificationLevel", "classification", "startDate", "contactEmail", "contactPhone", ...WAGE_EXTRA_KEYS,
 ]);
 // What a manager can change on their own entry without admin access: nothing here changes pay
-export const OWN_OPEN_FIELDS = new Set<string>(["fullName", "positionTitle", "maxWeeklyHours", "areaIds", "contactEmail", "contactPhone"]);
+export const OWN_OPEN_FIELDS = new Set<string>(["fullName", "positionTitle", "maxWeeklyHours", "areaIds", "certificates", "contactEmail", "contactPhone"]);
 const EMAIL_CEILING = 120;
 const MIN_STAFF_AGE = 13;
 const MAX_STAFF_AGE = 100;
@@ -43,6 +44,8 @@ interface ParsedStaffFields extends StaffWageExtrasPatch {
   standingShifts?: Partial<StandingShifts>;
   // The store's areas they can work in, empty for anywhere
   areaIds?: string[];
+  // The whole list each time, empty for none
+  certificates?: Certificate[];
   classificationLevel?: string | null;
   classification?: StaffClassification | null;
   startDate?: string | null;
@@ -177,6 +180,12 @@ export function readStaffFields(rawBody: unknown): ParseOutcome {
     const reading = readAreaIds(body.areaIds);
     if (!reading.ok) return fail(reading.message);
     fields.areaIds = reading.areaIds;
+  }
+
+  if ("certificates" in body) {
+    const reading = readCertificates(body.certificates);
+    if (!reading.ok) return fail(reading.message);
+    fields.certificates = reading.certificates;
   }
 
   if ("classificationLevel" in body) {

@@ -1,3 +1,4 @@
+import type { Certificate } from "./certificates.ts";
 import type { JobArea } from "./job-areas.ts";
 import type { PlannedBreak } from "./shift-breaks.ts";
 import type { SavedStorePolicies } from "./store-policies.ts";
@@ -176,6 +177,8 @@ export interface StaffRecord extends Partial<StaffWageExtras> {
   standingShifts?: StandingShifts | null;
   // The store's areas they can work in. Missing or empty means anywhere.
   areaIds?: string[];
+  // What they hold and when it runs out. Missing means none.
+  certificates?: Certificate[];
   // Old free text, kept until the Staff form moves to the pick list. The wage engine never reads it.
   classificationLevel: string | null;
   // Their level under the award it was picked from. Missing on older records, which means not set.

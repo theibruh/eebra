@@ -1,0 +1,10 @@
+/* What a person holds and when it runs out: the rows in the staff form, and the lines on their page */
+.certificateRows { display: grid; gap: 12px; margin: 8px 0; padding: 0; list-style: none; max-width: 560px; }
+.certificateRows > li { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 12px; }
+.certificateName { flex: 1 1 200px; min-width: 0; }
+.certificateDate { flex: 0 1 170px; min-width: 0; }
+.certificateRows .linkButton { flex: none; min-height: 44px; }
+.certificateNote { flex: 1 0 100%; margin: 0; font-size: 13px; color: var(--danger-text); }
+.certificateLine { display: block; }
+.certificateLine-soon { color: #8a4b00; }
+.certificateLine-ranOut { color: var(--danger-text); }

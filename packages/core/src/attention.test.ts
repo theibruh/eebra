@@ -429,3 +429,17 @@ test("three or more of the same roster rule become one group, and nothing is los
   );
   assert.equal(groupAttention(items.slice(0, 4)).length, 4);
 });
+
+test("certificates that ran out or are about to are listed, soonest first, and count", () => {
+  const held = (name: string, expiresOn: string | null) => ({ staffId: "A", fullName: "Alex", name, expiresOn });
+  const clear = collectAttention(store(), TODAY).total;
+  const result = collectAttention(store({ certificates: [held("First aid", "2027-01-15"), held("RSA", "2026-12-15"), held("Food handling", "2027-01-16"), held("Other", null)] }), TODAY);
+  assert.deepEqual(result.certificates.map((item) => item.kind === "certificate" && [item.name, item.ranOut]), [["RSA", true], ["First aid", false]]);
+  assert.equal(result.total, clear + 2);
+});
+
+test("a store with someone missing right now is never all clear", () => {
+  const missing = { staffId: "A", fullName: "Alex", startTime: "09:00", phone: null, finished: false };
+  const now = { timeZone: "Australia/Sydney" as const, at: "2026-12-15T22:10:00.000Z", in: [], late: [missing, { ...missing, staffId: "B", finished: true }] };
+  assert.equal(collectAttention(store({ onNow: now }), TODAY).total, collectAttention(store(), TODAY).total + 1);
+});

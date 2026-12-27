@@ -122,6 +122,15 @@ a.attentionRow:hover {
 .attentionTogether:not([open]) .attentionGoOpen, .attentionTogether[open] .attentionGoShut { display: none; }
 .attentionTogether[open] > a.attentionRow { padding-left: calc(var(--pad-card) + 22px); background: var(--cream-pale); }
 
+/* Who is at the store now */
+.onNow { padding: 10px var(--pad-card); border-bottom: 1px solid var(--border-hairline); }
+.onNowTitle { margin: 0 0 4px; font-size: 14px; font-weight: 600; }
+.onNowTitle span, .onNowPeople small, .onNowNobody { font-size: 13px; font-weight: 400; color: var(--text-secondary); }
+.onNowPeople { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 0; padding: 0; list-style: none; overflow-wrap: anywhere; }
+.onNowNobody { margin: 0; }
+.onNowLate { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 44px; margin: 0; overflow-wrap: anywhere; }
+.onNowLate > span:nth-child(2) { flex: 0 1 auto; min-width: 0; max-width: calc(100% - 20px); }
+
 .attentionClearRow {
   padding: 12px var(--pad-card);
   color: var(--text-secondary);

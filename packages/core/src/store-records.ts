@@ -49,6 +49,8 @@ export interface RecordsPerson {
   positionTitle: string | null;
   // The areas they can work in, in words. Null for anywhere.
   areas: string | null;
+  // What they hold and when it runs out, in words. Null for none.
+  certificates: string | null;
   employmentType: EmploymentType | null;
   startDate: string | null;
   // Their award level in words
@@ -285,6 +287,7 @@ export function storeRecordsSheets(start: StoreRecordsStart, days: readonly Stor
 
   // Only for a store that uses areas
   const usesAreas = staff.some((person) => person.areas !== null);
+  const usesCertificates = staff.some((person) => person.certificates !== null);
   const staffRows = staff.map((person): XlsxCell[] => {
     const standing = WEEKDAY_KEYS.flatMap((key) => {
       const template = templates.get(person.standingShifts[key] ?? "");
@@ -297,6 +300,7 @@ export function storeRecordsSheets(start: StoreRecordsStart, days: readonly Stor
       person.level,
       person.positionTitle,
       ...(usesAreas ? [person.areas] : []),
+      ...(usesCertificates ? [person.certificates] : []),
       person.startDate,
       person.contactEmail,
       person.contactPhone,
@@ -484,6 +488,7 @@ export function storeRecordsSheets(start: StoreRecordsStart, days: readonly Stor
         text("Level", 32),
         text("Position", 20),
         ...(usesAreas ? [text("Areas", 20)] : []),
+        ...(usesCertificates ? [text("Certificates", 30)] : []),
         date("Started"),
         text("Contact email", 30),
         text("Phone", 16),

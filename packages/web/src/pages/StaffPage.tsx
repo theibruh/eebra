@@ -20,6 +20,7 @@ import { partTimeAgreedHoursMatter } from "@eebra/core/store-wage-settings";
 import { classificationLevels } from "@eebra/core/staff-wage-settings";
 import { EMPLOYMENT_TYPE_LABELS } from "../employment-labels";
 import { useOwnerStores } from "../hooks/use-owner-stores";
+import { localToday } from "../dates";
 import { ownerDecidesFor } from "../own-items";
 import { usePageTip } from "../hooks/use-first-tip";
 import { FirstTimeTip } from "../components/FirstTimeTip";
@@ -37,6 +38,7 @@ import {
   type ShiftTemplateView,
   type StaffView,
 } from "../api-client";
+import { StaffCertificatesField, certificatePayload, certificateRowsOf, findCertificateProblem, type CertificateRow } from "../components/CertificateFields";
 import { StaffAreasField } from "../components/AreaFields";
 import { FormField } from "../components/FormField";
 import "../components/store-picker.css";
@@ -228,6 +230,7 @@ export function StaffPage() {
   const [formTarget, setFormTarget] = useState<FormTarget>({ kind: "closed" });
   const [draft, setDraft] = useState<StaffFormDraft>(BLANK_DRAFT);
   const [pickedAreas, setPickedAreas] = useState<string[]>([]);
+  const [certificateRows, setCertificateRows] = useState<CertificateRow[]>([]);
   const [payDraft, setPayDraft] = useState<PayDraft>(() => payDraftFromSaved(null));
   const [formProblem, setFormProblem] = useState("");
   const [saving, setSaving] = useState(false);
@@ -320,6 +323,7 @@ export function StaffPage() {
     setRowProblem("");
     setDraft(BLANK_DRAFT);
     setPickedAreas([]);
+    setCertificateRows([]);
     setPayDraft(payDraftFromSaved(null));
     setFormProblem("");
     setFormTarget({ kind: "adding" });
@@ -330,6 +334,7 @@ export function StaffPage() {
     setRowProblem("");
     setDraft(draftFromStaff(row));
     setPickedAreas(row.areaIds);
+    setCertificateRows(certificateRowsOf(row.certificates));
     setPayDraft(payDraftFromSaved(row));
     setFormProblem("");
     setFormTarget({ kind: "editing", staffId: row.staffId });
@@ -401,14 +406,21 @@ export function StaffPage() {
       setFormProblem(payProblem);
       return;
     }
+    const certificateProblem = findCertificateProblem(certificateRows);
+    if (certificateProblem) {
+      setFormProblem(certificateProblem);
+      return;
+    }
     const savedRow =
       formTarget.kind === "editing" ? (staffRows.find((row) => row.staffId === formTarget.staffId) ?? null) : null;
 
+    const heldNow = certificatePayload(certificateRows, savedRow?.certificates ?? []);
     const openDetails = {
       fullName: cleanName,
       positionTitle: textOrNull(draft.positionTitle),
       maxWeeklyHours: hoursValue,
       areaIds: pickedAreas,
+      ...(heldNow ? { certificates: heldNow } : {}),
       contactEmail: textOrNull(draft.contactEmail),
       contactPhone: textOrNull(draft.contactPhone),
     };
@@ -746,6 +758,7 @@ export function StaffPage() {
                     />
                   </div>
                   <StaffAreasField areas={chosenStore?.areas ?? []} picked={pickedAreas} disabled={saving} onPicked={setPickedAreas} />
+                  <StaffCertificatesField rows={certificateRows} todayIso={localToday()} disabled={saving} onRows={setCertificateRows} />
                   <StaffPayFields
                     storeId={selectedStoreId}
                     draft={payDraft}

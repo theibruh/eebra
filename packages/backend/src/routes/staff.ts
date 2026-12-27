@@ -216,6 +216,7 @@ staffRouter.post("/", async (req, res) => {
     maxWeeklyHours: outcome.fields.maxWeeklyHours ?? null,
     employmentType,
     ...(outcome.fields.areaIds && outcome.fields.areaIds.length > 0 ? { areaIds: outcome.fields.areaIds } : {}),
+    ...(outcome.fields.certificates && outcome.fields.certificates.length > 0 ? { certificates: outcome.fields.certificates } : {}),
     classificationLevel: outcome.fields.classificationLevel ?? null,
     classification,
     startDate,
@@ -318,7 +319,7 @@ staffRouter.patch("/:staffId", async (req, res) => {
 
   // What a person is paid by comes from their own entry, so a manager without admin access can only fix their own name,
   // contact details, position and hour limit. Sending the rest unchanged, as the form does, is fine.
-  const savedAsRead = { ...saved, areaIds: saved.areaIds ?? [], ...staffWageExtrasOf(saved), standingShifts: normalizeStandingShifts(saved.standingShifts) };
+  const savedAsRead = { ...saved, areaIds: saved.areaIds ?? [], certificates: saved.certificates ?? [], ...staffWageExtrasOf(saved), standingShifts: normalizeStandingShifts(saved.standingShifts) };
   const ruling = ownItemRuling(req.auth!, { storeId: storeIdFrom(res), staffId });
   const payChanged = changedFieldLabels(
     savedAsRead,

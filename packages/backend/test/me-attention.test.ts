@@ -1,5 +1,6 @@
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { localMomentIn } from "@eebra/core/kiosk";
 import {
   addDaysTo,
   call,
@@ -202,6 +203,43 @@ describe("attention", () => {
     ...extra,
   });
   const read = () => call("GET", `/attention?today=${today()}`, { token });
+
+  it("says who is clocked in and who is late, only for a store with a tablet, and only certificates that need something", async () => {
+    const store = dynamo.get(`ORG#${org.orgId}`, `STORE#${storeId}`)!;
+    dynamo.put({ ...store, jurisdiction: "NSW" });
+    assert.equal((await read()).body.stores[0].onNow, null);
+    assert.equal((await call("POST", `/stores/${storeId}/kiosks`, { token, body: { label: "Front" } })).status, 201);
+
+    const here = seedStaff(org, storeId, { fullName: "Kim" });
+    const done = seedStaff(org, storeId, { fullName: "Lee" });
+    const day = localMomentIn("Australia/Sydney", Date.now());
+    const record = (who: string, timeId: string, status: string) =>
+      dynamo.put({ PK: `STORE#${storeId}`, SK: `TIME#${day.date}#${who}#${timeId}`, orgId: org.orgId, storeId, staffId: who, date: day.date, timeId, inAt: new Date(Date.now() - 60_000).toISOString(), breaks: [], outAt: null, status });
+    record(here, "01ARZ3NDEKTSV4RRFFQ69G5FT1", "open");
+    dynamo.put({ PK: `STORE#${storeId}`, SK: `OPENTIME#${here}`, timeSK: `TIME#${day.date}#${here}#01ARZ3NDEKTSV4RRFFQ69G5FT1` });
+    record(done, "01ARZ3NDEKTSV4RRFFQ69G5FT2", "closed");
+    const shifts = [staffId, done].map((who) => shiftItem(day.date, { startTime: "00:00", endTime: "24:00" }, who));
+    for (const item of shifts) dynamo.put(item);
+    const late = async () => (await read()).body.stores[0].onNow.late.map((one: { staffId: string }) => one.staffId);
+    assert.deepEqual(await late(), [], "not published, so nobody was told");
+    dynamo.put({ PK: `STORE#${storeId}`, SK: `ROSTER#${mondayOf(day.date)}`, orgId: org.orgId, storeId, weekStart: mondayOf(day.date), status: "published", published: { shifts } });
+    const missing = day.time >= "00:06" ? [staffId] : [];
+    assert.deepEqual(await late(), missing);
+    // Leave approved after the roster went out
+    dynamo.put({
+      PK: `STORE#${storeId}`, SK: `REQUEST#${day.date}#01ARZ3NDEKTSV4RRFFQ69G5FA1`, orgId: org.orgId, storeId, requestId: "01ARZ3NDEKTSV4RRFFQ69G5FA1", staffId, kind: "annualLeave",
+      startDate: day.date, endDate: day.date, note: null, status: "approved", shortNotice: false, createdAt: "x", updatedAt: "x",
+    });
+    assert.deepEqual(await late(), []);
+    dynamo.remove(`STORE#${storeId}`, `REQUEST#${day.date}#01ARZ3NDEKTSV4RRFFQ69G5FA1`);
+
+    const person = `/stores/${storeId}/staff/${here}`;
+    const held = [{ name: "RSA", expiresOn: addDaysTo(today(), 20) }, { name: "First aid", expiresOn: addDaysTo(today(), 200) }, { name: "Other", expiresOn: null }];
+    assert.equal((await call("PATCH", person, { token, body: { certificates: held } })).status, 200);
+    const [shown] = (await read()).body.stores;
+    assert.deepEqual(shown.onNow.in.map((one: { fullName: string; onBreak: boolean }) => [one.fullName, one.onBreak]), [["Kim", false]]);
+    assert.deepEqual(shown.certificates, [{ ...held[0], staffId: here, fullName: "Kim" }]);
+  });
 
   it("counts the time off requests nobody has answered, and how many were short notice", async () => {
     const request = (id: string, start: string, end: string, status: string, shortNotice: boolean) =>
