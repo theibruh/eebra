@@ -530,6 +530,29 @@ flowchart LR
 - A person may clock out mid shift and back in; the second record matches the same rostered shift. Part D must allow several records against one roster shift.
 - Kiosk page (`/kiosk`, `packages/web/src/kiosk`): a teal panel that never changes (logo, Eebra's clock with seconds, date, "Brisbane time", store) beside the task side (under it when upright). Names (search and first letters past 12 people, never who is in or on a break, since customers can see it), PIN pad, the person's day and four fixed slots, a saved screen. Back to the names after 8 seconds (saved) or 20 seconds with no taps. See "Meal and rest breaks, and setting up a kiosk" below.
 
+## The kiosk without a connection: kept taps (27 Dec 2026)
+
+A morning with no internet must not lose anyone. The tablet keeps each tap with its own time and sends it later. A manager confirms every one, because the tablet's clock is the only witness.
+
+```mermaid
+flowchart LR
+  subgraph Tablet[Wall tablet, /kiosk page]
+    Pin[Name and PIN] -->|1 no answer| Keep[What are you doing, WallKeep]
+    Keep -->|2 PIN locked with the kiosk's public key| Queue[(localStorage, held-queue.ts)]
+  end
+  Queue -->|3 when /kiosk/me answers, oldest first| Held[POST /kiosk/held]
+  Held -->|4 one transaction: HELD item and the clock record| Table[(STORE partition)]
+  Held -->|can't be used| Note[Inbox note heldTap]
+  Table -->|5 tabletTime waits| Inbox[Inbox, Times are right]
+```
+
+- **The PIN is never readable on the tablet.** `GET /kiosk/me` gives `sealKey`, the public half of an RSA 2048 pair made for that kiosk. The tablet locks `tapId|staffId|action|at|pin` with it (RSA-OAEP, SHA-256). The private half stays on the `KIOSK#` item and is never returned. Changing the person, action or time of a kept tap breaks the seal.
+- **`POST /kiosk/held`** `{ tapId, staffId, action, at, sealed }` answers 200 `{ received: true }` whatever came of it, so a tablet can't be used to test PINs. 409 means keep it and try later, 400 that it can't be read, 401 that the kiosk is switched off.
+- **Once only.** `HELD#<deviceId>#<tapId>` is written in the same transaction as the change, so sending again after a lost answer does nothing. The same action by the same person within 3 minutes counts as the same tap, which covers a normal tap whose answer never arrived.
+- **What can't be used** (wrong PIN, over 7 days old, ahead of the real time, something later already saved, doesn't fit) becomes a `heldTap` note with who, what and when. At most 100 a day for each tablet.
+- **On the tablet:** taps leave the list only when Eebra says 200. If one person's tap has to wait, their later ones wait too. At most 500 are kept. Names, store and clock offset from last time are kept as well, so with the page files from `kiosk-sw.js` a tablet that restarts with no connection still opens. A tablet without WebCrypto or a seal key says to tell the manager, as before.
+- **Slow PIN guessing:** 20 wrong PINs in 24 hours hold a PIN until a new one is set.
+
 ## Meal and rest breaks, and setting up a kiosk (24 Dec 2026)
 
 ```mermaid
@@ -561,7 +584,7 @@ flowchart LR
 - `/attention` adds `hasKiosk` per store (one small Query for `KIOSK#`, true when any is switched on). The Dashboard offers to set one up for a store that has staff and none; Not now is remembered as the tip `dashboardKiosk`.
 - Time zone: the Kiosk page says which city's time the kiosk will show, and warns before turning on when the tablet is on a different time from the store's state (`tabletTimeWarning`). A store with no state can't be turned on at all.
 - Turning on signs the manager out and replaces the page. If the sign out or saving the key fails, the new kiosk is switched off again. A kiosk the tablet was before is switched off.
-- Keeping going: the service worker keeps the page and its own files (never the API, names or times) so it opens after a power cut; no connection shows a notice and retries every 15 seconds; it looks for a newer Eebra twice an hour while resting and reloads into it (each version at most once in 6 hours); a crash restarts after 10 seconds; Back stays on the kiosk; the sign in page sends a kiosk tablet back to `/kiosk`. A web page can't lock the tablet, so the page explains Guided Access and app pinning.
+- Keeping going: the service worker keeps the page and its own files (never the API, names or times) so it opens after a power cut; no connection shows a notice, keeps taps (section above) and retries every 15 seconds; it looks for a newer Eebra twice an hour while resting and reloads into it (each version at most once in 6 hours); a crash restarts after 10 seconds; Back stays on the kiosk; the sign in page sends a kiosk tablet back to `/kiosk`. A web page can't lock the tablet, so the page explains Guided Access and app pinning.
 
 ### Time left on the kiosk (25 Dec 2026)
 
@@ -830,6 +853,7 @@ One DynamoDB table, keys `PK` and `SK`, plus index `gsi1` on `GSI1PK` and `GSI1S
 | Publish history | `STORE#<storeId>` | `PUBLISH#<weekStart>#<at>` | the publish route, one per publish, never changed |
 | Change agreement | `STORE#<storeId>` | `AGREE#<weekStart>#<publishAt>#<date>#<staffId>` | `POST /my/roster/agreements`, one per change a person agreed to, with `userId`, `email`, `agreedAt` and a copy of the change, never changed |
 | Kiosk device | `STORE#<storeId>` | `KIOSK#<deviceId>` | `/stores/:storeId/kiosks`. `label`, `keyHash` (SHA-256, never returned), `createdByEmail`, `lastSeenAt`, `revokedAt` (never undone), `pinLockout` and `pinLockVersion` (wrong PINs on this kiosk) |
+| Kept tap | `STORE#<storeId>` | `HELD#<deviceId>#<tapId>` | `POST /kiosk/held`. One per tap a tablet kept without a connection, so it is only ever used once |
 | Kiosk PIN | `STORE#<storeId>` | `PIN#<staffId>` | `/stores/:storeId/pins`, `/my/pins` for your own. `pinHash`, `pinSalt`, `pinScheme` (scrypt, never returned), `setAt`, `setByEmail`, `pinLockout`, `pinLockVersion`. Deleted with the person |
 | Xero connection | `STORE#<storeId>` | `XERO#CONNECTION`, `XERO#STATE`, `XERO#LISTS`, `XERO#MATCH` | The sign in (locked with AES 256 GCM, tied to the store), a connect under way (10 minutes, one use), names, ids and pay types read from Xero, and which is which |
 | Xero businesses in use | `XERO#APP` | `BUSINESSES` | Which stores use which Xero business, five at most, moved in the same transaction as a connection |
