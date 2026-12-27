@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { KioskRejection, fetchKioskStatus, type KioskStatus } from "../api-client";
+import { KioskRejection, fetchKioskStatus, isNoAnswer, type KioskStatus } from "../api-client";
 import { useStillShowing } from "./kiosk-hooks";
 
 const PAD_KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
@@ -13,9 +13,13 @@ interface WallPinProps {
   onRefused: () => void;
   onNoConnection: () => void;
   onStatus: (pin: string, status: KioskStatus) => void;
+  // Known to have no connection, or this person has taps waiting that must go first: nothing is asked of Eebra
+  keepNow: boolean;
+  // Missing when this tablet can't keep a tap
+  onKeep?: (pin: string) => void;
 }
 
-export function WallPin({ kioskKey, staffId, displayName, firstProblem, onCancel, onRefused, onNoConnection, onStatus }: WallPinProps) {
+export function WallPin({ kioskKey, staffId, displayName, firstProblem, onCancel, onRefused, onNoConnection, onStatus, keepNow, onKeep }: WallPinProps) {
   const [pin, setPin] = useState("");
   const [problem, setProblem] = useState(firstProblem);
   const [sending, setSending] = useState(false);
@@ -30,6 +34,10 @@ export function WallPin({ kioskKey, staffId, displayName, firstProblem, onCancel
 
   async function submit() {
     if (pin.length < 4 || inFlight.current) return;
+    if (keepNow && onKeep) {
+      onKeep(pin);
+      return;
+    }
     inFlight.current = true;
     setSending(true);
     setProblem("");
@@ -38,6 +46,11 @@ export function WallPin({ kioskKey, staffId, displayName, firstProblem, onCancel
       if (showing.current) onStatus(pin, status);
     } catch (caught) {
       if (!showing.current) return;
+      if (isNoAnswer(caught) && onKeep) {
+        onNoConnection();
+        onKeep(pin);
+        return;
+      }
       inFlight.current = false;
       setPin("");
       setSending(false);

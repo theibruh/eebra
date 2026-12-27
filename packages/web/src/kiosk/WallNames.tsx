@@ -21,7 +21,9 @@ function letterOf(person: Person): string {
 
 // Everyone with a PIN. It never says who is in or on a break: customers can see this screen, and that is
 // nobody's business but the person's and their manager's.
-export function WallNames({ staff, offline, onPick }: { staff: Person[]; offline: boolean; onPick: (person: Person) => void }) {
+// waiting: taps kept on this tablet that Eebra doesn't have yet. keeps: whether this tablet can keep one.
+export function WallNames({ staff, offline, keeps, waiting, onPick }: { staff: Person[]; offline: boolean; keeps: boolean; waiting: number; onPick: (person: Person) => void }) {
+  const waitingWords = waiting === 1 ? "1 tap is waiting to send" : `${waiting} taps are waiting to send`;
   const [search, setSearch] = useState("");
   const [letter, setLetter] = useState("");
   // A half typed search clears itself, so the next person sees every name
@@ -51,7 +53,14 @@ export function WallNames({ staff, offline, onPick }: { staff: Person[]; offline
       </div>
       {offline && (
         <p className="wallNotice wallNotice-amber" role="status">
-          No connection, so nothing can be saved right now. This tablet keeps trying. If you can't wait, tell your manager your time
+          {keeps
+            ? `No connection. You can still tap your name: this tablet keeps the time and sends it when it's back${waiting > 0 ? `. ${waitingWords}` : ""}`
+            : "No connection, so nothing can be saved right now. This tablet keeps trying. If you can't wait, tell your manager your time"}
+        </p>
+      )}
+      {!offline && waiting > 0 && (
+        <p className="wallNotice" role="status">
+          The connection is back. {waitingWords}
         </p>
       )}
       {staff.length > 0 && (

@@ -207,7 +207,7 @@ function countedWords(pay: RecordPay): string {
   const start = pay.startFrom === "rostered" ? "the rostered start" : "the clock in";
   const finish = pay.endFrom === "setFinish" ? "the finish a manager set" : pay.endFrom === "rostered" ? "the rostered finish" : "the clock out";
   const answered = pay.startFrom === "rostered" || pay.endFrom === "rostered" ? ", as a manager answered" : "";
-  const waiting = [pay.undecided.includes("earlyStart") && "the early start", pay.undecided.includes("lateFinish") && "the late finish"].filter(Boolean).join(" or ");
+  const waiting = [pay.undecided.includes("earlyStart") && "the early start", pay.undecided.includes("lateFinish") && "the late finish", pay.undecided.includes("tabletTime") && "the times the tablet kept"].filter(Boolean).join(" or ");
   return `Counted from ${start} to ${finish}${answered}${waiting && `. A manager hasn't answered about ${waiting} yet`}`;
 }
 

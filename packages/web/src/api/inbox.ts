@@ -1,9 +1,9 @@
 import type { StoreTimeZone } from "@eebra/core/kiosk";
 import { callApi } from "./core";
 
-export type InboxNoteKind = "earlyStart" | "lateFinish" | "unrostered" | "missingClockOut" | "noMealBreak" | "personHeld" | "lateMealBreak";
+export type InboxNoteKind = "earlyStart" | "lateFinish" | "unrostered" | "missingClockOut" | "noMealBreak" | "personHeld" | "lateMealBreak" | "tabletTime" | "heldTap";
 
-export type ClockDecisionKind = Exclude<InboxNoteKind, "personHeld" | "lateMealBreak">;
+export type ClockDecisionKind = Exclude<InboxNoteKind, "personHeld" | "lateMealBreak" | "heldTap">;
 
 export type ClockDecisionChoice = "clockIn" | "clockOut" | "rostered" | "approve" | "reject" | "setFinish" | "notGiven" | "declined";
 
@@ -21,6 +21,11 @@ export interface InboxNote {
   timeZone: StoreTimeZone;
   // The clock record it is about, null for a kiosk lockout
   time: { date: string; staffId: string; timeId: string } | null;
+  // The day to look at, for a tap a tablet kept that couldn't be used
+  day?: string | null;
+  // tabletTime only: all the times in words, and the latest of them, sent back with the answer
+  timesWords?: string | null;
+  seenAt?: string | null;
   inAt: string | null;
   outAt: string | null;
   rosteredStartAt: string | null;
@@ -132,4 +137,6 @@ export interface ClockAnswerBody {
   breakEnd?: string;
   // The number of the answer being changed
   replaces?: number;
+  // tabletTime only: the latest time that was on screen, so nobody confirms one that came in since
+  seenAt?: string;
 }

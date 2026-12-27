@@ -1,7 +1,7 @@
 import { Router, type Request, type Response } from "express";
 import { DynamoDBClient, ConditionalCheckFailedException, TransactionCanceledException } from "@aws-sdk/client-dynamodb";
 import { BatchGetCommand, DynamoDBDocumentClient, GetCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
-import {
+import { clockTimesWords, lastTimeOf,
   INBOX_NOTES_PER_STORE,
   MARK_READ_CEILING,
   READ_BY_CEILING,
@@ -15,7 +15,8 @@ import {
   readTimeKey,
   type ClockNoteRecord,
 } from "@eebra/core/clock-inbox";
-import { ANSWER_CEILING, answerNumber } from "@eebra/core/clock-corrections";
+import { ANSWER_CEILING, answerNumber, type ClockTimes } from "@eebra/core/clock-corrections";
+import { heldTapDay } from "@eebra/core/held-taps";
 import { isStaleOpen } from "@eebra/core/clock-times";
 import { localMomentIn } from "@eebra/core/kiosk";
 import { plainHourlyCents, type RosterCostPerson } from "@eebra/core/roster-cost";
@@ -191,15 +192,15 @@ async function lateBreakCents(store: StoreRecord, notes: readonly ClockNoteRecor
   return cents;
 }
 
-// Most waiting clock ins with no shift whose finish is looked up from each store at once
+// Most waiting clock ins with no shift, or with times a tablet kept, whose times is looked up from each store at once
 const FINISH_LOOKUPS_PER_STORE = 40;
 
 // When people waiting for approval finished, by note id: the note was written at clock in, and "Approve these hours?"
 // can't be answered without knowing the hours. Corrections count. One past the ceiling, or that
 // couldn't be read, is left out: the inbox still loads and only says less.
-async function finishesFor(store: StoreRecord, notes: readonly ClockNoteRecord[]): Promise<Map<string, { outAt: string | null; stillIn: boolean }>> {
+async function finishesFor(store: StoreRecord, notes: readonly ClockNoteRecord[]): Promise<Map<string, { outAt: string | null; stillIn: boolean; times: ClockTimes }>> {
   const asking = notes
-    .filter((note) => note.kind === "unrostered" && note.needsDecision && !note.resolvedAt && note.timeSK)
+    .filter((note) => (note.kind === "unrostered" || note.kind === "tabletTime") && note.needsDecision && !note.resolvedAt && note.timeSK)
     .sort((left, right) => right.createdAt.localeCompare(left.createdAt))
     .slice(0, FINISH_LOOKUPS_PER_STORE);
   const found = await Promise.all(
@@ -212,10 +213,10 @@ async function finishesFor(store: StoreRecord, notes: readonly ClockNoteRecord[]
       }
     }),
   );
-  const finishes = new Map<string, { outAt: string | null; stillIn: boolean }>();
+  const finishes = new Map<string, { outAt: string | null; stillIn: boolean; times: ClockTimes }>();
   asking.forEach((note, index) => {
     const entry = found[index];
-    if (entry) finishes.set(note.noteId, { outAt: timesOf(entry).outAt, stillIn: entry.record.status === "open" });
+    if (entry) finishes.set(note.noteId, { outAt: timesOf(entry).outAt, stillIn: entry.record.status === "open", times: timesOf(entry) });
   });
   return finishes;
 }
@@ -228,7 +229,7 @@ function resolvedWords(note: ClockNoteRecord): string {
   return `${words}${note.resolvedChanged ? " (changed)" : ""}${note.correctedAt ? ". The times were corrected since" : ""}`;
 }
 
-function noteView(note: ClockNoteRecord & { stillIn?: boolean }, storeName: string, caller: AuthenticatedContext, extraCents: number | null) {
+function noteView(note: ClockNoteRecord & { stillIn?: boolean; times?: ClockTimes }, storeName: string, caller: AuthenticatedContext, extraCents: number | null) {
   const waiting = note.needsDecision && !note.resolvedAt;
   return {
     // True when this is about the caller's own clock time and only the owner can decide it
@@ -242,6 +243,11 @@ function noteView(note: ClockNoteRecord & { stillIn?: boolean }, storeName: stri
     fullName: note.fullName,
     timeZone: note.timeZone,
     time: timeKeyParts(note.timeSK),
+    // The day to look at on Clock times, for a tap that has no clock record
+    day: note.tapAt ? heldTapDay(note.timeZone, note.tapAt) : null,
+    // Kept by a tablet: every time as it is now, and the latest of them, sent back with the answer
+    timesWords: note.kind === "tabletTime" && note.times ? clockTimesWords(note.timeZone, note.times).replace("no clock out", "still in").replace(", no breaks", "") : null,
+    seenAt: note.kind === "tabletTime" && note.times ? lastTimeOf(note.times) : null,
     inAt: note.inAt,
     outAt: note.outAt,
     rosteredStartAt: note.rosteredStartAt,
@@ -359,7 +365,7 @@ export const clockTimesRouter = Router({ mergeParams: true });
 clockTimesRouter.use(requireStoreAccess);
 
 clockTimesRouter.post("/:date/:staffId/:timeId/decision", async (req, res) => {
-  const body = readBody(req, res, ["kind", "choice", "reason", "finishDate", "finishTime", "replaces", "breakStart", "breakEnd"]);
+  const body = readBody(req, res, ["kind", "choice", "reason", "finishDate", "finishTime", "replaces", "breakStart", "breakEnd", "seenAt"]);
   if (!body) return;
   const timeSK = readTimeKey(readParam(req, "date"), readParam(req, "staffId"), readParam(req, "timeId"), ID_PATTERN);
   if (!timeSK) {
@@ -411,6 +417,11 @@ clockTimesRouter.post("/:date/:staffId/:timeId/decision", async (req, res) => {
   const asked = new Set([...(entry.corrections.length === 0 ? saved.needsDecision : []), ...questionsNow(entry, store, isShiftworker, decidedAt, siblings)]);
   if (entry.record.notWorked || !asked.has(kind)) {
     res.status(409).json({ error: entry.record.notWorked ? "This clock time is marked as not worked" : "This clock time doesn't need that decision" });
+    return;
+  }
+  // More kept taps can arrive while a manager reads: nobody confirms a finish they never saw
+  if (kind === "tabletTime" && body.seenAt !== undefined && body.seenAt !== lastTimeOf(timesOf(entry))) {
+    res.status(409).json({ error: "More times came in from the tablet since you opened this. Check them again" });
     return;
   }
   // The answer that counts now, if any. Changing it has to name it, so two managers never answer over each other.

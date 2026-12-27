@@ -507,8 +507,8 @@ export function ReportsPage() {
                 {exported && besideRangeWords(exported) && <p className="bannerNotice">{besideRangeWords(exported)}</p>}
                 {exported && exported.undecidedRecords > 0 && (
                   <p className="reportsQuiet">
-                    {exported.undecidedRecords === 1 ? "1 early start or late finish is" : `${exported.undecidedRecords} early starts or late finishes are`} in the file
-                    at the real clock times, since no decision was made.
+                    {exported.undecidedRecords === 1 ? "1 clock time is" : `${exported.undecidedRecords} clock times are`} in the file
+                    as the kiosk saved them, since no decision was made.
                   </p>
                 )}
               </section>

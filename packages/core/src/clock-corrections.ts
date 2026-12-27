@@ -73,11 +73,14 @@ export interface SavedClockRecord extends Omit<PayClockRecord, "notWorked" | "ad
   lateFinishMinutes?: number | null;
   // A manager added the whole record: there was never a clock in on a kiosk
   addedBy?: AddedBy | null;
+  // The latest tap on it a tablet kept without a connection. Missing when none was.
+  tabletUntil?: string;
 }
 
 export type InForce<R extends SavedClockRecord, D extends TimeAnswer> = {
   // finishTyped: they never clocked out, so any finish is one a manager gave
-  record: R & { notWorked: boolean; added: boolean; finishTyped: boolean };
+  // tabletTime: some of these times were kept by a tablet, and no manager has typed them since
+  record: R & { notWorked: boolean; added: boolean; finishTyped: boolean; tabletTime: boolean };
   // The latest answer of each kind, when it is still about the times in force
   decisions: D[];
   corrections: TimeCorrection[];
@@ -112,7 +115,7 @@ export function latestAnswers<D extends TimeAnswer>(timeId: string, answers: rea
 
 // Whether an answer still counts for the times in force. An answer about a start or finish that has been corrected
 // since is not carried over to the new one: the question is asked again, and until then the corrected times are paid.
-function stands(answer: TimeAnswer, now: ClockTimes, finish: string | null, original: ClockTimes): boolean {
+function stands(answer: TimeAnswer, now: ClockTimes, finish: string | null, original: ClockTimes, tabletUntil: string | undefined): boolean {
   const about = answer.about ?? original;
   switch (answer.kind) {
     case "earlyStart":
@@ -128,6 +131,9 @@ function stands(answer: TimeAnswer, now: ClockTimes, finish: string | null, orig
       return now.outAt === null;
     case "noMealBreak":
       return sameTimes(about, { ...now, outAt: finish });
+    case "tabletTime":
+      // It covers the kept taps there were. One that came in later is asked about again.
+      return tabletUntil !== undefined && [about.inAt, about.outAt, ...about.breaks.flatMap((piece) => [piece.startAt, piece.endAt])].some((at) => at !== null && Date.parse(at) >= Date.parse(tabletUntil));
   }
 }
 
@@ -144,6 +150,7 @@ export function inForce<R extends SavedClockRecord, D extends TimeAnswer>(saved:
     notWorked: latest !== undefined && latest.after === null,
     added: !!saved.addedBy,
     finishTyped: saved.outAt === null,
+    tabletTime: saved.tabletUntil !== undefined && !latest,
     ...(latest && saved.rostered
       ? {
           earlyStartMinutes: earlyStartMinutes(now.inAt, saved.rostered.startAt),
@@ -154,7 +161,7 @@ export function inForce<R extends SavedClockRecord, D extends TimeAnswer>(saved:
   const answers = latestAnswers(saved.timeId, allAnswers);
   const finishAnswer = answers.get("missingClockOut");
   const finish = now.outAt ?? finishAnswer?.finishAt ?? null;
-  return { record, decisions: [...answers.values()].filter((answer) => stands(answer, now, finish, original)), corrections };
+  return { record, decisions: [...answers.values()].filter((answer) => stands(answer, now, finish, original, saved.tabletUntil)), corrections };
 }
 
 // The finish in force: clocked, corrected, or set by a manager for a missing clock out. Null while none is known.
@@ -358,7 +365,7 @@ export function lateMealBreakOf(
 // finish or missing shift: the manager typed what was worked, and the same goes for the finish of someone who never
 // clocked out. A record not worked raises none at all.
 export function questionsFor(
-  record: PayClockRecord & { finishTyped?: boolean },
+  record: PayClockRecord & { finishTyped?: boolean; tabletTime?: boolean },
   decisions: readonly PayDecision[],
   store: { awardCode: AwardCode | null; windowMinutes: number; isShiftworker: boolean },
   nowMillis: number,
@@ -374,6 +381,7 @@ export function questionsFor(
       ).filter((kind) => kind !== "lateFinish" || !record.finishTyped);
   if (record.outAt === null) kinds.push("missingClockOut");
   if (mealBreakMissing(record, decisions, store.awardCode, store.isShiftworker, nowMillis, siblings)) kinds.push("noMealBreak");
+  if (record.tabletTime) kinds.push("tabletTime");
   return kinds;
 }
 
@@ -545,6 +553,7 @@ const QUESTION_NAMES: Record<DecisionKind, string> = {
   unrostered: "the clock in with no shift",
   missingClockOut: "the missing clock out",
   noMealBreak: "the missing meal break",
+  tabletTime: "the times the tablet kept",
 };
 
 // Everything that happened to one record, oldest first, in plain words: what the kiosk saved (or who added it), every

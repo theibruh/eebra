@@ -187,10 +187,11 @@ export const journeys = {
     await tablet.sees("Start shift");
     await server("/__trouble", { kind: "lost" });
     await tablet.click("~Start shift");
-    await tablet.sees("Tap again to check");
+    await tablet.sees("Waiting to send, Ann N");
     await server("/__trouble", { kind: "none" });
-    await tablet.click("~Start shift");
-    await tablet.sees("already");
+    await tablet.click("Done");
+    await tablet.sees("Ann N");
+    await tablet.seesNot("waiting to send");
 
     step("only one clock in was saved");
     await owner.go("/times");
@@ -207,6 +208,55 @@ export const journeys = {
     await owner.sees("2 shifts");
     await owner.go("/shifts");
     if ((await owner.count("Twice tapped")) !== 1) throw new Error("A double tap made two shifts");
+  },
+
+  // The internet drops at the tablet, which even starts again, and nobody's time is lost
+  "a morning with no internet": async ({ open, server, at, step }) => {
+    const { managerSub, storeId, key } = await server("/__shop", { today: sydneyDay() });
+    const tablet = await open("tablet", TABLET);
+    await tablet.go("/kiosk");
+    await tablet.run(`localStorage.setItem("eebra.kioskKey", ${JSON.stringify(key)})`);
+    await at("08:58");
+    await tablet.go("/kiosk");
+    await tablet.sees("Ann N");
+
+    step("tapping with no connection, twice, with a restart between");
+    await server("/__trouble", { kind: "down" });
+    await typePin(tablet, "Ann");
+    await tablet.sees("No connection right now");
+    await tablet.fits();
+    await tablet.doubleClick("~Start shift");
+    await tablet.sees("Waiting to send, Ann N", "8:58am");
+    await tablet.go("/kiosk");
+    await tablet.sees("No connection", "1 tap is waiting to send");
+    await typePin(tablet, "Ann");
+    await tablet.sees("already kept");
+    await tablet.click("~Meal break");
+    await tablet.sees("Waiting to send, Ann N");
+    if (await tablet.run(`JSON.stringify(localStorage).includes("${PIN}")`)) throw new Error("The PIN can be read on the tablet");
+
+    step("the connection comes back");
+    await server("/__trouble", { kind: "none" });
+    await tablet.go("/kiosk");
+    await tablet.sees("Ann N");
+    await tablet.seesNot("waiting to send");
+    await tablet.click("~Ann");
+    await tablet.sees("Type your PIN");
+    for (const digit of PIN) await tablet.click(digit);
+    await tablet.click("Go");
+    await tablet.sees("End meal break");
+
+    step("a manager checks the time");
+    const manager = await open("manager", DESK);
+    await manager.signIn(managerSub);
+    await manager.go(`/times?store=${storeId}&week=${sydneyDay()}`);
+    await manager.sees("Clocked 8:58am", "Tablet time, to check");
+    await manager.go("/inbox");
+    await manager.click("Times are right");
+    await manager.click("Yes, save");
+    await manager.sees("Nothing waiting for you");
+    await manager.go("/times");
+    await manager.seesNot("Tablet time, to check");
   },
 
   // A shift just for one day, then a change to it with a note

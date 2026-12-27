@@ -8,7 +8,7 @@ import { activityOf } from "@eebra/core/activity";
 import { activityPut, saveTogether } from "../activity-log";
 import { requireStoreAccess, readGatedStore, readGatedStoreId } from "../middleware/store-gate";
 import type { KioskDeviceRecord } from "../middleware/kiosk-guard";
-import { hashKioskSecret, newKioskSecret } from "../kiosk-secrets";
+import { hashKioskSecret, newKioskSecret, newSealKeys } from "../kiosk-secrets";
 import { queryAllPages } from "../query-pages";
 import { ID_PATTERN, readBody, readParam } from "../route-helpers";
 
@@ -87,6 +87,7 @@ kiosksRouter.post("/", async (req, res) => {
     revokedAt: null,
     revokedByUserId: null,
     revokedByEmail: null,
+    ...(await newSealKeys()),
   };
   await saveTogether([
     { Put: { TableName: kioskTableName, Item: record, ConditionExpression: "attribute_not_exists(PK)" } },

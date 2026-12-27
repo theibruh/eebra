@@ -6,6 +6,8 @@ import { formatClockTime } from "@eebra/core/shift-math";
 import { ApiRejection, fetchWhoAmI, forgetWhoAmI, revokeKiosk, type KioskMe } from "../api-client";
 import { clearKioskKey, readKioskKey } from "../kiosk-key";
 import { useSession } from "../session-keeper";
+import { forgetTablet, type KeptTap } from "./held-queue";
+import { KeptList } from "./WallKeep";
 import { BackArrow } from "./WallPin";
 
 interface WallHelpProps {
@@ -13,11 +15,12 @@ interface WallHelpProps {
   zone: StoreTimeZone | null;
   offset: number;
   wakeLockHeld: boolean;
+  kept: readonly KeptTap[];
   onClose: () => void;
   onLeave: () => void;
 }
 
-export function WallHelp({ me, zone, offset, wakeLockHeld, onClose, onLeave }: WallHelpProps) {
+export function WallHelp({ me, zone, offset, wakeLockHeld, kept, onClose, onLeave }: WallHelpProps) {
   const now = Date.now();
   const tabletDiffers = zone !== null && localMomentIn(zone, now).offsetMinutes !== -new Date(now).getTimezoneOffset();
   return (
@@ -38,8 +41,22 @@ export function WallHelp({ me, zone, offset, wakeLockHeld, onClose, onLeave }: W
           different time zone. If the store isn't there, tell the owner.
         </p>
       )}
+      {kept.length > 0 && (
+        <>
+          <h2>Waiting to send</h2>
+          <p>
+            {kept.length === 1 ? "1 tap" : `${kept.length} taps`}, from {[...new Set(kept.map((tap) => tap.displayName))].join(", ")}. The times show in the Inbox once they're sent.
+          </p>
+          {kept.some((tap) => tap.stuck) && (
+            <>
+              <p>These can't be sent. Write them down, then a manager adds them on the Clock times page:</p>
+              <KeptList zone={zone} taps={kept.filter((tap) => tap.stuck)} />
+            </>
+          )}
+        </>
+      )}
       <h2>The time</h2>
-      <p>Times are saved from Eebra's own clock, so changing the tablet's clock does nothing.</p>
+      <p>Times are saved from Eebra's own clock, so changing the tablet's clock does nothing. With no connection the tablet keeps the time itself, sends it later, and a manager checks it in the Inbox.</p>
       <h2>Lock the tablet to this screen</h2>
       <ul>
         <li>iPad: Settings, Accessibility, Guided Access. Turn it on and set a passcode. Open the kiosk, triple click the top or home button and tap Start.</li>
@@ -73,7 +90,8 @@ export function WallHelp({ me, zone, offset, wakeLockHeld, onClose, onLeave }: W
 
 // Leaving needs a manager of this store or the owner of this business to sign in. The key is then
 // forgotten on the tablet and the kiosk switched off, since nothing could use it again.
-export function WallLeave({ me, onClose }: { me: KioskMe; onClose: () => void }) {
+// waiting: taps that would be lost, since a kiosk that is switched off can't send them
+export function WallLeave({ me, waiting, onClose }: { me: KioskMe; waiting: number; onClose: () => void }) {
   const navigate = useNavigate();
   const { recheck } = useSession();
   const [email, setEmail] = useState("");
@@ -84,6 +102,10 @@ export function WallLeave({ me, onClose }: { me: KioskMe; onClose: () => void })
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
     if (busy) return;
+    if (waiting > 0) {
+      setProblem(`${waiting === 1 ? "1 tap is" : `${waiting} taps are`} waiting to send and would be lost. Get the tablet back on the Wi-Fi and they go by themselves`);
+      return;
+    }
     setBusy(true);
     setProblem("");
     // Every way out of here but leaving for good signs the person out again, so nobody's session is left on the wall
@@ -124,6 +146,7 @@ export function WallLeave({ me, onClose }: { me: KioskMe; onClose: () => void })
           return;
         }
       }
+      if (deviceId) forgetTablet(deviceId);
       clearKioskKey();
       // The app still thinks nobody is signed in (kiosk mode began signed out), so without this the next page
       // would bounce to the sign in page while the manager's session sits there for anyone to walk into

@@ -106,6 +106,7 @@ export function flagsOf(record: ClockTimeRecordView, decisions: ClockTimeDecisio
   // Unpaid, but the length says the wrong slot was tapped or the break was never ended
   for (const odd of oddMealBreaks(breaks, Date.now())) flags.push({ text: `${formatDuration(odd.minutes)} meal break, unpaid`, tone: "amber" });
   if (record.status === "noClockOut" || record.forgotten) flags.push({ text: "No clock out", tone: waiting("missingClockOut") || record.forgotten ? "red" : "teal" });
+  if (waiting("tabletTime")) flags.push({ text: "Tablet time, to check", tone: "amber" });
   if (waiting("noMealBreak")) flags.push({ text: "No meal break", tone: "amber" });
   if (record.overstayMinutesNow !== null) flags.push({ text: `${formatDuration(record.overstayMinutesNow)} past their finish`, tone: "red" });
   return flags;

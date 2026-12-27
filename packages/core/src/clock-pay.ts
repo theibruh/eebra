@@ -85,7 +85,7 @@ export interface RecordPay {
   // Where the paid start and finish came from
   startFrom: "clockIn" | "rostered";
   endFrom: "clockOut" | "rostered" | "setFinish" | null;
-  // Early starts or late finishes no manager has decided yet, paid from the real times meanwhile
+  // Early starts, late finishes and times a tablet kept that no manager has decided yet, paid from the saved times meanwhile
   undecided: DecisionKind[];
 }
 
@@ -167,8 +167,9 @@ export function recordPay(record: PayClockRecord, decisions: readonly PayDecisio
   const unpaid = Math.floor(unpaidBreakMillis(record.breaks, realEnd, start, end) / MINUTE);
   const spanMinutes = (end - start) / MINUTE;
   const undecided: DecisionKind[] = [];
-  if (record.rostered && !early && earlyOrLateWaiting(record, "earlyStart")) undecided.push("earlyStart");
-  if (record.rostered && !late && earlyOrLateWaiting(record, "lateFinish")) undecided.push("lateFinish");
+  if (record.rostered && !early && isAsked(record, "earlyStart")) undecided.push("earlyStart");
+  if (record.rostered && !late && isAsked(record, "lateFinish")) undecided.push("lateFinish");
+  if (!mine.has("tabletTime") && isAsked(record, "tabletTime")) undecided.push("tabletTime");
   return {
     status: "paid",
     paidStartAt: new Date(start).toISOString(),
@@ -181,7 +182,7 @@ export function recordPay(record: PayClockRecord, decisions: readonly PayDecisio
   };
 }
 
-function earlyOrLateWaiting(record: PayClockRecord, kind: DecisionKind): boolean {
+function isAsked(record: PayClockRecord, kind: DecisionKind): boolean {
   return record.needsDecision.includes(kind);
 }
 

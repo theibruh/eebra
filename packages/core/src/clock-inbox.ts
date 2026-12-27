@@ -3,7 +3,8 @@ import { WEEKDAY_NAMES, isCalendarDate, isoWeekday } from "./roster-week.ts";
 import { formatClockTime, isClockTime } from "./shift-math.ts";
 import { readReason } from "./staff-requests.ts";
 import type { ClockTimes } from "./clock-corrections.ts";
-import { breakWords, type ClockBreak, type DecisionKind } from "./clock-times.ts";
+import { breakWords, type ClockAction, type ClockBreak, type DecisionKind } from "./clock-times.ts";
+import { TAP_NAMES, heldTapWhyWords, type HeldTapWhy } from "./held-taps.ts";
 
 // The manager's inbox for clock times: notes about early starts, late finishes, clock ins with no shift,
 // forgotten clock outs and people locked out of the kiosk, the decisions a manager makes on them, and the
@@ -13,11 +14,12 @@ import { breakWords, type ClockBreak, type DecisionKind } from "./clock-times.ts
 
 // personHeld: a person locked out of the kiosk for the day after too many wrong PINs (no decision, a new PIN fixes it)
 // lateMealBreak: the meal break came later than the award allows, so extra pay is owed (no decision, only good to know)
-export type NoteKind = DecisionKind | "personHeld" | "lateMealBreak";
+// heldTap: a tap a tablet kept without a connection that couldn't be used, so a manager can add it by hand
+export type NoteKind = DecisionKind | "personHeld" | "lateMealBreak" | "heldTap";
 
 // Notes that only tell a manager something. They never wait for an answer.
 export function asksNothing(kind: NoteKind): kind is Exclude<NoteKind, DecisionKind> {
-  return kind === "personHeld" || kind === "lateMealBreak";
+  return kind === "personHeld" || kind === "lateMealBreak" || kind === "heldTap";
 }
 
 // PK STORE#<storeId>, SK NOTE#<createdAt>#<noteId>. Written once when the thing happened, never reworded.
@@ -64,6 +66,10 @@ export interface ClockNoteRecord {
   minBreakMinutes?: number;
   opensAt?: string;
   notCounted?: { why: "short" | "early"; minutes: number } | null;
+  // heldTap only: what was tapped, when by the tablet's clock, and why it wasn't used
+  tapAction?: ClockAction;
+  tapAt?: string;
+  tapWhy?: HeldTapWhy;
   GSI1PK?: string;
   GSI1SK?: string;
 }
@@ -93,6 +99,8 @@ export const DECISION_CHOICES: Record<DecisionKind, readonly DecisionChoice[]> =
   // It wasn't given (any extra the award pays is owed), or it was offered and they chose not to take it (no extra).
   // "They had one" is not a decision: it is a correction that adds the break.
   noMealBreak: ["notGiven", "declined"],
+  // Right as they are. A wrong one is a correction.
+  tabletTime: ["approve"],
 };
 
 export function isDecisionKind(raw: unknown): raw is DecisionKind {
@@ -116,7 +124,7 @@ export interface ClockDecisionInput {
 export type ClockDecisionReading = { ok: true; input: ClockDecisionInput } | { ok: false; message: string };
 
 export function readClockDecision(body: Record<string, unknown>): ClockDecisionReading {
-  if (!isDecisionKind(body.kind)) return { ok: false, message: "Kind must be earlyStart, lateFinish, unrostered, missingClockOut or noMealBreak" };
+  if (!isDecisionKind(body.kind)) return { ok: false, message: "Kind must be earlyStart, lateFinish, unrostered, missingClockOut, noMealBreak or tabletTime" };
   const kind = body.kind;
   const choices = DECISION_CHOICES[kind];
   if (typeof body.choice !== "string" || !(choices as readonly string[]).includes(body.choice)) {
@@ -202,6 +210,11 @@ export function momentWords(zone: StoreTimeZone, iso: string): string {
 }
 
 // "9:00am to 5:00pm, meal break 12:00pm to 12:30pm". A finish on another day says so.
+// The latest moment in someone's clock times
+export function lastTimeOf(times: ClockTimes): string {
+  return [times.inAt, times.outAt, ...times.breaks.flatMap((piece) => [piece.startAt, piece.endAt])].filter((at): at is string => at !== null).reduce((left, right) => (left > right ? left : right));
+}
+
 export function clockTimesWords(zone: StoreTimeZone, times: ClockTimes): string {
   const day = localMomentIn(zone, Date.parse(times.inAt)).date;
   const finish = times.outAt === null ? "no clock out" : localMomentIn(zone, Date.parse(times.outAt)).date === day ? timeWords(zone, times.outAt) : momentWords(zone, times.outAt);
@@ -242,7 +255,7 @@ function firstName(fullName: string): string {
 
 // What a note says, worked out when read so wording fixes reach old notes too. extraCents: what a late meal break's
 // extra comes to, worked out when read and never saved, or null when it can't be.
-export function noteWords(note: { stillIn?: boolean } & Pick<ClockNoteRecord, "kind" | "fullName" | "timeZone" | "inAt" | "outAt" | "rosteredStartAt" | "rosteredEndAt" | "minutes" | "createdAt" | "extraFromAt" | "extraPercent" | "breakAt" | "minBreakMinutes" | "opensAt" | "notCounted">, extraCents: number | null = null): NoteWords {
+export function noteWords(note: { stillIn?: boolean } & Pick<ClockNoteRecord, "kind" | "fullName" | "timeZone" | "inAt" | "outAt" | "rosteredStartAt" | "rosteredEndAt" | "minutes" | "createdAt" | "extraFromAt" | "extraPercent" | "breakAt" | "minBreakMinutes" | "opensAt" | "notCounted" | "tapAction" | "tapAt" | "tapWhy"> & { times?: ClockTimes }, extraCents: number | null = null): NoteWords {
   const zone = note.timeZone;
   const name = firstName(note.fullName);
   if (note.kind === "earlyStart" && note.inAt && note.rosteredStartAt) {
@@ -331,6 +344,25 @@ export function noteWords(note: { stillIn?: boolean } & Pick<ClockNoteRecord, "k
       choices: [],
     };
   }
+  if (note.kind === "tabletTime" && note.inAt) {
+    return {
+      title: `Check ${name}'s times: the tablet lost its connection`,
+      // times are looked up when read, since more taps can follow this note
+      detail: note.times ? `${dayWords(localMomentIn(zone, Date.parse(note.times.inAt)).date)}: ${clockTimesWords(zone, note.times).replace("no clock out", "still in").replace(", no breaks", "")}` : `Clocked in ${momentWords(zone, note.inAt)}`,
+      question: "Are these times right?",
+      hint: "The tablet kept at least one of these times itself and sent it later. They are paid as shown. If one is wrong, edit it on the Clock times page.",
+      choices: [{ choice: "approve", label: "Times are right" }],
+    };
+  }
+  if (note.kind === "heldTap" && note.tapAction && note.tapAt && note.tapWhy) {
+    return {
+      title: `${name} tapped ${TAP_NAMES[note.tapAction]}, and it isn't on their clock times`,
+      detail: `Tapped ${momentWords(zone, note.tapAt)} while the tablet had no connection. It wasn't used, because ${heldTapWhyWords(note.tapWhy)}`,
+      question: null,
+      hint: `${note.tapWhy === "pin" ? `Someone else may have picked ${name} by mistake. ` : ""}Check what they worked, then add or edit their times on the Clock times page.`,
+      choices: [],
+    };
+  }
   if (note.kind === "personHeld") {
     return {
       title: `${name} was locked out of the kiosk`,
@@ -359,7 +391,7 @@ export function decidedWords(
   if (choice === "clockIn") return `Paid from ${at(note.inAt)}`;
   if (choice === "clockOut") return `Paid to ${at(note.outAt)}`;
   if (choice === "rostered") return note.kind === "lateFinish" ? `Paid to ${at(note.rosteredEndAt)}` : `Paid from ${at(note.rosteredStartAt)}`;
-  if (choice === "approve") return "Approved";
+  if (choice === "approve") return note.kind === "tabletTime" ? "Times are right" : "Approved";
   if (choice === "reject") return "Not approved";
   if (choice === "notGiven") return "Meal break wasn't given";
   if (choice === "declined") return "Meal break offered, they chose not to take it";
