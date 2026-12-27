@@ -7,6 +7,9 @@ import type { AuthenticatedContext, RosterRecord, RosterShiftRecord, ShiftTempla
 import type { AttentionShift, AttentionStaff, AttentionStoreInput, AttentionWeekStatus } from "@eebra/core/attention";
 import { publishedChanges } from "@eebra/core/roster-lifecycle";
 import { addDays, weekStartFor } from "@eebra/core/roster-week";
+import { certificateState } from "@eebra/core/certificates";
+import { onNow } from "@eebra/core/on-now";
+import { storeTimeZone } from "@eebra/core/kiosk";
 import { payChangesAround } from "@eebra/core/pay-changes";
 import { measureShift } from "@eebra/core/shift-math";
 import { classificationForStore, staffWageExtrasOf } from "@eebra/core/staff-wage-settings";
@@ -42,10 +45,11 @@ async function queryAll<Item>(input: QueryCommandInput): Promise<Item[]> {
 // next. Cover needs the day before this week; the roster rule warnings need the same history the roster page reads.
 async function loadStore(store: StoreRecord, today: string, withSetup: boolean, caller: AuthenticatedContext): Promise<AttentionStoreInput> {
   const weekStartDay = store.weekStartDay ?? DEFAULT_WEEK_START_DAY;
+  const storeDay = storeNow(store).date;
   const thisWeekStart = weekStartFor(today, weekStartDay);
   const storePartition = `STORE#${store.storeId}`;
 
-  const [staffItems, rosterItems, requestItems, availabilityItems, setupFound, waitingClockNotes, kiosks, templates, openRecords, offers] = await Promise.all([
+  const [staffItems, rosterItems, requestItems, availabilityItems, setupFound, waitingClockNotes, kiosks, templates, openRecords, offers, clockedToday] = await Promise.all([
     queryAll<StaffRecord>({
       TableName: attentionTableName,
       KeyConditionExpression: "PK = :storePartition AND begins_with(SK, :staffPrefix)",
@@ -104,7 +108,14 @@ async function loadStore(store: StoreRecord, today: string, withSetup: boolean, 
     }),
     // Who is clocked in now, to spot a clock out forgotten for 16 hours
     readPointedRecords(store.storeId),
-    readOffersFrom(store.storeId, storeNow(store).date),
+    readOffersFrom(store.storeId, storeDay),
+    // Who has clocked in at all today, finished or not
+    queryAll<{ staffId: string }>({
+      TableName: attentionTableName,
+      KeyConditionExpression: "PK = :storePartition AND begins_with(SK, :todayPrefix)",
+      ExpressionAttributeValues: { ":storePartition": storePartition, ":todayPrefix": `TIME#${storeDay}#` },
+      ProjectionExpression: "staffId",
+    }),
   ]);
   // A forgotten clock out gets its note when the inbox, or the person's next kiosk tap, closes it. Until then it is
   // counted here, so the Dashboard says so the first time a manager looks. One with its note already isn't counted twice.
@@ -160,6 +171,22 @@ async function loadStore(store: StoreRecord, today: string, withSetup: boolean, 
       breaks: item.breaks,
       ...(item.absence ? { absent: true } : {}),
     }));
+
+  const hasKiosk = kiosks.some((kiosk) => !kiosk.revokedAt);
+  const zone = storeTimeZone(store);
+  const todaysHeader = rosterItems.find((item): item is RosterRecord => item.SK === `ROSTER#${weekStartFor(storeDay, weekStartDay)}`);
+  const here =
+    hasKiosk && zone
+      ? onNow({
+          timeZone: zone,
+          nowMillis: Date.now(),
+          staff: staffItems,
+          open: openRecords,
+          clockedToday: new Set(clockedToday.map((item) => item.staffId)),
+          draft: shiftRecords.filter((item) => item.date === storeDay),
+          published: todaysHeader?.published ? todaysHeader.published.shifts.filter((shift) => shift.date === storeDay) : null,
+        })
+      : null;
 
   // This week and next week's status, and how many changes staff can't see yet. A week never started has no header.
   const weeks: AttentionWeekStatus[] = [];
@@ -227,7 +254,14 @@ async function loadStore(store: StoreRecord, today: string, withSetup: boolean, 
         // Someone deleted since can't be given it, and the caller can't give it to themselves
         offer.asks.some((ask) => staffItems.some((member) => member.staffId === ask.staffId) && callerDecides({ staffId: ask.staffId })),
     ).length,
-    hasKiosk: kiosks.some((kiosk) => !kiosk.revokedAt),
+    hasKiosk,
+    onNow: here,
+    // Only the ones that need something, so nothing else about a person is sent. A day early, since the browser's date decides.
+    certificates: staffItems.flatMap((member) =>
+      (member.certificates ?? [])
+        .filter((one) => certificateState(one, addDays(today, 1)) !== "fine")
+        .map((one) => ({ ...one, staffId: member.staffId, fullName: member.fullName })),
+    ),
   };
 }
 

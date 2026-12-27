@@ -30,6 +30,7 @@ export function toStaffView(record: StaffRecord, store: Pick<StoreRecord, "award
     employmentType: record.employmentType ?? null,
     // One taken off the store's list since stops counting
     areaIds: liveAreaIds(record.areaIds, store.areas),
+    certificates: record.certificates ?? [],
     standingShifts: normalizeStandingShifts(record.standingShifts),
     classificationLevel: record.classificationLevel,
     classification: classificationForStore(record.classification, store.awardCode ?? null),

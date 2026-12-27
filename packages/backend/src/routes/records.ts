@@ -176,6 +176,7 @@ recordsRouter.get("/", async (req, res) => {
       contactPhone: member.contactPhone,
       positionTitle: member.positionTitle,
       areas: store.areas?.filter((area) => member.areaIds?.includes(area.areaId)).map((area) => area.name).join(", ") || null,
+      certificates: member.certificates?.map((one) => (one.expiresOn ? `${one.name} (to ${one.expiresOn})` : one.name)).join(", ") || null,
       employmentType: member.employmentType ?? null,
       startDate: member.startDate ?? null,
       level: staffLevelWords(member, awardCode),
