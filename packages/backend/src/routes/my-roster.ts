@@ -2,6 +2,7 @@ import { Router } from "express";
 import { ConditionalCheckFailedException, DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { BatchGetCommand, DynamoDBDocumentClient, GetCommand, PutCommand } from "@aws-sdk/lib-dynamodb";
 import { areaNameOf } from "@eebra/core/job-areas";
+import { storeTimeZone } from "@eebra/core/kiosk";
 import type { AuthenticatedContext, PublishedShift, PublishHistoryRecord, RosterRecord, RosterShiftRecord, StaffLink, StaffRecord, StoreRecord } from "@eebra/core/types";
 import { measureShift } from "@eebra/core/shift-math";
 import { isCalendarDate, isWithinWeek } from "@eebra/core/roster-week";
@@ -166,7 +167,7 @@ async function readMyStore(auth: AuthenticatedContext, link: StaffLink, today: s
     }),
   ]);
 
-  const placeView = { storeId: store.storeId, storeName: store.name, staffId: person.staffId, fullName: person.fullName, weekStartDay, weekStarts };
+  const placeView = { storeId: store.storeId, storeName: store.name, staffId: person.staffId, fullName: person.fullName, timeZone: storeTimeZone(store), weekStartDay, weekStarts };
   const weeks: { storeId: string; weekStart: string; status: string; publishedAt: string; shifts: (ReturnType<typeof toMyShift> & { away?: true })[] }[] = [];
   const changes = [];
 

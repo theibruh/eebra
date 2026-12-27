@@ -1,4 +1,5 @@
 import type { JobArea } from "@eebra/core/job-areas";
+import type { WageTarget } from "@eebra/core/wage-target";
 import type { StorePolicies } from "@eebra/core/store-policies";
 import type { KioskSettings } from "@eebra/core/clock-times";
 import type { OpeningHours } from "@eebra/core/types";
@@ -23,7 +24,7 @@ export interface StoreAreaDraft {
 
 // The award, state and holiday region ride along on create and edit
 export type StoreChanges = Partial<StoreDetails> &
-  StoreWageSettingsPatch & { policies?: Partial<StorePolicies>; kioskSettings?: Partial<KioskSettings>; areas?: StoreAreaDraft[]; areaIdsSeen?: string[] };
+  StoreWageSettingsPatch & { policies?: Partial<StorePolicies>; kioskSettings?: Partial<KioskSettings>; areas?: StoreAreaDraft[]; wageTarget?: WageTarget | null; areaIdsSeen?: string[] };
 
 // Older stores come back with a null award and state
 export interface StoreView extends StoreDetails, StoreWageSettings {
@@ -34,6 +35,8 @@ export interface StoreView extends StoreDetails, StoreWageSettings {
   kioskSettings?: KioskSettings;
   // Where in the store people work. Empty when the store doesn't use areas.
   areas: JobArea[];
+  // Null when the store has none. Older API answers leave it out.
+  wageTarget?: WageTarget | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -44,7 +47,7 @@ export async function fetchStores(): Promise<StoreView[]> {
 }
 
 export function createStore(
-  draft: StoreDetails & StoreWageSettingsPatch & { policies?: Partial<StorePolicies>; kioskSettings?: Partial<KioskSettings>; areas?: StoreAreaDraft[] },
+  draft: StoreDetails & StoreWageSettingsPatch & { policies?: Partial<StorePolicies>; kioskSettings?: Partial<KioskSettings>; areas?: StoreAreaDraft[]; wageTarget?: WageTarget | null },
 ): Promise<StoreView> {
   return callApi<StoreView>("/stores", "POST", draft);
 }

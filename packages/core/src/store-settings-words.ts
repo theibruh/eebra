@@ -2,6 +2,7 @@ import { KIOSK_SETTING_KEYS, KIOSK_SETTING_LIMITS, kioskSettingsOf } from "./clo
 import { WEEKDAY_NAMES } from "./roster-week.ts";
 import { formatClockTime } from "./shift-math.ts";
 import { POLICY_KEYS, POLICY_LABELS, storePoliciesOf } from "./store-policies.ts";
+import { wageTargetWords } from "./wage-target.ts";
 import { HOSPITALITY_BUSINESS_LABELS, SPAN_EXCEPTION_LABELS, holidayRegionChoices } from "./store-wage-settings.ts";
 import { WEEKDAY_KEYS, type StoreRecord } from "./types.ts";
 
@@ -12,7 +13,7 @@ export interface SettingWords {
 
 type SavedSettings = Pick<
   StoreRecord,
-  "weekStartDay" | "openingHours" | "awardCode" | "jurisdiction" | "holidayRegion" | "spanException" | "inBrokenHill" | "hospitalityBusiness" | "policies" | "kioskSettings" | "areas"
+  "weekStartDay" | "openingHours" | "awardCode" | "jurisdiction" | "holidayRegion" | "spanException" | "inBrokenHill" | "hospitalityBusiness" | "policies" | "kioskSettings" | "areas" | "wageTarget"
 >;
 
 // A store's settings in words, one line each, for the owner's records download. The award and the state have their own
@@ -36,6 +37,7 @@ export function storeSettingWords(store: SavedSettings): SettingWords[] {
       : "Not set",
   });
   if (store.areas && store.areas.length > 0) lines.push({ label: "Areas", value: store.areas.map((area) => area.name).join(", ") });
+  if (store.wageTarget) lines.push({ label: "Weekly wage target", value: wageTargetWords(store.wageTarget) });
   const policies = storePoliciesOf(store);
   for (const key of POLICY_KEYS) lines.push({ label: POLICY_LABELS[key], value: `${policies[key]} ${policies[key] === 1 ? "day" : "days"}` });
   const kiosk = kioskSettingsOf(store);

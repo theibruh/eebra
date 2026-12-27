@@ -530,6 +530,13 @@ flowchart LR
 - A person may clock out mid shift and back in; the second record matches the same rostered shift. Part D must allow several records against one roster shift.
 - Kiosk page (`/kiosk`, `packages/web/src/kiosk`): a teal panel that never changes (logo, Eebra's clock with seconds, date, "Brisbane time", store) beside the task side (under it when upright). Names (search and first letters past 12 people, never who is in or on a break, since customers can see it), PIN pad, the person's day and four fixed slots, a saved screen. Back to the names after 8 seconds (saved) or 20 seconds with no taps. See "Meal and rest breaks, and setting up a kiosk" below.
 
+## Small extras (27 Dec 2026)
+
+- **Weekly wage target:** a store's optional `wageTarget`, `{ kind: "budget", dollars }` or `{ kind: "sales", dollars, percent | null }`, set by the owner on store POST and PATCH (null takes it off) and returned to managers. `checkWageTarget` in `@eebra/core/wage-target` compares it with the week's estimated cost, before super, in the browser. It never blocks anything. One figure per store, the same every week.
+- **Shifts in a phone's calendar:** My shifts makes an `.ics` file in the browser (`@eebra/core/calendar-file`) from the published shifts still to come. No public link and no route. Times are exact moments in the store's time zone (`GET /my/roster` places carry `timeZone`). A shift keeps the same id, so calendars that support it update it when it is added again.
+- **A manager back to staff:** `POST /managers/:userId/make-staff` `{}` (owner only, 204). Same login, links and password; stores and admin access go; the staff sign in count goes up in the same transaction. 409 for someone on no Staff list (`worksShifts` on the manager view says so first).
+- **Dashboard:** three or more of the same roster rule in one week are one line that opens (`groupAttention` in `@eebra/core/attention`). The count at the top still counts each one.
+
 ## The kiosk without a connection: kept taps (27 Dec 2026)
 
 A morning with no internet must not lose anyone. The tablet keeps each tap with its own time and sends it later. A manager confirms every one, because the tablet's clock is the only witness.

@@ -462,6 +462,10 @@
   color: var(--text-secondary);
 }
 
+.rosterCostCardTarget { font-size: 13px; font-weight: 500; color: var(--success); }
+.rosterCostCardTarget.rosterCostCardOver { color: #8a4b00; }
+.rosterCostCardTarget.rosterCostCardPartly { color: var(--text-secondary); }
+
 .rosterCostCardTotal {
   font-size: 22px;
   font-weight: 600;

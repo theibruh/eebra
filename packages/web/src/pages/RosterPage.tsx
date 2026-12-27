@@ -1,3 +1,4 @@
+import { checkWageTarget } from "@eebra/core/wage-target";
 import { ownerDecidesFor } from "../own-items";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -1212,12 +1213,19 @@ export function RosterPage() {
         (sum, person) => sum + (person.status === "costed" ? (person.result.guaranteedHoursShortfall?.cents ?? 0) : 0),
         0,
       );
+      const target = chosenStore.wageTarget ? checkWageTarget(chosenStore.wageTarget, rosterCost.weekCents) : null;
       bandAside = (
         <>
           <div className="rosterCostCard">
             <p className="rosterCostCardLabel">Estimated wage cost</p>
             <p className="rosterCostCardTotal">{formatCents(rosterCost.weekCents)}</p>
             <p className="rosterCostCardSuper">Plus super {formatCents(rosterCost.superCents)}</p>
+            {target && (
+              <p className={`rosterCostCardTarget${target.over ? " rosterCostCardOver" : notCosted.length > 0 ? " rosterCostCardPartly" : ""}`}>
+                {target.words}
+                {notCosted.length > 0 && `, not counting ${notCosted.length === 1 ? "1 person" : `${notCosted.length} people`} who can't be costed`}
+              </p>
+            )}
             {unrosteredCents > 0 && (
               <p className="rosterCostCardSuper">Includes {formatCents(unrosteredCents)} for guaranteed hours not on the roster</p>
             )}

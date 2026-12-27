@@ -291,6 +291,7 @@ const STORE_FIELD_LABELS: Record<string, string> = {
   policies: "notice rules",
   kioskSettings: "kiosk settings",
   areas: "areas",
+  wageTarget: "weekly wage target",
 };
 
 function sameValue(left: unknown, right: unknown): boolean {
@@ -719,6 +720,16 @@ export const activityOf = {
   },
   managerRemoved(manager: { userId: string; email: string }): ActivityEvent {
     return { kind: "managers", action: "manager.remove", what: "removed {who} as a manager", about: { userId: manager.userId, name: manager.email } };
+  },
+  managerMadeStaff(manager: { userId: string; email: string }, storeNames: readonly string[]): ActivityEvent {
+    return {
+      kind: "managers",
+      action: "manager.demote",
+      what: "changed {who} from a manager to staff",
+      about: { userId: manager.userId, name: manager.email },
+      before: `Manager of: ${listWords(storeNames)}`,
+      after: "Staff only",
+    };
   },
   adminAccessChanged(manager: { userId: string; email: string }, given: boolean): ActivityEvent {
     return {

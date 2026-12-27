@@ -35,6 +35,8 @@ import {
 import type { JobArea } from "@eebra/core/job-areas";
 import { WEEKDAY_NAMES } from "@eebra/core/roster-week";
 import { StoreAreasFields, areaPayload, areaRowsOf, findAreaProblem, type AreaRow } from "../components/AreaFields";
+import { StoreTargetFields, findTargetProblem, sameTarget, targetDraftFromSaved, targetFromDraft, type TargetDraft } from "../components/StoreTargetFields";
+import { wageTargetWords } from "@eebra/core/wage-target";
 import { DEFAULT_STORE_POLICIES } from "@eebra/core/store-policies";
 import { DEFAULT_KIOSK_SETTINGS } from "@eebra/core/clock-times";
 import {
@@ -131,6 +133,7 @@ export function StoresPage() {
   const [hoursProblem, setHoursProblem] = useState<HoursProblem | null>(null);
   const [wageDraft, setWageDraft] = useState<WageDraft>(() => wageDraftFromSaved(null));
   const [policyDraft, setPolicyDraft] = useState<PolicyDraft>(() => policyDraftFromSaved(DEFAULT_STORE_POLICIES));
+  const [targetDraft, setTargetDraft] = useState<TargetDraft>(() => targetDraftFromSaved(null));
   const [kioskDraft, setKioskDraft] = useState<KioskSettingsDraft>(() => kioskDraftFromSaved(DEFAULT_KIOSK_SETTINGS));
   const [areaRows, setAreaRows] = useState<AreaRow[]>([]);
   // The store's areas as this form was opened from
@@ -192,6 +195,7 @@ export function StoresPage() {
     setHoursDraft(draftFromSaved(null, true));
     setWageDraft(wageDraftFromSaved(null));
     setPolicyDraft(policyDraftFromSaved(DEFAULT_STORE_POLICIES));
+    setTargetDraft(targetDraftFromSaved(null));
     setAreaRows([]);
     setAreasSeen([]);
     setKioskDraft(kioskDraftFromSaved(DEFAULT_KIOSK_SETTINGS));
@@ -216,6 +220,7 @@ export function StoresPage() {
     openAtHours.current = startWithHours;
     setWageDraft(wageDraftFromSaved(row));
     setPolicyDraft(policyDraftFromSaved(row.policies));
+    setTargetDraft(targetDraftFromSaved(row.wageTarget));
     setAreaRows(areaRowsOf(row.areas));
     setAreasSeen(row.areas);
     setKioskDraft(kioskDraftFromSaved(row.kioskSettings ?? DEFAULT_KIOSK_SETTINGS));
@@ -248,6 +253,12 @@ export function StoresPage() {
       setFormProblem(foundAreaProblem);
       return;
     }
+    const foundTargetProblem = findTargetProblem(targetDraft);
+    if (foundTargetProblem) {
+      setMoreOpen(true);
+      setFormProblem(foundTargetProblem);
+      return;
+    }
     const foundPolicyProblem = findPolicyProblem(policyDraft);
     if (foundPolicyProblem) {
       setMoreOpen(true);
@@ -277,7 +288,10 @@ export function StoresPage() {
         : DEFAULT_KIOSK_SETTINGS;
     const kioskChanges = kioskSettingsPayload(kioskDraft, savedKioskSettings);
     const areaChanges = areaPayload(areaRows, areasSeen);
+    const savedTarget = formTarget.kind === "editing" ? (storeRows.find((row) => row.storeId === formTarget.storeId)?.wageTarget ?? null) : null;
+    const target = targetFromDraft(targetDraft);
     const details = {
+      ...(sameTarget(target, savedTarget) ? {} : { wageTarget: target }),
       ...(areaChanges ? { areas: areaChanges, ...(formTarget.kind === "editing" ? { areaIdsSeen: areasSeen.map((area) => area.areaId) } : {}) } : {}),
       ...(policyChanges ? { policies: policyChanges } : {}),
       ...(kioskChanges ? { kioskSettings: kioskChanges } : {}),
@@ -288,7 +302,7 @@ export function StoresPage() {
       ...wagePayload(wageDraft),
     };
 
-    const target = formTarget;
+    const editedForm = formTarget;
     setSaving(true);
     setHoursProblem(null);
     setFormProblem("");
@@ -303,9 +317,9 @@ export function StoresPage() {
         setStoreRows((current) => sortByName([...current, made]));
         setAddedStore(made);
       }
-      if (formOnScreen.current === target) closeForm();
+      if (formOnScreen.current === editedForm) closeForm();
     } catch (caught) {
-      if (formOnScreen.current === target) setFormProblem(describeFailure(caught));
+      if (formOnScreen.current === editedForm) setFormProblem(describeFailure(caught));
       else setRowProblem(`Your changes to ${cleanName} weren't saved. ${describeFailure(caught)}`);
     } finally {
       setSaving(false);
@@ -587,11 +601,12 @@ export function StoresPage() {
                 open={moreOpen}
                 onToggle={(event) => setMoreOpen(event.currentTarget.open)}
               >
-                <summary>Notice and kiosk settings</summary>
+                <summary>Wage target, notice and kiosk settings</summary>
                 <div className="storeMoreBody">
                   {formTarget.kind === "adding" && (
                     <p className="fieldHint">These suit most stores. You can change them any time.</p>
                   )}
+                  <StoreTargetFields draft={targetDraft} disabled={saving} onChange={setTargetDraft} />
                   <StorePolicyFields draft={policyDraft} disabled={saving} onChange={setPolicyDraft} />
                   <KioskSettingsFields draft={kioskDraft} disabled={saving} onChange={setKioskDraft} />
                 </div>
@@ -665,6 +680,7 @@ export function StoresPage() {
             <DetailLine label="Opening hours">{renderHours(openRow)}</DetailLine>
             <DetailLine label="Award">{renderAward(openRow)}</DetailLine>
             {openRow.areas.length > 0 && <DetailLine label="Areas">{openRow.areas.map((area) => area.name).join(", ")}</DetailLine>}
+            {openRow.wageTarget && <DetailLine label="Weekly wage target">{wageTargetWords(openRow.wageTarget)}</DetailLine>}
             <DetailLine label="Address">{openRow.address ?? <span className="storeMutedCell">No address</span>}</DetailLine>
             <DetailLine label="Week starts">{weekDayLabel(openRow.weekStartDay)}</DetailLine>
             <DetailLine label="Notice staff give">
@@ -704,6 +720,7 @@ export function StoresPage() {
                   <td className="storeNameCell">
                     {row.name}
                     {row.areas.length > 0 && <div className="storeAreasUnder">{row.areas.map((area) => area.name).join(", ")}</div>}
+                    {row.wageTarget && <div className="storeAreasUnder">{wageTargetWords(row.wageTarget)}</div>}
                   </td>
                   <td className="storeHoursCell">
                     {renderHours(row)}
