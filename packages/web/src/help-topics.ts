@@ -377,6 +377,14 @@ export const HELP_GROUPS: HelpGroup[] = [
         also: "permission role admin",
       },
       {
+        id: "wage-target",
+        question: "Can I set a weekly wage budget?",
+        answer: ["Yes. On the Stores page, edit the store, open Wage target, notice and kiosk settings, and pick a wage budget or your expected sales.", "The Roster then shows how far each week's estimated cost is under or over, before super. With expected sales it shows wages as a share of them.", "It's only a guide. It never stops anyone being rostered, and managers can see it but not change it."],
+        link: { to: "/stores", label: "Open Stores" },
+        also: "budget sales percent labour cost target",
+        roles: ["owner"],
+      },
+      {
         id: "manager-to-staff",
         question: "How do I turn a manager back into staff?",
         answer: ["On their card on the Managers page, press Make staff again. They keep the same sign in, shifts and clock times, and stop seeing the manager pages straight away.", "The button only shows for someone on a Staff list. For anyone else, add them on the Staff page first, or press Remove.", "Remove is different: it deletes their sign in, so they can't see their own shifts either."],

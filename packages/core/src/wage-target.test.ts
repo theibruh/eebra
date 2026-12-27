@@ -12,7 +12,7 @@ it("says how far a week is under or over a budget", () => {
 
 it("says what share of the expected sales a week is", () => {
   assert.deepEqual(checkWageTarget({ kind: "sales", dollars: 10_000, percent: null }, 312_045), { words: "31.2% of $10,000 expected sales", over: false });
-  assert.deepEqual(checkWageTarget({ kind: "sales", dollars: 10_000, percent: 30 }, 312_045), { words: "31.2% of $10,000 expected sales. $120 over your 30%", over: true });
+  assert.deepEqual(checkWageTarget({ kind: "sales", dollars: 10_000, percent: 30 }, 312_045), { words: "31.2% of $10,000 expected sales. $120 over your 30% goal", over: true });
 });
 
 it("reads only a target that makes sense", () => {

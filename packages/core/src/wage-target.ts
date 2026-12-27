@@ -53,5 +53,5 @@ export function checkWageTarget(target: WageTarget, weekCents: number): WageTarg
   }
   const share = weekCents / target.dollars;
   const shareWords = `${share.toFixed(1)}% of ${dollars(target.dollars)} expected sales`;
-  return { words: target.percent === null ? shareWords : `${shareWords}. ${gapWords} ${over ? "over" : "under"} your ${target.percent}%`, over };
+  return { words: target.percent === null ? shareWords : `${shareWords}. ${gapWords} ${over ? "over" : "under"} your ${target.percent}% goal`, over };
 }

@@ -75,6 +75,7 @@ const controls = {
     const weekPath = `/stores/${storeId}/rosters/${backend.mondayOf(today)}`;
     await ask("PUT", `${weekPath}/shifts/${today}/${staffId}`, { templateId });
     const { key } = await ask("POST", `/stores/${storeId}/kiosks`, { label: "Front counter" });
+    const ann = backend.seedStaffLogin(org, { storeId, staffId }, "ann");
     return {
       storeId,
       otherStoreId: other.storeId,
@@ -82,7 +83,8 @@ const controls = {
       key,
       sub: org.owner.sub,
       managerSub: backend.seedManager(org, [storeId], "manager").sub,
-      staffSub: backend.seedStaffLogin(org, { storeId, staffId }, "ann").sub,
+      staffSub: ann.sub,
+      staffEmail: ann.email,
       // A second person who can sign in, on no roster yet
       benSub: backend.seedStaffLogin(org, { storeId, staffId: (await ask("POST", `/stores/${storeId}/staff`, { fullName: "Ben Okoro", dateOfBirth: "1992-06-07", employmentType: "casual", classification: { awardCode: "MA000119", levelId: "L2" } })).staffId }, "ben").sub,
     };

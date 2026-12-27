@@ -480,8 +480,6 @@ export function MyShiftsPage() {
             </section>
           )}
 
-          <AddToCalendar places={places} weeks={roster?.weeks ?? []} today={today} />
-
           {places.map((place) => {
             const currentWeek = place.weekStarts[MY_ROSTER_WEEKS_BACK] ?? place.weekStarts[0]!;
             const ahead = place.weekStarts.filter((weekStart) => weekStart >= currentWeek);
@@ -523,6 +521,8 @@ export function MyShiftsPage() {
               </section>
             );
           })}
+
+          <AddToCalendar places={places} weeks={roster?.weeks ?? []} today={today} />
 
           </div>
           <div className="myShiftsColumn">

@@ -46,7 +46,7 @@ export function StoreTargetFields({ draft, disabled, onChange }: { draft: Target
           <label className="fieldLabel" htmlFor="targetKind">
             Compare with
           </label>
-          <select id="targetKind" className="textField" value={draft.kind} onChange={(event) => onChange({ ...draft, kind: event.target.value as TargetDraft["kind"] })}>
+          <select id="targetKind" className="textField pickerSelect" value={draft.kind} onChange={(event) => onChange({ ...draft, kind: event.target.value as TargetDraft["kind"] })}>
             <option value="none">Nothing</option>
             <option value="budget">A wage budget</option>
             <option value="sales">Expected sales</option>

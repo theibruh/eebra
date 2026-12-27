@@ -210,6 +210,43 @@ export const journeys = {
     if ((await owner.count("Twice tapped")) !== 1) throw new Error("A double tap made two shifts");
   },
 
+  // The owner sets a budget, sees it on the roster, and a manager who also works shifts goes back to being staff
+  "a wage budget, and a manager back to staff": async ({ open, server, step }) => {
+    const today = sydneyDay();
+    const { sub, storeId, staffSub, staffEmail } = await server("/__shop", { today });
+    const owner = await open("owner", DESK);
+    await owner.signIn(sub);
+
+    step("setting a budget and seeing it on the roster");
+    await owner.go(`/stores?store=${storeId}`);
+    await owner.click("Edit", { css: "tr", has: "Harbour Bistro" });
+    await owner.click("Wage target, notice and kiosk settings");
+    await owner.choose("Compare with", "A wage budget");
+    await owner.fill("Wage budget for a week ($)", "$1");
+    await owner.click("Save changes");
+    await owner.sees("Wages up to $1 a week");
+    await owner.go(`/roster?store=${storeId}&week=${today}`);
+    await owner.sees("over your $1 budget");
+
+    step("making someone a manager, then staff again");
+    await owner.go("/managers");
+    await owner.click("Invite a manager");
+    await owner.fill("Email", staffEmail);
+    await owner.tick("Harbour Bistro");
+    await owner.click("~Send invite");
+    await owner.sees("Make staff again");
+    const ann = await open("Ann", PHONE);
+    await ann.signIn(staffSub);
+    await ann.go("/staff");
+    await ann.sees("Ann Nguyen");
+    await owner.click("Make staff again");
+    await owner.click("Yes, make them staff");
+    await owner.sees("is staff again");
+    await ann.go("/my");
+    await ann.sees("At Harbour Bistro");
+    await ann.fits();
+  },
+
   // The internet drops at the tablet, which even starts again, and nobody's time is lost
   "a morning with no internet": async ({ open, server, at, step }) => {
     const { managerSub, storeId, key } = await server("/__shop", { today: sydneyDay() });

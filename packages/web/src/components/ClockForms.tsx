@@ -185,7 +185,7 @@ export function ClockTimesForm(props: ClockTimesFormProps) {
                 <label className="fieldLabel" htmlFor={`${fieldId}-kind-${index}`}>
                   Break {index + 1}
                 </label>
-                <select id={`${fieldId}-kind-${index}`} className="textField" value={piece.kind} onChange={(event) => changeBreak(index, { kind: event.target.value as BreakKind })}>
+                <select id={`${fieldId}-kind-${index}`} className="textField pickerSelect" value={piece.kind} onChange={(event) => changeBreak(index, { kind: event.target.value as BreakKind })}>
                   <option value="meal">Meal break, unpaid</option>
                   <option value="rest">Rest break, paid</option>
                 </select>

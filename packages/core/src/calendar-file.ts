@@ -60,7 +60,7 @@ export function calendarFile(shifts: readonly CalendarShift[], nowMillis: number
     lines.push(
       "BEGIN:VEVENT",
       // The same shift added again later updates the one already there, in calendars that support it
-      `UID:${shift.date}-${shift.staffId}@${shift.storeId}.eebra`.toLowerCase(),
+      `UID:${shift.date}-${shift.staffId}@${shift.storeId}.eebra`,
       `SEQUENCE:${Math.floor(nowMillis / 60_000)}`,
       `DTSTAMP:${stamp}`,
       `DTSTART:${start}`,
