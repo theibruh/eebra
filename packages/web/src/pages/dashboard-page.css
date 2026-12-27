@@ -117,9 +117,9 @@ a.attentionRow:hover {
 .attentionTogether summary { list-style: none; cursor: pointer; border-bottom: none; }
 .attentionTogether summary::-webkit-details-marker { display: none; }
 .attentionTogether summary:hover { background: var(--cream-pale); }
-.attentionTogether .attentionGo::after { content: " \25BE"; }
-.attentionTogether[open] .attentionGo::after { content: " \25B4"; }
-.attentionTogether .attentionGoOpen, .attentionTogether[open] .attentionGoShut { display: none; }
+.attentionTogether summary .attentionGo::after { content: " \25BE"; }
+.attentionTogether[open] summary .attentionGo::after { content: " \25B4"; }
+.attentionTogether:not([open]) .attentionGoOpen, .attentionTogether[open] .attentionGoShut { display: none; }
 .attentionTogether[open] > a.attentionRow { padding-left: calc(var(--pad-card) + 22px); background: var(--cream-pale); }
 
 .attentionClearRow {
