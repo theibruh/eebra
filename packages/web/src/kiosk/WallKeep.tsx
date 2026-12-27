@@ -17,18 +17,17 @@ const CHOICES: { action: ClockAction; slot: SlotName; note: string }[] = [
 export const tapSlot = (action: ClockAction): SlotName => CHOICES.find((choice) => choice.action === action)!.slot;
 
 interface WallKeepProps {
-  zone: StoreTimeZone;
   displayName: string;
   offline: boolean;
-  // The last thing this person tapped that is still waiting here
-  last: KeptTap | null;
+  // Something tapped under this name is still waiting here. Never says what: any PIN opens this screen with no connection.
+  waiting: boolean;
   onCancel: () => void;
   // False when the tablet couldn't keep it
   onKeep: (action: ClockAction) => Promise<boolean>;
 }
 
 // With no connection the tablet can't know whether they're clocked in, so it asks what they're doing and keeps that
-export function WallKeep({ zone, displayName, offline, last, onCancel, onKeep }: WallKeepProps) {
+export function WallKeep({ displayName, offline, waiting, onCancel, onKeep }: WallKeepProps) {
   const [problem, setProblem] = useState("");
   const [keeping, setKeeping] = useState(false);
   const inFlight = useRef(false);
@@ -55,29 +54,22 @@ export function WallKeep({ zone, displayName, offline, last, onCancel, onKeep }:
           Not you?
         </button>
       </div>
-      {last && (
-        <p className="wallNotice">
-          {TAP_NAMES[last.action]} at {storeTime(zone, last.at)} is waiting to send
-        </p>
-      )}
+      {waiting && <p className="wallNotice">A tap under this name is already kept. If that was you, don't tap it again</p>}
       {problem && (
         <p className="wallProblem" role="alert">
           {problem}
         </p>
       )}
       <div className="wallSlots wallSlots-keep">
-        {CHOICES.map(({ action, slot, note }) => {
-          const again = last?.action === action;
-          return (
-            <button key={action} type="button" className={`wallSlot wallSlot-${slot}${action === "breakEnd" ? " wallSlot-back" : ""}${again ? " wallSlot-off" : ""}`} disabled={keeping || again} onClick={() => void keep(action)}>
+        {CHOICES.map(({ action, slot, note }) => (
+            <button key={action} type="button" className={`wallSlot wallSlot-${slot}${action === "breakEnd" ? " wallSlot-back" : ""}`} disabled={keeping} onClick={() => void keep(action)}>
               <SlotIcon name={slot} />
               <span className="wallSlotWords">
                 <span className="wallSlotName">{TAP_NAMES[action]}</span>
-                <span className="wallSlotNote">{again ? "Already kept" : note}</span>
+                <span className="wallSlotNote">{note}</span>
               </span>
             </button>
-          );
-        })}
+        ))}
       </div>
     </>
   );
@@ -110,11 +102,13 @@ export function WallKept({ zone, tap, onClose }: { zone: StoreTimeZone; tap: Kep
 
 // Who tapped what, for a manager standing at the tablet
 export function KeptList({ zone, taps }: { zone: StoreTimeZone | null; taps: readonly KeptTap[] }) {
+  // With no store zone to hand, the tablet's own
+  const words = new Intl.DateTimeFormat("en-AU", { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", ...(zone ? { timeZone: zone } : {}) });
   return (
     <ul>
       {taps.map((tap) => (
         <li key={tap.tapId}>
-          {tap.displayName}: {TAP_NAMES[tap.action]}, {zone ? storeTime(zone, tap.at) : ""} {new Intl.DateTimeFormat("en-AU", { weekday: "short", day: "numeric", month: "short", ...(zone ? { timeZone: zone } : {}) }).format(new Date(tap.at))}
+          {tap.displayName}: {TAP_NAMES[tap.action]}, {words.format(new Date(tap.at))}
           {tap.stuck ? ". This one can't be sent, so a manager adds it on the Clock times page" : ""}
         </li>
       ))}

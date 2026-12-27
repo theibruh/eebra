@@ -59,10 +59,10 @@ import { ID_PATTERN, readBody } from "../route-helpers";
 import { readStorePins } from "./kiosk-pins";
 import type { AwardCode } from "@eebra/core/awards/award-types";
 import { measureShift } from "@eebra/core/shift-math";
-import { breakLengths, inForce, lateMealBreakOf, mealBreakExtraFrom, questionsFor, shiftStartAt } from "@eebra/core/clock-corrections";
+import { breakLengths, finishInForce, inForce, lateMealBreakOf, mealBreakExtraFrom, questionsFor, shiftStartAt } from "@eebra/core/clock-corrections";
 import type { TransactItem } from "../activity-log";
 import { heldTapTooOld, heldTapDay, pinFromSeal, readHeldTap, ruleHeldTap, type HeldTap, type HeldTapWhy } from "@eebra/core/held-taps";
-import { readAnswers, readClockEntries, readShiftSiblings, settleSiblings } from "../clock-records";
+import { type ClockEntry, readAnswers, readClockEntries, readShiftSiblings, settleSiblings } from "../clock-records";
 import { buildNote, lateMealBreakNote, noteKeysOf, notePuts, notesForRecord, type NoteKeys } from "../clock-notes";
 
 const kioskRouteDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
@@ -911,7 +911,7 @@ async function takeHeldTap(kiosk: KioskContext, zone: StoreTimeZone, tap: HeldTa
     // The whole tablet is paused or busy: that says nothing about this tap
     if (check.body.reason === "kioskLocked" || check.body.reason === "busy" || check.status === 401) return false;
   }
-  if (!check?.ok) return noteHeldTap(kiosk, zone, tap, "pin");
+  if (!check?.ok) return noteHeldTap(kiosk, zone, tap, check?.status === 404 ? "gone" : "pin");
   const now = Date.now();
   // Too old to look anything up for. Anything newer is checked against what is there from the day before it.
   const day = heldTapDay(zone, tap.at);
@@ -920,15 +920,61 @@ async function takeHeldTap(kiosk: KioskContext, zone: StoreTimeZone, tap: HeldTa
     : await readClockEntries({ storeId: kiosk.storeId, orgId: kiosk.orgId, from: addDays(day, -1), to: addDays(heldTapDay(zone, new Date(now).toISOString()), 1), staffId: tap.staffId, consistent: true });
   const ruling = ruleHeldTap(
     tap,
-    entries.map(({ record, saved }) => ({ open: record.status === "open", notWorked: record.notWorked, inAt: record.inAt, breaks: record.breaks, outAt: record.outAt, punches: saved.punches })),
+    entries.map(({ record, saved, decisions }) => ({ open: record.status === "open", notWorked: record.notWorked, inAt: record.inAt, breaks: record.breaks, outAt: finishInForce(record, decisions), punches: saved.punches })),
     now,
   );
   if (ruling.kind === "same") return saveHeld([heldPut(kiosk, tap, "same")]);
   if (ruling.kind === "note") return noteHeldTap(kiosk, zone, tap, ruling.why, check.fullName);
+  if (!(await reopenFor(zone, tap, entries))) return false;
   // A tablet a few seconds ahead of Eebra never makes a time that hasn't happened yet
   const outcome = await saveClock(kiosk, zone, check, tap.action, new Date(Math.min(Date.parse(tap.at), now)).toISOString(), { items: [heldPut(kiosk, tap, "used")] });
   if (outcome.kind === "saved") return true;
   return outcome.kind === "refused" ? noteHeldTap(kiosk, zone, tap, "fit", check.fullName) : false;
+}
+
+// An outage that runs overnight: Eebra closed the shift as missing a clock out before the kept break or finish could
+// arrive. It is opened again for them, as long as no manager has answered or corrected it. False when it just changed.
+async function reopenFor(zone: StoreTimeZone, tap: HeldTap, entries: readonly ClockEntry[]): Promise<boolean> {
+  if (tap.action === "clockIn") return true;
+  const latest = [...entries].sort((left, right) => right.saved.inAt.localeCompare(left.saved.inAt))[0];
+  if (!latest || latest.saved.status !== "noClockOut" || latest.saved.addedBy || latest.corrections.length > 0) return true;
+  if (latest.decisions.some((made) => made.kind === "missingClockOut") || isStaleOpen(latest.saved, Date.parse(tap.at))) return true;
+  const { saved } = latest;
+  if (!planClockAction(saved, tap.action, tap.at, zone).ok) return true;
+  const { missingClockOut: noteSK, ...noteKeys } = saved.noteKeys ?? {};
+  const at = new Date().toISOString();
+  return saveHeld([
+    {
+      Put: {
+        TableName: kioskRouteTableName,
+        Item: { PK: saved.PK, SK: `OPENTIME#${saved.staffId}`, staffId: saved.staffId, timeSK: saved.SK, inAt: saved.inAt } satisfies OpenTimePointer,
+        ConditionExpression: "attribute_not_exists(PK)",
+      },
+    },
+    {
+      Update: {
+        TableName: kioskRouteTableName,
+        Key: { PK: saved.PK, SK: saved.SK },
+        UpdateExpression: "SET #status = :open, needsDecision = :needs, noteKeys = :noteKeys, version = :next, updatedAt = :at",
+        ConditionExpression: "version = :seen AND #status = :closed",
+        ExpressionAttributeNames: { "#status": "status" },
+        ExpressionAttributeValues: { ":open": "open", ":closed": "noClockOut", ":needs": saved.needsDecision.filter((kind) => kind !== "missingClockOut"), ":noteKeys": noteKeys, ":next": saved.version + 1, ":seen": saved.version, ":at": at },
+      },
+    },
+    ...(noteSK
+      ? [
+          {
+            Update: {
+              TableName: kioskRouteTableName,
+              Key: { PK: saved.PK, SK: noteSK },
+              UpdateExpression: "SET closedUnasked = :yes, resolvedAt = :at, resolvedByEmail = :by REMOVE GSI1PK, GSI1SK",
+              ConditionExpression: "attribute_exists(PK)",
+              ExpressionAttributeValues: { ":yes": true, ":at": at, ":by": SETTLED_BY_KIOSK },
+            },
+          },
+        ]
+      : []),
+  ]);
 }
 
 async function saveHeld(items: TransactItem[]): Promise<boolean> {
@@ -942,6 +988,14 @@ async function saveHeld(items: TransactItem[]): Promise<boolean> {
   }
 }
 
+// Someone deleted from the Staff list is still named on their clock times
+async function lastNameOf(kiosk: KioskContext, zone: StoreTimeZone, tap: HeldTap): Promise<string | undefined> {
+  if (heldTapTooOld(tap.at, Date.now())) return undefined;
+  const day = heldTapDay(zone, tap.at);
+  const found = await readClockEntries({ storeId: kiosk.storeId, orgId: kiosk.orgId, from: addDays(day, -14), to: addDays(day, 1), staffId: tap.staffId });
+  return found.at(-1)?.saved.fullName;
+}
+
 async function noteHeldTap(kiosk: KioskContext, zone: StoreTimeZone, tap: HeldTap, why: HeldTapWhy, knownName?: string): Promise<boolean> {
   const createdAt = new Date().toISOString();
   const today = createdAt.slice(0, 10);
@@ -953,6 +1007,7 @@ async function noteHeldTap(kiosk: KioskContext, zone: StoreTimeZone, tap: HeldTa
   const fullName =
     knownName ??
     ((await kioskRouteDocClient.send(new GetCommand({ TableName: kioskRouteTableName, Key: { PK: deviceKey.PK, SK: `STAFF#${tap.staffId}` }, ProjectionExpression: "fullName" }))).Item?.fullName as string | undefined) ??
+    (await lastNameOf(kiosk, zone, tap)) ??
     "Someone no longer on the staff list";
   const note = buildNote({ orgId: kiosk.orgId, storeId: kiosk.storeId, kind: "heldTap", staffId: tap.staffId, fullName, timeZone: zone, createdAt, tap: { action: tap.action, at: tap.at, why } });
   return saveHeld([

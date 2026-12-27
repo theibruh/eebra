@@ -82,10 +82,12 @@ export type SendOutcome = "done" | "later" | "offline" | "refused";
 
 // Sends what is kept, oldest first. Someone whose tap has to wait keeps their later ones waiting too, so nobody's finish
 // arrives before their start.
-export async function sendKept(deviceId: string, send: (tap: HeldTap) => Promise<number>, onChange: () => void): Promise<SendOutcome> {
+// mayGo: false while someone is on the PIN pad, so their tap and a kept one are never checked at the same moment.
+export async function sendKept(deviceId: string, send: (tap: HeldTap) => Promise<number>, onChange: () => void, mayGo: () => boolean): Promise<SendOutcome> {
   const waiting = new Set<string>();
   for (const { displayName: _name, stuck, ...tap } of readKept(deviceId)) {
     if (stuck || waiting.has(tap.staffId)) continue;
+    if (!mayGo()) return "later";
     // 200 taken, 0 no connection, otherwise what Eebra answered
     const status = await send(tap);
     if (status === 200) dropKept(deviceId, tap.tapId);

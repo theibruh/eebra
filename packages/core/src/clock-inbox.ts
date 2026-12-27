@@ -210,6 +210,11 @@ export function momentWords(zone: StoreTimeZone, iso: string): string {
 }
 
 // "9:00am to 5:00pm, meal break 12:00pm to 12:30pm". A finish on another day says so.
+// The latest moment in someone's clock times
+export function lastTimeOf(times: ClockTimes): string {
+  return [times.inAt, times.outAt, ...times.breaks.flatMap((piece) => [piece.startAt, piece.endAt])].filter((at): at is string => at !== null).reduce((left, right) => (left > right ? left : right));
+}
+
 export function clockTimesWords(zone: StoreTimeZone, times: ClockTimes): string {
   const day = localMomentIn(zone, Date.parse(times.inAt)).date;
   const finish = times.outAt === null ? "no clock out" : localMomentIn(zone, Date.parse(times.outAt)).date === day ? timeWords(zone, times.outAt) : momentWords(zone, times.outAt);
@@ -354,7 +359,7 @@ export function noteWords(note: { stillIn?: boolean } & Pick<ClockNoteRecord, "k
       title: `${name} tapped ${TAP_NAMES[note.tapAction]}, and it isn't on their clock times`,
       detail: `Tapped ${momentWords(zone, note.tapAt)} while the tablet had no connection. It wasn't used, because ${heldTapWhyWords(note.tapWhy)}`,
       question: null,
-      hint: `Ask ${name} what they worked, then add or edit their times on the Clock times page.`,
+      hint: `${note.tapWhy === "pin" ? `Someone else may have picked ${name} by mistake. ` : ""}Check what they worked, then add or edit their times on the Clock times page.`,
       choices: [],
     };
   }

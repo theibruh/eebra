@@ -6,7 +6,7 @@ import { formatClockTime } from "@eebra/core/shift-math";
 import { ApiRejection, fetchWhoAmI, forgetWhoAmI, revokeKiosk, type KioskMe } from "../api-client";
 import { clearKioskKey, readKioskKey } from "../kiosk-key";
 import { useSession } from "../session-keeper";
-import type { KeptTap } from "./held-queue";
+import { forgetTablet, type KeptTap } from "./held-queue";
 import { KeptList } from "./WallKeep";
 import { BackArrow } from "./WallPin";
 
@@ -44,7 +44,15 @@ export function WallHelp({ me, zone, offset, wakeLockHeld, kept, onClose, onLeav
       {kept.length > 0 && (
         <>
           <h2>Waiting to send</h2>
-          <KeptList zone={zone} taps={kept} />
+          <p>
+            {kept.length === 1 ? "1 tap" : `${kept.length} taps`}, from {[...new Set(kept.map((tap) => tap.displayName))].join(", ")}. The times show in the Inbox once they're sent.
+          </p>
+          {kept.some((tap) => tap.stuck) && (
+            <>
+              <p>These can't be sent. Write them down, then a manager adds them on the Clock times page:</p>
+              <KeptList zone={zone} taps={kept.filter((tap) => tap.stuck)} />
+            </>
+          )}
         </>
       )}
       <h2>The time</h2>
@@ -138,6 +146,7 @@ export function WallLeave({ me, waiting, onClose }: { me: KioskMe; waiting: numb
           return;
         }
       }
+      if (deviceId) forgetTablet(deviceId);
       clearKioskKey();
       // The app still thinks nobody is signed in (kiosk mode began signed out), so without this the next page
       // would bounce to the sign in page while the manager's session sits there for anyone to walk into

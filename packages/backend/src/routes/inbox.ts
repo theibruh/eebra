@@ -1,7 +1,7 @@
 import { Router, type Request, type Response } from "express";
 import { DynamoDBClient, ConditionalCheckFailedException, TransactionCanceledException } from "@aws-sdk/client-dynamodb";
 import { BatchGetCommand, DynamoDBDocumentClient, GetCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
-import {
+import { clockTimesWords, lastTimeOf,
   INBOX_NOTES_PER_STORE,
   MARK_READ_CEILING,
   READ_BY_CEILING,
@@ -245,6 +245,9 @@ function noteView(note: ClockNoteRecord & { stillIn?: boolean; times?: ClockTime
     time: timeKeyParts(note.timeSK),
     // The day to look at on Clock times, for a tap that has no clock record
     day: note.tapAt ? heldTapDay(note.timeZone, note.tapAt) : null,
+    // Kept by a tablet: every time as it is now, and the latest of them, sent back with the answer
+    timesWords: note.kind === "tabletTime" && note.times ? clockTimesWords(note.timeZone, note.times).replace("no clock out", "still in").replace(", no breaks", "") : null,
+    seenAt: note.kind === "tabletTime" && note.times ? lastTimeOf(note.times) : null,
     inAt: note.inAt,
     outAt: note.outAt,
     rosteredStartAt: note.rosteredStartAt,
@@ -362,7 +365,7 @@ export const clockTimesRouter = Router({ mergeParams: true });
 clockTimesRouter.use(requireStoreAccess);
 
 clockTimesRouter.post("/:date/:staffId/:timeId/decision", async (req, res) => {
-  const body = readBody(req, res, ["kind", "choice", "reason", "finishDate", "finishTime", "replaces", "breakStart", "breakEnd"]);
+  const body = readBody(req, res, ["kind", "choice", "reason", "finishDate", "finishTime", "replaces", "breakStart", "breakEnd", "seenAt"]);
   if (!body) return;
   const timeSK = readTimeKey(readParam(req, "date"), readParam(req, "staffId"), readParam(req, "timeId"), ID_PATTERN);
   if (!timeSK) {
@@ -414,6 +417,11 @@ clockTimesRouter.post("/:date/:staffId/:timeId/decision", async (req, res) => {
   const asked = new Set([...(entry.corrections.length === 0 ? saved.needsDecision : []), ...questionsNow(entry, store, isShiftworker, decidedAt, siblings)]);
   if (entry.record.notWorked || !asked.has(kind)) {
     res.status(409).json({ error: entry.record.notWorked ? "This clock time is marked as not worked" : "This clock time doesn't need that decision" });
+    return;
+  }
+  // More kept taps can arrive while a manager reads: nobody confirms a finish they never saw
+  if (kind === "tabletTime" && body.seenAt !== undefined && body.seenAt !== lastTimeOf(timesOf(entry))) {
+    res.status(409).json({ error: "More times came in from the tablet since you opened this. Check them again" });
     return;
   }
   // The answer that counts now, if any. Changing it has to name it, so two managers never answer over each other.

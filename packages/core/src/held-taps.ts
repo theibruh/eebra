@@ -7,8 +7,8 @@ import { isClockAction, type ClockAction, type ClockBreak } from "./clock-times.
 
 // Older than this and it is a note for a manager, never a clock time
 export const HELD_TAP_DAYS = 7;
-// A tap is the same as one already saved when the same action was saved within this long of it: the first try arrived, and
-// only its answer was lost
+// A tap is the same as one already saved when their latest saved tap is the same action within this long of it: the first
+// try arrived and only its answer was lost, or they tapped twice to be sure
 export const SAME_TAP_MINUTES = 3;
 // How far ahead of Eebra's clock a kept time may be before it is called wrong
 const AHEAD_SECONDS = 120;
@@ -53,9 +53,9 @@ export function pinFromSeal(text: string, tap: Omit<HeldTap, "sealed">): string 
 }
 
 // Why a kept tap wasn't used.
-// pin: wrong, locked out or unreadable. old: kept too long. ahead: the tablet's clock was wrong. order: something later
+// pin: wrong, locked out or unreadable. gone: off the staff list, or no PIN now. old: kept too long. ahead: the tablet's clock was wrong. order: something later
 // was already on their clock times. fit: it doesn't follow from what was there (ending a shift that never started).
-export type HeldTapWhy = "pin" | "old" | "ahead" | "order" | "fit";
+export type HeldTapWhy = "pin" | "gone" | "old" | "ahead" | "order" | "fit";
 
 export type HeldTapRuling = { kind: "use" } | { kind: "same" } | { kind: "note"; why: HeldTapWhy };
 
@@ -66,6 +66,7 @@ export interface HeldTapRecord {
   notWorked: boolean;
   inAt: string;
   breaks: readonly ClockBreak[];
+  // Also one a manager set for a forgotten clock out
   outAt: string | null;
   punches: readonly { action: string; at: string }[];
 }
@@ -84,7 +85,9 @@ export function ruleHeldTap(tap: Pick<HeldTap, "action" | "at">, records: readon
   const at = Date.parse(tap.at);
   if (heldTapTooOld(tap.at, nowMillis)) return { kind: "note", why: "old" };
   if (at - nowMillis > AHEAD_SECONDS * 1000) return { kind: "note", why: "ahead" };
-  if (records.some((record) => record.punches.some((punch) => punch.action === tap.action && Math.abs(Date.parse(punch.at) - at) <= SAME_TAP_MINUTES * 60_000))) return { kind: "same" };
+  // Only their latest: a start, an end by mistake and a start again within a minute are three real taps
+  const latest = records.flatMap((record) => record.punches).reduce<{ action: string; at: string } | null>((best, punch) => (best && Date.parse(best.at) > Date.parse(punch.at) ? best : punch), null);
+  if (latest?.action === tap.action && Math.abs(Date.parse(latest.at) - at) <= SAME_TAP_MINUTES * 60_000) return { kind: "same" };
   if (records.some((record) => !record.notWorked && lastMomentOf(record) >= at)) return { kind: "note", why: "order" };
   return { kind: "use" };
 }
@@ -102,6 +105,7 @@ export const TAP_NAMES: Record<ClockAction, string> = {
 
 const WHY_WORDS: Record<HeldTapWhy, string> = {
   pin: "the PIN typed with it wasn't right, or they were locked out",
+  gone: "they have no PIN here now, or they left the staff list",
   old: `it was kept for more than ${HELD_TAP_DAYS} days`,
   ahead: "the time on the tablet was wrong",
   order: "something later is already there",
