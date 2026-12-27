@@ -12,7 +12,7 @@ import {
 } from "@aws-sdk/client-cognito-identity-provider";
 import { isRemovedStore } from "@eebra/core/store-removal";
 import type { UserRecord } from "@eebra/core/types";
-import { MANAGER_CEILING, SUPPORT_EMAIL } from "@eebra/core/constants";
+import { MANAGER_CEILING, STAFF_ACCOUNT_CEILING, SUPPORT_EMAIL } from "@eebra/core/constants";
 import { listStoresEvenRemoved } from "../live-stores";
 import { queryAllPages } from "../query-pages";
 import { activityOf } from "@eebra/core/activity";
@@ -58,6 +58,8 @@ interface ManagerView {
   // May decide their own time off, availability and clock times and unlock a week, at their own stores
   adminAccess: boolean;
   adminAccessSince: string | null;
+  // On a Staff list too, so they can go back to being staff
+  worksShifts: boolean;
 }
 
 // removedStoreIds: the org's removed stores, which nobody can pick but a manager keeps for a restore
@@ -174,6 +176,7 @@ function toManagerView(record: UserRecord, status: ManagerStatus, removedStoreId
     invitedAt: record.createdAt,
     adminAccess: record.adminAccess === true,
     adminAccessSince: record.adminAccess === true ? (record.adminAccessSince ?? null) : null,
+    worksShifts: (record.staffLinks ?? []).length > 0,
   };
 }
 
@@ -442,6 +445,69 @@ managersRouter.patch("/:userId", async (req, res) => {
     return;
   }
   res.status(409).json({ error: "This manager's stores were just changed somewhere else. Reload and try again" });
+});
+
+// POST /managers/:userId/make-staff: the other way round from inviting someone who is already staff. Same login and
+// password, their shifts, clock times and Staff list entries stay, and they lose the manager pages straight away.
+managersRouter.post("/:userId/make-staff", async (req, res) => {
+  const caller = req.auth!;
+  const userId = readUserIdParam(req);
+  if (!userId) {
+    res.status(400).json({ error: "Invalid manager id" });
+    return;
+  }
+  const extra = unknownKey((req.body ?? {}) as Record<string, unknown>, []);
+  if (extra !== null) {
+    res.status(400).json({ error: `Unknown field: ${extra}` });
+    return;
+  }
+  const current = await readOrgManager(caller.orgId, userId);
+  if (!current) {
+    res.status(404).json({ error: "Manager not found" });
+    return;
+  }
+  const links = current.staffLinks ?? [];
+  if (links.length === 0) {
+    res.status(409).json({ error: "They aren't on any store's Staff list, so they'd have nothing to see. Add them on the Staff page first, or remove them" });
+    return;
+  }
+  const { names } = await readOrgStores(caller.orgId);
+  const stamp = new Date().toISOString();
+  try {
+    await saveTogether([
+      {
+        Update: {
+          TableName: managerTableName,
+          Key: { PK: `ORG#${caller.orgId}`, SK: `USER#${userId}` },
+          UpdateExpression: "SET #role = :staff, storeIds = :none, updatedAt = :now REMOVE adminAccess, adminAccessSince",
+          ConditionExpression: `#role = :manager AND staffLinks = :links AND storeIds = :seenStores AND ${LOGIN_NOT_DELETING}`,
+          ExpressionAttributeNames: { "#role": "role" },
+          ExpressionAttributeValues: { ":staff": "staff", ":manager": "manager", ":none": [], ":links": links, ":seenStores": current.storeIds, ":holdOver": loginHoldOver(), ":now": stamp },
+        },
+      },
+      {
+        Update: {
+          TableName: managerTableName,
+          Key: { PK: `ORG#${caller.orgId}`, SK: "META" },
+          UpdateExpression: "ADD staffAccountCount :one",
+          ConditionExpression: "attribute_exists(PK) AND (attribute_not_exists(staffAccountCount) OR staffAccountCount < :ceiling)",
+          ExpressionAttributeValues: { ":one": 1, ":ceiling": STAFF_ACCOUNT_CEILING },
+        },
+      },
+      activityPut(caller, null, activityOf.managerMadeStaff(current, namesOf(current.storeIds, names)), stamp),
+    ]);
+  } catch (caught) {
+    if (refusedAt(caught, 1)) {
+      res.status(409).json({ error: `An organisation can have up to ${STAFF_ACCOUNT_CEILING} staff sign ins. To add more, contact Eebra support at ${SUPPORT_EMAIL}` });
+      return;
+    }
+    if (isTransactionRefusal(caught)) {
+      res.status(409).json({ error: "That person's sign in was just changed somewhere else. Reload and try again" });
+      return;
+    }
+    throw caught;
+  }
+  res.status(204).end();
 });
 
 // POST /managers/:userId/invite: a new temporary password by email, for someone who lost the first one or let its 7 days

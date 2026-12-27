@@ -1,6 +1,7 @@
 import type { JobArea } from "./job-areas.ts";
 import type { PlannedBreak } from "./shift-breaks.ts";
 import type { SavedStorePolicies } from "./store-policies.ts";
+import type { WageTarget } from "./wage-target.ts";
 import type { SavedKioskSettings } from "./clock-times.ts";
 import type { EebraAccessTier } from "./constants.ts";
 import type { AwardCode } from "./awards/award-types.ts";
@@ -117,6 +118,8 @@ export interface StoreRecord {
   kioskSettings?: SavedKioskSettings;
   // The parts of the store people work in (job-areas.ts). Missing or empty means the store doesn't use them.
   areas?: JobArea[];
+  // Weekly wage budget or expected sales. Missing means not set.
+  wageTarget?: WageTarget;
   // Set while the store is removed: hidden everywhere, nothing deleted, taken off again by a restore
   removedAt?: string;
   removedByUserId?: string;

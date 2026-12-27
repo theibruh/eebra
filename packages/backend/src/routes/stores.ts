@@ -21,6 +21,7 @@ import {
   storeWageSettingsOf,
   type StoreWageSettingsPatch,
 } from "@eebra/core/store-wage-settings";
+import { readWageTarget, type WageTarget } from "@eebra/core/wage-target";
 import { mergeStorePolicies, readStorePoliciesPatch, storePoliciesOf, type SavedStorePolicies } from "@eebra/core/store-policies";
 import { kioskSettingsOf, mergeKioskSettings, readKioskSettingsPatch, type SavedKioskSettings } from "@eebra/core/clock-times";
 import { STORE_AREAS_CEILING, readStoreAreas, type JobArea } from "@eebra/core/job-areas";
@@ -55,6 +56,8 @@ interface ParsedStoreFields {
   wage: StoreWageSettingsPatch;
   // Only the notice settings sent; merged into the saved ones
   policies?: SavedStorePolicies;
+  // Null takes it off
+  wageTarget?: WageTarget | null;
   // Only the kiosk settings sent; merged into the saved ones
   kioskSettings?: SavedKioskSettings;
   // The whole list, new ones with their id already
@@ -75,6 +78,7 @@ export function toStoreView(record: StoreRecord) {
     openingHours: record.openingHours ?? null,
     ...storeWageSettingsOf(record),
     policies: storePoliciesOf(record),
+    wageTarget: record.wageTarget ?? null,
     kioskSettings: kioskSettingsOf(record),
     areas: record.areas ?? [],
     createdAt: record.createdAt,
@@ -168,7 +172,7 @@ function readOpeningHours(rawHours: unknown): HoursOutcome {
 }
 
 const STORE_FIELDS = [
-  "name", "address", "weekStartDay", "openingHours", "policies", "kioskSettings", "areas", "areaIdsSeen",
+  "name", "address", "weekStartDay", "openingHours", "policies", "kioskSettings", "areas", "areaIdsSeen", "wageTarget",
   "awardCode", "jurisdiction", "holidayRegion", "spanException", "inBrokenHill", "hospitalityBusiness",
 ];
 
@@ -240,6 +244,12 @@ function readStoreFields(rawBody: unknown, saved: Pick<StoreRecord, "areas"> | n
       return policiesReading;
     }
     fields.policies = policiesReading.patch;
+  }
+
+  if ("wageTarget" in body) {
+    const targetReading = readWageTarget(body.wageTarget);
+    if (!targetReading.ok) return targetReading;
+    fields.wageTarget = targetReading.target;
   }
 
   if ("kioskSettings" in body) {
@@ -339,6 +349,9 @@ storesRouter.post("/", ownersOnly, async (req, res) => {
   if (outcome.fields.policies) {
     freshRecord.policies = mergeStorePolicies({}, outcome.fields.policies);
   }
+  if (outcome.fields.wageTarget) {
+    freshRecord.wageTarget = outcome.fields.wageTarget;
+  }
   if (outcome.fields.kioskSettings) {
     freshRecord.kioskSettings = mergeKioskSettings({}, outcome.fields.kioskSettings);
   }
@@ -365,7 +378,7 @@ storesRouter.patch("/:storeId", ownersOnly, requireStoreAccess, async (req, res)
     res.status(outcome.changed ? 409 : 400).json({ error: outcome.message });
     return;
   }
-  const { name, address, weekStartDay, openingHours, wage, policies, kioskSettings, areas } = outcome.fields;
+  const { name, address, weekStartDay, openingHours, wage, policies, kioskSettings, areas, wageTarget } = outcome.fields;
   const wageSent = hasWageSettings(wage);
   if (
     name === undefined &&
@@ -375,6 +388,7 @@ storesRouter.patch("/:storeId", ownersOnly, requireStoreAccess, async (req, res)
     policies === undefined &&
     kioskSettings === undefined &&
     areas === undefined &&
+    wageTarget === undefined &&
     !wageSent
   ) {
     res.status(400).json({ error: "Nothing to update" });
@@ -510,6 +524,14 @@ storesRouter.patch("/:storeId", ownersOnly, requireStoreAccess, async (req, res)
     setClauses.push("openingHours = :storeHours");
     valueMap[":storeHours"] = openingHours;
   }
+  if (wageTarget !== undefined) {
+    sent.wageTarget = wageTarget;
+    if (wageTarget === null) removeClauses.push("wageTarget");
+    else {
+      setClauses.push("wageTarget = :wageTarget");
+      valueMap[":wageTarget"] = wageTarget;
+    }
+  }
   const removePart = removeClauses.length > 0 ? ` REMOVE ${removeClauses.join(", ")}` : "";
 
   const event = activityOf.storeEdited(
@@ -521,6 +543,7 @@ storesRouter.patch("/:storeId", ownersOnly, requireStoreAccess, async (req, res)
       policies: storePoliciesOf(current),
       kioskSettings: kioskSettingsOf(current),
       areas: current.areas ?? [],
+      wageTarget: current.wageTarget ?? null,
     },
     sent,
   );

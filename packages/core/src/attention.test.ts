@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { collectAttention, storesWithoutKiosk, type AttentionShift, type AttentionStaff, type AttentionStoreInput } from "./attention.ts";
+import { collectAttention, groupAttention, storesWithoutKiosk, type AttentionShift, type AttentionStaff, type AttentionStoreInput } from "./attention.ts";
 import type { DayOpeningHours, OpeningHours } from "./types.ts";
 import { addDays, isoWeekday } from "./roster-week.ts";
 
@@ -415,4 +415,17 @@ test("a store with no staff yet gets one line, not nobody on for every day", () 
   const result = collectAttention(store({ staff: [], shifts: [] }), TODAY);
   assert.deepEqual(result.setup, [{ kind: "noStaff" }]);
   assert.equal([...result.thisWeek, ...result.nextWeek].some((item) => item.kind === "cover"), false);
+});
+
+test("three or more of the same roster rule become one group, and nothing is lost or moved ahead", () => {
+  const rule = (staffId: string, kind: "mealBreak" | "timeOff", severity: "check" | "mustFix" = "check") =>
+    ({ kind: "rosterRule", weekStart: "2026-12-28", staffId, fullName: staffId, date: "2026-12-28", severity, rule: kind, text: "x" }) as const;
+  const publish = { kind: "notPublished", weekStart: "2026-12-28" } as const;
+  const items = [rule("a", "mealBreak"), publish, rule("b", "timeOff"), rule("b", "mealBreak", "mustFix"), rule("c", "mealBreak"), rule("c", "timeOff")];
+  const groups = groupAttention(items);
+  assert.deepEqual(
+    groups.map((group) => (group.together ? `${group.rule} ${group.items.length} ${group.mustFix}` : group.item.kind === "rosterRule" ? group.item.rule : group.item.kind)),
+    ["mealBreak 3 true", "notPublished", "timeOff", "timeOff"],
+  );
+  assert.equal(groupAttention(items.slice(0, 4)).length, 4);
 });

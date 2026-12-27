@@ -189,6 +189,22 @@ describe("stores", () => {
     });
   });
 
+  describe("weekly wage target", () => {
+    it("is not set until the owner sets one, can be changed and taken off, and is on Activity", async () => {
+      const storeId = seedStore(org);
+      const patch = (wageTarget: unknown) => call("PATCH", `/stores/${storeId}`, { token, body: { wageTarget } });
+      assert.equal((await call("GET", "/stores", { token })).body.stores.find((store: { storeId: string }) => store.storeId === storeId).wageTarget, null);
+      assert.deepEqual((await patch({ kind: "budget", dollars: 3500 })).body.wageTarget, { kind: "budget", dollars: 3500 });
+      assert.deepEqual((await patch({ kind: "sales", dollars: 10000, percent: 30 })).body.wageTarget, { kind: "sales", dollars: 10000, percent: 30 });
+      assert.equal((await patch({ kind: "budget", dollars: -1 })).status, 400);
+      const off = await patch(null);
+      assert.equal(off.body.wageTarget, null);
+      assert.equal("wageTarget" in dynamo.get(`ORG#${org.orgId}`, `STORE#${storeId}`)!, false);
+      const activity = await call("GET", "/activity", { token });
+      assert.match(activity.text, /weekly wage target/);
+    });
+  });
+
   describe("notice policies", () => {
     let storeId: string;
     beforeEach(async () => {

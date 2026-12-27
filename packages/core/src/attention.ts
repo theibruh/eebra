@@ -381,3 +381,48 @@ export function collectAttention(store: AttentionStoreInput, today: string): Sto
     total: thisWeek.length + nextWeek.length + setup.length + requests.length,
   };
 }
+
+// ---------------------------------------------------------------- the same thing over and over
+
+type RuleItem = Extract<AttentionItem, { kind: "rosterRule" }>;
+export type AttentionGrouping = { together: false; item: AttentionItem } | { together: true; rule: RosterRuleKind; mustFix: boolean; items: RuleItem[] };
+
+// From this many of one kind they become a single line that opens
+const TOGETHER_FROM = 3;
+
+// Ten people without a meal break shouldn't push the day with nobody on off the screen. Everything keeps its place, and a
+// group stands where the first of its kind was.
+export function groupAttention(items: readonly AttentionItem[]): AttentionGrouping[] {
+  const byRule = new Map<string, RuleItem[]>();
+  for (const item of items) {
+    if (item.kind === "rosterRule") byRule.set(item.rule, [...(byRule.get(item.rule) ?? []), item]);
+  }
+  return items.flatMap((item): AttentionGrouping[] => {
+    const same = item.kind === "rosterRule" ? byRule.get(item.rule)! : [];
+    if (item.kind !== "rosterRule" || same.length < TOGETHER_FROM) return [{ together: false, item }];
+    return same[0] === item ? [{ together: true, rule: item.rule, mustFix: same.some((one) => one.severity === "mustFix"), items: same }] : [];
+  });
+}
+
+const RULE_GROUP_WORDS: Record<RosterRuleKind, string> = {
+  mealBreak: "Meal breaks missing or too short",
+  mealBreakTime: "Meal breaks planned at the wrong time",
+  restBreak: "Rest breaks missing",
+  breakCover: "Breaks that leave nobody on",
+  juniorLongShift: "Shifts too long for someone under 18",
+  restBetweenShifts: "Not enough rest between shifts",
+  partTimeTwoDaysOff: "Part timers without 2 days off",
+  consecutiveDaysOff: "People without 2 days off in a row",
+  moreThanFiveDays: "People working more than 5 days",
+  tooManyDaysInARow: "Too many days in a row",
+  sundayWorkerWeekendOff: "Sunday workers due a weekend off",
+  eightDaysOffInFourWeeks: "Fewer than 8 days off in 4 weeks",
+  breakAfterLongDays: "No break after several long days",
+  tooManyLongDays: "Too many days over 10 hours",
+  fullTimeDaysOff: "Full timers short of days off",
+  fullTimeDaysInARow: "Full timers with too many days in a row",
+  timeOff: "Shifts on a day someone asked to have off",
+  outsideAvailability: "Shifts outside someone's availability",
+};
+
+export const ruleGroupWords = (rule: RosterRuleKind): string => RULE_GROUP_WORDS[rule];
