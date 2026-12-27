@@ -125,6 +125,7 @@ export function allRoutes(w: World): Route[] {
     { label: "POST /kiosk/check-pin", method: "POST", path: "/kiosk/check-pin", body: { staffId: ids.staff, pin: "4821" }, kind: "kiosk" },
     { label: "POST /kiosk/status", method: "POST", path: "/kiosk/status", body: { staffId: ids.staff, pin: "4821" }, kind: "kiosk" },
     { label: "POST /kiosk/clock", method: "POST", path: "/kiosk/clock", body: { staffId: ids.staff, pin: "4821", action: "clockIn" }, kind: "kiosk" },
+    { label: "POST /kiosk/held", method: "POST", path: "/kiosk/held", body: { tapId: "3f2b8c1e-0000-4000-8000-000000000001", staffId: ids.staff, action: "clockIn", at: "2026-12-01T00:00:00.000Z", sealed: `${"A".repeat(342)}==` }, kind: "kiosk" },
     store("GET availability", "GET", `${a1}/availability?today=${today}`),
     store("POST availability", "POST", `${a1}/availability`, { staffId: ids.staff, days: WEEK_DAYS, effectiveFrom: later, today }),
     store("POST availability decision", "POST", `${a1}/availability/${ids.staff}/${later}/${SPARE_REQUEST_ID}/decision`, { action: "reject" }),

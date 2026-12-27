@@ -1,7 +1,8 @@
 import { ulid } from "ulid";
 import { asksNothing, decisionGsiKey, type ClockNoteRecord, type NoteKind } from "@eebra/core/clock-inbox";
 import type { LateMealBreak } from "@eebra/core/clock-corrections";
-import type { DecisionKind, RosteredMatch } from "@eebra/core/clock-times";
+import type { ClockAction, DecisionKind, RosteredMatch } from "@eebra/core/clock-times";
+import type { HeldTapWhy } from "@eebra/core/held-taps";
 import type { StoreTimeZone } from "@eebra/core/kiosk";
 
 // Inbox notes, written in the same write as the clock punch they are about, so a note can never be missing
@@ -42,6 +43,7 @@ export function buildNote(fields: {
   extraFromAt?: string | null;
   extraPercent?: number | null;
   late?: LateMealBreak;
+  tap?: { action: ClockAction; at: string; why: HeldTapWhy };
 }): ClockNoteRecord {
   const noteId = ulid();
   const needsDecision = !asksNothing(fields.kind);
@@ -65,6 +67,7 @@ export function buildNote(fields: {
     minutes: fields.minutes ?? null,
     ...(fields.kind === "noMealBreak" || fields.kind === "lateMealBreak" ? { extraFromAt: fields.extraFromAt ?? null, extraPercent: fields.extraPercent ?? null } : {}),
     ...(fields.late ? { breakAt: fields.late.breakAt, minBreakMinutes: fields.late.minBreakMinutes, opensAt: fields.late.opensAt, notCounted: fields.late.notCounted } : {}),
+    ...(fields.tap ? { tapAction: fields.tap.action, tapAt: fields.tap.at, tapWhy: fields.tap.why } : {}),
     readBy: [],
     needsDecision,
     // Only notes waiting for a decision carry the index key, so the waiting ones are one small query
@@ -129,7 +132,7 @@ export function notePuts(notes: readonly ClockNoteRecord[]) {
 export function noteKeysOf(notes: readonly ClockNoteRecord[]): NoteKeys {
   const keys: NoteKeys = {};
   for (const note of notes) {
-    if (note.kind !== "personHeld") keys[note.kind] = note.SK;
+    if (note.kind !== "personHeld" && note.kind !== "heldTap") keys[note.kind] = note.SK;
   }
   return keys;
 }

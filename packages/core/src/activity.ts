@@ -1,12 +1,12 @@
 import { breaksInWords, sameBreaks, type PlannedBreak, type ShiftWithBreaks } from "./shift-breaks.ts";
 import { sameArea, type JobArea } from "./job-areas.ts";
-import type { DecisionChoice } from "./clock-inbox.ts";
+import { clockTimesWords, type DecisionChoice } from "./clock-inbox.ts";
 import type { EebraAccessTier } from "./constants.ts";
 import { localMomentIn, type StoreTimeZone } from "./kiosk.ts";
 import { WEEKDAY_NAMES, isoWeekday } from "./roster-week.ts";
 import { formatClockTime } from "./shift-math.ts";
 import type { RequestKind } from "./staff-requests.ts";
-import type { DecisionKind } from "./clock-times.ts";
+import type { ClockBreak, DecisionKind } from "./clock-times.ts";
 
 // Activity history: one permanent record for each thing an owner or manager did that someone else cares about.
 // Written in the same transaction as the change it describes, never edited and never deleted by any route.
@@ -399,7 +399,7 @@ export const activityOf = {
   // ---- clock times, in the store's own time
   clockDecided(
     person: Person,
-    record: { date: string; timeZone: StoreTimeZone; inAt: string; outAt: string | null; rostered: { startAt: string; endAt: string } | null },
+    record: { date: string; timeZone: StoreTimeZone; inAt: string; outAt: string | null; breaks: ClockBreak[]; rostered: { startAt: string; endAt: string } | null },
     kind: DecisionKind,
     choice: DecisionChoice,
     finishAt: string | null,
@@ -440,6 +440,9 @@ export const activityOf = {
         what: `answered about {whose} missing meal break on ${day}`,
         after: CHANGED_TO[choice],
       };
+    }
+    if (kind === "tabletTime") {
+      return { ...base, what: `confirmed {whose} times from the tablet on ${day}`, after: clockTimesWords(record.timeZone, { inAt: record.inAt, outAt: record.outAt, breaks: record.breaks }) };
     }
     const finish = finishAt ? momentOf(record.timeZone, finishAt, at) : null;
     return {

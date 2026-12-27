@@ -15,7 +15,8 @@ import {
   readTimeKey,
   type ClockNoteRecord,
 } from "@eebra/core/clock-inbox";
-import { ANSWER_CEILING, answerNumber } from "@eebra/core/clock-corrections";
+import { ANSWER_CEILING, answerNumber, type ClockTimes } from "@eebra/core/clock-corrections";
+import { heldTapDay } from "@eebra/core/held-taps";
 import { isStaleOpen } from "@eebra/core/clock-times";
 import { localMomentIn } from "@eebra/core/kiosk";
 import { plainHourlyCents, type RosterCostPerson } from "@eebra/core/roster-cost";
@@ -191,15 +192,15 @@ async function lateBreakCents(store: StoreRecord, notes: readonly ClockNoteRecor
   return cents;
 }
 
-// Most waiting clock ins with no shift whose finish is looked up from each store at once
+// Most waiting clock ins with no shift, or with times a tablet kept, whose times is looked up from each store at once
 const FINISH_LOOKUPS_PER_STORE = 40;
 
 // When people waiting for approval finished, by note id: the note was written at clock in, and "Approve these hours?"
 // can't be answered without knowing the hours. Corrections count. One past the ceiling, or that
 // couldn't be read, is left out: the inbox still loads and only says less.
-async function finishesFor(store: StoreRecord, notes: readonly ClockNoteRecord[]): Promise<Map<string, { outAt: string | null; stillIn: boolean }>> {
+async function finishesFor(store: StoreRecord, notes: readonly ClockNoteRecord[]): Promise<Map<string, { outAt: string | null; stillIn: boolean; times: ClockTimes }>> {
   const asking = notes
-    .filter((note) => note.kind === "unrostered" && note.needsDecision && !note.resolvedAt && note.timeSK)
+    .filter((note) => (note.kind === "unrostered" || note.kind === "tabletTime") && note.needsDecision && !note.resolvedAt && note.timeSK)
     .sort((left, right) => right.createdAt.localeCompare(left.createdAt))
     .slice(0, FINISH_LOOKUPS_PER_STORE);
   const found = await Promise.all(
@@ -212,10 +213,10 @@ async function finishesFor(store: StoreRecord, notes: readonly ClockNoteRecord[]
       }
     }),
   );
-  const finishes = new Map<string, { outAt: string | null; stillIn: boolean }>();
+  const finishes = new Map<string, { outAt: string | null; stillIn: boolean; times: ClockTimes }>();
   asking.forEach((note, index) => {
     const entry = found[index];
-    if (entry) finishes.set(note.noteId, { outAt: timesOf(entry).outAt, stillIn: entry.record.status === "open" });
+    if (entry) finishes.set(note.noteId, { outAt: timesOf(entry).outAt, stillIn: entry.record.status === "open", times: timesOf(entry) });
   });
   return finishes;
 }
@@ -228,7 +229,7 @@ function resolvedWords(note: ClockNoteRecord): string {
   return `${words}${note.resolvedChanged ? " (changed)" : ""}${note.correctedAt ? ". The times were corrected since" : ""}`;
 }
 
-function noteView(note: ClockNoteRecord & { stillIn?: boolean }, storeName: string, caller: AuthenticatedContext, extraCents: number | null) {
+function noteView(note: ClockNoteRecord & { stillIn?: boolean; times?: ClockTimes }, storeName: string, caller: AuthenticatedContext, extraCents: number | null) {
   const waiting = note.needsDecision && !note.resolvedAt;
   return {
     // True when this is about the caller's own clock time and only the owner can decide it
@@ -242,6 +243,8 @@ function noteView(note: ClockNoteRecord & { stillIn?: boolean }, storeName: stri
     fullName: note.fullName,
     timeZone: note.timeZone,
     time: timeKeyParts(note.timeSK),
+    // The day to look at on Clock times, for a tap that has no clock record
+    day: note.tapAt ? heldTapDay(note.timeZone, note.tapAt) : null,
     inAt: note.inAt,
     outAt: note.outAt,
     rosteredStartAt: note.rosteredStartAt,

@@ -910,7 +910,7 @@ export function payrollXlsx(exported: PayrollExport, storeName: string, nameOf: 
   ];
   for (const week of exported.weeksLeftOut) about.push(["Week left out", `The week of ${longDay(week.weekStart)} ${LEFT_OUT_WORDS[week.reason]}.`]);
   if (exported.waitingRecords > 0) about.push(["Not in this file", `Clock times waiting for a decision: ${exported.waitingRecords}`]);
-  if (exported.undecidedRecords > 0) about.push(["At the clock times", `Early starts or late finishes with no decision yet: ${exported.undecidedRecords}`]);
+  if (exported.undecidedRecords > 0) about.push(["At the clock times", `Early starts, late finishes or times a tablet kept, with no decision yet: ${exported.undecidedRecords}`]);
   const beside = besideRangeWords(exported);
   if (beside) about.push(["Could still change", beside]);
   return writeXlsx([

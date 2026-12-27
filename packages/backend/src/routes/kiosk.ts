@@ -12,8 +12,8 @@ import {
 import { ulid } from "ulid";
 import {
   DEVICE_LOCKOUT,
-  EMPTY_LOCKOUT,
   PERSON_LOCKOUT,
+  afterRightPin,
   afterWrongTry,
   kioskDisplayName,
   lockSecondsLeft,
@@ -43,6 +43,7 @@ import {
   workedMinutes,
   type ClockAction,
   type ClockBreak,
+  type ClockPlan,
   type DecisionKind,
   type RosteredCandidate,
   type RosteredMatch,
@@ -52,7 +53,7 @@ import { addDays, weekStartFor } from "@eebra/core/roster-week";
 import { areaNameOf } from "@eebra/core/job-areas";
 import type { RosterRecord, RosterShiftRecord, StaffRecord } from "@eebra/core/types";
 import { kioskGuard, readKiosk, type KioskContext } from "../middleware/kiosk-guard";
-import { pinMatches } from "../kiosk-secrets";
+import { newSealKeys, openSeal, pinMatches } from "../kiosk-secrets";
 import { queryAllPages } from "../query-pages";
 import { ID_PATTERN, readBody } from "../route-helpers";
 import { readStorePins } from "./kiosk-pins";
@@ -60,7 +61,8 @@ import type { AwardCode } from "@eebra/core/awards/award-types";
 import { measureShift } from "@eebra/core/shift-math";
 import { breakLengths, inForce, lateMealBreakOf, mealBreakExtraFrom, questionsFor, shiftStartAt } from "@eebra/core/clock-corrections";
 import type { TransactItem } from "../activity-log";
-import { readAnswers, readShiftSiblings, settleSiblings } from "../clock-records";
+import { heldTapTooOld, heldTapDay, pinFromSeal, readHeldTap, ruleHeldTap, type HeldTap, type HeldTapWhy } from "@eebra/core/held-taps";
+import { readAnswers, readClockEntries, readShiftSiblings, settleSiblings } from "../clock-records";
 import { buildNote, lateMealBreakNote, noteKeysOf, notePuts, notesForRecord, type NoteKeys } from "../clock-notes";
 
 const kioskRouteDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
@@ -74,7 +76,7 @@ kioskRouter.use(kioskGuard);
 kioskRouter.get("/me", async (_req, res) => {
   const kiosk = readKiosk(res);
   const partition = `STORE#${kiosk.storeId}`;
-  const [staff, pins] = await Promise.all([
+  const [staff, pins, sealKey] = await Promise.all([
     queryAllPages<StaffRecord>(kioskRouteDocClient, {
       TableName: kioskRouteTableName,
       KeyConditionExpression: "PK = :storePartition AND begins_with(SK, :staffPrefix)",
@@ -83,6 +85,7 @@ kioskRouter.get("/me", async (_req, res) => {
       ProjectionExpression: "staffId, fullName",
     }),
     readStorePins(kiosk.storeId),
+    sealKeyOf(kiosk),
   ]);
   const withPin = new Set(pins.map((pin) => pin.staffId));
   const people = staff
@@ -99,9 +102,33 @@ kioskRouter.get("/me", async (_req, res) => {
     serverTime: new Date().toISOString(),
     timeZone: storeTimeZone(kiosk.store),
     label: kiosk.device.label,
+    // Locks a PIN on the tablet while there is no connection. Only Eebra can open it.
+    sealKey,
     staff: people,
   });
 });
+
+// The tablet's public key, made now for a tablet from before these existed
+async function sealKeyOf(kiosk: KioskContext): Promise<string | null> {
+  if (kiosk.device.sealPublic) return kiosk.device.sealPublic;
+  const keys = await newSealKeys();
+  try {
+    await kioskRouteDocClient.send(
+      new UpdateCommand({
+        TableName: kioskRouteTableName,
+        Key: { PK: kiosk.device.PK, SK: kiosk.device.SK },
+        UpdateExpression: "SET sealPublic = :open, sealPrivate = :secret",
+        ConditionExpression: "attribute_exists(PK) AND attribute_not_exists(sealPublic)",
+        ExpressionAttributeValues: { ":open": keys.sealPublic, ":secret": keys.sealPrivate },
+      }),
+    );
+    return keys.sealPublic;
+  } catch (caught) {
+    if (!(caught instanceof ConditionalCheckFailedException)) throw caught;
+    // Made by another request a moment ago: the tablet gets it with its next list
+    return null;
+  }
+}
 
 export type PinCheck =
   | { ok: true; staffId: string; displayName: string; fullName: string; isShiftworker: boolean }
@@ -231,7 +258,7 @@ export async function checkKioskPin(kiosk: KioskContext, staffId: unknown, pin: 
   if (pinLookup.Item && (await pinMatches(pin, pinLookup.Item))) {
     // A right PIN clears the person's wrong tries and gives the kiosk its try back
     await Promise.all([
-      releaseTry(pinKey, { ...EMPTY_LOCKOUT, recentLocks: personClaim.before.recentLocks, firstLockAt: personClaim.before.firstLockAt }, personClaim.version),
+      releaseTry(pinKey, afterRightPin(personClaim.before), personClaim.version),
       releaseTry(deviceKey, deviceClaim.before, deviceClaim.version),
     ]);
     return { ok: true, staffId, displayName: kioskDisplayName(person.fullName), fullName: person.fullName, isShiftworker: person.isShiftworker === true };
@@ -299,7 +326,10 @@ export interface ClockRecord {
   // noClockOut: closed with no clock out (forgotten for 16 hours, or the person was deleted); outAt stays null
   status: "open" | "closed" | "noClockOut";
   // Every tap, with the kiosk it came from, in order. Empty on a record a manager added.
-  punches: { action: SavedPunchAction; at: string; deviceId: string }[];
+  // sentAt: when a tap the tablet kept without a connection reached Eebra (missing on every other)
+  punches: { action: SavedPunchAction; at: string; deviceId: string; sentAt?: string }[];
+  // The time of the latest tap a tablet kept itself. Missing when every time is the server's own.
+  tabletUntil?: string;
   // The roster shift at clock in (the roster as it stood then, draft or published), or null when unrostered
   rostered: RosteredMatch | null;
   // Whole minutes before the rostered start, and after the rostered finish once clocked out
@@ -339,10 +369,11 @@ const CLASH = { error: "Something changed at the same moment. Try again", reason
 
 // The person's open record, if any. One left open 16 hours (a forgotten clock out) is closed here as missing a
 // clock out, with no finish time guessed, and handed back as staleClosed so the kiosk can say so.
-async function readOpenState(storeId: string, staffId: string, nowIso: string): Promise<{ open: ClockRecord | null; staleClosed: ClockRecord | null }> {
+// savedIso: the real time, when nowIso is that of a tap kept earlier.
+async function readOpenState(storeId: string, staffId: string, nowIso: string, savedIso = nowIso): Promise<{ open: ClockRecord | null; staleClosed: ClockRecord | null }> {
   const open = await readOpenRecord(storeId, staffId);
   if (!open || !isStaleOpen(open, Date.parse(nowIso))) return { open, staleClosed: null };
-  const closed = await closeWithoutClockOut(open, nowIso);
+  const closed = await closeWithoutClockOut(open, savedIso);
   // Someone else changed it a moment ago: read again and go with what is there now
   if (!closed) return { open: await readOpenRecord(storeId, staffId), staleClosed: null };
   return { open: null, staleClosed: closed };
@@ -583,46 +614,97 @@ kioskRouter.post("/clock", async (req, res) => {
   }
   const check = await checkKioskPin(kiosk, body.staffId, body.pin);
   if (!sendPinCheck(res, check) || !check.ok) return;
-  const staffId = check.staffId;
-  const partition = `STORE#${kiosk.storeId}`;
   res.set("Cache-Control", "no-store");
-
-  const now = Date.now();
-  const nowIso = new Date(now).toISOString();
-  const { open, staleClosed } = await readOpenState(kiosk.storeId, staffId, nowIso);
-  const plan = planClockAction(open, action, nowIso, zone);
-  if (!plan.ok) {
-    let error = plan.message;
-    let reason: string = plan.reason;
-    if (plan.reason === "notIn" && staleClosed) {
-      error = `${missedClockOutWords(zone, staleClosed, nowIso)}. You're not clocked in now`;
-      reason = "missedClockOut";
-    } else if (plan.reason === "notIn" && action === "clockOut") {
-      // A second Clock out tap: say what the first one did, not "clock in first"
-      const recent = await readRecentClockOut(kiosk, staffId, zone, now);
-      if (recent) {
-        error = `You clocked out at ${sinceWords(zone, recent.outAt!, nowIso)}`;
-        reason = "alreadyOut";
-      }
-    }
-    res.status(409).json({
-      error,
-      reason,
-      state: clockStateOf(open),
-      allowedActions: allowedActions(open),
-      open: open ? recordSummary(open, nowIso, kiosk.store.awardCode ?? null) : null,
-    });
+  const nowIso = new Date().toISOString();
+  const awardCode = kiosk.store.awardCode ?? null;
+  const standing = (open: ClockRecord | null) => ({ state: clockStateOf(open), allowedActions: allowedActions(open), open: open ? recordSummary(open, nowIso, awardCode) : null });
+  const outcome = await saveClock(kiosk, zone, check, action, nowIso, null);
+  if (outcome.kind === "saved") {
+    sendClockAnswer(res, action, outcome.record, zone, check.displayName, nowIso, outcome.staleClosed, awardCode);
     return;
   }
-  const punch = { action, at: nowIso, deviceId: kiosk.deviceId };
+  if (outcome.kind === "gone") {
+    res.status(404).json({ error: "You're no longer on this store's staff list", reason: "noPin" });
+    return;
+  }
+  if (outcome.kind === "switchedOff") {
+    res.status(401).json({ error: "This kiosk was switched off. A manager can turn kiosk mode on again" });
+    return;
+  }
+  if (outcome.kind === "clash") {
+    // Two taps at the same moment: answer with where the person stands now
+    const latest = await readOpenRecord(kiosk.storeId, check.staffId);
+    if (latest && action === "clockIn") {
+      res.status(409).json({ error: `You're already clocked in, since ${sinceWords(zone, latest.inAt, nowIso)}`, reason: "alreadyIn", ...standing(latest) });
+      return;
+    }
+    res.status(409).json({ ...CLASH, ...standing(latest) });
+    return;
+  }
+  const { plan, open, staleClosed } = outcome;
+  let error = plan.message;
+  let reason: string = plan.reason;
+  if (plan.reason === "notIn" && staleClosed) {
+    error = `${missedClockOutWords(zone, staleClosed, nowIso)}. You're not clocked in now`;
+    reason = "missedClockOut";
+  } else if (plan.reason === "notIn" && action === "clockOut") {
+    // A second Clock out tap: say what the first one did, not "clock in first"
+    const recent = await readRecentClockOut(kiosk, check.staffId, zone, Date.parse(nowIso));
+    if (recent) {
+      error = `You clocked out at ${sinceWords(zone, recent.outAt!, nowIso)}`;
+      reason = "alreadyOut";
+    }
+  }
+  res.status(409).json({ error, reason, ...standing(open) });
+});
+
+type ClockOutcome =
+  | { kind: "saved"; record: ClockRecord; staleClosed: ClockRecord | null }
+  | { kind: "refused"; plan: Extract<ClockPlan, { ok: false }>; open: ClockRecord | null; staleClosed: ClockRecord | null }
+  // Off the staff list since the PIN was checked, or the kiosk switched off
+  | { kind: "gone" }
+  | { kind: "switchedOff" }
+  // Something else changed at the same moment
+  | { kind: "clash" };
+
+// Saves one tap on the person's clock times. atIso is when they tapped. held: a tap the tablet kept until now, with the
+// writes that go in the same transaction so it can never be saved twice.
+async function saveClock(
+  kiosk: KioskContext,
+  zone: StoreTimeZone,
+  person: Extract<PinCheck, { ok: true }>,
+  action: ClockAction,
+  atIso: string,
+  held: { items: TransactItem[] } | null,
+): Promise<ClockOutcome> {
+  const { staffId, fullName, isShiftworker } = person;
+  const partition = `STORE#${kiosk.storeId}`;
+  const at = Date.parse(atIso);
+  const savedIso = held ? new Date().toISOString() : atIso;
+  const awardCode = kiosk.store.awardCode ?? null;
+  const { open, staleClosed } = await readOpenState(kiosk.storeId, staffId, atIso, savedIso);
+  const plan = planClockAction(open, action, atIso, zone);
+  if (!plan.ok) return { kind: "refused", plan, open, staleClosed };
+  const punch = { action, at: atIso, deviceId: kiosk.deviceId, ...(held ? { sentAt: savedIso } : {}) };
+  // The person must still be on the Staff list, and the kiosk still switched on
+  const stillAllowed: TransactItem[] = [
+    { ConditionCheck: { TableName: kioskRouteTableName, Key: { PK: partition, SK: `STAFF#${staffId}` }, ConditionExpression: "attribute_exists(PK)" } },
+    {
+      ConditionCheck: {
+        TableName: kioskRouteTableName,
+        Key: { PK: partition, SK: `KIOSK#${kiosk.deviceId}` },
+        ConditionExpression: "attribute_exists(PK) AND revokedAt = :never",
+        ExpressionAttributeValues: { ":never": null },
+      },
+    },
+  ];
 
   if (plan.kind === "open") {
     const settings = kioskSettingsOf(kiosk.store);
-    const rostered = matchRosteredShift(zone, now, await readNearbyShifts(kiosk, staffId, zone, now));
+    const rostered = matchRosteredShift(zone, at, await readNearbyShifts(kiosk, staffId, zone, at));
     const timeId = ulid();
-    const date = rostered ? rostered.date : localMomentIn(zone, now).date;
+    const date = rostered ? rostered.date : localMomentIn(zone, at).date;
     const timeSK = `TIME#${date}#${staffId}#${timeId}`;
-    const fullName = check.fullName;
     const record: ClockRecord = {
       PK: partition,
       SK: timeSK,
@@ -633,81 +715,55 @@ kioskRouter.post("/clock", async (req, res) => {
       date,
       fullName,
       timeZone: zone,
-      inAt: nowIso,
+      inAt: atIso,
       breaks: [],
       outAt: null,
       status: "open",
       punches: [punch],
+      ...(held ? { tabletUntil: atIso } : {}),
       rostered,
-      earlyStartMinutes: rostered ? earlyStartMinutes(nowIso, rostered.startAt) : null,
+      earlyStartMinutes: rostered ? earlyStartMinutes(atIso, rostered.startAt) : null,
       lateFinishMinutes: null,
       needsDecision: [],
       earlyLateWindowMinutes: settings.earlyLateWindowMinutes,
       overstayMinutes: settings.overstayMinutes,
       version: 1,
-      createdAt: nowIso,
-      updatedAt: nowIso,
+      createdAt: savedIso,
+      updatedAt: savedIso,
     };
-    record.needsDecision = decisionsNeeded(
-      { inAt: nowIso, outAt: null, rosteredStartAt: rostered?.startAt ?? null, rosteredEndAt: rostered?.endAt ?? null },
-      settings.earlyLateWindowMinutes,
-    );
+    record.needsDecision = [
+      ...decisionsNeeded({ inAt: atIso, outAt: null, rosteredStartAt: rostered?.startAt ?? null, rosteredEndAt: rostered?.endAt ?? null }, settings.earlyLateWindowMinutes),
+      ...(held ? (["tabletTime"] as const) : []),
+    ];
     // An early start or a clock in with no shift goes to the manager's inbox in the same write
-    const notes = notesForRecord(record, record.needsDecision, nowIso);
+    const notes = notesForRecord(record, record.needsDecision, savedIso);
     record.noteKeys = noteKeysOf(notes);
-    const pointer: OpenTimePointer = { PK: partition, SK: `OPENTIME#${staffId}`, staffId, timeSK, inAt: nowIso };
+    const pointer: OpenTimePointer = { PK: partition, SK: `OPENTIME#${staffId}`, staffId, timeSK, inAt: atIso };
     // Back from lunch: whether the shift had a meal break is asked when they finish, so a question from before goes
     const siblings = await readShiftSiblings(record);
-    const settled = settleSiblings({ record: inForce(record, [], []).record, decisions: [] }, siblings, kiosk.store, check.isShiftworker, nowIso, SETTLED_BY_KIOSK);
+    const settled = settleSiblings({ record: inForce(record, [], []).record, decisions: [] }, siblings, kiosk.store, isShiftworker, savedIso, SETTLED_BY_KIOSK);
     try {
       await kioskRouteDocClient.send(
         new TransactWriteCommand({
           TransactItems: [
-            // The person must still be on the Staff list, and the kiosk still switched on
-            { ConditionCheck: { TableName: kioskRouteTableName, Key: { PK: partition, SK: `STAFF#${staffId}` }, ConditionExpression: "attribute_exists(PK)" } },
-            {
-              ConditionCheck: {
-                TableName: kioskRouteTableName,
-                Key: { PK: partition, SK: `KIOSK#${kiosk.deviceId}` },
-                ConditionExpression: "attribute_exists(PK) AND revokedAt = :never",
-                ExpressionAttributeValues: { ":never": null },
-              },
-            },
+            ...stillAllowed,
             { Put: { TableName: kioskRouteTableName, Item: pointer, ConditionExpression: "attribute_not_exists(PK)" } },
             { Put: { TableName: kioskRouteTableName, Item: record, ConditionExpression: "attribute_not_exists(PK)" } },
             ...notePuts(notes),
             ...settled,
+            ...(held?.items ?? []),
           ],
         }),
       );
     } catch (caught) {
       if (!(caught instanceof TransactionCanceledException)) throw caught;
       const reasons = caught.CancellationReasons ?? [];
-      if (reasons[0]?.Code === "ConditionalCheckFailed") {
-        res.status(404).json({ error: "You're no longer on this store's staff list", reason: "noPin" });
-        return;
-      }
-      if (reasons[1]?.Code === "ConditionalCheckFailed") {
-        res.status(401).json({ error: "This kiosk was switched off. A manager can turn kiosk mode on again" });
-        return;
-      }
+      if (reasons[0]?.Code === "ConditionalCheckFailed") return { kind: "gone" };
+      if (reasons[1]?.Code === "ConditionalCheckFailed") return { kind: "switchedOff" };
       // Most likely a second tap that opened a record a moment ago
-      const now2 = await readOpenRecord(kiosk.storeId, staffId);
-      if (now2) {
-        res.status(409).json({
-          error: `You're already clocked in, since ${sinceWords(zone, now2.inAt, nowIso)}`,
-          reason: "alreadyIn",
-          state: clockStateOf(now2),
-          allowedActions: allowedActions(now2),
-          open: recordSummary(now2, nowIso, kiosk.store.awardCode ?? null),
-        });
-        return;
-      }
-      res.status(409).json(CLASH);
-      return;
+      return { kind: "clash" };
     }
-    sendClockAnswer(res, action, record, zone, check.displayName, nowIso, staleClosed, kiosk.store.awardCode ?? null);
-    return;
+    return { kind: "saved", record, staleClosed };
   }
 
   // A break or a clock out changes the open record, only if nobody changed it since it was read
@@ -717,87 +773,202 @@ kioskRouter.post("/clock", async (req, res) => {
     breaks: plan.breaks,
     punches: [...current.punches, punch],
     version: current.version + 1,
-    updatedAt: nowIso,
+    updatedAt: savedIso,
+    ...(held ? { tabletUntil: atIso } : {}),
   };
-  let closeNotes: ReturnType<typeof notesForRecord> = [];
+  const closing = plan.kind === "close";
+  const [answers, siblings] = await Promise.all([
+    held || next.tabletUntil || (closing && awardCode !== null) ? readAnswers(current) : [],
+    closing && awardCode !== null ? readShiftSiblings(current) : [],
+  ]);
+  let notes: ReturnType<typeof notesForRecord> = [];
   let settled: TransactItem[] = [];
-  if (plan.kind === "close") {
+  if (closing) {
     next.outAt = plan.outAt;
     next.status = "closed";
     next.lateFinishMinutes = current.rostered ? lateFinishMinutes(plan.outAt, current.rostered.endAt) : null;
     // Whether they missed a meal break depends on what is paid, so an answer already given while they worked counts
-    const awardCode = kiosk.store.awardCode ?? null;
-    const [answers, siblings] = awardCode === null ? [[], []] : await Promise.all([readAnswers(current), readShiftSiblings(current)]);
-    next.needsDecision = questionsFor(next, answers, { awardCode, windowMinutes: current.earlyLateWindowMinutes, isShiftworker: check.isShiftworker }, now, siblings);
-    const shiftStart = shiftStartAt(next, answers, siblings, now);
+    const { record: standingNow, decisions } = inForce(next, [], answers);
+    next.needsDecision = questionsFor(standingNow, decisions, { awardCode, windowMinutes: current.earlyLateWindowMinutes, isShiftworker }, Date.parse(savedIso), siblings);
+    const shiftStart = shiftStartAt(next, answers, siblings, Date.parse(savedIso));
     // A late finish or a missing meal break is new at clock out; anything noted at clock in already has its note
     const gained = next.needsDecision.filter((kind) => !current.needsDecision.includes(kind));
-    closeNotes = notesForRecord(next, gained, nowIso, mealBreakExtraFrom(awardCode, shiftStart, plan.outAt), shiftStart);
+    notes = notesForRecord(next, gained, savedIso, mealBreakExtraFrom(awardCode, shiftStart, plan.outAt), shiftStart);
     // A break that came late costs extra whatever anyone decides, so the manager is only told, once a shift. Within the
     // store's own window it isn't worth a note: Clock times still shows it.
-    const late = lateMealBreakOf(next, answers, awardCode, now, siblings);
+    const late = lateMealBreakOf(next, answers, awardCode, Date.parse(savedIso), siblings);
     const told = siblings.some((entry) => entry.saved.noteKeys?.lateMealBreak);
-    if (late && late.minutes > current.earlyLateWindowMinutes && !told) closeNotes.push(lateMealBreakNote(next, late, nowIso));
-    settled = settleSiblings(inForce(next, [], answers), siblings, kiosk.store, check.isShiftworker, nowIso, SETTLED_BY_KIOSK);
-    next.noteKeys = { ...(current.noteKeys ?? {}), ...noteKeysOf(closeNotes) };
+    if (late && late.minutes > current.earlyLateWindowMinutes && !told) notes.push(lateMealBreakNote(next, late, savedIso));
+    settled = settleSiblings(inForce(next, [], answers), siblings, kiosk.store, isShiftworker, savedIso, SETTLED_BY_KIOSK);
+  } else if (held && !next.needsDecision.includes("tabletTime")) {
+    next.needsDecision = [...next.needsDecision, "tabletTime"];
+    notes = notesForRecord(next, ["tabletTime"], savedIso);
   }
+  // Already confirmed, and now another kept tap came in: asked again
+  const confirmed = held && inForce(current, [], answers).decisions.some((made) => made.kind === "tabletTime");
+  if (confirmed && !notes.some((note) => note.kind === "tabletTime")) notes.push(...notesForRecord(next, ["tabletTime"], savedIso));
+  next.noteKeys = { ...(current.noteKeys ?? {}), ...noteKeysOf(notes) };
   const recordUpdate = {
     TableName: kioskRouteTableName,
     Key: { PK: partition, SK: current.SK },
-    UpdateExpression:
-      "SET breaks = :breaks, punches = :punches, version = :next, updatedAt = :now, outAt = :outAt, #status = :status, lateFinishMinutes = :late, needsDecision = :needs, noteKeys = :noteKeys",
+    UpdateExpression: `SET breaks = :breaks, punches = :punches, version = :next, updatedAt = :now, outAt = :outAt, #status = :status, lateFinishMinutes = :late, needsDecision = :needs, noteKeys = :noteKeys${held ? ", tabletUntil = :kept" : ""}`,
     ConditionExpression: "version = :seen AND #status = :open",
     ExpressionAttributeNames: { "#status": "status" },
     ExpressionAttributeValues: {
       ":breaks": next.breaks,
       ":punches": next.punches,
       ":next": next.version,
-      ":now": nowIso,
+      ":now": savedIso,
       ":outAt": next.outAt,
       ":status": next.status,
       ":late": next.lateFinishMinutes,
       ":needs": next.needsDecision,
-      ":noteKeys": next.noteKeys ?? {},
+      ":noteKeys": next.noteKeys,
       ":seen": current.version,
       ":open": "open",
+      ...(held ? { ":kept": atIso } : {}),
     },
   };
   try {
-    if (plan.kind === "close") {
+    if (!closing && !held) {
+      await kioskRouteDocClient.send(new UpdateCommand(recordUpdate));
+    } else {
       await kioskRouteDocClient.send(
         new TransactWriteCommand({
           TransactItems: [
             { Update: recordUpdate },
-            {
-              Delete: {
-                TableName: kioskRouteTableName,
-                Key: { PK: partition, SK: `OPENTIME#${staffId}` },
-                ConditionExpression: "timeSK = :timeSK",
-                ExpressionAttributeValues: { ":timeSK": current.SK },
-              },
-            },
-            ...notePuts(closeNotes),
+            ...(closing
+              ? [
+                  {
+                    Delete: {
+                      TableName: kioskRouteTableName,
+                      Key: { PK: partition, SK: `OPENTIME#${staffId}` },
+                      ConditionExpression: "timeSK = :timeSK",
+                      ExpressionAttributeValues: { ":timeSK": current.SK },
+                    },
+                  },
+                ]
+              : []),
+            ...notePuts(notes),
             ...settled,
+            ...(held?.items ?? []),
           ],
         }),
       );
-    } else {
-      await kioskRouteDocClient.send(new UpdateCommand(recordUpdate));
     }
   } catch (caught) {
     if (!(caught instanceof ConditionalCheckFailedException) && !(caught instanceof TransactionCanceledException)) throw caught;
-    // Two taps at the same moment: answer with where the person stands now
-    const latest = await readOpenRecord(kiosk.storeId, staffId);
-    res.status(409).json({
-      ...CLASH,
-      state: clockStateOf(latest),
-      allowedActions: allowedActions(latest),
-      open: latest ? recordSummary(latest, nowIso, kiosk.store.awardCode ?? null) : null,
-    });
+    return { kind: "clash" };
+  }
+  return { kind: "saved", record: next, staleClosed: null };
+}
+
+// ---------------------------------------------------------------- taps a tablet kept without a connection
+
+// A day's notes from one tablet, more than any real shop could make by mistake
+const HELD_NOTES_A_DAY = 100;
+
+// PK STORE#<storeId>, SK HELD#<deviceId>#<tapId>: this tap was dealt with, so sending it again does nothing
+const heldKey = (kiosk: KioskContext, tap: HeldTap) => ({ PK: `STORE#${kiosk.storeId}`, SK: `HELD#${kiosk.deviceId}#${tap.tapId}` });
+
+function heldPut(kiosk: KioskContext, tap: HeldTap, outcome: "used" | "same" | HeldTapWhy): TransactItem {
+  return {
+    Put: {
+      TableName: kioskRouteTableName,
+      Item: { ...heldKey(kiosk, tap), orgId: kiosk.orgId, storeId: kiosk.storeId, staffId: tap.staffId, action: tap.action, at: tap.at, receivedAt: new Date().toISOString(), outcome },
+      ConditionExpression: "attribute_not_exists(PK)",
+    },
+  };
+}
+
+// One tap the tablet kept: { tapId, staffId, action, at, sealed }. The answer is the same whatever came of it, so nobody
+// learns from it whether a PIN was right. 409 means keep it and try again later.
+kioskRouter.post("/held", async (req, res) => {
+  const body = readBody(req, res, ["tapId", "staffId", "action", "at", "sealed"]);
+  if (!body) return;
+  const tap = readHeldTap(body, ID_PATTERN);
+  if (!tap) {
+    res.status(400).json({ error: "A kept tap has a tapId, staffId, action, at and sealed PIN" });
     return;
   }
-  sendClockAnswer(res, action, next, zone, check.displayName, nowIso, null, kiosk.store.awardCode ?? null);
+  const kiosk = readKiosk(res);
+  const zone = storeTimeZone(kiosk.store);
+  if (!zone) {
+    res.status(409).json(NO_TIME_ZONE);
+    return;
+  }
+  const done = await kioskRouteDocClient.send(new GetCommand({ TableName: kioskRouteTableName, Key: heldKey(kiosk, tap), ConsistentRead: true }));
+  if (done.Item || (await takeHeldTap(kiosk, zone, tap))) res.json({ received: true });
+  else res.status(409).json(CLASH);
 });
+
+// True once the tap is saved, or is a note for the manager. False when it should be sent again later.
+async function takeHeldTap(kiosk: KioskContext, zone: StoreTimeZone, tap: HeldTap): Promise<boolean> {
+  const text = openSeal(tap.sealed, kiosk.device.sealPrivate);
+  const pin = text === null ? null : pinFromSeal(text, tap);
+  const check = pin !== null && PIN_SHAPE.test(pin) ? await checkKioskPin(kiosk, tap.staffId, pin) : null;
+  if (check && !check.ok) {
+    // The whole tablet is paused or busy: that says nothing about this tap
+    if (check.body.reason === "kioskLocked" || check.body.reason === "busy" || check.status === 401) return false;
+  }
+  if (!check?.ok) return noteHeldTap(kiosk, zone, tap, "pin");
+  const now = Date.now();
+  // Too old to look anything up for. Anything newer is checked against what is there from the day before it.
+  const day = heldTapDay(zone, tap.at);
+  const entries = heldTapTooOld(tap.at, now)
+    ? []
+    : await readClockEntries({ storeId: kiosk.storeId, orgId: kiosk.orgId, from: addDays(day, -1), to: addDays(heldTapDay(zone, new Date(now).toISOString()), 1), staffId: tap.staffId, consistent: true });
+  const ruling = ruleHeldTap(
+    tap,
+    entries.map(({ record, saved }) => ({ open: record.status === "open", notWorked: record.notWorked, inAt: record.inAt, breaks: record.breaks, outAt: record.outAt, punches: saved.punches })),
+    now,
+  );
+  if (ruling.kind === "same") return saveHeld([heldPut(kiosk, tap, "same")]);
+  if (ruling.kind === "note") return noteHeldTap(kiosk, zone, tap, ruling.why, check.fullName);
+  // A tablet a few seconds ahead of Eebra never makes a time that hasn't happened yet
+  const outcome = await saveClock(kiosk, zone, check, tap.action, new Date(Math.min(Date.parse(tap.at), now)).toISOString(), { items: [heldPut(kiosk, tap, "used")] });
+  if (outcome.kind === "saved") return true;
+  return outcome.kind === "refused" ? noteHeldTap(kiosk, zone, tap, "fit", check.fullName) : false;
+}
+
+async function saveHeld(items: TransactItem[]): Promise<boolean> {
+  try {
+    await kioskRouteDocClient.send(new TransactWriteCommand({ TransactItems: items }));
+    return true;
+  } catch (caught) {
+    // Another request for the same tap, or another note, a moment ago. The next try finds out.
+    if (caught instanceof TransactionCanceledException) return false;
+    throw caught;
+  }
+}
+
+async function noteHeldTap(kiosk: KioskContext, zone: StoreTimeZone, tap: HeldTap, why: HeldTapWhy, knownName?: string): Promise<boolean> {
+  const createdAt = new Date().toISOString();
+  const today = createdAt.slice(0, 10);
+  const deviceKey = { PK: kiosk.device.PK, SK: kiosk.device.SK };
+  const lookup = await kioskRouteDocClient.send(new GetCommand({ TableName: kioskRouteTableName, Key: deviceKey, ConsistentRead: true, ProjectionExpression: "heldNotes" }));
+  const seen = lookup.Item?.heldNotes as { date: string; count: number } | undefined;
+  const count = seen?.date === today ? seen.count + 1 : 1;
+  if (count > HELD_NOTES_A_DAY) return false;
+  const fullName =
+    knownName ??
+    ((await kioskRouteDocClient.send(new GetCommand({ TableName: kioskRouteTableName, Key: { PK: deviceKey.PK, SK: `STAFF#${tap.staffId}` }, ProjectionExpression: "fullName" }))).Item?.fullName as string | undefined) ??
+    "Someone no longer on the staff list";
+  const note = buildNote({ orgId: kiosk.orgId, storeId: kiosk.storeId, kind: "heldTap", staffId: tap.staffId, fullName, timeZone: zone, createdAt, tap: { action: tap.action, at: tap.at, why } });
+  return saveHeld([
+    ...notePuts([note]),
+    heldPut(kiosk, tap, why),
+    {
+      Update: {
+        TableName: kioskRouteTableName,
+        Key: deviceKey,
+        UpdateExpression: "SET heldNotes = :now",
+        ConditionExpression: seen ? "heldNotes = :seen" : "attribute_not_exists(heldNotes)",
+        ExpressionAttributeValues: { ":now": { date: today, count }, ...(seen ? { ":seen": seen } : {}) },
+      },
+    },
+  ]);
+}
 
 function sendClockAnswer(
   res: Response,

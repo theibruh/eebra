@@ -30,6 +30,12 @@ export interface KioskDeviceRecord {
   revokedAt: string | null;
   revokedByUserId: string | null;
   revokedByEmail: string | null;
+  // The pair a PIN is locked with while there is no connection. The private half is never returned. Missing on a tablet
+  // from before these existed, until it next opens its name list.
+  sealPublic?: string;
+  sealPrivate?: string;
+  // How many kept taps became Inbox notes today, so a tablet can't flood the Inbox
+  heldNotes?: { date: string; count: number };
   // Wrong PINs typed on this tablet, over everyone
   pinLockout?: LockoutState;
 }
