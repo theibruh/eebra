@@ -1,3 +1,4 @@
+import { NOTICE_VERSION, TERMS_VERSION } from "@eebra/core/legal-versions";
 import { addDaysTo } from "./harness.ts";
 import type { World } from "./world.ts";
 
@@ -39,6 +40,11 @@ export function allRoutes(w: World): Route[] {
     // Open to every role, and changes only the caller's own login record (its own tests cover it)
     { label: "POST /me/seen-tips", method: "POST", path: "/me/seen-tips", body: { tipId: "rosterFill" }, kind: "self" },
     { label: "PATCH /me/settings", method: "PATCH", path: "/me/settings", body: { showTips: true }, kind: "self" },
+    // Owner only, but they change the caller's own business, so account.test.ts tries the other roles and businesses
+    { label: "POST /me/agreement", method: "POST", path: "/me/agreement", body: { version: TERMS_VERSION }, kind: "self" },
+    { label: "POST /me/notice-seen", method: "POST", path: "/me/notice-seen", body: { version: NOTICE_VERSION }, kind: "self" },
+    { label: "POST /account/close", method: "POST", path: "/account/close", body: { confirmEmail: w.a.owner.email, hasRecords: true }, kind: "self" },
+    { label: "POST /account/reopen", method: "POST", path: "/account/reopen", body: {}, kind: "self" },
     { label: "GET /attention", method: "GET", path: `/attention?today=${today}`, kind: "team" },
     // Owners and managers only; each store's notes are filtered to the caller's stores (inbox.test.ts covers it)
     { label: "GET /inbox", method: "GET", path: "/inbox", kind: "team" },

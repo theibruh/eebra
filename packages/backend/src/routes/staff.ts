@@ -3,13 +3,14 @@ import { Router, type Response } from "express";
 import { TransactionCanceledException } from "@aws-sdk/client-dynamodb";
 import { GetCommand, QueryCommand } from "@aws-sdk/lib-dynamodb";
 import { ulid } from "ulid";
-import type { StaffRecord } from "@eebra/core/types";
+import { WEEKDAY_KEYS, type FormerStaffRecord, type ShiftTemplateRecord, type StaffRecord, type StandingShifts } from "@eebra/core/types";
 import { normalizeStandingShifts } from "@eebra/core/standing-shifts";
-import { addDays } from "@eebra/core/roster-week";
+import { addDays, WEEKDAY_NAMES } from "@eebra/core/roster-week";
+import { formatClockTime } from "@eebra/core/shift-math";
 import { holdsAtLeast, queryAllPages } from "../query-pages";
 import { closeWithoutClockOutItems, type ClockRecord } from "./kiosk";
 import { activityOf, changedFieldLabels } from "@eebra/core/activity";
-import { staffLevelWords } from "@eebra/core/staff-pay-words";
+import { staffLevelWords, staffPayWords } from "@eebra/core/staff-pay-words";
 import { MANAGER_LINK_MESSAGE, OWN_ACCESS_MESSAGE, OWN_PAY_DETAILS_MESSAGE } from "@eebra/core/manager-access";
 import { ADMIN_GONE_REFUSAL, activityPut, adminAccessCheck, adminAccessGone, ownItemRuling, saveTogether, type TransactItem } from "../activity-log";
 import { requireStoreAccess, readGatedStore } from "../middleware/store-gate";
@@ -39,6 +40,7 @@ import {
 } from "./staff-store";
 import { ULID_SHAPE, OWN_OPEN_FIELDS, readStaffFields } from "./staff-fields";
 import { staffAccessRouter } from "./staff-access-routes";
+import { wagePersonOf } from "../worked-hours";
 
 // A level can only be picked from the award the store pays under. Both answers are 409
 // because the store's award is saved state: it may be unset, or changed since the page loaded.
@@ -74,6 +76,23 @@ async function loadTemplateIds(storeId: string): Promise<Set<string>> {
     resumeKey = page.LastEvaluatedKey;
   } while (resumeKey);
   return found;
+}
+
+// Someone's standing shifts in words, like "Mon Open 9:00am to 5:00pm". Only asked for when they are deleted.
+async function usualShiftsOf(storeId: string, standing: StandingShifts): Promise<string | null> {
+  if (WEEKDAY_KEYS.every((key) => standing[key] === null)) return null;
+  const templates = await queryAllPages<ShiftTemplateRecord>(staffDocClient, {
+    TableName: staffTableName,
+    KeyConditionExpression: "PK = :storePartition AND begins_with(SK, :templatePrefix)",
+    ExpressionAttributeValues: { ":storePartition": `STORE#${storeId}`, ":templatePrefix": "TEMPLATE#" },
+  });
+  const byId = new Map(templates.map((one) => [one.templateId, one]));
+  return (
+    WEEKDAY_KEYS.flatMap((key) => {
+      const shift = byId.get(standing[key] ?? "");
+      return shift ? [`${WEEKDAY_NAMES[Number(key) - 1]!.slice(0, 3)} ${shift.name} ${formatClockTime(shift.startTime)} to ${formatClockTime(shift.endTime)}`] : [];
+    }).join(", ") || null
+  );
 }
 
 function wageContextFrom(res: Response, employmentType: StaffWageContext["employmentType"], dateOfBirth: string): StaffWageContext {
@@ -461,6 +480,29 @@ staffRouter.delete("/:staffId", async (req, res) => {
     else stalePointerSK = openPointer.Item.timeSK;
   }
 
+  // Fair Work wants an employer to keep these for 7 years, so they stay with the store's records
+  const now = new Date().toISOString();
+  const awardCode = readGatedStore(res).awardCode ?? null;
+  const former: FormerStaffRecord = {
+    PK: `STORE#${storeIdFrom(res)}`,
+    SK: `FORMER#${staffId}`,
+    orgId: req.auth!.orgId,
+    storeId: storeIdFrom(res),
+    staffId,
+    fullName: saved.fullName,
+    dateOfBirth: saved.dateOfBirth,
+    positionTitle: saved.positionTitle ?? null,
+    employmentType: saved.employmentType ?? null,
+    startDate: saved.startDate ?? null,
+    level: staffLevelWords(saved, awardCode),
+    payDetails: staffPayWords(saved, awardCode),
+    usualShifts: await usualShiftsOf(storeIdFrom(res), normalizeStandingShifts(saved.standingShifts)),
+    payInputs: wagePersonOf(saved, awardCode),
+    createdAt: saved.createdAt,
+    removedAt: now,
+    removedByEmail: req.auth!.email,
+  };
+
   try {
     // Their kiosk PIN goes in the same write. A PIN left behind would do nothing (the kiosk needs the
     // Staff list entry), but there is no reason to keep it.
@@ -469,10 +511,13 @@ staffRouter.delete("/:staffId", async (req, res) => {
         Delete: {
           TableName: staffTableName,
           Key: { PK: `STORE#${storeIdFrom(res)}`, SK: `STAFF#${staffId}` },
-          // Refused if someone gave them a sign in after the read above, so no login is left pointing nowhere
-          ConditionExpression: "attribute_exists(PK) AND attribute_not_exists(userId)",
+          // Refused if someone gave them a sign in after the read above, so no login is left pointing nowhere,
+          // or changed their details, so what is kept is never older than what was saved
+          ConditionExpression: "attribute_exists(PK) AND attribute_not_exists(userId) AND updatedAt = :read",
+          ExpressionAttributeValues: { ":read": saved.updatedAt },
         },
       },
+      { Put: { TableName: staffTableName, Item: former } },
       { Delete: { TableName: staffTableName, Key: { PK: `STORE#${storeIdFrom(res)}`, SK: `PIN#${staffId}` } } },
       // No open record was seen. A pointer left behind with no open record goes (only that same one), and with
       // none the write is refused if they clock in at this moment, so a new record is never left with nothing
@@ -498,14 +543,15 @@ staffRouter.delete("/:staffId", async (req, res) => {
                 },
               },
             ])),
-      activityPut(req.auth!, readGatedStore(res), activityOf.staffDeleted(person), new Date().toISOString()),
+      activityPut(req.auth!, readGatedStore(res), activityOf.staffDeleted(person), now),
     ]);
     res.status(204).end();
   } catch (caught) {
     if (caught instanceof TransactionCanceledException) {
       const stillThere = await readStaffRecord(storeIdFrom(res), staffId);
       if (stillThere) {
-        res.status(409).json({ error: stillThere.userId ? "This person was just given a sign in. Reload and try again" : "This person clocked in or out at that moment. Reload and try again" });
+        const why = stillThere.userId ? "was just given a sign in" : stillThere.updatedAt !== saved.updatedAt ? "was just changed somewhere else" : "clocked in or out at that moment";
+        res.status(409).json({ error: `This person ${why}. Reload and try again` });
         return;
       }
       res.status(404).json({ error: "Staff member not found" });

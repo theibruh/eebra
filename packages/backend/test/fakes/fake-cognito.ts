@@ -66,7 +66,9 @@ export class FakeCognito {
       const [failure] = this.failures.splice(failureIndex, 1);
       throw failure!.error;
     }
-    const username = String(input.Username ?? "").toLowerCase();
+    const asked = String(input.Username ?? "").toLowerCase();
+    // Cognito finds a person by their email or by their id
+    const username = this.users.has(asked) ? asked : ([...this.users.values()].find((user) => user.sub === asked)?.email ?? asked);
 
     switch (name) {
       case "AdminGetUserCommand": {

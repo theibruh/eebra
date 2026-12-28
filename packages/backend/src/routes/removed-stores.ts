@@ -85,7 +85,7 @@ async function toRemovedView(store: StoreRecord, now: number) {
 
 // Switches off every kiosk of the store for good. The kiosk guard already refuses them while the store is
 // removed; this makes sure a restore never brings a forgotten tablet back to life.
-async function switchOffKiosks(store: StoreRecord, by: AuthenticatedContext): Promise<void> {
+export async function switchOffKiosks(store: StoreRecord, by: AuthenticatedContext): Promise<void> {
   const { storeId } = store;
   const kiosks = await queryAllPages<KioskDeviceRecord>(removalDocClient, {
     TableName: removalTableName,
