@@ -1,9 +1,9 @@
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { confirmResetPassword, resetPassword } from "aws-amplify/auth";
-import { SUPPORT_EMAIL } from "@eebra/core/constants";
 import { AuthShell } from "../components/AuthShell";
 import { PasswordField } from "../components/PasswordField";
+import { limitWords } from "../sign-in-limit-words";
 
 // First ask for the email, then take the emailed code and the new password
 type ResetStage = "email" | "code";
@@ -26,12 +26,8 @@ function describeSendFailure(caught: unknown): string | null {
   const failureName = failureNameOf(caught);
   const failureMessage = failureMessageOf(caught);
   if (failureName === "UserNotFoundException") return null;
-  if (failureName === "LimitExceededException" && /daily email limit/i.test(failureMessage)) {
-    return `Eebra cannot send more emails today. Try again tomorrow, or contact ${SUPPORT_EMAIL}.`;
-  }
-  if (failureName === "LimitExceededException" || failureName === "TooManyRequestsException") {
-    return "Too many tries. Wait a few minutes and try again.";
-  }
+  const limit = limitWords(caught);
+  if (limit) return limit;
   // An invited manager or staff member who never signed in still has the temporary password
   if (failureName === "NotAuthorizedException" && /current state/i.test(failureMessage)) {
     return "This account has not been set up yet. Sign in with the temporary password from your invite email, or ask your manager or the owner to send your invite again.";
