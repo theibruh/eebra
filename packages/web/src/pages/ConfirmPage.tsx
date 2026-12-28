@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { confirmSignUp, resendSignUpCode } from "aws-amplify/auth";
 import { AuthShell } from "../components/AuthShell";
+import { limitWords } from "../sign-in-limit-words";
 
 export function ConfirmPage() {
   const navigate = useNavigate();
@@ -29,7 +30,7 @@ export function ConfirmPage() {
       } else if (failureName === "NotAuthorizedException") {
         navigate("/login?confirmed=1");
       } else {
-        setProblemNote("Could not confirm the code. Please try again.");
+        setProblemNote(limitWords(caught) ?? "Could not confirm the code. Please try again.");
       }
     } finally {
       setInFlight(false);
@@ -42,8 +43,8 @@ export function ConfirmPage() {
     try {
       await resendSignUpCode({ username: emailDraft.trim() });
       setGoodNote("A new code is on its way.");
-    } catch {
-      setProblemNote("Could not send a new code. Check the email address.");
+    } catch (caught) {
+      setProblemNote(limitWords(caught) ?? "Could not send a new code. Check the email address and your connection.");
     }
   }
 

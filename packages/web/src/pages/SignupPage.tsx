@@ -3,6 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { signUp } from "aws-amplify/auth";
 import { AuthShell } from "../components/AuthShell";
 import { PasswordField } from "../components/PasswordField";
+import { limitWords } from "../sign-in-limit-words";
 
 export function SignupPage() {
   const navigate = useNavigate();
@@ -32,7 +33,7 @@ export function SignupPage() {
       } else if (failureName === "InvalidPasswordException") {
         setProblemNote("Password needs 8 or more characters with upper and lower case letters and a number.");
       } else {
-        setProblemNote("Could not create the account. Please check your details and try again.");
+        setProblemNote(limitWords(caught) ?? "Could not create the account. Check your details and your connection, then try again.");
       }
     } finally {
       setInFlight(false);
