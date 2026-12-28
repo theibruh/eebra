@@ -1,5 +1,7 @@
 const DESK = { width: 1400, height: 950, touch: false };
 const PHONE = { width: 390, height: 844, touch: true };
+// The tablet tries a kept tap again every 15 seconds, so one that just missed the connection needs that and a bit more
+const KEPT_TAP_GOES_MS = 25_000;
 const TABLET = { width: 1180, height: 820, touch: true };
 const PIN = "4821";
 
@@ -278,7 +280,7 @@ export const journeys = {
     await server("/__trouble", { kind: "none" });
     await tablet.click("Done");
     await tablet.sees("Ann N");
-    await tablet.seesNot("waiting to send");
+    await tablet.seesNot("waiting to send", KEPT_TAP_GOES_MS);
 
     step("only one clock in was saved");
     await owner.go("/times");
@@ -366,7 +368,7 @@ export const journeys = {
     await server("/__trouble", { kind: "none" });
     await tablet.go("/kiosk");
     await tablet.sees("Ann N");
-    await tablet.seesNot("waiting to send");
+    await tablet.seesNot("waiting to send", KEPT_TAP_GOES_MS);
     await tablet.click("~Ann");
     await tablet.sees("Type your PIN");
     for (const digit of PIN) await tablet.click(digit);
