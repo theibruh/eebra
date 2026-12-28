@@ -16,7 +16,7 @@
 import type { WeekShiftCost } from "./awards/week-cost.ts";
 import { costClockedWeek, mealBreakExtraWords, recordPay, workedBreakOf, workedBreakWords, type ClockedWeekCost, type PayClockRecord, type PayDecision, type RecordPayStatus, type RosterTicks, type WorkedBreak } from "./clock-pay.ts";
 import { localMomentIn, type StoreTimeZone } from "./kiosk.ts";
-import { costRosterWeek, realPaidMinutes, type PersonCost, type RosterCost, type RosterCostInput, type RosterCostShift } from "./roster-cost.ts";
+import { costRosterWeek, peopleInWeek, realPaidMinutes, type PersonCost, type RosterCost, type RosterCostInput, type RosterCostShift } from "./roster-cost.ts";
 import { addDays, isCalendarDate, isWithinWeek, weekStartFor } from "./roster-week.ts";
 import { rosterUsedWords, type RosterSource, type RosteredWeekInfo } from "./rostered-side.ts";
 import { isWorkedShift } from "./shift-absence.ts";
@@ -61,6 +61,8 @@ export interface ReportInput extends Omit<RosterCostInput, "weekStart"> {
   // Which roster each week's shifts came from. A week left out reads as a draft.
   rosterWeeks?: readonly RosteredWeekInfo[];
   nowMillis: number;
+  // The day each person was added to the Staff list, for those with no start date saved
+  addedOn?: ReadonlyMap<string, string>;
   // Roster week starts to cost, each on the store's week start day
   weekStarts: readonly string[];
 }
@@ -95,7 +97,8 @@ export function costReportWeeks(input: ReportInput): ReportWeek[] {
   const today = input.zone ? localMomentIn(input.zone, input.nowMillis).date : null;
   return input.weekStarts.map((weekStart) => {
     const weekEnd = addDays(weekStart, 6);
-    const base: RosterCostInput = { ...input, weekStart };
+    const people = peopleInWeek(input.people, weekStart, [...input.shifts, ...input.records], input.addedOn);
+    const base: RosterCostInput = { ...input, people, weekStart };
     const rostered = costRosterWeek(base);
     const weekRecords = input.records.filter((record) => !record.notWorked && isWithinWeek(record.date, weekStart));
     let clocked: ClockedWeekCost | null = null;

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { costWeek, type WeekCostInput } from "./awards/week-cost.ts";
 import type { PayClockRecord, PayDecision } from "./clock-pay.ts";
 import { utcFromLocal } from "./kiosk.ts";
-import type { RosterCostPerson, RosterCostShift } from "./roster-cost.ts";
+import { addedOnOf, type RosterCostPerson, type RosterCostShift } from "./roster-cost.ts";
 import { addDays } from "./roster-week.ts";
 import { rosteredSideOfWeek, type DraftShift } from "./rostered-side.ts";
 import { NO_WAGE_EXTRAS } from "./staff-wage-settings.ts";
@@ -588,4 +588,23 @@ test("hours for someone Eebra can't cost are the real ones on the nights the clo
     const [one] = summarisePeriod(weeks, range).people;
     assert.deepEqual([one!.rostered.hours, one!.clocked!.hours], [hours, hours]);
   }
+});
+
+test("nobody is costed guaranteed hours for a week before they started or were added, unless they worked in it", () => {
+  const hours = (over: Partial<ReportInput>) => costReportWeeks(input({ records: [], ...over }))[0]!.rostered.weekCents;
+  const full = person({ staffId: "P2", employmentType: "fullTime", startDate: null });
+  const alone = hours({});
+  assert.ok(hours({ people: [person(), full] }) > alone, "with no dates known they are costed");
+  assert.equal(hours({ people: [person(), full], addedOn: new Map([["P2", "2027-03-15"]]) }), alone);
+  assert.ok(hours({ people: [person(), full], addedOn: new Map([["P2", "2027-03-14"]]) }) > alone, "added on the week's last day");
+  assert.equal(hours({ people: [person(), { ...full, startDate: "2027-03-20" }] }), alone);
+  // A start date typed in counts over the day they were added
+  assert.ok(hours({ people: [person(), { ...full, startDate: "2027-01-01" }], addedOn: new Map([["P2", "2027-05-01"]]) }) > alone);
+  assert.ok(hours({ people: [person(), full], addedOn: new Map([["P2", "2027-05-01"]]), shifts: [shift(TUESDAY, "09:00", "13:00"), shift(TUESDAY, "09:00", "13:00", { staffId: "P2" })] }) > alone, "rostered anyway");
+});
+
+test("the day someone was added is the store's own day", () => {
+  const staff = [{ staffId: "P1", createdAt: "2027-03-07T14:00:00.000Z" }];
+  assert.equal(addedOnOf(staff, SYD).get("P1"), "2027-03-08");
+  assert.equal(addedOnOf(staff, null).get("P1"), "2027-03-07");
 });

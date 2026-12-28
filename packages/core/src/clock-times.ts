@@ -351,6 +351,13 @@ export function matchRosteredShift(zone: StoreTimeZone, nowMillis: number, candi
   return best?.match ?? null;
 }
 
+// Today's shift that is still too far off for a clock in to belong to, or null
+export function laterShiftToday(zone: StoreTimeZone, nowMillis: number, candidates: readonly RosteredCandidate[]): { startTime: string; endTime: string } | null {
+  const today = localMomentIn(zone, nowMillis).date;
+  const later = candidates.find((shift) => !shift.absent && shift.date === today && isClockTime(shift.startTime) && shiftMoments(zone, shift).startAt - nowMillis > MATCH_BEFORE_START_MINUTES * 60000);
+  return later ? { startTime: later.startTime, endTime: later.endTime } : null;
+}
+
 // The store dates a clock in at nowMillis could belong to: yesterday (a shift past midnight), today and tomorrow
 // (a shift starting just after midnight)
 export function candidateDates(zone: StoreTimeZone, nowMillis: number): string[] {

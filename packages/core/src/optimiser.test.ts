@@ -371,3 +371,13 @@ test("Suggest and Fill put a part timer's usual shifts on exactly the same days"
   }
   assert.ok(compared > 50, `only ${compared} usual shifts compared`);
 });
+
+test("a shift on someone's approved day off is no cover, so another person is found", () => {
+  const off: TimeOffItem[] = [{ requestId: "R1", staffId: "P1", kind: "annualLeave", startDate: MONDAY, endDate: MONDAY, status: "approved", shortNotice: false }];
+  const base = input({ people: [person("P1"), person("P2")], shifts: [shiftFrom("P1", MONDAY, DAY_SHIFT)] });
+  assert.deepEqual(optimiseRoster(base).gapsBefore, []);
+  const result = optimiseRoster({ ...base, timeOff: off });
+  assert.equal(result.gapsBefore[0]?.cover.status, "uncovered");
+  assert.deepEqual(result.changes.filter((change) => change.kind === "add").map((change) => change.staffId), ["P2"]);
+  assert.deepEqual(result.gapsLeft, []);
+});

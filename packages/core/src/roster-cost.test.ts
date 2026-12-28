@@ -608,3 +608,33 @@ test("on the nights the clocks change, hours are the real ones and the agreed in
   const offers = shiftTickOffers(input().store, partTimer, shift("2027-04-03", "22:00", "06:00", { unpaidBreakMinutes: 0 }), new Map([["T8", 480]]));
   assert.deepEqual(offers.extraHours, { agreedMinutes: 480, paidMinutes: 540 });
 });
+
+test("every shift, day and person adds up to the week, evening and night money included", () => {
+  const FRIDAY = "2027-03-12";
+  const late = restaurantPerson({ personAllowances: { ...NO_WAGE_EXTRAS.personAllowances, hasFirstAid: true, launders: true } });
+  const guaranteed = restaurantPerson({ staffId: "P2", employmentType: "partTime", standingShifts: { ...emptyStandingShifts(), "2": "T4", "4": "T4" } });
+  for (const store of [restaurantStore, hospitalityStore]) {
+    const people = store === restaurantStore ? [late, guaranteed] : [hospitalityPerson({ personAllowances: { ...NO_WAGE_EXTRAS.personAllowances, hasFirstAid: true, launders: true } }), hospitalityPerson({ staffId: "P2", employmentType: "fullTime" })];
+    const result = costRosterWeek(
+      input({
+        store,
+        people,
+        shifts: [shift(TUESDAY, "18:00", "02:00"), shift(FRIDAY, "19:00", "23:30"), shift("2027-03-14", "20:00", "04:00"), shift(TUESDAY, "09:00", "13:00", { staffId: "P2" })],
+      }),
+    );
+    for (const entry of result.people) {
+      assert.ok(entry.status === "costed");
+      const shifts = [...result.shifts].filter(([key]) => key.endsWith(`|${entry.staffId}`)).map(([, cost]) => cost.totalCents + cost.addedCents);
+      assert.equal(shifts.reduce((sum, cents) => sum + cents, 0) + entry.weekOnlyCents, entry.totalCents);
+      assert.ok(entry.weekOnlyCents >= 0);
+    }
+    const weekOnly = result.people.reduce((sum, entry) => sum + (entry.status === "costed" ? entry.weekOnlyCents : 0), 0);
+    assert.equal([...result.dayCents.values()].reduce((sum, cents) => sum + cents, 0) + weekOnly, result.weekCents);
+    // Tuesday night's evening money, and its night money from after midnight, both belong to Tuesday
+    const tuesday = result.shifts.get(shiftKey(TUESDAY, "P1"))!;
+    const dated = costed(result).result.allowances.filter((line) => (line.shiftDate ?? line.date) === TUESDAY);
+    assert.ok(dated.some((line) => line.date === "2027-03-10"), "night money after midnight");
+    assert.equal(tuesday.addedCents, dated.reduce((sum, line) => sum + line.cents, 0));
+    assert.equal(result.dayCents.get("2027-03-10"), undefined, "nothing sits on a day with no shift");
+  }
+});

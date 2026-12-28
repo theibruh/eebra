@@ -40,6 +40,7 @@ import {
   type WeekFlag,
   type WeekShiftInput,
 } from "./awards/week-cost.ts";
+import { localMomentIn, type StoreTimeZone } from "./kiosk.ts";
 import { isWorkedShift, type AbsenceReason } from "./shift-absence.ts";
 import { addDays, isoWeekday, isWithinWeek, weekStartFor } from "./roster-week.ts";
 import { isSchoolDay } from "./school-terms.ts";
@@ -116,7 +117,8 @@ export interface RosterCostInput {
 }
 
 export type PersonCost =
-  | { staffId: string; status: "costed"; result: WeekCostResult; totalCents: number; superCents: number }
+  // weekOnlyCents: the part of totalCents no single shift earned (weekly allowances, guaranteed hours not rostered)
+  | { staffId: string; status: "costed"; result: WeekCostResult; totalCents: number; superCents: number; weekOnlyCents: number }
   // Something the engine needs is not set, listed in plain words
   | { staffId: string; status: "missing"; missing: string[] }
   // Paid in a way Eebra does not cost (an annualised wage, say), with the reason in plain words
@@ -134,6 +136,8 @@ export interface RosterNotice {
 
 export interface ShiftCost {
   totalCents: number;
+  // Set amounts this shift earned on top, not in totalCents: evening and night money, an overtime meal, first aid paid by the shift
+  addedCents: number;
   ordinaryHours: number;
   overtimeHours: number;
 }
@@ -157,7 +161,8 @@ export interface RosterCost {
   shifts: Map<string, ShiftCost>;
   // Keyed `${date}|${staffId}`. Shifts this week someone didn't work, for people who could be costed.
   absences: Map<string, AbsenceCost>;
-  // Shift pay by date, for people who could be costed
+  // What each day's shifts and leave cost, by the day a shift started, for people who could be costed. With each
+  // person's weekOnlyCents these add up to weekCents.
   dayCents: Map<CalendarDate, number>;
   // Wages for everyone costed: shifts, allowances and guaranteed hours not rostered. Super is separate.
   weekCents: number;
@@ -506,6 +511,24 @@ function costPerson(context: PersonWeekContext, weekStart: CalendarDate): WeekCo
   return costWeek(engineInputFor(context, weekStart, earlierOrdinary));
 }
 
+// The day each person was put on the Staff list, by the store's own clock
+export function addedOnOf(staff: readonly { staffId: string; createdAt: string }[], zone: StoreTimeZone | null): Map<string, string> {
+  return new Map(staff.map(({ staffId, createdAt }) => [staffId, zone ? localMomentIn(zone, Date.parse(createdAt)).date : createdAt.slice(0, 10)]));
+}
+
+// Nobody is owed guaranteed hours for a week before they started, unless they were rostered or clocked in it anyway.
+// The Roster, Clock times and Reports all cost these people, so they agree.
+export function peopleInWeek<P extends { staffId: string; startDate: string | null }>(
+  people: readonly P[],
+  weekStart: string,
+  worked: readonly { staffId: string; date: string }[],
+  addedOn: ReadonlyMap<string, string> | undefined,
+): P[] {
+  const weekEnd = addDays(weekStart, 6);
+  const here = new Set(worked.filter((one) => isWithinWeek(one.date, weekStart)).map((one) => one.staffId));
+  return people.filter((person) => here.has(person.staffId) || (person.startDate ?? addedOn?.get(person.staffId) ?? "") <= weekEnd);
+}
+
 export function costRosterWeek(input: RosterCostInput): RosterCost {
   const { store, weekStart } = input;
   const cost: RosterCost = {
@@ -617,7 +640,15 @@ export function costRosterWeek(input: RosterCostInput): RosterCost {
     const leaveSuperCents = absenceCosts.reduce((sum, entry) => sum + entry.cost.superCents, 0);
     const totalCents = result.grandTotalCents + (shortfall?.cents ?? 0) + leaveCents;
     const superCents = result.superCents + (shortfall?.superCents ?? 0) + leaveSuperCents;
-    cost.people.push({ staffId: person.staffId, status: "costed", result, totalCents, superCents });
+    const addedByShift = new Map<CalendarDate, number>();
+    const shiftDates = new Set(result.shifts.map((entry) => entry.shift.shiftDate));
+    let weekOnlyCents = shortfall?.cents ?? 0;
+    for (const allowance of result.allowances) {
+      const date = allowance.shiftDate ?? allowance.date;
+      if (date !== undefined && shiftDates.has(date)) addedByShift.set(date, (addedByShift.get(date) ?? 0) + allowance.cents);
+      else weekOnlyCents += allowance.cents;
+    }
+    cost.people.push({ staffId: person.staffId, status: "costed", result, totalCents, superCents, weekOnlyCents });
     cost.weekCents += totalCents;
     cost.superCents += superCents;
     for (const shiftCost of result.shifts) {
@@ -626,11 +657,13 @@ export function costRosterWeek(input: RosterCostInput): RosterCost {
       const sameDay = cost.shifts.get(shiftKey(date, person.staffId));
       cost.shifts.set(shiftKey(date, person.staffId), {
         totalCents: (sameDay?.totalCents ?? 0) + shiftCost.totalCents,
+        addedCents: addedByShift.get(date) ?? 0,
         ordinaryHours: (sameDay?.ordinaryHours ?? 0) + shiftCost.ordinaryHours,
         overtimeHours: (sameDay?.overtimeHours ?? 0) + shiftCost.overtimeHours,
       });
       cost.dayCents.set(date, (cost.dayCents.get(date) ?? 0) + shiftCost.totalCents);
     }
+    for (const [date, cents] of addedByShift) cost.dayCents.set(date, (cost.dayCents.get(date) ?? 0) + cents);
     for (const { shift, cost: absenceCost } of absenceCosts) {
       cost.absences.set(shiftKey(shift.date, person.staffId), absenceCost);
       cost.dayCents.set(shift.date, (cost.dayCents.get(shift.date) ?? 0) + absenceCost.leaveCents);

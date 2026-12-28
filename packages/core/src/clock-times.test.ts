@@ -15,6 +15,7 @@ import {
   longRestBreakMinutes,
   oddMealBreaks,
   lateFinishMinutes,
+  laterShiftToday,
   matchRosteredShift,
   mergeKioskSettings,
   planClockAction,
@@ -258,4 +259,16 @@ test("an open record 16 hours after clock in is a forgotten clock out", () => {
   const open = { inAt: "2027-01-04T22:00:00.000Z" };
   assert.equal(isStaleOpen(open, Date.parse("2027-01-05T13:59:00.000Z")), false);
   assert.equal(isStaleOpen(open, Date.parse("2027-01-05T14:00:00.000Z")), true);
+});
+
+test("a shift later today is known about, but only while it is too early to clock in for it", () => {
+  const today = shift("2027-01-05", "13:00", "21:00");
+  const at = (time: string) => shiftMoments(SYD, shift("2027-01-05", time, "23:00")).startAt;
+  assert.deepEqual(laterShiftToday(SYD, at("08:30"), [today]), { startTime: "13:00", endTime: "21:00" });
+  // From three hours before, a clock in belongs to it
+  assert.equal(laterShiftToday(SYD, at("10:00"), [today]), null);
+  assert.notEqual(matchRosteredShift(SYD, at("10:00"), [today]), null);
+  assert.equal(laterShiftToday(SYD, at("08:30"), [{ ...today, absent: true }]), null);
+  assert.equal(laterShiftToday(SYD, at("08:30"), [shift("2027-01-06", "13:00", "21:00")]), null);
+  assert.equal(laterShiftToday(SYD, at("22:00"), [today]), null);
 });

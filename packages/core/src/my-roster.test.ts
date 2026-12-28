@@ -116,9 +116,9 @@ test("a change on a day outside the publish's week is ignored", () => {
 
 test("agreeing is refused for a day already past and for a replaced change", () => {
   const change = publishedChanges([], [shift("2026-12-24", "S1")])[0]!;
-  assert.equal(agreeRefusal(change, true, "2026-12-24"), null);
-  assert.equal(agreeRefusal(change, true, "2026-12-25"), "dayPassed");
-  assert.equal(agreeRefusal(change, false, "2026-12-23"), "replaced");
+  assert.equal(agreeRefusal(change, true, "2026-12-24", false), null);
+  assert.equal(agreeRefusal(change, true, "2026-12-25", false), "dayPassed");
+  assert.equal(agreeRefusal(change, false, "2026-12-23", false), "replaced");
 });
 
 test("changes still waiting come first and are never cut off by many newer settled ones", () => {
@@ -143,4 +143,13 @@ test("a moved break doesn't undo a change of hours, but an older moved break is 
   const longer = { ...first, endTime: "18:00" };
   const hours = [history("2026-12-20T01:00:00.000Z", [first], [longer]), history("2026-12-20T02:00:00.000Z", [longer], [{ ...longer, breaks: third.breaks }])];
   assert.deepEqual(myChangesFrom("A", hours, new Map([[WEEK, [{ ...longer, breaks: third.breaks }]]])).map((one) => one.current), [true, true]);
+});
+
+test("a shift taken off for their own approved leave needs no agreement, any other change on that day still does", () => {
+  const before = [shift("2026-12-24", "S1")];
+  const removed = publishedChanges(before, [])[0]!;
+  assert.equal(agreeRefusal(removed, true, "2026-12-20", true), "ownLeave");
+  assert.equal(agreeRefusal(removed, true, "2026-12-20", false), null);
+  const added = publishedChanges([], before)[0]!;
+  assert.equal(agreeRefusal(added, true, "2026-12-20", true), null);
 });

@@ -27,7 +27,7 @@ import { isWorkedShift } from "./shift-absence.ts";
 import { MINUTES_PER_DAY, measureShift, minuteOfDay } from "./shift-math.ts";
 import { normalizeStandingShifts, weekdayKeyOf } from "./standing-shifts.ts";
 import type { AvailabilityPattern } from "./staff-availability.ts";
-import type { TimeOffItem } from "./staff-requests.ts";
+import { withoutApprovedLeave, type TimeOffItem } from "./staff-requests.ts";
 
 export interface OptimiserTemplate {
   templateId: string;
@@ -181,7 +181,10 @@ export function optimiseRoster(input: OptimiserInput): OptimiserResult {
   // The night before the week, for cover on its first morning
   const dayBefore = addDays(weekStart, -1);
   // Shifts of people no longer on the team are left out, as on the roster page
-  const overnightBefore = input.nearbyShifts.filter((shift) => shift.date === dayBefore && isWorkedShift(shift) && personById.has(shift.staffId));
+  const overnightBefore = withoutApprovedLeave(
+    input.nearbyShifts.filter((shift) => shift.date === dayBefore && isWorkedShift(shift) && personById.has(shift.staffId)),
+    input.timeOff,
+  );
 
   // The working state: this week's shifts by cell
   const original = new Map<string, OptimiserShift>();
@@ -212,7 +215,8 @@ export function optimiseRoster(input: OptimiserInput): OptimiserResult {
     if (date === dayBefore) return overnightBefore;
     const found: RosterCostShift[] = [];
     for (const shift of state.values()) if (shift.date === date && isWorkedShift(shift)) found.push(shift);
-    return found;
+    // Someone with approved leave won't be there, as on the roster page
+    return withoutApprovedLeave(found, input.timeOff);
   };
 
   const before = totalsOf(allShifts());
