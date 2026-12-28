@@ -528,7 +528,25 @@ flowchart LR
 - Store `kioskSettings` `{ earlyLateWindowMinutes 0 to 60, overstayMinutes 5 to 240 }`, default 10 and 10, on store POST and PATCH (owners only, merged, locked on `updatedAt`), always returned with defaults. Managers see the window on the Stores table.
 - A store with any `TIME#` record can only be deleted for good 30 days after it was removed, since clock records are time and wage records (see "Removing a store").
 - A person may clock out mid shift and back in; the second record matches the same rostered shift. Part D must allow several records against one roster shift.
-- Kiosk page (`/kiosk`, `packages/web/src/kiosk`): a teal panel that never changes (logo, Eebra's clock with seconds, date, "Brisbane time", store) beside the task side (under it when upright). Names (search and first letters past 12 people, never who is in or on a break, since customers can see it), PIN pad, the person's day and four fixed slots, a saved screen. Back to the names after 8 seconds (saved) or 20 seconds with no taps. See "Meal and rest breaks, and setting up a kiosk" below.
+- Kiosk page (`/kiosk`, `packages/web/src/kiosk`): a teal panel that never changes (logo, Eebra's clock with seconds, date, "Brisbane time", store) beside the task side (under it when upright). Names (search and first letters past 12 people, with each person's times under them, see "Times under the names and the staff bell"), PIN pad, the person's day and four fixed slots, each asking "are you sure" before it saves, a saved screen. Back to the names after 8 seconds (saved) or 20 seconds with no taps. See "Meal and rest breaks, and setting up a kiosk" below.
+
+## Times under the names and the staff bell (28 Dec 2026)
+
+```mermaid
+flowchart LR
+  Tablet[Clock in tablet] -->|1 GET /kiosk/me with its key| KioskMe[/kiosk/me/]
+  KioskMe -->|2 today's shifts, open records, away days| Table[(DynamoDB table)]
+  KioskMe -->|3 a day for each name| Tablet
+  Phone[Staff phone] -->|4 GET /my/notices| Notices[/my/notices/]
+  Notices -->|5 own requests, roster changes, offers, clock corrections| Table
+  Phone -->|6 POST /my/notices/seen| Notices
+  Notices -->|7 noticesSeenAt on their own USER item| Table
+```
+
+- **Times under the names:** each person in `GET /kiosk/me` may carry `day` (the shift, the open clock record's times and breaks, or when they finished). `@eebra/core/wall-day` turns it into the lines, the tabs (Everyone, On shift, Late, Meal break, Rest break) and the order, in the browser. If reading the days fails, the names still come, without times. Customers can see this screen, so leave, a sick call and a day off all read "No shift today", and the API never sends which one it was. Only shifts the person was shown (published, or covering for someone) are there, the same rule as "late" on the Dashboard. Times are hidden once Eebra's last answer is an hour old, and for anyone with a tap still waiting on the tablet.
+- **Asking first:** every start, break and finish asks once, with or without a connection. The yes button wakes after 400ms, so a double tap never lands on it. Nothing is sent before yes.
+- **The staff bell:** nothing extra is stored. `GET /my/notices?today=` works the news out from records Eebra already keeps (`@eebra/core/my-notices`): time off and availability answered, cancelled or put in by a manager, a roster published, their shifts changed, a shift offered to them or not given, clock times corrected. Own links only, the last 30 days, at most 50, and never who decided. `POST /my/notices/seen` `{ upTo }` moves `noticesSeenAt` forward, never back. A manager who also works shifts has one bell for both, and the Inbox links on to `/my/notices`.
+- It is asked when a page opens and when the tab comes back into view, reused for 5 minutes, and opening the list always asks. It can't reach a phone with Eebra closed.
 
 ## Small extras (27 Dec 2026)
 
