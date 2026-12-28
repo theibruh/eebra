@@ -103,6 +103,27 @@ export default $config({
       },
     });
 
+    // Once a night, deletes businesses that closed their account more than 90 days ago. Free at this size: one run a day.
+    new sst.aws.CronV2("EebraClosedAccounts", {
+      schedule: "cron(30 3 * * ? *)",
+      timezone: "Australia/Sydney",
+      // A run that fails or is cut off is finished by the next night's
+      retries: 0,
+      function: {
+        handler: "packages/backend/src/closed-accounts-handler.handler",
+        timeout: "5 minutes",
+        link: [eebraTable],
+        permissions: [{ actions: ["cognito-idp:AdminGetUser", "cognito-idp:AdminDeleteUser"], resources: [eebraAuth.arn] }],
+        environment: {
+          EEBRA_TABLE_NAME: eebraTable.name,
+          USER_POOL_ID: eebraAuth.id,
+        },
+        logging: {
+          retention: "1 week",
+        },
+      },
+    });
+
     return {
       eebraTableName: eebraTable.name,
       userPoolId: eebraAuth.id,
