@@ -10,6 +10,7 @@ import { test } from "node:test";
 
 import { AUDIT_3B_EXPECTED, AUDIT_3B_SCENARIOS } from "./oracle-audit-3b-scenarios.ts";
 import { AUDIT_EXPECTED, AUDIT_SCENARIOS } from "./oracle-audit-scenarios.ts";
+import { GUARANTEED_HOURS_SCENARIOS } from "./oracle-guaranteed-hours-scenarios.ts";
 import { MEAL_BREAK_SCENARIOS } from "./oracle-meal-break-scenarios.ts";
 import { WORKED_BREAK_SCENARIOS } from "./oracle-worked-break-scenarios.ts";
 import { costWeek, type WeekCostInput, type WeekShiftInput } from "./week-cost.ts";
@@ -178,5 +179,19 @@ for (const sc of WORKED_BREAK_SCENARIOS) {
     near(r.superCents, sc.hand.super, "super");
     const without = costWeek({ ...sc.input, shifts: sc.input.shifts.map(shift => ({ ...shift, workedBreak: undefined })) });
     assert.ok(without.grandTotalCents <= r.grandTotalCents);
+  });
+}
+
+// Agreed, guaranteed and full time hours when some of the week is overtime: hours exact, dollars within 3 cents
+for (const sc of GUARANTEED_HOURS_SCENARIOS) {
+  test(`Guaranteed hours ${sc.id}: ${sc.text}`, () => {
+    const r = costWeek(sc.input);
+    const near = (engine: number, hand: number, room: number, what: string) =>
+      assert.ok(Math.abs(engine - hand) <= room, `${what}: engine ${engine}, hand ${hand}`);
+    near(r.ordinaryHoursTotal, sc.hand.ordinaryHours, 1e-4, "ordinary hours");
+    near(r.overtimeHoursTotal, sc.hand.overtimeHours, 1e-4, "overtime hours");
+    near(r.grandTotalCents, sc.hand.wages * 100, 3, "wages");
+    near(r.guaranteedHoursShortfall?.hours ?? 0, sc.hand.owedHours, 1e-4, "hours owed");
+    near(r.guaranteedHoursShortfall?.cents ?? 0, sc.hand.owed * 100, 3, "owed");
   });
 }

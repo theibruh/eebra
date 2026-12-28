@@ -314,7 +314,7 @@ test("a Restaurant part timer's standing shifts are a weekly floor, with a notic
   );
   const entry = costed(result);
   assert.equal(entry.result.guaranteedHoursShortfall?.hours, 4);
-  assert.ok(result.notices.some((notice) => notice.kind === "guaranteedHoursShortfall" && /other 4 hours/.test(notice.text)));
+  assert.ok(result.notices.some((notice) => notice.kind === "guaranteedHoursShortfall" && /^4 hours they are guaranteed are not on the roster/.test(notice.text)));
 });
 
 test("a Hospitality junior who serves alcohol costs the same as an adult, trade qualified at least the standard rate", () => {
@@ -637,4 +637,139 @@ test("every shift, day and person adds up to the week, evening and night money i
     assert.equal(tuesday.addedCents, dated.reduce((sum, line) => sum + line.cents, 0));
     assert.equal(result.dayCents.get("2027-03-10"), undefined, "nothing sits on a day with no shift");
   }
+});
+
+// A Fast Food part timer agreed to Monday, Tuesday, Wednesday, Friday and Sunday, 4 hours each. An extra Thursday makes
+// their agreed Sunday a 6th day, paid as overtime.
+const SIX_DAYS = ["2027-03-08", "2027-03-09", "2027-03-10", "2027-03-11", "2027-03-12", "2027-03-14"];
+const fiveAgreedDays = { ...emptyStandingShifts(), "1": "T4", "2": "T4", "3": "T4", "5": "T4", "7": "T4" };
+const sixDayWeek = (sunday: Partial<RosterCostShift> = {}) =>
+  costRosterWeek(
+    input({
+      people: [person({ employmentType: "partTime", standingShifts: fiveAgreedDays })],
+      shifts: SIX_DAYS.map((date) => shift(date, "10:00", "14:00", date === "2027-03-14" ? sunday : {})),
+    }),
+  );
+
+test("a part timer's agreed day paid as overtime is not added again as guaranteed hours", () => {
+  const result = sixDayWeek();
+  const entry = costed(result);
+  assert.equal(result.shifts.get(shiftKey("2027-03-14", "P1"))?.overtimeHours, 4);
+  assert.equal(entry.result.guaranteedHoursShortfall, null);
+  assert.equal(entry.totalCents, entry.result.grandTotalCents);
+  assert.ok(!result.notices.some((notice) => notice.kind === "guaranteedHoursShortfall"));
+});
+
+test("a part timer sick on an agreed day that would have been overtime is still paid leave for it", () => {
+  const sick = sixDayWeek({ absence: { reason: "sick", paidLeave: true } });
+  const leave = sick.absences.get(shiftKey("2027-03-14", "P1"));
+  assert.equal(leave?.leaveHours, 4);
+  assert.equal(leave?.leaveCents, 4 * 2781);
+  assert.equal(costed(sick).result.guaranteedHoursShortfall, null);
+  // Unpaid leave costs nothing, and the hours don't come back as guaranteed hours
+  const unpaid = sixDayWeek({ absence: { reason: "sick", paidLeave: false } });
+  assert.equal(sick.weekCents - unpaid.weekCents, 4 * 2781);
+  assert.equal(costed(unpaid).result.guaranteedHoursShortfall, null);
+});
+
+test("a Restaurant part timer's rostered day off and time past the roster don't fill their guaranteed hours", () => {
+  const standing = { ...emptyStandingShifts(), "2": "T4", "4": "T4" };
+  const partTimer = restaurantPerson({ employmentType: "partTime", standingShifts: standing });
+  const stayedBack = shift(TUESDAY, "09:00", "15:00", { rosteredStartTime: "09:00", rosteredEndTime: "13:00" });
+  const late = costed(costRosterWeek(input({ store: restaurantStore, people: [partTimer], shifts: [stayedBack] })));
+  assert.equal(late.result.overtimeHoursTotal, 2);
+  assert.equal(late.result.guaranteedHoursShortfall?.hours, 4);
+  const direct = (rosteredDayOff: boolean) => costWeek({
+    awardCode: "MA000119", classificationId: "L2", payPeriodStart: WEEK, dateOfBirth: "1990-05-05", startDate: "2020-01-01",
+    employmentType: "partTime", jurisdiction: "NSW", includeRegions: new Set(), contractedWeeklyHours: 8,
+    shifts: [{ shiftDate: TUESDAY, startTime: "09:00", endTime: "17:00", unpaidBreakMinutes: 0, rosteredDayOff }],
+  });
+  assert.equal(direct(false).guaranteedHoursShortfall, null);
+  assert.equal(direct(true).guaranteedHoursShortfall?.hours, 8);
+});
+
+test("sick leave never includes overtime past the guaranteed hours", () => {
+  const dates = (count: number) => Array.from({ length: count }, (_, index) => addDays(WEEK, index));
+  const sickOn = (date: string) => (date === "2027-03-12" || date === "2027-03-13" ? { absence: { reason: "sick" as const, paidLeave: true } } : {});
+  const templates = new Map([["T8", 480], ["T6", 360]]);
+  const leaveHours = (result: ReturnType<typeof costRosterWeek>, date: string) => result.absences.get(shiftKey(date, "P1"))?.leaveHours;
+  for (const [store, base] of [[restaurantStore, restaurantPerson], [hospitalityStore, hospitalityPerson]] as const) {
+    // Guaranteed 16 hours, rostered five 9 hour days: Friday has 2 ordinary hours before the 38
+    const partTimer = base({ employmentType: "partTime", standingShifts: { ...emptyStandingShifts(), "1": "T8", "3": "T8" } });
+    const nines = costRosterWeek(input({ store, people: [partTimer], templatePaidMinutes: templates, shifts: dates(5).map((date) => shift(date, "08:00", "17:00", sickOn(date))) }));
+    assert.equal(leaveHours(nines, "2027-03-12"), 2);
+  }
+  // Retail: 5 agreed 6 hour days, each made 9 hours in writing. A part timer has no ordinary hours past 38.
+  const retail = person({ employmentType: "partTime", classification: { awardCode: "MA000004", levelId: "L1" }, standingShifts: { ...emptyStandingShifts(), "1": "T6", "2": "T6", "3": "T6", "4": "T6", "5": "T6" } });
+  const extended = costRosterWeek(input({ store: retailStore, people: [retail], templatePaidMinutes: templates, shifts: dates(5).map((date) => shift(date, "08:00", "17:00", { extraHoursAgreed: true, ...sickOn(date) })) }));
+  assert.equal(leaveHours(extended, "2027-03-12"), 2);
+});
+
+test("a Fast Food part timer who starts early and leaves early is still owed the hour they missed", () => {
+  const partTimer = person({ employmentType: "partTime", standingShifts: { ...emptyStandingShifts(), "2": "T4" } });
+  const early = shift(TUESDAY, "08:00", "12:00", { rosteredStartTime: "09:00", rosteredEndTime: "13:00" });
+  const entry = costed(costRosterWeek(input({ people: [partTimer], shifts: [early] })));
+  assert.equal(entry.result.overtimeHoursTotal, 1);
+  assert.equal(entry.result.guaranteedHoursShortfall?.hours, 1);
+});
+
+test("a short shift topped up on a day never agreed doesn't make up for an agreed day", () => {
+  const partTimer = (awardCode: "MA000003" | "MA000004") =>
+    person({ employmentType: "partTime", classification: { awardCode, levelId: "L1" }, standingShifts: { ...emptyStandingShifts(), "1": "T4", "2": "T4" } });
+  for (const store of [input().store, retailStore]) {
+    const shifts = [shift(WEEK, "10:00", "14:00"), shift("2027-03-10", "10:00", "11:00")];
+    const entry = costed(costRosterWeek(input({ store, people: [partTimer(store.awardCode as "MA000003")], shifts })));
+    assert.equal(entry.result.minimumEngagementHoursTotal, 2);
+    assert.equal(entry.result.guaranteedHoursShortfall?.hours, 4);
+  }
+});
+
+test("the note about hours not rostered tells a full timer that overtime doesn't count", () => {
+  const fullTimer = person({ employmentType: "fullTime" });
+  const sixDays = costRosterWeek(input({ people: [fullTimer], shifts: SIX_DAYS.map((date) => shift(date, "10:00", "16:00")) }));
+  const note = sixDays.notices.find((notice) => notice.kind === "guaranteedHoursShortfall")?.text ?? "";
+  assert.match(note, /^Rostered for 30 of their 38 ordinary hours \(overtime doesn't count towards them\)\. The other 8 hours are still paid/);
+});
+
+test("a day with two short clock ins never fills more than its own agreed hours", () => {
+  // Tuesday's 4 agreed hours are not worked, so they are always owed
+  const MONDAY = WEEK, SUNDAY = "2027-03-14";
+  const weekFor = (awardCode: "MA000003" | "MA000004", day: "1" | "7", shifts: RosterCostShift[]) =>
+    costed(costRosterWeek(input({
+      store: awardCode === "MA000004" ? retailStore : input().store,
+      people: [person({ employmentType: "partTime", classification: { awardCode, levelId: "L1" }, standingShifts: { ...emptyStandingShifts(), "2": "T4", [day]: "T4" } })],
+      shifts,
+    }))).result.guaranteedHoursShortfall?.hours;
+  const twice = (date: string) => [
+    shift(date, "10:00", "11:00", { rosteredStartTime: "10:00", rosteredEndTime: "14:00" }),
+    shift(date, "13:00", "14:00", { rosteredStartTime: "10:00", rosteredEndTime: "14:00" }),
+  ];
+  assert.equal(weekFor("MA000003", "7", twice(SUNDAY)), 4);
+  assert.equal(weekFor("MA000003", "1", twice(MONDAY)), 4);
+  assert.equal(weekFor("MA000004", "1", twice(MONDAY)), 4);
+  // Retail: Monday worked as agreed, and 2 hours agreed in writing before Sunday's span, topped up to 3
+  const early = [shift(MONDAY, "10:00", "14:00"), shift(SUNDAY, "07:00", "09:00", { extraHoursAgreed: true })];
+  assert.equal(weekFor("MA000004", "1", early), 4);
+});
+
+test("a full timer's topped up day off still counts as it always did", () => {
+  const result = costWeek({
+    awardCode: "MA000119", classificationId: "L2", payPeriodStart: WEEK, dateOfBirth: "1990-05-05", startDate: "2020-01-01",
+    employmentType: "fullTime", jurisdiction: "NSW", includeRegions: new Set(),
+    shifts: [
+      { shiftDate: WEEK, startTime: "09:00", endTime: "17:00", unpaidBreakMinutes: 0 },
+      { shiftDate: TUESDAY, startTime: "09:00", endTime: "10:00", unpaidBreakMinutes: 0, rosteredDayOff: true },
+    ],
+  });
+  assert.equal(result.guaranteedHoursShortfall?.hours, 27);
+});
+
+test("a day off left over from an earlier award changes nothing for a Retail part timer", () => {
+  const week = (rosteredDayOff: boolean) => costWeek({
+    awardCode: "MA000004", classificationId: "L1", payPeriodStart: WEEK, dateOfBirth: "1990-05-05", startDate: "2020-01-01",
+    employmentType: "partTime", jurisdiction: "NSW", includeRegions: new Set(), contractedWeeklyHours: 4,
+    shifts: [{ shiftDate: WEEK, startTime: "10:00", endTime: "11:00", unpaidBreakMinutes: 0, agreedShiftHours: 4, rosteredDayOff }],
+  });
+  assert.equal(week(true).guaranteedHoursShortfall?.hours, 1);
+  assert.deepEqual(week(true).guaranteedHoursShortfall, week(false).guaranteedHoursShortfall);
 });

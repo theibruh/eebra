@@ -20,7 +20,7 @@
 // person didn't work is left out of the engine, so it adds no hours, overtime, rest breach or 6th day.
 // A full or part timer on paid leave is paid their base rate (no casual loading, penalties, allowances or
 // overtime) for the hours of that shift that would have been ordinary hours (Fair Work Act s.99, s.16),
-// found by costing the week once as rostered. Minimum engagement top ups are not paid on leave. Super is
+// found by costing the week once as rostered. A part timer's agreed hours count even where working them is overtime. Minimum engagement top ups are not paid on leave. Super is
 // paid on it. Casuals, no shows and unpaid leave cost nothing. The guaranteed hours check uses the week as
 // rostered, so an absent day is never paid a second time as "guaranteed hours not rostered".
 // A full or part timer away sick or caring on a whole day public holiday is paid holiday pay for it, at the
@@ -603,7 +603,9 @@ export function costRosterWeek(input: RosterCostInput): RosterCost {
           );
           for (const shift of absentThisWeek) {
             const planned = asRostered.shifts.find((entry) => entry.shift.shiftDate === shift.date);
-            const leaveHours = planned?.ordinaryHours ?? 0;
+            // A part timer's agreed hours are their ordinary hours when they don't work them, even if working them
+            // would have been overtime (their 6th day, say)
+            const leaveHours = (planned?.ordinaryHours ?? 0) + (planned?.agreedOvertimeHours ?? 0);
             const reason = shift.absence?.reason;
             const publicHoliday =
               (reason === "sick" || reason === "carer") &&
@@ -729,11 +731,16 @@ function noticesFor(person: RosterCostPerson, result: WeekCostResult): RosterNot
 
   const shortfall = result.guaranteedHoursShortfall;
   if (shortfall && shortfall.hours > 1e-9) {
+    const missing = hoursText(shortfall.hours);
+    const stillPaid = "still paid (as wages, leave or a public holiday) and in the estimate";
+    const count = (value: number) => Math.round(value * 100) / 100;
     notices.push({
       staffId: person.staffId,
       date: null,
       kind: "guaranteedHoursShortfall",
-      text: `Rostered under their guaranteed hours. The other ${hoursText(shortfall.hours)} are still paid (as wages, leave or a public holiday) and are in the estimate`,
+      text: person.employmentType === "fullTime"
+        ? `Rostered for ${count(38 - shortfall.hours)} of their 38 ordinary hours${result.overtimeHoursTotal > 1e-9 ? " (overtime doesn't count towards them)" : ""}. The other ${missing} ${missing === "1 hour" ? "is" : "are"} ${stillPaid}`
+        : `${missing} they are guaranteed ${missing === "1 hour" ? "is" : "are"} not on the roster${dayOffDates.size > 0 ? " (working a rostered day off doesn't count)" : ""}, but ${stillPaid}`,
     });
   }
   return notices;

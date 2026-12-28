@@ -164,8 +164,8 @@ async function drive(chrome, stop, { width, height, touch, site, name }) {
   // The words on the page. A list only shows the choice picked, not the ones it offers.
   const screen = () => run("journey.screen()");
 
-  async function until(what, check) {
-    const end = Date.now() + PATIENCE;
+  async function until(what, check, patience = PATIENCE) {
+    const end = Date.now() + patience;
     let last = "";
     while (Date.now() < end) {
       try {
@@ -259,8 +259,8 @@ async function drive(chrome, stop, { width, height, touch, site, name }) {
       ),
     // For words that hold a time or an amount that can differ by a minute
     seesLike: (pattern) => until(`Can't see ${pattern}`, async () => pattern.test(await screen()) || `the screen says "${(await screen()).slice(0, 700)}"`),
-    async seesNot(words) {
-      await until(`Still sees "${words}"`, async () => !(await screen()).includes(words));
+    async seesNot(words, patience) {
+      await until(`Still sees "${words}"`, async () => !(await screen()).includes(words), patience);
     },
     count: (words) => screen().then((text) => text.split(words).length - 1),
     // Things a phone must never do
