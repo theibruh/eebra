@@ -141,6 +141,9 @@ export function allRoutes(w: World): Route[] {
     { label: "POST /my/open-shifts", method: "POST", path: "/my/open-shifts", body: { storeId: w.storeA1, date: later, toStaffId: null }, kind: "my" },
     { label: "POST /my/open-shifts/withdraw", method: "POST", path: "/my/open-shifts/withdraw", body: { storeId: w.storeA1, date: later }, kind: "my" },
     { label: "POST /my/open-shifts/answers", method: "POST", path: "/my/open-shifts/answers", body: { storeId: w.storeA1, date: later, offerId: SPARE_REQUEST_ID, answer: "ask" }, kind: "my" },
+    { label: "GET /my/notices", method: "GET", path: `/my/notices?today=${today}`, kind: "my" },
+    // Changes only the caller's own login record
+    { label: "POST /my/notices/seen", method: "POST", path: "/my/notices/seen", body: { upTo: "2026-12-24T00:00:00.000Z" }, kind: "self" },
     { label: "GET /my/pins", method: "GET", path: "/my/pins", kind: "my" },
     { label: "PUT /my/pins", method: "PUT", path: `/my/pins/${w.storeA1}`, body: { pin: "4821" }, kind: "my" },
     { label: "GET /my/times", method: "GET", path: `/my/times?today=${today}`, kind: "my" },

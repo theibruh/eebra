@@ -249,7 +249,8 @@ describe("removed stores", () => {
         if (route.method === "GET" && !namesStore) {
           assert.equal(reply.status, 200, route.label);
           assert.equal(reply.text.includes(world.storeA1), false, `${route.label} still mentions the store`);
-          assert.deepEqual(reply.body.places, [], route.label);
+          // The bell lists news, not stores
+          assert.deepEqual(route.path.startsWith("/my/notices") ? reply.body.notices : reply.body.places, [], route.label);
         } else {
           assert.equal(reply.status, 404, `${route.label}: ${reply.text}`);
         }

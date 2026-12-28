@@ -67,7 +67,7 @@ function toShiftView(shift: OfferedShift, areas: StoreRecord["areas"], withNote:
 myShiftOffersRouter.get("/", async (req, res) => {
   const auth = req.auth!;
   const places = (await Promise.all(auth.staffLinks.map((link) => readPlace(auth, link)))).filter((place) => place !== null);
-  const perStore = await Promise.all(places.map(readMine));
+  const perStore = await Promise.all(places.map((place) => readMine(place)));
   res.json({ places: places.map((place) => place.store.storeId), offers: perStore.flatMap((one) => one.offers), mine: perStore.flatMap((one) => one.mine) });
 });
 
@@ -78,12 +78,13 @@ function blockWords(block: OfferBlock, around: WeekAround, person: StaffRecord, 
   return unpublished ? "You can't be given this one. Talk to your manager" : offerBlockWords(block, null);
 }
 
-async function readMine(place: Place) {
+// Also read by the bell (my-notices.ts)
+export async function readMine(place: Place, offers?: readonly ShiftOfferRecord[]) {
   const { store, person } = place;
   const now = storeNow(store);
   const { last } = firstWeekToLast(place, now.date);
-  const coming = (await readOffersFrom(store.storeId, now.date)).filter(
-    (offer) => offer.weekStart <= last && offer.status !== "withdrawn" && !offerStarted({ date: offer.date, startTime: offer.shift.startTime }, now),
+  const coming = (offers ?? (await readOffersFrom(store.storeId, now.date))).filter(
+    (offer) => offer.date >= now.date && offer.weekStart <= last && offer.status !== "withdrawn" && !offerStarted({ date: offer.date, startTime: offer.shift.startTime }, now),
   );
   const own = coming.filter((offer) => offer.offerId === person.staffId);
   const others = coming.filter((offer) => {

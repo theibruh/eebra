@@ -96,16 +96,16 @@ function toAgreementView(record: ChangeAgreementRecord) {
 }
 
 // The history records of a store's weeks from firstWeek to lastWeek, only the fields this needs (a record
-// also keeps names and who published, which staff never see). "~" sorts after every key character.
-function readHistory(storeId: string, firstWeek: string, lastWeek: string): Promise<HistoryForWeek[]> {
-  return queryAllPages<Pick<PublishHistoryRecord, "at" | "weekStart" | "changes">>(myRosterDocClient, {
+// also keeps names, which staff never see, nor who published). "~" sorts after every key character.
+function readHistory(storeId: string, firstWeek: string, lastWeek: string): Promise<(HistoryForWeek & { byUserId: string })[]> {
+  return queryAllPages<Pick<PublishHistoryRecord, "at" | "byUserId" | "weekStart" | "changes">>(myRosterDocClient, {
     TableName: myRosterTableName,
     KeyConditionExpression: "PK = :store AND SK BETWEEN :fromKey AND :toKey",
-    ProjectionExpression: "#at, weekStart, changes",
+    ProjectionExpression: "#at, byUserId, weekStart, changes",
     // "at" is a DynamoDB reserved word
     ExpressionAttributeNames: { "#at": "at" },
     ExpressionAttributeValues: { ":store": `STORE#${storeId}`, ":fromKey": `PUBLISH#${firstWeek}#`, ":toKey": `PUBLISH#${lastWeek}#~` },
-  }).then((records) => records.map((record) => ({ at: record.at, weekStart: record.weekStart, changes: record.changes ?? [] })));
+  }).then((records) => records.map((record) => ({ at: record.at, byUserId: record.byUserId, weekStart: record.weekStart, changes: record.changes ?? [] })));
 }
 
 function readHeader(storeId: string, weekStart: string) {
@@ -146,7 +146,8 @@ myRosterRouter.get("/", async (req, res) => {
 });
 
 // One store's part of GET /my/roster, or null when the link no longer leads to this person
-async function readMyStore(auth: AuthenticatedContext, link: StaffLink, today: string) {
+// Also read by the bell (my-notices.ts)
+export async function readMyStore(auth: AuthenticatedContext, link: StaffLink, today: string) {
   const place = await readPlace(auth, link);
   if (!place) return null;
   const { store, person } = place;
@@ -168,7 +169,7 @@ async function readMyStore(auth: AuthenticatedContext, link: StaffLink, today: s
   ]);
 
   const placeView = { storeId: store.storeId, storeName: store.name, staffId: person.staffId, fullName: person.fullName, timeZone: storeTimeZone(store), weekStartDay, weekStarts };
-  const weeks: { storeId: string; weekStart: string; status: string; publishedAt: string; shifts: (ReturnType<typeof toMyShift> & { away?: true })[] }[] = [];
+  const weeks: { storeId: string; weekStart: string; status: string; publishedAt: string; firstPublishedAt: string; shifts: (ReturnType<typeof toMyShift> & { away?: true })[] }[] = [];
   const changes = [];
 
   const publishedNow = new Map<string, PublishedShift[]>();
@@ -181,6 +182,8 @@ async function readMyStore(auth: AuthenticatedContext, link: StaffLink, today: s
       weekStart: header.weekStart,
       status: header.status,
       publishedAt: header.published.at,
+      // A week published before history was kept has only its latest
+      firstPublishedAt: history.filter((entry) => entry.weekStart === header.weekStart).reduce((first, entry) => (entry.at < first ? entry.at : first), header.published.at),
       shifts: header.published.shifts.filter((shift) => shift.staffId === person.staffId).map((shift) => toMyShift(shift, store.areas)),
     });
   }
@@ -209,7 +212,9 @@ async function readMyStore(auth: AuthenticatedContext, link: StaffLink, today: s
       cannotAgree: agreement ? null : refusal,
     });
   }
-  return { place: placeView, weeks, changes };
+  // For the bell only, which leaves out what they published themselves
+  const ownPublishes = new Set(history.filter((entry) => entry.byUserId === auth.userId).map((entry) => `${entry.weekStart}|${entry.at}`));
+  return { place: placeView, weeks, changes, ownPublishes };
 }
 
 // POST /my/roster/agreements { storeId, weekStart, publishAt, date, today }. The person agrees to one change

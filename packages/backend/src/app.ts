@@ -13,6 +13,7 @@ import { managersRouter } from "./routes/managers";
 import { activityRouter } from "./routes/activity";
 import { myRequestsRouter, storeRequestsRouter } from "./routes/requests";
 import { myAvailabilityRouter, storeAvailabilityRouter } from "./routes/availability";
+import { myNoticesRouter } from "./routes/my-notices";
 import { myPinsRouter } from "./routes/my-pins";
 import { myRosterRouter } from "./routes/my-roster";
 import { myShiftOffersRouter } from "./routes/my-shift-offers";
@@ -56,6 +57,7 @@ eebraApp.use("/my/requests", authGuard, myRequestsRouter);
 eebraApp.use("/my/availability", authGuard, myAvailabilityRouter);
 eebraApp.use("/my/roster", authGuard, myRosterRouter);
 eebraApp.use("/my/open-shifts", authGuard, myShiftOffersRouter);
+eebraApp.use("/my/notices", authGuard, myNoticesRouter);
 eebraApp.use("/my/times", authGuard, myTimesRouter);
 eebraApp.use("/my/pins", authGuard, myPinsRouter);
 // A kiosk tablet signs in with its own key (kioskGuard inside the router), never a person's token

@@ -52,6 +52,9 @@ import {
 import { addDays, weekStartFor } from "@eebra/core/roster-week";
 import { areaNameOf } from "@eebra/core/job-areas";
 import type { RosterRecord, RosterShiftRecord, StaffRecord } from "@eebra/core/types";
+import type { StaffRequestRecord } from "@eebra/core/staff-requests";
+import { wallDayOf, type WallDay } from "@eebra/core/wall-day";
+import { describeError } from "../safe-log";
 import { kioskGuard, readKiosk, type KioskContext } from "../middleware/kiosk-guard";
 import { newSealKeys, openSeal, pinMatches } from "../kiosk-secrets";
 import { queryAllPages } from "../query-pages";
@@ -88,9 +91,17 @@ kioskRouter.get("/me", async (_req, res) => {
     sealKeyOf(kiosk),
   ]);
   const withPin = new Set(pins.map((pin) => pin.staffId));
+  // The names are what people need to clock in, so trouble reading the roster never takes them away
+  const days = await readWallDays(kiosk, withPin).catch((caught: unknown) => {
+    console.error("Could not read the times for the tablet", describeError(caught));
+    return new Map<string, WallDay>();
+  });
   const people = staff
     .filter((person) => withPin.has(person.staffId))
-    .map((person) => ({ staffId: person.staffId, displayName: kioskDisplayName(person.fullName) }))
+    .map((person) => {
+      const day = days.get(person.staffId);
+      return { staffId: person.staffId, displayName: kioskDisplayName(person.fullName), ...(day ? { day } : {}) };
+    })
     .sort((left, right) => left.displayName.localeCompare(right.displayName));
   res.set("Cache-Control", "no-store");
   res.json({
@@ -107,6 +118,75 @@ kioskRouter.get("/me", async (_req, res) => {
     staff: people,
   });
 });
+
+// The shift, time worked and breaks shown under each name. Only times: never a shift's name, note or area, or why someone is off.
+async function readWallDays(kiosk: KioskContext, staffIds: ReadonlySet<string>): Promise<Map<string, WallDay>> {
+  const zone = storeTimeZone(kiosk.store);
+  if (!zone || staffIds.size === 0) return new Map();
+  const now = Date.now();
+  const nowIso = new Date(now).toISOString();
+  const today = localMomentIn(zone, now).date;
+  const partition = `STORE#${kiosk.storeId}`;
+  // Yesterday's too, for a night that isn't over, and tomorrow's, for someone early for a shift just after midnight
+  const tomorrow = addDays(today, 1);
+  const dates = [addDays(today, -1), today, tomorrow].map((date) => ({ date, weekStart: weekStartFor(date, kiosk.store.weekStartDay ?? 1) }));
+  const [drafts, headers, timeOff, entries] = await Promise.all([
+    Promise.all(
+      dates.map(({ date, weekStart }) =>
+        queryAllPages<RosterShiftRecord>(kioskRouteDocClient, {
+          TableName: kioskRouteTableName,
+          KeyConditionExpression: "PK = :storePartition AND begins_with(SK, :day)",
+          ExpressionAttributeValues: { ":storePartition": partition, ":day": `ROSTER#${weekStart}#SHIFT#${date}#` },
+        }),
+      ),
+    ),
+    Promise.all(
+      [...new Set(dates.map((day) => day.weekStart))].map((weekStart) =>
+        kioskRouteDocClient.send(new GetCommand({ TableName: kioskRouteTableName, Key: { PK: partition, SK: `ROSTER#${weekStart}` } })).then((found) => found.Item as RosterRecord | undefined),
+      ),
+    ),
+    // One request can cover 366 days, so any that touches today started at most that long ago
+    queryAllPages<Pick<StaffRequestRecord, "staffId" | "status" | "startDate" | "endDate">>(kioskRouteDocClient, {
+      TableName: kioskRouteTableName,
+      KeyConditionExpression: "PK = :storePartition AND SK BETWEEN :fromKey AND :toKey",
+      ProjectionExpression: "staffId, #status, startDate, endDate",
+      ExpressionAttributeNames: { "#status": "status" },
+      ExpressionAttributeValues: { ":storePartition": partition, ":fromKey": `REQUEST#${addDays(today, -367)}`, ":toKey": `REQUEST#${tomorrow}#~` },
+    }),
+    // Tomorrow's too: someone early for a shift just after midnight is clocked in for that day. Read as saved this moment,
+    // since the tablet asks again right after a tap.
+    readClockEntries({ storeId: kiosk.storeId, orgId: kiosk.orgId, from: dates[0]!.date, to: tomorrow, consistent: true }),
+  ]);
+  const awardCode = kiosk.store.awardCode ?? null;
+  const days = new Map<string, WallDay>();
+  for (const staffId of staffIds) {
+    const shifts = dates.flatMap(({ date, weekStart }, index) => {
+      const header = headers.find((one) => one?.weekStart === weekStart);
+      const isPublished = !!header?.published && (header.status === "published" || header.status === "locked");
+      const published = isPublished ? (header.published!.shifts.find((shift) => shift.staffId === staffId && shift.date === date) ?? null) : null;
+      const draft = drafts[index]!.find((shift) => shift.staffId === staffId) ?? null;
+      // Everyone can read this screen, so only what the person was shown, the same rule as who is late on the Dashboard: a
+      // shift nobody published, or one taken off since, never shows. Someone covering was asked directly.
+      if (!draft || (!published && !draft.coversStaffId)) return [];
+      const candidate = rosterCandidateFor(draft, published);
+      return candidate ? [candidate] : [];
+    });
+    const mine = entries.filter((entry) => entry.record.staffId === staffId).map((entry) => entry.record);
+    const record = mine.find((one) => one.status === "open" && one.outAt === null && one.notWorked !== true);
+    days.set(
+      staffId,
+      wallDayOf({
+        timeZone: zone,
+        nowMillis: now,
+        shifts,
+        open: record ? { ...record, breakMinutes: recordSummary(record, nowIso, awardCode).breakMinutes } : null,
+        clocked: mine.map((one) => ({ date: one.date, outAt: one.outAt, notWorked: one.notWorked === true })),
+        isAway: (date) => timeOff.some((one) => one.staffId === staffId && one.status === "approved" && one.startDate <= date && one.endDate >= date),
+      }),
+    );
+  }
+  return days;
+}
 
 // The tablet's public key, made now for a tablet from before these existed
 async function sealKeyOf(kiosk: KioskContext): Promise<string | null> {
