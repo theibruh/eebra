@@ -817,7 +817,7 @@ BROWSER                                      AWS
 4 within 90 d  POST /account/reopen     -->  clear closedAt           --> META                     [new]
 5 every request                         -->  auth guard reads META: closed?                        [changing]
 
-                                             Once a day (timer not added to sst.config.ts yet)
+                                             Every night at 3:30am Sydney (EebraClosedAccounts)
                                              closed-accounts-handler  --> finds META by gsi1       [new]
 6 after 90 days                              a purgingSince: no way back
                                              b each store, as "delete for good" does
