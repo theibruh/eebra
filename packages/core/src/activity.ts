@@ -1,10 +1,12 @@
-import type { DecisionChoice } from "./clock-inbox.ts";
+import { breaksInWords, sameBreaks, type PlannedBreak, type ShiftWithBreaks } from "./shift-breaks.ts";
+import { sameArea, type JobArea } from "./job-areas.ts";
+import { clockTimesWords, type DecisionChoice } from "./clock-inbox.ts";
 import type { EebraAccessTier } from "./constants.ts";
 import { localMomentIn, type StoreTimeZone } from "./kiosk.ts";
 import { WEEKDAY_NAMES, isoWeekday } from "./roster-week.ts";
 import { formatClockTime } from "./shift-math.ts";
 import type { RequestKind } from "./staff-requests.ts";
-import type { DecisionKind } from "./clock-times.ts";
+import type { ClockBreak, DecisionKind } from "./clock-times.ts";
 
 // Activity history: one permanent record for each thing an owner or manager did that someone else cares about.
 // Written in the same transaction as the change it describes, never edited and never deleted by any route.
@@ -213,9 +215,10 @@ function countOf(count: number, one: string, many: string): string {
 }
 
 // "Morning, 9:00am to 5:00pm"
-export function shiftWords(shift: { name: string; startTime: string; endTime: string; unpaidBreakMinutes?: number }): string {
-  const times = `${shift.name}, ${formatClockTime(shift.startTime)} to ${formatClockTime(shift.endTime)}`;
+export function shiftWords(shift: { name: string; startTime: string; endTime: string; unpaidBreakMinutes?: number; breaks?: PlannedBreak[]; area?: JobArea | null }): string {
+  const times = `${shift.name}, ${formatClockTime(shift.startTime)} to ${formatClockTime(shift.endTime)}${shift.area ? ` in ${shift.area.name}` : ""}`;
   if (shift.unpaidBreakMinutes === undefined) return times;
+  if (shift.breaks) return `${times}, ${breaksInWords({ ...shift, unpaidBreakMinutes: shift.unpaidBreakMinutes })}`;
   return shift.unpaidBreakMinutes === 0 ? `${times}, no unpaid break` : `${times}, ${shift.unpaidBreakMinutes} min unpaid break`;
 }
 
@@ -258,7 +261,7 @@ const TICK_LABELS: Record<string, string> = {
   dayOffMoved: "day off moved",
 };
 
-// What a staff edit changed, by name only. The values stay off the history: they are personal and pay details.
+// What a staff edit changed, by name. staffSide says which values are shown too.
 const STAFF_FIELD_LABELS: Record<string, string> = {
   fullName: "name",
   dateOfBirth: "date of birth",
@@ -266,6 +269,8 @@ const STAFF_FIELD_LABELS: Record<string, string> = {
   maxWeeklyHours: "max weekly hours",
   employmentType: "employment type",
   standingShifts: "usual shifts",
+  areaIds: "areas",
+  certificates: "certificates",
   classificationLevel: "level",
   classification: "level",
   startDate: "start date",
@@ -286,6 +291,8 @@ const STORE_FIELD_LABELS: Record<string, string> = {
   hospitalityBusiness: "business type",
   policies: "notice rules",
   kioskSettings: "kiosk settings",
+  areas: "areas",
+  wageTarget: "weekly wage target",
 };
 
 function sameValue(left: unknown, right: unknown): boolean {
@@ -296,6 +303,36 @@ function sameValue(left: unknown, right: unknown): boolean {
         : inner,
     );
   return flat(left) === flat(right);
+}
+
+function awayWords(absence: { paidLeave: boolean } | null | undefined): string {
+  return absence ? (absence.paidLeave ? "Away, paid leave" : "Away, no paid leave") : "Working";
+}
+
+function awaySides(before: { paidLeave: boolean } | null | undefined, after: { paidLeave: boolean } | null | undefined): { before?: string; after?: string } {
+  if (after === undefined) return {};
+  return { before: awayWords(before), after: awayWords(after) };
+}
+
+const EMPLOYMENT_WORDS: Record<string, string> = { casual: "Casual", partTime: "Part time", fullTime: "Full time" };
+
+// Name, type, level, start date and usual shifts, only the ones that changed. Dates of birth, contact details and
+// allowances stay named but not shown.
+function staffSide(record: Record<string, unknown>, level: string | null, changed: (key: string) => boolean): string {
+  const parts: string[] = [];
+  if (changed("fullName")) parts.push(String(record.fullName));
+  if (changed("employmentType")) parts.push(EMPLOYMENT_WORDS[String(record.employmentType)] ?? "Type not set");
+  if (changed("classification")) {
+    parts.push(level ?? "No level");
+  }
+  if (changed("startDate")) parts.push(typeof record.startDate === "string" ? `Started ${record.startDate}` : "No start date");
+  if (changed("maxWeeklyHours")) parts.push(typeof record.maxWeeklyHours === "number" ? `Up to ${record.maxWeeklyHours}h a week` : "No hour limit");
+  if (changed("standingShifts")) {
+    const week = (record.standingShifts ?? {}) as Record<string, string | null>;
+    const days = WEEKDAY_NAMES.filter((_, index) => week[String(index + 1)]).map((name) => name.slice(0, 3));
+    parts.push(days.length === 0 ? "No usual shifts" : `Usual shifts ${days.join(", ")}`);
+  }
+  return parts.join(", ");
 }
 
 // The plain names of the fields that really changed. A field with no label of its own is a pay setting.
@@ -309,6 +346,19 @@ export function changedFieldLabels(before: object, sent: object, labels: Record<
   }
   return found;
 }
+
+interface PayrollMatchSides {
+  payItems: Record<string, string>;
+  people: Record<string, { lastName: string; firstName: string; employeeNumber: string }>;
+}
+
+// Each value that is not the same on both sides, old then new
+function differing(before: Record<string, string>, after: Record<string, string>): [string | undefined, string | undefined][] {
+  const keys = [...new Set([...Object.keys(before), ...Object.keys(after)])];
+  return keys.filter((key) => before[key] !== after[key]).map((key) => [before[key], after[key]]);
+}
+
+type ChangedShift = ShiftWithBreaks & { endTime: string; staffNote?: string | null; area?: JobArea | null };
 
 export const activityOf = {
   // ---- time off and availability
@@ -351,7 +401,7 @@ export const activityOf = {
   // ---- clock times, in the store's own time
   clockDecided(
     person: Person,
-    record: { date: string; timeZone: StoreTimeZone; inAt: string; outAt: string | null; rostered: { startAt: string; endAt: string } | null },
+    record: { date: string; timeZone: StoreTimeZone; inAt: string; outAt: string | null; breaks: ClockBreak[]; rostered: { startAt: string; endAt: string } | null },
     kind: DecisionKind,
     choice: DecisionChoice,
     finishAt: string | null,
@@ -393,6 +443,9 @@ export const activityOf = {
         after: CHANGED_TO[choice],
       };
     }
+    if (kind === "tabletTime") {
+      return { ...base, what: `confirmed {whose} times from the tablet on ${day}`, after: clockTimesWords(record.timeZone, { inAt: record.inAt, outAt: record.outAt, breaks: record.breaks }) };
+    }
     const finish = finishAt ? momentOf(record.timeZone, finishAt, at) : null;
     return {
       ...base,
@@ -431,12 +484,14 @@ export const activityOf = {
   shiftCleared(person: Person, date: string, before: string | null, at: string): ActivityEvent {
     return { kind: "roster", action: "roster.clear", what: `took {who} off the roster on ${activityDay(date, at)}`, about: person, before };
   },
+  // before: what was on the shift, so a changed or undone sick call still shows what it was
   shiftMarked(
     person: Person,
     date: string,
     // absence and covering: true when set, false when taken away, undefined when untouched. The reason stays on the shift.
     marks: { ticks: Partial<Record<string, boolean>>; absence?: { paidLeave: boolean } | null; covering?: boolean },
     at: string,
+    before?: { absence?: { paidLeave: boolean } | null },
   ): ActivityEvent {
     const parts: string[] = [];
     if (marks.absence) parts.push(`marked {who} as away${marks.absence.paidLeave ? " on paid leave" : ""}`);
@@ -447,10 +502,52 @@ export const activityOf = {
     }
     if (marks.covering === true) parts.push("marked {whose} shift as covering for someone away");
     if (marks.covering === false) parts.push("took the cover label off {whose} shift");
-    return { kind: "roster", action: "roster.mark", what: `${parts.join(", ")}, ${activityDay(date, at)}`, about: person };
+    return { kind: "roster", action: "roster.mark", what: `${parts.join(", ")}, ${activityDay(date, at)}`, about: person, ...awaySides(before?.absence, marks.absence) };
   },
-  weekFilled(weekStart: string, planned: number, at: string): ActivityEvent {
-    return { kind: "roster", action: "roster.fill", what: `filled ${weekWords(weekStart, at)} from usual shifts, ${countOf(planned, "shift", "shifts")}` };
+  // Times, breaks, area or the note for staff of one shift, changed by hand
+  shiftChanged(person: Person, date: string, before: ChangedShift, after: ChangedShift, at: string): ActivityEvent {
+    const sameTimes = before.startTime === after.startTime && before.endTime === after.endTime;
+    const breaksMoved = !sameBreaks(before, after);
+    const areaMoved = !sameArea(before, after);
+    const noteChanged = (before.staffNote ?? null) !== (after.staffNote ?? null);
+    const parts = [!sameTimes && "times", breaksMoved && "breaks", areaMoved && "area", noteChanged && "note"].filter((part) => part !== false);
+    const words = (shift: ChangedShift) =>
+      [
+        !sameTimes && `${formatClockTime(shift.startTime)} to ${formatClockTime(shift.endTime)}`,
+        breaksMoved && breaksInWords(shift),
+        areaMoved && (shift.area?.name ?? "no area"),
+        noteChanged && (shift.staffNote ? `note "${shift.staffNote}"` : "no note"),
+      ]
+        .filter((part) => part !== false)
+        .join(", ");
+    return { kind: "roster", action: "roster.change", what: `changed the ${listWords(parts)} on {whose} shift, ${activityDay(date, at)}`, about: person, before: words(before), after: words(after) };
+  },
+  // Open shifts and shifts staff offer. `words` is the shift, "Close, 2:00pm to 10:00pm".
+  shiftLeftOpen(date: string, words: string, at: string): ActivityEvent {
+    return { kind: "roster", action: "roster.open", what: `left a shift open for staff to ask for on ${activityDay(date, at)}`, after: words };
+  },
+  shiftOfferClosed(owner: Person | null, date: string, words: string, at: string): ActivityEvent {
+    return {
+      kind: "roster",
+      action: "roster.openClose",
+      what: owner ? `said no to {who} giving away their shift on ${activityDay(date, at)}` : `closed the open shift on ${activityDay(date, at)}`,
+      ...(owner ? { about: owner } : {}),
+      before: words,
+    };
+  },
+  shiftOfferFilled(taker: Person, ownerName: string | null, date: string, words: string, at: string): ActivityEvent {
+    return {
+      kind: "roster",
+      action: "roster.openFill",
+      what: `gave {who} ${ownerName === null ? "the open shift" : "a shift someone else couldn't work"} on ${activityDay(date, at)}, as they asked`,
+      about: taker,
+      // Names stay out of the sentence, where only one can be filled in safely
+      before: ownerName === null ? null : `${ownerName}: ${words}`,
+      after: `${taker.name}: ${words}`,
+    };
+  },
+  weekFilled(weekStart: string, planned: number, at: string, from: "standing" | "lastWeek"): ActivityEvent {
+    return { kind: "roster", action: "roster.fill", what: `filled ${weekWords(weekStart, at)} from ${from === "standing" ? "usual shifts" : "the week before"}, ${countOf(planned, "shift", "shifts")}` };
   },
   weekFillShort(weekStart: string, added: number, planned: number, at: string): ActivityEvent {
     return {
@@ -479,17 +576,22 @@ export const activityOf = {
   staffAdded(person: Person): ActivityEvent {
     return { kind: "staff", action: "staff.add", what: "added {who} to the Staff list", about: person };
   },
-  // Null when nothing really changed
-  staffEdited(before: { staffId: string; fullName: string; [field: string]: unknown }, sent: { fullName?: string; [field: string]: unknown }): ActivityEvent | null {
+  // Null when nothing really changed. levels: the pay level in words, worked out where the award data is.
+  staffEdited(
+    before: { staffId: string; fullName: string; [field: string]: unknown },
+    sent: { fullName?: string; [field: string]: unknown },
+    levels: { before: string | null; after: string | null } = { before: null, after: null },
+  ): ActivityEvent | null {
     const labels = changedFieldLabels(before, sent, STAFF_FIELD_LABELS, "pay settings");
     if (labels.length === 0) return null;
-    const renamed = sent.fullName !== undefined && sent.fullName !== before.fullName;
+    const changed = (key: string) => sent[key] !== undefined && !sameValue(before[key], sent[key]);
+    const sides = { before: staffSide(before, levels.before, changed), after: staffSide({ ...before, ...sent }, levels.after, changed) };
     return {
       kind: "staff",
       action: "staff.edit",
       what: `changed {whose} staff details: ${listWords(labels, 20)}`,
       about: { staffId: before.staffId, name: before.fullName },
-      ...(renamed ? { before: before.fullName, after: sent.fullName } : {}),
+      ...(sides.before ? sides : {}),
     };
   },
   staffDeleted(person: Person): ActivityEvent {
@@ -545,6 +647,41 @@ export const activityOf = {
       ...(renamed ? { before: before.name, after: sent.name } : {}),
     };
   },
+  payrollMatchSaved(before: PayrollMatchSides, after: PayrollMatchSides): ActivityEvent {
+    // Employee numbers stay off the history, so for people it only says how many changed
+    const words = (match: PayrollMatchSides) => Object.fromEntries(Object.entries(match.people).map(([id, person]) => [id, JSON.stringify([person.lastName, person.firstName, person.employeeNumber])]));
+    const people = differing(words(before), words(after)).length;
+    const items = differing(before.payItems, after.payItems);
+    const side = (which: 0 | 1) => items.map((pair) => pair[which] ?? "none").join(", ");
+    return {
+      kind: "store",
+      action: "store.payrollMatch",
+      what: `changed the MYOB pay items or employee numbers used for the payroll file${people > 0 ? `, ${countOf(people, "person", "people")}` : ""}`,
+      ...(items.length > 0 ? { before: side(0), after: side(1) } : {}),
+    };
+  },
+  // ---- Xero. Names of people and hours, never an id, a sign in or an amount of money.
+  xeroConnected(business: string): ActivityEvent {
+    return { kind: "store", action: "xero.connect", what: `connected the Xero business ${business}` };
+  },
+  xeroDisconnected(business: string): ActivityEvent {
+    return { kind: "store", action: "xero.disconnect", what: `disconnected the Xero business ${business}` };
+  },
+  xeroManagersMaySend(may: boolean): ActivityEvent {
+    return { kind: "store", action: "xero.managers", what: may ? "let managers send timesheets to Xero" : "stopped managers sending timesheets to Xero" };
+  },
+  // before and after are already in words: pay type to Xero's name for it, person to their name in Xero
+  xeroMatchSaved(before: Record<string, string>, after: Record<string, string>): ActivityEvent {
+    const keys = Object.keys({ ...before, ...after }).filter((key) => before[key] !== after[key]);
+    const words = (match: Record<string, string>) => (keys.length === 0 ? null : listWords(keys.map((key) => `${key}: ${match[key] ?? "not matched"}`), 6));
+    return { kind: "store", action: "xero.match", what: "changed which pay types and people are which in Xero", before: words(before), after: words(after) };
+  },
+  xeroSending(period: { from: string; to: string }, people: number, hours: number, again: boolean, at: string): ActivityEvent {
+    return { kind: "store", action: again ? "xero.sendAgain" : "xero.send", what: `${again ? "sent again" : "sent"} ${countOf(people, "timesheet", "timesheets")} to Xero for ${activityRange(period.from, period.to, at)}, ${hours}h` };
+  },
+  xeroNotSent(period: { from: string; to: string }, names: readonly string[], at: string): ActivityEvent {
+    return { kind: "store", action: "xero.failed", what: `tried to send ${listWords(names)} to Xero for ${activityRange(period.from, period.to, at)}, and Xero hasn't confirmed ${names.length === 1 ? "it" : "them"}` };
+  },
   storeRemoved(name: string): ActivityEvent {
     return { kind: "store", action: "store.remove", what: `removed the store ${name}` };
   },
@@ -569,6 +706,9 @@ export const activityOf = {
       after: `Stores: ${listWords(storeNames)}`,
     };
   },
+  managerInviteResent(manager: { userId: string; email: string }): ActivityEvent {
+    return { kind: "managers", action: "manager.inviteResent", what: "sent {who} their manager invite again", about: { userId: manager.userId, name: manager.email } };
+  },
   managerStoresChanged(manager: { userId: string; email: string }, before: readonly string[], after: readonly string[]): ActivityEvent {
     return {
       kind: "managers",
@@ -581,6 +721,16 @@ export const activityOf = {
   },
   managerRemoved(manager: { userId: string; email: string }): ActivityEvent {
     return { kind: "managers", action: "manager.remove", what: "removed {who} as a manager", about: { userId: manager.userId, name: manager.email } };
+  },
+  managerMadeStaff(manager: { userId: string; email: string }, storeNames: readonly string[]): ActivityEvent {
+    return {
+      kind: "managers",
+      action: "manager.demote",
+      what: "changed {who} from a manager to staff",
+      about: { userId: manager.userId, name: manager.email },
+      before: `Manager of: ${listWords(storeNames)}`,
+      after: "Staff only",
+    };
   },
   adminAccessChanged(manager: { userId: string; email: string }, given: boolean): ActivityEvent {
     return {

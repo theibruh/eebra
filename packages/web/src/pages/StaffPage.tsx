@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import { CallLink } from "../components/CallLink";
 import { AppFrame } from "../components/AppFrame";
-import { OwnerContact } from "../components/OwnerContact";
+import { NoStoresYet } from "../components/NoStoresYet";
 import { StorePicker } from "../components/StorePicker";
 import { StandingShiftsGrid } from "../components/StandingShiftsGrid";
 import { StaffPinCell } from "../components/StaffPinBox";
 import { StaffInviteCard, StaffSignInCell, inviteNotice } from "../components/StaffSignIn";
-import { StaffPhoneList, StaffPhonePerson } from "../components/StaffPhoneList";
+import { StaffPhoneList, StaffPerson } from "../components/StaffPhoneList";
+import { useBackToRow } from "../components/TapList";
 import {
   StaffPayFields,
   findPayProblem,
@@ -18,8 +20,9 @@ import { partTimeAgreedHoursMatter } from "@eebra/core/store-wage-settings";
 import { classificationLevels } from "@eebra/core/staff-wage-settings";
 import { EMPLOYMENT_TYPE_LABELS } from "../employment-labels";
 import { useOwnerStores } from "../hooks/use-owner-stores";
+import { localToday } from "../dates";
+import { ownerDecidesFor } from "../own-items";
 import { usePageTip } from "../hooks/use-first-tip";
-import { usePhoneLayout } from "../hooks/use-phone-layout";
 import { FirstTimeTip } from "../components/FirstTimeTip";
 import { EMPLOYMENT_TYPES, type EmploymentType } from "@eebra/core/types";
 import { formatDuration } from "@eebra/core/shift-math";
@@ -33,9 +36,10 @@ import {
   removeStaffMember,
   updateStaffMember,
   type ShiftTemplateView,
-  type StaffDetails,
   type StaffView,
 } from "../api-client";
+import { StaffCertificatesField, certificatePayload, certificateRowsOf, findCertificateProblem, type CertificateRow } from "../components/CertificateFields";
+import { StaffAreasField } from "../components/AreaFields";
 import { FormField } from "../components/FormField";
 import "../components/store-picker.css";
 import "./stores-page.css";
@@ -123,6 +127,14 @@ function levelLabel(row: StaffView): string | null {
   return found?.label ?? null;
 }
 
+// "Level 2, bar or waiting grade 2, cook grade 1, ..." is "Level 2" in the table. Kept whole when the start alone
+// says too little ("Casino, introductory level") or two levels differ only after it (Fast Food level 3)
+function shortLevel(label: string | null): string | null {
+  if (!label) return null;
+  const start = label.split(",")[0]!;
+  return /level/i.test(start) && !label.includes("in charge of") ? start : label;
+}
+
 // "Sam", "Sam and Mia", "Sam, Mia and Tom", then "Sam, Mia, Tom and 2 more"
 function listNames(fullNames: string[]): string {
   const shown = fullNames.slice(0, 3);
@@ -165,16 +177,33 @@ export function StaffPage() {
     setSearchParams({}, { replace: true });
   }, [phase, stores, searchParams, pickStore, setSearchParams]);
 
-  // Phones: the person whose own page is open. Kept in the address (?person=ID) so the phone's
-  // back button returns to the list.
+  // The person whose own page is open. Kept in the address (?person=ID&at=STORE) so the back button returns to
+  // the list, and a refresh or coming back from another page finds them at the right store.
   const openPersonId = searchParams.get("person");
+  const personStoreId = searchParams.get("at");
+  const atOtherStore = personStoreId !== null && personStoreId !== selectedStoreId && stores.some((option) => option.storeId === personStoreId);
+  // Once for each arrival at a person, so picking another store from their page still works
+  const arrivedAtRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (phase !== "ready") return;
+    const arrival = openPersonId && personStoreId ? `${openPersonId}|${personStoreId}` : null;
+    if (arrivedAtRef.current === arrival) return;
+    arrivedAtRef.current = arrival;
+    if (personStoreId && atOtherStore) {
+      // A form started for the store on screen must not be saved into this one
+      closeForm();
+      setRowProblem("");
+      pickStore(personStoreId);
+    }
+  }, [phase, openPersonId, personStoreId, atOtherStore, pickStore]);
   // True when this page opened the person, so "All staff" can step back instead of adding history
   const personPushedRef = useRef(false);
   function openPerson(row: StaffView) {
+    closeInvite();
     setRowProblem("");
     setAccessNotice("");
     personPushedRef.current = true;
-    setSearchParams({ person: row.staffId });
+    setSearchParams({ person: row.staffId, at: selectedStoreId });
     window.scrollTo(0, 0);
   }
   function backToList() {
@@ -193,16 +222,19 @@ export function StaffPage() {
   const [staffFailure, setStaffFailure] = useState("");
   const [staffAttempt, setStaffAttempt] = useState(0);
   const [staffRows, setStaffRows] = useState<StaffView[]>([]);
+  // Which store the rows are, since for one moment after another is picked they are still the last one's
+  const [rowsStoreId, setRowsStoreId] = useState("");
   const [templates, setTemplates] = useState<ShiftTemplateView[]>([]);
   const [viewTab, setViewTab] = useState<StaffViewTab>("details");
 
   const [formTarget, setFormTarget] = useState<FormTarget>({ kind: "closed" });
   const [draft, setDraft] = useState<StaffFormDraft>(BLANK_DRAFT);
+  const [pickedAreas, setPickedAreas] = useState<string[]>([]);
+  const [certificateRows, setCertificateRows] = useState<CertificateRow[]>([]);
   const [payDraft, setPayDraft] = useState<PayDraft>(() => payDraftFromSaved(null));
   const [formProblem, setFormProblem] = useState("");
   const [saving, setSaving] = useState(false);
 
-  const [pendingRemovalId, setPendingRemovalId] = useState<string | null>(null);
   const [removingId, setRemovingId] = useState<string | null>(null);
   const [rowProblem, setRowProblem] = useState("");
   const rowProblemRef = useRef<HTMLParagraphElement>(null);
@@ -248,6 +280,7 @@ export function StaffPage() {
         if (abandoned) return;
         setPins(Object.fromEntries(fetchedPins.map((pin) => [pin.staffId, pin])));
         setStaffRows(sortByFullName(fetched));
+        setRowsStoreId(selectedStoreId);
         setTemplates([...fetchedTemplates].sort((left, right) => left.startTime.localeCompare(right.startTime)));
         setStaffPhase("ready");
       })
@@ -280,7 +313,6 @@ export function StaffPage() {
 
   function openInvite(row: StaffView) {
     setFormTarget({ kind: "closed" });
-    setPendingRemovalId(null);
     setRowProblem("");
     setAccessNotice("");
     setInviteStaffId(row.staffId);
@@ -288,9 +320,10 @@ export function StaffPage() {
 
   function openAddForm() {
     closeInvite();
-    setPendingRemovalId(null);
     setRowProblem("");
     setDraft(BLANK_DRAFT);
+    setPickedAreas([]);
+    setCertificateRows([]);
     setPayDraft(payDraftFromSaved(null));
     setFormProblem("");
     setFormTarget({ kind: "adding" });
@@ -298,9 +331,10 @@ export function StaffPage() {
 
   function openEditForm(row: StaffView) {
     closeInvite();
-    setPendingRemovalId(null);
     setRowProblem("");
     setDraft(draftFromStaff(row));
+    setPickedAreas(row.areaIds);
+    setCertificateRows(certificateRowsOf(row.certificates));
     setPayDraft(payDraftFromSaved(row));
     setFormProblem("");
     setFormTarget({ kind: "editing", staffId: row.staffId });
@@ -309,7 +343,6 @@ export function StaffPage() {
   function chooseTab(nextTab: StaffViewTab) {
     closeForm();
     closePerson();
-    setPendingRemovalId(null);
     setRowProblem("");
     setViewTab(nextTab);
   }
@@ -322,7 +355,6 @@ export function StaffPage() {
   function chooseStore(nextStoreId: string) {
     closeForm();
     closePerson();
-    setPendingRemovalId(null);
     setRowProblem("");
     pickStore(nextStoreId);
   }
@@ -347,7 +379,7 @@ export function StaffPage() {
       setFormProblem("Give the staff member a name.");
       return;
     }
-    if (draft.dateOfBirth === "") {
+    if (draft.dateOfBirth === "" && !ownerSetsPay) {
       setFormProblem("Date of birth is needed to work out their pay rate.");
       return;
     }
@@ -362,52 +394,75 @@ export function StaffPage() {
       }
     }
 
-    if (draft.employmentType === "") {
+    if (draft.employmentType === "" && !ownerSetsPay) {
       setFormProblem("Choose whether they are casual, part time or full time.");
       return;
     }
 
     const storeAward = chosenStore?.awardCode ?? null;
-    const payProblem = findPayProblem(payDraft, storeAward, chosenStore?.weekStartDay ?? 1, draft.employmentType);
+    const payProblem = ownerSetsPay ? null : findPayProblem(payDraft, storeAward, chosenStore?.weekStartDay ?? 1, draft.employmentType);
     const today = new Date().toISOString().slice(0, 10);
     if (payProblem) {
       setFormProblem(payProblem);
       return;
     }
+    const certificateProblem = findCertificateProblem(certificateRows);
+    if (certificateProblem) {
+      setFormProblem(certificateProblem);
+      return;
+    }
     const savedRow =
       formTarget.kind === "editing" ? (staffRows.find((row) => row.staffId === formTarget.staffId) ?? null) : null;
 
-    const details: StaffDetails = {
+    const heldNow = certificatePayload(certificateRows, savedRow?.certificates ?? []);
+    const openDetails = {
       fullName: cleanName,
-      dateOfBirth: draft.dateOfBirth,
       positionTitle: textOrNull(draft.positionTitle),
       maxWeeklyHours: hoursValue,
-      employmentType: draft.employmentType,
+      areaIds: pickedAreas,
+      ...(heldNow ? { certificates: heldNow } : {}),
       contactEmail: textOrNull(draft.contactEmail),
       contactPhone: textOrNull(draft.contactPhone),
     };
 
+    // What pay is worked out from. Left out for a manager's own entry, since the owner sets it.
+    const payDetails =
+      ownerSetsPay || draft.employmentType === ""
+        ? {}
+        : {
+            dateOfBirth: draft.dateOfBirth,
+            employmentType: draft.employmentType,
+            ...payChanges(payDraft, savedRow, storeAward, draft.employmentType, draft.dateOfBirth, today),
+          };
+
+    const target = formTarget;
     setSaving(true);
     setFormProblem("");
     try {
       if (formTarget.kind === "editing") {
         const changed = await updateStaffMember(selectedStoreId, formTarget.staffId, {
-          ...details,
-          ...payChanges(payDraft, savedRow, storeAward, draft.employmentType, draft.dateOfBirth, today),
+          ...openDetails,
+          ...payDetails,
         });
         setStaffRows((current) =>
           sortByFullName(current.map((row) => (row.staffId === changed.staffId ? changed : row))),
         );
-      } else if (formTarget.kind === "adding") {
+      } else if (formTarget.kind === "adding" && draft.employmentType !== "") {
         const made = await createStaffMember(selectedStoreId, {
-          ...details,
+          ...openDetails,
+          dateOfBirth: draft.dateOfBirth,
+          employmentType: draft.employmentType,
           ...payChanges(payDraft, null, storeAward, draft.employmentType, draft.dateOfBirth, today),
         });
-        setStaffRows((current) => sortByFullName([...current, made]));
+        // Another store may be on screen by now, and its list must not show this person
+        if (shownStoreId.current === selectedStoreId) {
+          setStaffRows((current) => sortByFullName([...current.filter((row) => row.staffId !== made.staffId), made]));
+        }
       }
-      closeForm();
+      if (formOnScreen.current === target) closeForm();
     } catch (caught) {
-      setFormProblem(describeFailure(caught));
+      if (formOnScreen.current === target) setFormProblem(describeFailure(caught));
+      else setRowProblem(`Your changes to ${cleanName} weren't saved. ${describeFailure(caught)}`);
     } finally {
       setSaving(false);
     }
@@ -420,11 +475,9 @@ export function StaffPage() {
     try {
       await removeStaffMember(selectedStoreId, staffId);
       setStaffRows((current) => current.filter((row) => row.staffId !== staffId));
-      setPendingRemovalId(null);
-    } catch (caught) {
+      } catch (caught) {
       setRowProblem(describeRemovalFailure(caught, fullName));
-      setPendingRemovalId(null);
-    } finally {
+      } finally {
       setRemovingId(null);
     }
   }
@@ -440,6 +493,9 @@ export function StaffPage() {
   // Every award needs them: agreed hours (Retail, Fast Food) or guaranteed hours (Restaurant, Hospitality).
   const missingAgreed = staffRows.filter((row) => row.employmentType === "partTime" && agreedMinutes(row) === 0);
 
+  // A manager editing their own entry, without admin access
+  const ownerSetsPay = formTarget.kind === "editing" && ownerDecidesFor(profile, selectedStoreId, formTarget.staffId);
+
   // The header line stays quiet while loading, so the page only says "Loading" once, in the body
   let subtitle = "";
   if (phase === "ready" && !canManage) {
@@ -451,24 +507,37 @@ export function StaffPage() {
   }
 
   const formIsOpen = formTarget.kind !== "closed";
+  // The form on screen now, for a save that lands after someone has gone back
+  const formOnScreen = useRef(formTarget);
+  formOnScreen.current = formTarget;
+  const shownStoreId = useRef(selectedStoreId);
+  shownStoreId.current = selectedStoreId;
   const inviteRow = staffRows.find((row) => row.staffId === inviteStaffId);
   const openPersonRow = staffPhase === "ready" ? staffRows.find((row) => row.staffId === openPersonId) : undefined;
 
-  // One tip at a time: on phones, tapping a person comes first; then the Standing shifts tab
-  const phoneLayout = usePhoneLayout();
+  // One tip at a time: opening a person comes first; then the Standing shifts tab
   const onStaffList = staffPhase === "ready" && staffRows.length > 0 && viewTab === "details" && !formIsOpen && !openPersonRow;
   const tip = usePageTip(canManage ? profile : null, [
-    { id: "staffTap", when: onStaffList && phoneLayout },
+    { id: "staffTap", when: onStaffList },
     { id: "staffStandingTab", when: onStaffList && templates.length > 0 },
     { id: "staffKioskPin", when: onStaffList },
   ]);
 
   // The open person was deleted, or the address names someone not in this store: back to the list
   useEffect(() => {
-    if (staffPhase === "ready" && openPersonId && !staffRows.some((row) => row.staffId === openPersonId)) {
+    if (staffPhase === "ready" && openPersonId && rowsStoreId === selectedStoreId && !atOtherStore && !staffRows.some((row) => row.staffId === openPersonId)) {
       setSearchParams({}, { replace: true });
     }
-  }, [staffPhase, openPersonId, staffRows, setSearchParams]);
+  }, [staffPhase, openPersonId, rowsStoreId, selectedStoreId, atOtherStore, staffRows, setSearchParams]);
+
+  // The browser's back button also closes the person's edit form
+  useBackToRow(openPersonId, () => {
+    if (formTarget.kind === "editing") closeForm();
+  });
+
+  function areaNames(row: StaffView): string {
+    return (chosenStore?.areas ?? []).filter((area) => row.areaIds.includes(area.areaId)).map((area) => area.name).join(", ");
+  }
 
   // A part timer's agreed or guaranteed shifts, in the words the Type column uses
   function agreedText(row: StaffView): string | null {
@@ -500,31 +569,38 @@ export function StaffPage() {
         </section>
       )}
 
-      {phase === "ready" && canManage && !isOwner && stores.length === 0 && (
-        <section className="readCard">
-          <h2 className="cardTitle">No stores yet</h2>
-          <p>
-            The owner hasn't given you any stores to manage.{" "}
-            <OwnerContact ownerEmail={profile?.ownerEmail} task="to add you to a store" />.
-          </p>
-        </section>
-      )}
-
-      {phase === "ready" && isOwner && stores.length === 0 && (
-        <section className="readCard">
-          <h2 className="cardTitle">Add a store first</h2>
-          <p>Staff belong to a store, so create your first store before adding people.</p>
-          <p>
-            <Link className="primaryButton" to="/stores">
-              Go to stores
-            </Link>
-          </p>
-        </section>
-      )}
+      {phase === "ready" && canManage && stores.length === 0 && <NoStoresYet isOwner={isOwner} ownerEmail={profile?.ownerEmail} why="Each store has its own Staff list." />}
 
       {phase === "ready" && canManage && stores.length > 0 && (
         <>
-          <StorePicker fieldId="staffStoreSelect" stores={stores} value={selectedStoreId} onChange={chooseStore} />
+          <div className="pageToolbar">
+            <StorePicker fieldId="staffStoreSelect" stores={stores} value={selectedStoreId} onChange={chooseStore} />
+            {staffPhase === "ready" && staffRows.length > 0 && (
+              <div className="staffViewTabs" role="group" aria-label="Show">
+                <button
+                  type="button"
+                  className="staffViewTab"
+                  aria-pressed={viewTab === "details"}
+                  onClick={() => chooseTab("details")}
+                >
+                  Details
+                </button>
+                <button
+                  type="button"
+                  className="staffViewTab"
+                  aria-pressed={viewTab === "standing"}
+                  onClick={() => chooseTab("standing")}
+                >
+                  Standing shifts
+                </button>
+              </div>
+            )}
+            {staffPhase === "ready" && (viewTab === "details" || staffRows.length === 0) && !formIsOpen && !openPersonRow && (
+              <button type="button" className="primaryButton pageToolbarEnd" onClick={openAddForm}>
+                Add staff member
+              </button>
+            )}
+          </div>
 
           {(staffPhase === "loading" || staffPhase === "idle") && <p>Loading your staff</p>}
 
@@ -538,25 +614,10 @@ export function StaffPage() {
             </section>
           )}
 
-          {staffPhase === "ready" && staffRows.length > 0 && (
-            <div className="staffViewTabs" role="group" aria-label="Show">
-              <button
-                type="button"
-                className="staffViewTab"
-                aria-pressed={viewTab === "details"}
-                onClick={() => chooseTab("details")}
-              >
-                Details
-              </button>
-              <button
-                type="button"
-                className="staffViewTab"
-                aria-pressed={viewTab === "standing"}
-                onClick={() => chooseTab("standing")}
-              >
-                Standing shifts
-              </button>
-            </div>
+          {tip.tipId === "staffTap" && (
+            <FirstTimeTip again={tip.again} onDismiss={tip.dismiss}>
+              Open a person to edit them, reset their PIN or delete them
+            </FirstTimeTip>
           )}
 
           {tip.tipId === "staffKioskPin" && (
@@ -567,7 +628,7 @@ export function StaffPage() {
 
           {tip.tipId === "staffStandingTab" && (
             <FirstTimeTip again={tip.again} onDismiss={tip.dismiss}>
-              Set each person's usual week on the Standing shifts tab, then the roster can fill those shifts in one tap
+              Set each person's usual week on the Standing shifts tab, then the roster can fill those shifts for you
             </FirstTimeTip>
           )}
 
@@ -576,7 +637,7 @@ export function StaffPage() {
               <h2 className="cardTitle">Add shifts first</h2>
               <p>Standing shifts use this store's shift patterns, so add those first.</p>
               <p>
-                <Link className="primaryButton" to="/shifts">
+                <Link className="primaryButton" to={`/shifts?store=${selectedStoreId}`}>
                   Go to shifts
                 </Link>
               </p>
@@ -593,19 +654,12 @@ export function StaffPage() {
               templates={templates}
               onSaved={replaceStaffRow}
               awardCode={chosenStore?.awardCode ?? null}
+              ownerDecides={(staffId) => ownerDecidesFor(profile, selectedStoreId, staffId)}
             />
           )}
 
           {staffPhase === "ready" && (viewTab === "details" || staffRows.length === 0) && (
             <>
-              {!formIsOpen && (
-                <div className={openPersonRow ? "storeToolbar staffDesktopOnly" : "storeToolbar"}>
-                  <button type="button" className="primaryButton" onClick={openAddForm}>
-                    Add staff member
-                  </button>
-                </div>
-              )}
-
               {formIsOpen && (
                 <form className="staffFormCard" onSubmit={(event) => void handleSubmit(event)} noValidate>
                   <h2 className="cardTitle">
@@ -616,6 +670,9 @@ export function StaffPage() {
                       {formProblem}
                     </p>
                   )}
+                  {ownerSetsPay && (
+                    <p className="fieldHint">This is you. The owner sets your date of birth, employment type and pay details. You can change the rest.</p>
+                  )}
                   <div className="staffFormGrid">
                     <FormField
                       fieldId="staffFullName"
@@ -625,6 +682,7 @@ export function StaffPage() {
                       autoFocus
                       onChange={(next) => setDraftField("fullName", next)}
                     />
+                    <fieldset className="staffPayBasics" disabled={ownerSetsPay}>
                     <FormField
                       fieldId="staffBirthDate"
                       label="Date of birth"
@@ -664,6 +722,7 @@ export function StaffPage() {
                             : "Decides casual loading and penalty rates. Their guaranteed hours are the shifts you give them on the Standing shifts tab. Extra rostered hours are paid at normal rates."}
                       </p>
                     </div>
+                    </fieldset>
                     <FormField
                       fieldId="staffPosition"
                       label="Position title (optional)"
@@ -698,10 +757,13 @@ export function StaffPage() {
                       onChange={(next) => setDraftField("contactPhone", next)}
                     />
                   </div>
+                  <StaffAreasField areas={chosenStore?.areas ?? []} picked={pickedAreas} disabled={saving} onPicked={setPickedAreas} />
+                  <StaffCertificatesField rows={certificateRows} todayIso={localToday()} disabled={saving} onRows={setCertificateRows} />
                   <StaffPayFields
+                    storeId={selectedStoreId}
                     draft={payDraft}
                     onChange={setPayDraft}
-                    disabled={saving}
+                    disabled={saving || ownerSetsPay}
                     awardCode={chosenStore?.awardCode ?? null}
                     employmentType={draft.employmentType}
                     dateOfBirth={draft.dateOfBirth}
@@ -746,8 +808,8 @@ export function StaffPage() {
                 </p>
               )}
 
-              {missingAgreed.length > 0 && !formIsOpen && (
-                <div className={`bannerNotice staffAgreedNudge${openPersonRow ? " staffDesktopOnly" : ""}`} role="status">
+              {missingAgreed.length > 0 && !formIsOpen && !openPersonRow && (
+                <div className="bannerNotice staffAgreedNudge" role="status">
                   <span>
                     {listNames(missingAgreed.map((row) => row.fullName))}{" "}
                     {missingAgreed.length === 1 ? "is part time and has" : "are part time and have"}{" "}
@@ -770,7 +832,7 @@ export function StaffPage() {
 
               {staffRows.length > 0 && !formIsOpen && selectedStoreId && (
                 openPersonRow ? (
-                  <StaffPhonePerson
+                  <StaffPerson
                     key={openPersonRow.staffId}
                     storeId={selectedStoreId}
                     row={openPersonRow}
@@ -778,7 +840,9 @@ export function StaffPage() {
                     onPinChange={changePin}
                     age={ageFromBirthDate(openPersonRow.dateOfBirth)}
                     levelText={levelLabel(openPersonRow)}
+                    areaNames={areaNames(openPersonRow)}
                     agreedText={agreedText(openPersonRow)}
+                    agreedLabel={agreedHoursMatter ? "Agreed shifts" : "Guaranteed hours"}
                     deleting={removingId === openPersonRow.staffId}
                     onBack={backToList}
                     onEdit={openEditForm}
@@ -803,82 +867,74 @@ export function StaffPage() {
                   <StaffPhoneList
                     rows={staffRows}
                     onOpen={openPerson}
-                    showTapTip={tip.tipId === "staffTap"}
-                    tapTipAgain={tip.again}
-                    onDismissTapTip={tip.dismiss}
                   />
                 )
               )}
 
-              {staffRows.length > 0 && (
+              {staffRows.length > 0 && !formIsOpen && !openPersonRow && (
                 <div className="storeTableScroller staffDesktopOnly">
                   <table className="storeTable staffTable">
                     <thead>
                       <tr>
                         <th scope="col">Name</th>
-                        <th scope="col">Type</th>
-                        <th scope="col">Position</th>
-                        <th scope="col">Level</th>
-                        <th scope="col">Age</th>
-                        <th scope="col">Max hours</th>
+                        <th scope="col">Type and level</th>
                         <th scope="col">Contact</th>
                         <th scope="col">Sign in</th>
                         <th scope="col">Kiosk PIN</th>
                         <th scope="col">
-                          <span className="visuallyHidden">Actions</span>
+                          <span className="visuallyHidden">Open</span>
                         </th>
                       </tr>
                     </thead>
                     <tbody>
                       {staffRows.map((row) => (
-                        <tr key={row.staffId}>
-                          <td className="storeNameCell">{row.fullName}</td>
-                          <td className={row.employmentType ? undefined : "storeMutedCell"}>
-                            {row.employmentType === null ? (
-                              "Not set"
-                            ) : (
-                              <div className="staffContactCell">
-                                <span>{EMPLOYMENT_TYPE_LABELS[row.employmentType]}</span>
-                                {row.employmentType === "partTime" && (
-                                  <button
-                                    type="button"
-                                    className="linkButton staffAgreedLink"
-                                    onClick={() => chooseTab("standing")}
-                                  >
-                                    {agreedMinutes(row) === 0
-                                      ? agreedHoursMatter
-                                        ? "Set agreed shifts"
-                                        : "Set guaranteed hours"
-                                      : agreedHoursMatter
-                                        ? `Agreed shifts ${formatDuration(agreedMinutes(row))} a week`
-                                        : `Guaranteed ${formatDuration(agreedMinutes(row))} a week`}
-                                  </button>
-                                )}
-                              </div>
+                        // The whole row opens the person for a mouse; the name is the button for everyone else
+                        <tr
+                          key={row.staffId}
+                          className="staffRow"
+                          onClick={(event) => {
+                            // Dragging over an email or phone number is copying it, not opening the person
+                            if (window.getSelection()?.toString()) return;
+                            if (!(event.target as HTMLElement).closest("button, a, input, form, .staffPinBox")) openPerson(row);
+                          }}
+                        >
+                          <td>
+                            <button type="button" className="linkButton staffRowName" data-open={row.staffId} onClick={() => openPerson(row)}>
+                              {row.fullName}
+                            </button>
+                            <span className="staffRowUnder">
+                              {row.positionTitle ? `${row.positionTitle}, aged` : "Aged"} {ageFromBirthDate(row.dateOfBirth)}
+                            </span>
+                            {areaNames(row) !== "" && <span className="staffRowUnder">{areaNames(row)}</span>}
+                          </td>
+                          <td>
+                            <span className={row.employmentType ? undefined : "storeMutedCell"}>
+                              {row.employmentType ? EMPLOYMENT_TYPE_LABELS[row.employmentType] : "Type not set"}
+                            </span>
+                            <span aria-hidden="true"> · </span>
+                            <span className={row.classification ? undefined : "storeMutedCell"} title={levelLabel(row) ?? undefined}>
+                              {shortLevel(levelLabel(row)) ?? "Level not set"}
+                            </span>
+                            {agreedText(row) !== null && (
+                              <button type="button" className="linkButton staffAgreedLink" onClick={() => chooseTab("standing")}>
+                                {agreedHoursMatter && agreedMinutes(row) > 0 ? `Agreed shifts ${agreedText(row)}` : agreedText(row)}
+                              </button>
                             )}
-                          </td>
-                          <td className={row.positionTitle ? undefined : "storeMutedCell"}>
-                            {row.positionTitle ?? "Not set"}
-                          </td>
-                          <td className={row.classification ? undefined : "storeMutedCell"}>
-                            {levelLabel(row) ?? "Not set"}
-                          </td>
-                          <td className="storeDateCell">{ageFromBirthDate(row.dateOfBirth)}</td>
-                          <td className={row.maxWeeklyHours === null ? "storeMutedCell storeDateCell" : "storeDateCell"}>
-                            {row.maxWeeklyHours === null ? "No cap" : row.maxWeeklyHours}
+                            {row.maxWeeklyHours !== null && <span className="staffRowUnder">At most {row.maxWeeklyHours}h a week</span>}
                           </td>
                           <td>
                             {row.contactEmail || row.contactPhone ? (
                               <div className="staffContactCell">
                                 {row.contactEmail && <span>{row.contactEmail}</span>}
-                                {row.contactPhone && <span>{row.contactPhone}</span>}
+                                {row.contactPhone && <CallLink phone={row.contactPhone} name={row.fullName} />}
                               </div>
                             ) : (
-                              <span className="storeMutedCell">No contact details</span>
+                              <span className="storeMutedCell">None</span>
                             )}
                           </td>
                           <td>
                             <StaffSignInCell
+                              brief
                               storeId={selectedStoreId}
                               row={row}
                               onInvite={openInvite}
@@ -886,11 +942,7 @@ export function StaffPage() {
                                 replaceStaffRow(saved);
                                 setAccessNotice(inviteNotice("resent", saved));
                               }}
-                              onRemoved={(removed) => {
-                                replaceStaffRow({ ...removed, access: { status: "none", email: null } });
-                                if (inviteStaffId === removed.staffId) closeInvite();
-                                setAccessNotice(`${removed.fullName} is no longer linked to a sign in at this store.`);
-                              }}
+                              onRemoved={() => undefined}
                               onProblem={(message) => {
                                 setAccessNotice("");
                                 setRowProblem(message);
@@ -899,6 +951,7 @@ export function StaffPage() {
                           </td>
                           <td>
                             <StaffPinCell
+                              brief
                               storeId={selectedStoreId}
                               staffId={row.staffId}
                               fullName={row.fullName}
@@ -906,46 +959,8 @@ export function StaffPage() {
                               onChange={changePin}
                             />
                           </td>
-                          <td>
-                            <div className="storeRowActions">
-                              {pendingRemovalId === row.staffId ? (
-                                <>
-                                  <span>Delete this person?</span>
-                                  <button
-                                    type="button"
-                                    className="dangerButtonFilled"
-                                    disabled={removingId === row.staffId}
-                                    onClick={() => void confirmRemoval(row)}
-                                  >
-                                    {removingId === row.staffId ? "Deleting" : "Yes, delete"}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="secondaryButton"
-                                    disabled={removingId === row.staffId}
-                                    onClick={() => setPendingRemovalId(null)}
-                                  >
-                                    Keep
-                                  </button>
-                                </>
-                              ) : (
-                                <>
-                                  <button type="button" className="secondaryButton" onClick={() => openEditForm(row)}>
-                                    Edit
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="dangerButton"
-                                    onClick={() => {
-                                      setRowProblem("");
-                                      setPendingRemovalId(row.staffId);
-                                    }}
-                                  >
-                                    Delete
-                                  </button>
-                                </>
-                              )}
-                            </div>
+                          <td className="staffRowArrow" aria-hidden="true">
+                            ›
                           </td>
                         </tr>
                       ))}

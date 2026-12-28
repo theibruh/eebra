@@ -14,6 +14,8 @@ export interface HelpTopic {
   also?: string;
   // Left out: every role that sees the group
   roles?: HelpRole[];
+  // Only when this Eebra can connect to Xero, or only when it can't
+  xero?: boolean;
 }
 
 export interface HelpGroup {
@@ -64,19 +66,96 @@ export const HELP_GROUPS: HelpGroup[] = [
       {
         id: "add-shift",
         question: "How do I give someone a shift?",
-        answer: ["Open the Roster page and pick the week.", "Click an empty box in their row and pick a shift.", "To change or take off a shift, click it again."],
+        answer: ["Open the Roster page and pick the week.", "Click an empty box in their row and pick a shift.", "For times that aren't on your Shifts page, pick Other times. It adds a shift just for that day.", "To change or take off a shift, click it again."],
         link: { to: "/roster", label: "Open Roster" },
-        also: "assign rostering change remove",
+        also: "assign rostering change remove one-off once custom different times",
+      },
+      {
+        id: "change-one-day",
+        question: "How do I change someone's times, or leave them a note, for one day?",
+        answer: [
+          "Click their shift on the Roster and pick Change times, breaks or note. It changes that day only.",
+          "The person sees the note on My shifts, and on the tablet after their PIN, once the roster is published. Notes aren't on the printed roster and aren't copied to other weeks.",
+          "If the week is already published, press Publish changes so they see it. New times may need them to agree. A note or a moved break doesn't.",
+        ],
+        link: { to: "/roster", label: "Open Roster" },
+        also: "message start later finish early edit shift one-off",
+      },
+      {
+        id: "set-breaks",
+        question: "How do I set meal and rest breaks?",
+        answer: [
+          "On the Shifts page, open a shift and press Add break, or press Suggest breaks to fill in what your award asks for. Everyone given that shift gets those breaks.",
+          "To move one person's break on one day, click their shift on the Roster and pick Change times, breaks or note. That way not everyone is at lunch at once.",
+          "Meal breaks are unpaid and rest breaks are paid. The planned times are a reminder. What people clock on the tablet decides their pay.",
+        ],
+        link: { to: "/shifts", label: "Open Shifts" },
+        also: "lunch break time unpaid paid smoko suggest",
+      },
+      {
+        id: "areas",
+        question: "How do I show where someone works, like Kitchen or Bar?",
+        answer: [
+          "The owner adds the store's areas on the Stores page: press Edit, then Add an area.",
+          "On the Staff page, edit a person and tick the areas they work in. Leave them all empty if they can work anywhere.",
+          "Give a saved shift an area on the Shifts page, or change it for one day: click the shift on the Roster and pick Change times, breaks, area or note. If nobody picks one and the person works in just one area, the shift goes there.",
+          "On the Roster, pick an area above the week to see only those people. Staff see their area on My shifts, on the tablet and on the printed roster.",
+          "You can still put anyone in any area. Eebra marks it so you can check. Suggest cheapest roster and open shifts keep to the areas people work in. Fill puts in everyone's usual shifts as you set them.",
+        ],
+        link: { to: "/staff", label: "Open Staff" },
+        also: "department section station role position kitchen bar floor counter filter",
+      },
+      {
+        id: "certificates",
+        question: "How do I keep track of an RSA or first aid certificate?",
+        answer: [
+          "On the Staff page, open the person and press Edit details, then Add a certificate. Put in its name and the last day it's valid.",
+          "The Dashboard tells you 30 days before it runs out, and again once it has. When they renew it, change the day there.",
+          "Eebra keeps the name and the day only, not a photo or a number. It never stops you rostering someone, so check it yourself before a shift that needs it.",
+        ],
+        link: { to: "/staff", label: "Open Staff" },
+        also: "rsa responsible service alcohol food safety expiry expire licence license qualification training visa",
+      },
+      {
+        id: "who-is-on",
+        question: "Who is at work right now?",
+        answer: [
+          "The Dashboard shows who is clocked in at each store with a clock in tablet, and who is on a break.",
+          "It also names anyone who hasn't clocked in 5 minutes after their published start, with their phone number so you can ring them. If they're away, mark it on the Roster and the line goes.",
+        ],
+        link: { to: "/", label: "Open Dashboard" },
+        also: "late no show on now working clocked in today missing",
       },
       {
         id: "same-every-week",
         question: "Someone works the same shifts every week. Do I add them each time?",
         answer: [
           "No. Set their usual week once, on the Standing shifts tab of the Staff page.",
-          "Then press Fill from standing shifts on the Roster page. It only fills empty boxes, and says who it skipped and why.",
+          "Then press Fill the week on the Roster page, pick Standing shifts, check what goes in, and press Fill. It only fills empty boxes, and says who it left out and why.",
         ],
         link: { to: "/staff", label: "Open Staff" },
         also: "standing repeat copy recurring regular",
+      },
+      {
+        id: "copy-last-week",
+        question: "How do I copy last week's roster?",
+        answer: [
+          "Open the new week on the Roster page, press Fill the week and pick the week before. Check what goes in, then press Fill.",
+          "It only fills empty boxes from tomorrow on, and leaves out anyone who is away or can't work. If someone called in sick, their own shift is copied and the cover shift isn't.",
+          "A saved shift goes in with its times on the Shifts page today. One-off shifts, and shifts you changed for one day, go in as they were last week. Notes aren't copied.",
+        ],
+        link: { to: "/roster", label: "Open Roster" },
+        also: "duplicate repeat previous same again",
+      },
+      {
+        id: "print-roster",
+        question: "How do I print the roster?",
+        answer: [
+          "Press Print at the top of the Roster page, next to the dates. It makes an A4 page on its side with names, days, times and breaks, and no costs or leave. A big team takes a second page: more than about 30 people, or about 16 when shifts have breaks.",
+          "Once a week is published, the print shows the published roster, the same one staff see. Before that it says Draft.",
+        ],
+        link: { to: "/roster", label: "Open Roster" },
+        also: "paper wall staff room pdf",
       },
       {
         id: "cheapest",
@@ -124,7 +203,7 @@ export const HELP_GROUPS: HelpGroup[] = [
       {
         id: "invite",
         question: "How do staff get their own sign in?",
-        answer: ["On the Staff page, press Invite to Eebra beside their name and check their email.", "They get an email with a temporary password that lasts 7 days. Press Resend invite if it ran out.", "They can then see their shifts, ask for time off and set when they can work."],
+        answer: ["On the Staff page, open the person, press Invite to Eebra and check their email.", "They get an email with a temporary password that lasts 7 days. Press Resend invite if it ran out.", "They can then see their shifts, ask for time off and set when they can work."],
         link: { to: "/staff", label: "Open Staff" },
         also: "login account email password access",
       },
@@ -149,6 +228,20 @@ export const HELP_GROUPS: HelpGroup[] = [
     title: "Time off and availability",
     roles: TEAM,
     topics: [
+      {
+        id: "open-shifts",
+        question: "How do I find someone for a shift?",
+        answer: [
+          "On the Open shifts page, press Leave a shift open. Staff who could work it see it on My shifts and can ask for it.",
+          "Staff can also offer a shift they can't work. It waits on the same page and stays theirs until you decide.",
+          "Under each person who asked you see the cost, their hours that week and any roster rule it breaks. Press Give them the shift.",
+          "If the week is published, both people see the change straight away. They asked for it, so there's nothing left to agree to.",
+          "Someone with time off, a shift that day or other availability can't ask. Eebra sends no messages about open shifts, so tell your team to look.",
+          "If two people want to swap shifts on the same day, change both on the Roster, since each of them has a shift that day already.",
+        ],
+        link: { to: "/open-shifts", label: "Open Open shifts" },
+        also: "swap trade cover replacement marketplace offer",
+      },
       {
         id: "approve",
         question: "Where do I approve time off?",
@@ -177,6 +270,13 @@ export const HELP_GROUPS: HelpGroup[] = [
         also: "ipad android punch wall",
       },
       {
+        id: "kiosk-names",
+        question: "What do the times under each name mean?",
+        answer: ["They come from the published roster and what people tapped: how late someone is, how long until they finish, and when their breaks are.", "They turn red when a break or finish is only minutes away.", "People at work, late or about to start come first. The buttons above the names show only who is on shift, late or on a break.", "Anyone who can see the tablet can see these times, so think about where it stands."],
+        link: { to: "/kiosks", label: "Open Kiosk" },
+        also: "late minutes left tabs sort order filter tablet wall",
+      },
+      {
         id: "kiosk-time",
         question: "Why is the kiosk an hour out?",
         answer: ["The kiosk uses the time of the state your store is set to, not the tablet's clock. Queensland has no daylight saving, so it is an hour behind Sydney in summer.", "Check the store's state on the Stores page. Once people have clocked in there, the state can't move to another time zone."],
@@ -184,25 +284,39 @@ export const HELP_GROUPS: HelpGroup[] = [
         also: "timezone clock wrong daylight saving behind",
       },
       {
+        id: "kiosk-offline",
+        question: "What if the internet drops at the tablet?",
+        answer: ["People can still tap their name, type their PIN and say what they're doing. The tablet keeps the time and sends it by itself when the connection is back.", "Those times are marked Tablet time. Your Inbox asks you to check each one, and when several people were caught out you can check the day together.", "If a kept tap can't be used, such as a wrong PIN, your Inbox says so and you add the time on the Clock times page.", "Don't leave kiosk mode or clear the tablet's browser while taps are waiting. Help on the tablet lists them."],
+        link: { to: "/inbox", label: "Open Inbox" },
+        also: "offline wifi connection down no internet outage",
+      },
+      {
         id: "forgot-pin",
         question: "Someone forgot their PIN",
-        answer: ["On the Staff page, press Reset PIN beside their name and tell them the new one.", "After 5 wrong tries they have to wait 15 minutes. A new PIN lets them in straight away, and is the only way in if it keeps happening."],
+        answer: ["If they sign in to Eebra, they can choose a new one themselves on the Settings page.", "Or on the Staff page, open the person, press Reset PIN and tell them the new one.", "After 5 wrong tries they have to wait 15 minutes, and after 20 in a day the PIN stops working. A new PIN lets them in straight away, and is the only way in if it keeps happening."],
         link: { to: "/staff", label: "Open Staff" },
         also: "locked out reset",
       },
       {
         id: "forgot-clock",
         question: "Someone forgot to clock in or out",
-        answer: ["Open Clock times. Press Add missing times for a missed clock in.", "For a wrong or missing finish, press Edit times or answer the question beside it.", "Give a reason. The old times are always kept under History."],
+        answer: ["Open Clock times. Press Add missing times for a missed clock in.", "For a wrong or missing finish, answer the question at the top, or tap the person's row and press Edit times.", "Give a reason. The old times are always kept under History."],
         link: { to: "/times", label: "Open Clock times" },
         also: "missed wrong edit fix punch",
       },
       {
         id: "short-clock-in",
         question: "Why does a two minute clock in cost hours of pay?",
-        answer: ["Awards set a shortest shift. A casual who starts work is usually paid at least 2 or 3 hours, even if they leave straight away.", "If it was a mistake and they did no work, press Mark as not worked on Clock times. Then it costs nothing."],
+        answer: ["Awards set a shortest shift. A casual who starts work is usually paid at least 2 or 3 hours, even if they leave straight away.", "If it was a mistake and they did no work, tap their row on Clock times and press Mark as not worked. Then it costs nothing."],
         link: { to: "/times", label: "Open Clock times" },
         also: "minimum engagement test tap mistake",
+      },
+      {
+        id: "no-roster-clock-in",
+        question: "Everyone clocked in with no rostered shift. Do I answer each one?",
+        answer: ["No. When there are three or more on one day, your Inbox shows one card. Press Approve all, check the names and times, then confirm.", "People who are on the roster that day clock in without this question."],
+        link: { to: "/inbox", label: "Open Inbox" },
+        also: "approve all together unrostered no roster",
       },
       {
         id: "no-meal-break",
@@ -210,6 +324,20 @@ export const HELP_GROUPS: HelpGroup[] = [
         answer: ["It shows when someone worked long enough to need a meal break and none was clocked.", "Under the Restaurant and Hospitality awards a missed break adds 50% extra. It is counted until you say they had one or chose not to take it.", "Pick They had one if they took it but forgot to clock it."],
         link: { to: "/inbox", label: "Open Inbox" },
         also: "lunch penalty break",
+      },
+      {
+        id: "late-meal-break",
+        question: "Why does a late meal break cost more?",
+        answer: ["Under the Restaurant and Hospitality awards, a meal break of at least 30 minutes must start within 6 hours of starting work. After that, 50% extra is owed until the break starts.", "Clock times always shows it. Your Inbox also tells you when a break clocked on the tablet came later than the few minutes your store allows.", "A break in the first hour (Restaurant) or first 2 hours (Hospitality) is too early to count."],
+        link: { to: "/inbox", label: "Open Inbox" },
+        also: "lunch penalty 6 hours inbox extra",
+      },
+      {
+        id: "worked-through-break",
+        question: "Someone worked through their unpaid break. How is it paid?",
+        answer: ["The time is always paid, because it was work.", "For full and part timers, it is overtime when it takes them past the paid hours on their roster, or past a part timer's usual hours that day if those are longer. For casuals it is normal hours, unless they pass the award's daily or weekly limit.", "Awards give no grace for a few minutes, so a 25 minute break on a 30 minute roster pays 5 minutes of overtime. If they did take the break, press Edit times and add it."],
+        link: { to: "/times", label: "Open Clock times" },
+        also: "lunch skipped short break overtime casual",
       },
     ],
   },
@@ -228,9 +356,34 @@ export const HELP_GROUPS: HelpGroup[] = [
       {
         id: "payroll",
         question: "How do I send hours to payroll?",
-        answer: ["On Reports, pick the week and download Worked hours for payroll.", "Excel is best to read or print. CSV is for loading into other software.", "A week is only in the file if people clocked in, it's over and nobody is still clocked in."],
+        answer: ["On Reports, pick the week and download Worked hours for payroll.", "For MYOB Business, press Match names to MYOB once, then download the MYOB file each week.", "Import each day once. If clock times change after you import, delete that week's timesheets in MYOB before importing again.", "QuickBooks and Employment Hero ask you which column is which when you load a file, but our CSV isn't laid out for either, so check with them first.", "A week is only in the file if people clocked in, it's over and nobody is still clocked in."],
         link: { to: "/reports", label: "Open Reports" },
-        also: "xero myob export csv excel download",
+        also: "xero myob quickbooks employment hero keypay import timesheet export csv excel download",
+      },
+      {
+        id: "xero-by-hand",
+        question: "Can I load hours into Xero?",
+        answer: ["Xero has no timesheet import of its own that we could find, so type the hours in from the Excel file on Reports, or use an import app from Xero's App Store."],
+        link: { to: "/reports", label: "Open Reports" },
+        also: "payroll timesheet import",
+        xero: false,
+      },
+      {
+        id: "xero-connect",
+        question: "How do I connect Xero?",
+        answer: ["Open Xero under Hours and pay, pick the store and press Connect Xero. You sign in on Xero's own page, and Eebra never sees your password.", "Then press Match names and pick the Xero person and pay item for each of yours. You do this once.", "Eebra reads names, pay items and pay calendars from Xero, and writes draft timesheets. It never keeps tax file numbers, bank details or addresses.", "Only the owner can connect or disconnect. Tick Managers may send to let managers send too."],
+        link: { to: "/xero", label: "Open Xero" },
+        also: "payroll link match employees pay items disconnect",
+        roles: ["owner"],
+        xero: true,
+      },
+      {
+        id: "xero-send",
+        question: "How do I send hours to Xero?",
+        answer: ["On the Xero page, pick the pay period and press Send to Xero. It has to be over, with every clock time decided.", "They go in as drafts. In Xero, open Payroll, Timesheets, check them and approve them. Nobody is paid before that.", "If someone's hours change after you send them, change them in Xero too. Eebra shows who, but never changes what is already in Xero.", "Allowances in dollars, paid leave and people Eebra can't cost aren't sent. The page lists them so you can add them."],
+        link: { to: "/xero", label: "Open Xero" },
+        also: "payroll timesheet draft failed not sure try again",
+        xero: true,
       },
       {
         id: "estimate",
@@ -248,8 +401,37 @@ export const HELP_GROUPS: HelpGroup[] = [
       {
         id: "manager-access",
         question: "What can a manager do?",
-        answer: ["Managers run the stores they're given: rosters, staff, requests and clock times.", "They can't add or change stores, or invite other managers.", "They can't approve their own time off or clock times, or unlock a week, unless the owner gives them admin access on the Managers page."],
+        answer: ["Managers run the stores they're given: rosters, staff, requests and clock times.", "They can't add or change stores, or invite other managers.", "They can't approve their own time off or clock times, set their own pay details, paid leave or usual shifts, change their own shift once the day has passed, or unlock a week, unless the owner gives them admin access on the Managers page."],
         also: "permission role admin",
+      },
+      {
+        id: "wage-target",
+        question: "Can I set a weekly wage budget?",
+        answer: ["Yes. On the Stores page, edit the store, open Wage target, notice and kiosk settings, and pick a wage budget or your expected sales.", "The Roster then shows how far each week's estimated cost is under or over, before super. With expected sales it shows wages as a share of them.", "It's only a guide. It never stops anyone being rostered, and managers can see it but not change it."],
+        link: { to: "/stores", label: "Open Stores" },
+        also: "budget sales percent labour cost target",
+        roles: ["owner"],
+      },
+      {
+        id: "manager-to-staff",
+        question: "How do I change a manager to staff?",
+        answer: ["On their card on the Managers page, press Change to staff. They keep the same sign in, shifts and clock times, and stop seeing the manager pages straight away.", "The button only shows for someone on a Staff list. For anyone else, add them on the Staff page first, or press Remove.", "Remove is different: it deletes their sign in, so they can't see their own shifts either."],
+        link: { to: "/managers", label: "Open Managers" },
+        also: "demote step down remove manager",
+      },
+      {
+        id: "manager-invite-again",
+        question: "A manager's invite ran out or never came",
+        answer: ["Ask them to check their junk folder first.", "Then press Resend invite on their card on the Managers page. They get a new temporary password that lasts 7 days, and the old one stops working.", "Only the owner can do this."],
+        link: { to: "/managers", label: "Open Managers" },
+        also: "resend email temporary password expired",
+      },
+      {
+        id: "pay-rate-changes",
+        question: "Someone's birthday changes their pay rate. What do I do?",
+        answer: ["Eebra changes its own costs on the day, so there is nothing to do here.", "Your payroll software may not. The Dashboard shows a line from a week before to a week after, with the old and new base rate, so you can update it there. For a casual it also gives the new rate with casual loading in it.", "It covers juniors' birthdays, six months in the job where the award pays more after it, and an apprenticeship starting, moving on or finishing.", "When an apprenticeship finishes, check the person's level in Staff. It decides their pay from then on."],
+        link: { to: "/", label: "Open Dashboard" },
+        also: "junior age apprentice increase payroll",
       },
       {
         id: "activity",
@@ -261,10 +443,18 @@ export const HELP_GROUPS: HelpGroup[] = [
       {
         id: "remove-store",
         question: "How do I remove a store?",
-        answer: ["On the Stores page, press Remove on the store. It disappears and its kiosks switch off.", "You can bring it back under Removed stores at the bottom of that page, or delete it for good there.", "A store people have clocked in at can only be deleted for good after 30 days."],
+        answer: ["On the Stores page, press Remove on the store (on a phone, tap the store first). It disappears and its kiosks switch off.", "You can bring it back under Removed stores at the bottom of that page, or delete it for good there.", "A store people have clocked in at can only be deleted for good after 30 days."],
         link: { to: "/stores", label: "Open Stores" },
         roles: ["owner"],
         also: "delete close restore",
+      },
+      {
+        id: "download-records",
+        question: "How do I download all my records?",
+        answer: ["On the Records page, pick the store and a period, then press Download. You get one Excel file with a sheet each for staff, shifts, rosters, clock times and every change to them, time off, availability and publish history.", "It works for a removed store too, so you can keep a copy before deleting it for good.", "Wage costs aren't in it. Download those from Reports. Nor are kiosk PINs, which nobody can read back.", "The file holds birthdays, contact details and sick calls, so keep it somewhere safe."],
+        link: { to: "/records", label: "Open Records" },
+        roles: ["owner"],
+        also: "export backup excel accountant fair work audit copy data",
       },
     ],
   },
@@ -276,7 +466,7 @@ export const HELP_GROUPS: HelpGroup[] = [
       {
         id: "my-shifts",
         question: "Where are my shifts?",
-        answer: ["On My shifts. They show once your manager publishes the roster.", "If a week is empty, it may not be published yet. Ask your manager."],
+        answer: ["On My shifts. They show once your manager publishes the roster. Days already gone this week are behind Show earlier days.", "Your breaks are listed under each shift. If a break moves, the new time shows here, and so does any note from your manager.", "If a week is empty, it may not be published yet. Ask your manager."],
         link: { to: "/my", label: "Open My shifts" },
         also: "roster when work",
       },
@@ -301,6 +491,25 @@ export const HELP_GROUPS: HelpGroup[] = [
     roles: ["staff"],
     topics: [
       {
+        id: "my-offer",
+        question: "I can't work a shift. What do I do?",
+        answer: [
+          "On My shifts, press Can't work it? Offer it under the shift, and pick one person or everyone who could work it.",
+          "It stays your shift until a manager gives it to someone else. Then it moves off your shifts.",
+          "Changed your mind? Press Keep my shift before that.",
+          "Sick, or the shift is soon? Call your manager.",
+        ],
+        link: { to: "/my", label: "Open My shifts" },
+        also: "swap trade give away cover",
+      },
+      {
+        id: "my-ask-shift",
+        question: "How do I get an extra shift?",
+        answer: ["When a shift needs someone and you're free, it shows on My shifts under Shifts you can ask for.", "Press Ask for this shift. A manager picks who gets it, and it joins your shifts if that's you."],
+        link: { to: "/my", label: "Open My shifts" },
+        also: "more hours swap open pick up",
+      },
+      {
         id: "my-time-off",
         question: "How do I ask for time off?",
         answer: ["Open Time off, pick what it is and the days, and send it.", "Your manager approves it or not, and you'll see the answer on the same page."],
@@ -321,16 +530,31 @@ export const HELP_GROUPS: HelpGroup[] = [
     roles: ["staff"],
     topics: [
       {
+        id: "my-calendar",
+        question: "Can my shifts go in my phone's calendar?",
+        answer: ["On My shifts, press Add my shifts to my calendar, then open the file. It has every published shift still to come.", "The calendar doesn't change by itself. If your roster changes, press it again and delete any shift you no longer have. My shifts always has the latest."],
+        link: { to: "/my", label: "Open My shifts" },
+        also: "ical google apple outlook sync",
+      },
+      {
         id: "my-clock-in",
         question: "How do I clock in?",
-        answer: ["On the tablet at work, tap your name and type your PIN.", "Tap Start shift, and End shift when you finish.", "Tap Meal break or Rest break when it starts, and tap it again when you're back."],
-        also: "kiosk start finish break",
+        answer: ["On the tablet at work, tap your name and type your PIN.", "Tap Start shift, and End shift when you finish. The tablet asks if you're sure, so press Yes.", "Tap Meal break or Rest break when it starts, and End break when you're back.", "If your manager planned your breaks, the tablet shows when they are.", "No internet? The tablet still keeps your time and sends it later. Tap once and press Yes, that's enough."],
+        also: "kiosk start finish break confirm sure",
+      },
+      {
+        id: "my-bell",
+        question: "How do I hear about news?",
+        answer: ["The bell at the top shows a number when something new is about you: leave answered or cancelled, your roster out, a shift changed, a shift offered to you or your clock times changed.", "Tap it to read them. It keeps the last 30 days.", "Your phone doesn't buzz. You see the number when you open Eebra."],
+        link: { to: "/my/notices", label: "Open Notifications" },
+        also: "notification alert approved message",
       },
       {
         id: "my-pin",
         question: "I forgot my PIN",
-        answer: ["Ask your manager for a new one. Nobody can look up the old one.", "After 5 wrong tries you have to wait 15 minutes. A new PIN from your manager works straight away."],
-        also: "locked",
+        answer: ["Choose a new one on the Settings page, under Your clock in PIN. Nobody can look up the old one.", "It works straight away, even if you're locked out after 5 wrong tries.", "No phone on you? Your manager can give you a new one too."],
+        link: { to: "/settings", label: "Open Settings" },
+        also: "locked change choose own new",
       },
     ],
   },
@@ -364,9 +588,9 @@ export const HELP_GROUPS: HelpGroup[] = [
   },
 ];
 
-export function helpFor(role: HelpRole): HelpGroup[] {
+export function helpFor(role: HelpRole, xero = false): HelpGroup[] {
   return HELP_GROUPS.filter((group) => group.roles.includes(role))
-    .map((group) => ({ ...group, topics: group.topics.filter((topic) => !topic.roles || topic.roles.includes(role)) }))
+    .map((group) => ({ ...group, topics: group.topics.filter((topic) => (!topic.roles || topic.roles.includes(role)) && (topic.xero === undefined || topic.xero === xero)) }))
     .filter((group) => group.topics.length > 0);
 }
 

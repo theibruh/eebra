@@ -1,5 +1,9 @@
 /* Reports page: the period buttons, the person table and the downloads box */
 .reportsMode { display: inline-flex; gap: var(--gap-sm); }
+@media (max-width: 560px) {
+  .reportsMode { flex: 1 1 100%; }
+  .reportsMode button { flex: 1; }
+}
 .reportsTable th:not(:first-child),
 .reportsTable td:not(:first-child) { text-align: right; white-space: nowrap; }
 .reportsTable tfoot td {
@@ -33,8 +37,6 @@
 .reportsLineCents { flex: 0 0 auto; font-weight: 500; font-variant-numeric: tabular-nums; }
 .reportsReason { display: block; font-weight: 400; font-size: 13px; color: var(--text-secondary); }
 .reportsOver { color: var(--danger-text); }
-/* One block, so the page's own gap doesn't spread the notes apart */
-.reportsNotes .reportsQuiet { margin: 0 0 4px; }
 .reportsQuiet { margin: var(--gap-sm) 0; color: var(--text-secondary); }
 .reportsExport { margin-top: var(--gap-md); display: grid; gap: var(--gap-sm); }
 .reportsExport .storeFormActions button { min-height: 44px; }
@@ -49,7 +51,25 @@
 }
 .reportsFileTitle { margin: 0; font-size: 16px; }
 .reportsFile .storeFormActions { margin: 0; }
-.reportsCostCard { text-align: right; }
-.reportsCostLabel { margin: 0; font-size: 13px; color: var(--text-secondary); }
-.reportsCostValue { margin: 2px 0; font-size: 24px; font-weight: 700; font-family: var(--font-brand); }
-.reportsCostLine { margin: 0; font-size: 13px; color: var(--text-secondary); }
+
+/* Phones: each person is a block with every number on screen, instead of a table that scrolls sideways */
+@media (max-width: 760px) {
+  .reportsTable, .reportsTable tbody, .reportsTable tfoot { display: block; min-width: 0; width: 100%; }
+  .reportsTable thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .reportsTable tr { display: grid; grid-template-columns: minmax(0, 1fr) 104px; padding: 8px 12px; border-top: 1px solid var(--border-hairline); }
+  .reportsTable tbody tr:first-child { border-top: none; }
+  .reportsTable tbody td, .reportsTable tfoot td { display: block; padding: 3px 0; border: none; text-align: right; white-space: normal; }
+  .reportsTable tfoot tr { background: var(--cream-pale); }
+  .reportsTable tfoot td { background: none; }
+  .reportsTable tr > td:first-child { grid-column: 1 / -1; text-align: left; }
+  .reportsTable td[data-label] { display: flex; justify-content: space-between; gap: var(--gap-sm); }
+  .reportsTable td[data-label]::before { content: attr(data-label); color: var(--text-secondary); font-weight: 400; }
+  .reportsTable td[data-label="Difference"] { grid-column: 1 / -1; }
+  .reportsTable .reportsPerson { overflow-wrap: anywhere; }
+  .reportsTable .reportsEmptyCell, .reportsTable td[data-label="Difference"]:empty { display: none; }
+  .reportsTable .reportsLinesRow { display: block; border-top: none; padding-top: 0; }
+}
+
+/* One box for everything the totals leave out, so the table stays near the top on a phone */
+.reportsNotCounted ul { margin: 2px 0 0; padding-left: 18px; }
+.reportsNotCounted li { margin-top: 2px; }

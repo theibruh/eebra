@@ -85,6 +85,9 @@ describe("activity history: one record for each change", () => {
     await noRecord(() => call("DELETE", `${base}/pins/${added.reply.body.staffId}`, { token }), 204);
 
     await oneRecord(() => call("POST", `${path}/access`, { token, body: { email: "eve@example.com" } }), "signIn.invited", /invited Eve New/);
+    // An invite is sent again at most once in a few minutes
+    const eve = dynamo.all().find((item) => item.email === "eve@example.com" && String(item.SK).startsWith("USER#"))!;
+    dynamo.put({ ...eve, createdAt: "2026-01-01T00:00:00.000Z" });
     await oneRecord(() => call("POST", `${path}/access`, { token, body: { email: "eve@example.com" } }), "signIn.resent", /invite email again/);
     await oneRecord(() => call("DELETE", `${path}/access`, { token }), "signIn.remove", /removed Eve New's sign in/);
     await noRecord(() => call("DELETE", `${path}/access`, { token }), 204);

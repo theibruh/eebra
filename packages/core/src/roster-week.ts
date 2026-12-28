@@ -48,3 +48,9 @@ export function weekStartFor(calendarDate: string, weekStartDay: number): string
 export function isWithinWeek(calendarDate: string, weekStart: string): boolean {
   return calendarDate >= weekStart && calendarDate <= addDays(weekStart, DAYS_PER_WEEK - 1);
 }
+
+// Whole years old on a date. Both are YYYY-MM-DD, so the month and day compare as text.
+export function ageOn(dateOfBirth: string, onDate: string): number {
+  const years = Number(onDate.slice(0, 4)) - Number(dateOfBirth.slice(0, 4));
+  return onDate.slice(5) < dateOfBirth.slice(5) ? years - 1 : years;
+}

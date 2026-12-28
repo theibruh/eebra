@@ -218,6 +218,13 @@ test("a published week holds people to the published times, the draft only for s
   // Taken off their own published shift to cover someone: held to the hours they cover
   assert.equal(rosterCandidateFor({ ...cell("12:00", "20:00"), coversStaffId: "SAM" }, cell("09:00", "17:00"))?.startTime, "12:00");
   assert.equal(rosterCandidateFor(null, null), null);
+  // A note shows once it's published, not while it's only in the draft
+  const noted = { ...cell("09:00", "17:00"), staffNote: "Bring the keys" };
+  assert.equal(rosterCandidateFor(noted, null)?.staffNote, undefined);
+  assert.equal(rosterCandidateFor(noted, cell("09:00", "17:00"))?.staffNote, undefined);
+  assert.equal(rosterCandidateFor(cell("09:00", "17:00"), noted)?.staffNote, "Bring the keys");
+  // Covering other hours that day: the note was for the shift they no longer work
+  assert.equal(rosterCandidateFor({ ...cell("12:00", "20:00"), coversStaffId: "SAM" }, noted)?.staffNote, undefined);
 });
 
 test("early and late are whole minutes and only past the window need a manager", () => {

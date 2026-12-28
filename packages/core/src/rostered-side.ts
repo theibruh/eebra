@@ -12,7 +12,7 @@
 //    hours past the usual ones are costed as overtime, which never understates.
 
 import type { RosterCostShift } from "./roster-cost.ts";
-import { publishedChanges } from "./roster-lifecycle.ts";
+import { isSmallChange, publishedChanges } from "./roster-lifecycle.ts";
 import type { AbsenceReason } from "./shift-absence.ts";
 import type { PublishedShift, RosterStatus } from "./types.ts";
 
@@ -117,7 +117,7 @@ export function rosteredSideOfWeek(
       weekStart,
       source: "published",
       publishedAt: published.at,
-      changesNotCounted: publishedChanges(published.shifts, draft).filter((change) => !countedAnyway.has(cellKey(change))).length,
+      changesNotCounted: publishedChanges(published.shifts, draft).filter((change) => !countedAnyway.has(cellKey(change)) && !isSmallChange(change)).length,
     },
     shifts,
     notPublished,

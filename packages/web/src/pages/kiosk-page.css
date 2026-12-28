@@ -197,16 +197,16 @@
   margin: 0;
   padding: 0;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 190px), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr));
   gap: clamp(10px, 1vw, 14px);
 }
-.wallNames-roomy { flex: 1 1 auto; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: minmax(92px, 1fr); gap: var(--wall-gap); max-height: calc(var(--wall-rows, 4) * 156px); }
+.wallNames-roomy { flex: 1 1 auto; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: minmax(92px, auto); align-content: start; gap: var(--wall-gap); }
 .wallName {
   width: 100%;
   height: 100%;
   min-height: 80px;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 14px;
   padding: 12px 16px 12px 12px;
   border: 1px solid var(--border);
@@ -219,7 +219,18 @@
   text-align: left;
   box-shadow: 0 1px 0 #e3d8bf;
 }
-.wallName > span:last-child {
+.wallNameWords { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+/* The shift, time left and breaks. Red means now or in a few minutes, so whoever walks past sees who is about to go. */
+.wallLine { font-size: 17px; font-weight: 400; line-height: 1.3; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.wallLine-small { font-size: 15px; }
+.wallLine-late { color: var(--wall-amber-ink); font-weight: 600; }
+.wallLine-red { color: #b3152f; font-weight: 600; }
+.wallTabs { display: flex; flex-wrap: wrap; gap: 6px; }
+.wallTab { min-height: 48px; padding: 0 13px; border: 1px solid #cfc7b3; border-radius: 999px; background: #ffffff; color: var(--charcoal); font-size: 17px; font-weight: 500; white-space: nowrap; }
+.wallTab span { margin-left: 4px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.wallTab[aria-pressed="true"] { background: var(--teal); border-color: var(--teal); color: #ffffff; }
+.wallTab[aria-pressed="true"] span { color: #ffffff; }
+.wallNameName {
   min-width: 0;
   overflow-wrap: anywhere;
   display: -webkit-box;
@@ -299,6 +310,7 @@ li:nth-child(3n) .wallFace { background: var(--cream-warm); color: var(--charcoa
 .wallBar-worked { background: var(--teal); }
 .wallBar-meal { background: #f0b45c; }
 .wallBar-rest { background: #8cc9c1; }
+.wallPlanned { margin: 0; font-size: 15px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
 .wallBarEnds { display: flex; justify-content: space-between; margin-top: 6px !important; font-size: 15px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
 
 /* The four slots: start on the left, breaks in the middle, finish on the right, always in the same place */
@@ -311,6 +323,8 @@ li:nth-child(3n) .wallFace { background: var(--cream-warm); color: var(--charcoa
   gap: var(--wall-gap);
   max-height: 560px;
 }
+/* With no connection there are five, since the tablet can't know which ones fit */
+.wallSlots-keep { grid-template-rows: repeat(3, minmax(104px, 1fr)); grid-template-areas: "start meal end" "start rest end" "start back end"; }
 .wallSlot-start { grid-area: start; }
 .wallSlot-meal { grid-area: meal; }
 .wallSlot-rest { grid-area: rest; }
@@ -339,6 +353,7 @@ li:nth-child(3n) .wallFace { background: var(--cream-warm); color: var(--charcoa
   letter-spacing: -0.03em;
 }
 .wallSlotNote { display: block; margin-top: 6px; font-size: clamp(15px, 1.25vw, 17px); font-weight: 400; line-height: 1.3; }
+.wallSlot-back { grid-area: back; }
 .wallSlot-start { background: var(--teal); }
 .wallSlot-end { background: var(--teal-ink); }
 .wallSlot-meal { background: var(--wall-amber); color: var(--wall-amber-ink); }
@@ -448,9 +463,10 @@ a.wallButton:hover { color: #ffffff; }
   .wall { font-size: 16px; }
   .wallFacts { grid-template-columns: 1fr 1fr; }
   .wallSlots { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: minmax(76px, auto) minmax(104px, auto) minmax(76px, auto); grid-template-areas: "start start" "meal rest" "end end"; flex: 0 0 auto; gap: 10px; }
+  .wallSlots-keep { grid-template-rows: none; grid-auto-rows: minmax(76px, auto); grid-template-areas: "start start" "meal rest" "back back" "end end"; }
   .wallSlot { border-radius: 18px; }
   .wallSlot-start, .wallSlot-end { flex-direction: row; align-items: center; justify-content: flex-start; gap: 14px; }
-  .wallNames, .wallNames-roomy { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .wallNames, .wallNames-roomy { grid-template-columns: minmax(0, 1fr); gap: 10px; }
   .wallName, .wallNames-roomy .wallName { min-height: 64px; padding: 8px 12px 8px 8px; gap: 10px; font-size: 17px; border-radius: 16px; }
   .wallFace, .wallNames-roomy .wallFace { width: 42px; height: 42px; font-size: 17px; }
   .wallLetters { flex-wrap: nowrap; overflow-x: auto; margin-inline: calc(var(--wall-pad) * -1); padding-inline: var(--wall-pad); }

@@ -1,10 +1,14 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { addDays } from "@eebra/core/roster-week";
 import { formatClockTime, formatDuration } from "@eebra/core/shift-math";
-import type { CoverGap } from "@eebra/core/cover-check";
-import { collectAttention, storesWithoutKiosk, type AttentionItem, type AttentionStoreInput, type StoreAttention } from "@eebra/core/attention";
+import { timeWords } from "@eebra/core/clock-inbox";
+import type { OnNow } from "@eebra/core/on-now";
+import { dayListWords, describeGap } from "@eebra/core/cover-words";
+import { collectAttention, groupAttention, ruleGroupWords, storesWithoutKiosk, type AttentionItem, type AttentionStoreInput, type StoreAttention } from "@eebra/core/attention";
 import { AppFrame } from "../components/AppFrame";
+import { NoStoresYet } from "../components/NoStoresYet";
+import { CallLink } from "../components/CallLink";
 import { OwnerContact } from "../components/OwnerContact";
 import { GettingStartedCard } from "../components/GettingStarted";
 import { useFirstTip } from "../hooks/use-first-tip";
@@ -35,19 +39,6 @@ function weekRange(weekStart: string): string {
   return `${first} to ${formatDay(weekEnd, { day: "numeric", month: "short" })}`;
 }
 
-// Turns minutes from midnight into 2:00pm, with 1440 read as midnight
-function minuteClock(minute: number): string {
-  if (minute >= 24 * 60) return "midnight";
-  const hourPart = String(Math.floor(minute / 60)).padStart(2, "0");
-  const minutePart = String(minute % 60).padStart(2, "0");
-  return formatClockTime(`${hourPart}:${minutePart}`);
-}
-
-function describeGap(gap: CoverGap, minStaff: number): string {
-  const span = `${minuteClock(gap.startMinute)} to ${minuteClock(gap.endMinute)}`;
-  return gap.level === "none" ? `Nobody on ${span}` : `Only ${gap.fewestOn} on ${span} (need ${minStaff})`;
-}
-
 // Up to three names in full, then a count, so a long list never fills the card
 function describeNames(fullNames: string[]): string {
   if (fullNames.length > 3) return `${fullNames.length} staff`;
@@ -73,11 +64,11 @@ function toLine(storeId: string, item: AttentionItem, isOwner: boolean): Attenti
   switch (item.kind) {
     case "cover":
       return {
-        key: `cover|${item.date}`,
+        key: `cover|${item.dates[0]}`,
         dot: item.level === "none" ? "attentionDotNone" : "attentionDotShort",
         text: item.gaps.map((gap) => describeGap(gap, item.minStaff)).join(", "),
-        detail: formatDay(item.date, { weekday: "short", day: "numeric", month: "short" }),
-        to: rosterLink(storeId, "day", item.date),
+        detail: dayListWords(item.dates),
+        to: rosterLink(storeId, "day", item.dates[0] ?? item.weekStart),
         goWords: "Open roster",
       };
     case "overHours":
@@ -91,6 +82,15 @@ function toLine(storeId: string, item: AttentionItem, isOwner: boolean): Attenti
         to: rosterLink(storeId, "week", item.weekStart),
         goWords: "Open roster",
       };
+    case "noStaff":
+      return {
+        key: "noStaff",
+        dot: "attentionDotSetup",
+        text: "No staff added yet",
+        detail: "Add them to start rostering",
+        to: `/staff?store=${encodeURIComponent(storeId)}`,
+        goWords: "Add staff",
+      };
     case "noOpeningHours":
       return {
         key: "hours",
@@ -98,7 +98,7 @@ function toLine(storeId: string, item: AttentionItem, isOwner: boolean): Attenti
         text: "Opening hours aren't set, so cover can't be checked",
         // Only owners can edit stores
         detail: isOwner ? "" : "to set them",
-        to: isOwner ? "/stores" : null,
+        to: isOwner ? `/stores?store=${encodeURIComponent(storeId)}` : null,
         goWords: "Set hours",
       };
     case "noEmploymentType":
@@ -118,7 +118,7 @@ function toLine(storeId: string, item: AttentionItem, isOwner: boolean): Attenti
         text: "Award and state aren't set, so wages can't be worked out",
         // Only owners can edit stores
         detail: isOwner ? "" : "to set them",
-        to: isOwner ? "/stores" : null,
+        to: isOwner ? `/stores?store=${encodeURIComponent(storeId)}` : null,
         goWords: "Set award",
       };
     case "noClassification":
@@ -156,6 +156,50 @@ function toLine(storeId: string, item: AttentionItem, isOwner: boolean): Attenti
         detail: "The award needs them agreed in writing. Add them as standing shifts",
         to: `/staff?store=${encodeURIComponent(storeId)}&tab=standing`,
         goWords: "Set guaranteed hours",
+      };
+    case "partTimeFullWeek":
+      return {
+        key: "fullWeek",
+        dot: "attentionDotSetup",
+        text: `${describeNames(item.fullNames)} ${item.fullNames.length === 1 ? "is a part timer" : "are part timers"} with standing shifts of 38h or more`,
+        detail: "That is a full time week. Change their type to full time, or take a shift off",
+        to: `/staff?store=${encodeURIComponent(storeId)}&tab=standing`,
+        goWords: "Open standing shifts",
+      };
+    case "payChange": {
+      const { change, past } = item;
+      const day = formatDay(change.date, { weekday: "short", day: "numeric", month: "short" });
+      const why = {
+        birthday: `${past ? "turned" : "turns"} ${change.age} on ${day}`,
+        sixMonths: `${past ? "passed" : "passes"} 6 months in the job on ${day}`,
+        apprenticeStart: `${past ? "started" : "starts"} their apprenticeship on ${day}`,
+        apprentice: `${past ? "moved" : "moves"} to a new stage of the apprenticeship on ${day}`,
+        apprenticeEnd: `${past ? "finished" : "finishes"} their apprenticeship on ${day}`,
+      }[change.reason];
+      const finished = change.reason === "apprenticeEnd";
+      const rate = finished
+        ? `${past ? "is" : "will be"} ${hourly(change.toCents)} an hour, the rate for their level`
+        : `${past ? "went" : "goes"} from ${hourly(change.fromCents)} to ${hourly(change.toCents)} an hour`;
+      const casual = change.casualCents === null ? "" : `, or ${hourly(change.casualCents)} with casual loading`;
+      return {
+        key: `pay|${change.staffId}|${change.date}`,
+        dot: "attentionDotSetup",
+        text: `${change.fullName} ${why}, so their base rate ${rate}${casual}`,
+        detail: finished
+          ? "Check their level and pay details in Staff, then update your payroll software"
+          : "Eebra's costs change by themselves, but your payroll software may need updating",
+        to: `/staff?store=${encodeURIComponent(storeId)}`,
+        goWords: "Open staff",
+      };
+    }
+    case "certificate":
+      return {
+        key: `certificate|${item.staffId}|${item.name}`,
+        dot: item.ranOut ? "attentionDotNone" : "attentionDotShort",
+        text: `${item.fullName}: ${item.name} ${item.ranOut ? "ran out on" : "is valid until"} ${formatDay(item.expiresOn, { day: "numeric", month: "short", year: "numeric" })}`,
+        detail: "Put the new date on their Staff page once they've renewed it",
+        to: `/staff?person=${encodeURIComponent(item.staffId)}&at=${encodeURIComponent(storeId)}`,
+        goWords: `Open ${item.fullName.split(" ")[0]}`,
       };
     case "rosterRule":
       // Red for a rule the award says must not be broken, amber for one that can be fine by agreement
@@ -198,6 +242,15 @@ function toLine(storeId: string, item: AttentionItem, isOwner: boolean): Attenti
         to: `/requests?store=${encodeURIComponent(storeId)}`,
         goWords: "Open requests",
       };
+    case "pendingShiftAsks":
+      return {
+        key: "shiftAsks",
+        dot: "attentionDotShort",
+        text: `Someone asked for ${item.count === 1 ? "a shift" : `${item.count} shifts`} that ${item.count === 1 ? "needs" : "need"} a person`,
+        detail: "Pick who gets it. Nothing on the roster moves until you do",
+        to: `/open-shifts?store=${encodeURIComponent(storeId)}`,
+        goWords: "Open shifts",
+      };
     case "pendingAvailability":
       return {
         key: "availability",
@@ -211,8 +264,8 @@ function toLine(storeId: string, item: AttentionItem, isOwner: boolean): Attenti
       return {
         key: "clockDecisions",
         dot: "attentionDotShort",
-        text: `${item.count === 1 ? "1 clock time needs" : `${item.count} clock times need`} a decision`,
-        detail: "Early starts, late finishes, clock ins with no shift or a missing clock out",
+        text: `${item.count === 1 ? "1 clock in question" : `${item.count} clock in questions`} to answer`,
+        detail: "Early starts, late finishes, missed meal breaks, clock ins with no shift or a missing clock out",
         to: `/inbox?store=${encodeURIComponent(storeId)}`,
         goWords: "Open inbox",
       };
@@ -228,6 +281,16 @@ function toLine(storeId: string, item: AttentionItem, isOwner: boolean): Attenti
   }
 }
 
+function hourly(cents: number): string {
+  return `$${(cents / 100).toFixed(2)}`;
+}
+
+// Each person once, so "Ann, Bob and 3 more" is people and not shifts
+function groupNames(items: readonly { staffId: string; fullName: string }[]): string {
+  const names = [...new Map(items.map((item) => [item.staffId, item.fullName])).values()];
+  return names.length <= 3 ? names.join(", ") : `${names.slice(0, 2).join(", ")} and ${names.length - 2} more`;
+}
+
 interface AttentionGroupProps {
   title: string;
   storeId: string;
@@ -238,38 +301,91 @@ interface AttentionGroupProps {
 
 function AttentionGroup({ title, storeId, items, isOwner, ownerEmail }: AttentionGroupProps) {
   if (items.length === 0) return null;
+  const attentionLine = (item: AttentionItem) => {
+    const line = toLine(storeId, item, isOwner);
+    if (line.to === null) {
+      return (
+        <div key={line.key} className="attentionRow">
+          <span className={`attentionDot ${line.dot}`} aria-hidden="true" />
+          <span className="attentionText">
+            {line.text}
+            <small>
+              <OwnerContact ownerEmail={ownerEmail} task={line.detail} />
+            </small>
+          </span>
+        </div>
+      );
+    }
+    return (
+      <Link key={line.key} className="attentionRow" to={line.to}>
+        <span className={`attentionDot ${line.dot}`} aria-hidden="true" />
+        <span className="attentionText">
+          {line.text}
+          {line.detail && <small>{line.detail}</small>}
+        </span>
+        <span className="attentionGo">
+          <span className="attentionGoWords">{line.goWords} </span>›
+        </span>
+      </Link>
+    );
+  };
   return (
     <>
       <h3 className="attentionGroup">{title}</h3>
-      {items.map((item) => {
-        const line = toLine(storeId, item, isOwner);
-        if (line.to === null) {
-          return (
-            <div key={line.key} className="attentionRow">
-              <span className={`attentionDot ${line.dot}`} aria-hidden="true" />
+      {groupAttention(items).map((group) =>
+        group.together ? (
+          <details key={`group|${group.rule}`} className="attentionTogether">
+            <summary className="attentionRow">
+              <span className={`attentionDot ${group.mustFix ? "attentionDotNone" : "attentionDotShort"}`} aria-hidden="true" />
               <span className="attentionText">
-                {line.text}
-                <small>
-                  <OwnerContact ownerEmail={ownerEmail} task={line.detail} />
-                </small>
+                {ruleGroupWords(group.rule)}
+                <small>{groupNames(group.items)}</small>
               </span>
-            </div>
-          );
-        }
-        return (
-          <Link key={line.key} className="attentionRow" to={line.to}>
-            <span className={`attentionDot ${line.dot}`} aria-hidden="true" />
-            <span className="attentionText">
-              {line.text}
-              {line.detail && <small>{line.detail}</small>}
-            </span>
-            <span className="attentionGo">
-              <span className="attentionGoWords">{line.goWords} </span>›
-            </span>
-          </Link>
-        );
-      })}
+              <span className="attentionGo">
+                <span className="attentionGoWords attentionGoShut">Show </span>
+                <span className="attentionGoWords attentionGoOpen">Hide </span>
+                {group.items.length}
+              </span>
+            </summary>
+            {group.items.map((item) => attentionLine(item))}
+          </details>
+        ) : (
+          attentionLine(group.item)
+        ),
+      )}
     </>
+  );
+}
+
+// Who is at the store, and who to ring. Quiet when the store is empty and nobody is missing.
+function OnNowBox({ now }: { now: OnNow }) {
+  if (now.in.length === 0 && now.late.length === 0) return null;
+  return (
+    <div className="onNow">
+      <p className="onNowTitle">
+        On now <span>at {timeWords(now.timeZone, now.at)}</span>
+      </p>
+      {now.in.length === 0 ? (
+        <p className="onNowNobody">Nobody is clocked in</p>
+      ) : (
+        <ul className="onNowPeople">
+          {now.in.map((person) => (
+            <li key={person.staffId}>
+              {person.fullName} <small>{person.onBreak ? "on a break" : `since ${timeWords(now.timeZone, person.since)}`}</small>
+            </li>
+          ))}
+        </ul>
+      )}
+      {now.late.map((person) => (
+        <p key={person.staffId} className="onNowLate">
+          <span className="attentionDot attentionDotShort" aria-hidden="true" />
+          <span>
+            {person.fullName} {person.finished ? "didn't clock in for" : "hasn't clocked in for"} the {formatClockTime(person.startTime)} start
+          </span>
+          {person.phone && !person.finished && <CallLink phone={person.phone} name={person.fullName} />}
+        </p>
+      ))}
+    </div>
   );
 }
 
@@ -288,6 +404,7 @@ function StoreCard({ store, isOwner, ownerEmail }: StoreCardProps) {
           {store.total === 0 ? "All clear" : store.total === 1 ? "1 thing" : `${store.total} things`}
         </span>
       </div>
+      {store.onNow && <OnNowBox now={store.onNow} />}
       {store.total === 0 ? (
         <p className="attentionClearRow">Every open day this week and next has enough people, no roster rules to check, and the rosters are published</p>
       ) : (
@@ -307,9 +424,11 @@ function StoreCard({ store, isOwner, ownerEmail }: StoreCardProps) {
             isOwner={isOwner}
             ownerEmail={ownerEmail}
           />
+          <AttentionGroup title="Certificates" storeId={store.storeId} items={store.certificates} isOwner={isOwner} ownerEmail={ownerEmail} />
           <AttentionGroup title="Setup" storeId={store.storeId} items={store.setup} isOwner={isOwner} ownerEmail={ownerEmail} />
         </>
       )}
+      <AttentionGroup title="Pay rates that change" storeId={store.storeId} items={store.pay} isOwner={isOwner} ownerEmail={ownerEmail} />
     </section>
   );
 }
@@ -345,6 +464,30 @@ export function DashboardPage() {
     };
   }, [attemptCount]);
 
+  // Coming back to the page after a minute or more reads it again quietly, so who is on now is never an hour old
+  const readAt = useRef(Date.now());
+  useEffect(() => {
+    let abandoned = false;
+    function comeBack() {
+      if (document.visibilityState !== "visible" || loadPhase !== "ready" || Date.now() - readAt.current < 60_000) return;
+      readAt.current = Date.now();
+      const today = localToday();
+      fetchAttention(today)
+        .then((attention) => {
+          if (abandoned) return;
+          setStores(attention.stores.map((store) => collectAttention(store, today)));
+          setRawStores(attention.stores);
+        })
+        // The page still shows what it had, with the time it was read
+        .catch(() => undefined);
+    }
+    document.addEventListener("visibilitychange", comeBack);
+    return () => {
+      abandoned = true;
+      document.removeEventListener("visibilitychange", comeBack);
+    };
+  }, [loadPhase]);
+
   const total = stores.reduce((sum, store) => sum + store.total, 0);
 
   // Owners only, until they finish or hide it. The server leaves out the setup facts once it is seen,
@@ -361,21 +504,21 @@ export function DashboardPage() {
   const kioskOffer = useFirstTip(loadPhase === "ready" ? profile : null, [{ id: "dashboardKiosk", when: firstNoKiosk !== undefined }]);
 
   // The header line stays quiet while loading, so the page only says "Loading" once, in the body
-  let subtitle = "";
+  const brandNew = loadPhase === "ready" && stores.length === 0 && isOwner;
+  let subtitle = brandNew ? "Set up your store, then build your first roster" : "";
   if (loadPhase === "ready" && stores.length > 0) {
     const where = stores.length === 1 ? "this week and next" : "across your stores, this week and next";
     subtitle = total === 0 ? "Nothing needs attention" : `${total === 1 ? "1 thing" : `${total} things`} ${where}`;
   }
 
   return (
-    <AppFrame activeLabel="Dashboard" title="Needs attention" subtitle={subtitle} profile={profile}>
+    <AppFrame activeLabel="Dashboard" title={brandNew ? "Welcome to Eebra" : "Needs attention"} subtitle={subtitle} profile={profile}>
       {loadPhase === "loading" && <p>Loading your stores</p>}
 
       {loadPhase === "failed" && (
         <section className="readCard problemCard" role="alert">
           <h2 className="cardTitle">Could not load what needs attention</h2>
           <p>{failureText}</p>
-          <p>If you just signed up, wait a few seconds for your organisation to be created, then try again.</p>
           <button type="button" className="secondaryButton" onClick={() => setAttemptCount((n) => n + 1)}>
             Try again
           </button>
@@ -404,26 +547,7 @@ export function DashboardPage() {
       )}
 
       {loadPhase === "ready" && stores.length === 0 && !showChecklist && (
-        <section className="readCard">
-          {profile?.role === "owner" ? (
-            <>
-              <h2 className="cardTitle">Add a store first</h2>
-              <p>Once a store has staff, shifts and opening hours, anything that needs fixing shows up here.</p>
-              <p>
-                <Link className="primaryButton" to="/stores">
-                  Go to stores
-                </Link>
-              </p>
-            </>
-          ) : (
-            <>
-              <h2 className="cardTitle">No stores yet</h2>
-              <p>
-                <OwnerContact ownerEmail={profile?.ownerEmail} task="to give you access to a store" />
-              </p>
-            </>
-          )}
-        </section>
+        <NoStoresYet isOwner={isOwner} ownerEmail={profile?.ownerEmail} why="Once a store has staff, shifts and opening hours, anything that needs fixing shows here." />
       )}
 
       {loadPhase === "ready" && stores.length > 0 && (

@@ -1,5 +1,7 @@
 import { localMomentIn, utcFromLocal, type StoreTimeZone } from "./kiosk.ts";
 import { WEEKDAY_NAMES, addDays, isoWeekday } from "./roster-week.ts";
+import { copiedBreaks, type BreakKind, type PlannedBreak } from "./shift-breaks.ts";
+import { copiedArea, type JobArea } from "./job-areas.ts";
 import { formatClockTime, isClockTime, minuteOfDay } from "./shift-math.ts";
 
 // Clocking in and out on a kiosk: the moves a person can make, the rostered shift a clock in belongs to,
@@ -77,7 +79,7 @@ export type ClockAction = (typeof CLOCK_ACTIONS)[number];
 // What a saved tap may say. breakStart is from records made before breaks had a kind, and is never made now.
 export type SavedPunchAction = ClockAction | "breakStart";
 export type ClockState = "out" | "in" | "onBreak";
-export type BreakKind = "meal" | "rest";
+export type { BreakKind };
 // Breaks of each kind in one clock record. One more is refused, which stops a stuck kiosk filling the record.
 // The longest day an award allows has two meal breaks and two rest breaks, so both leave room.
 export const BREAK_CEILINGS: Record<BreakKind, number> = { meal: 3, rest: 4 };
@@ -246,6 +248,11 @@ export interface RosteredCandidate {
   startTime: string;
   endTime: string;
   unpaidBreakMinutes: number;
+  breaks?: PlannedBreak[];
+  // The manager's published note, shown on the kiosk after the PIN. Never part of a match, so a clock record never keeps it.
+  staffNote?: string;
+  // Where they work, for the kiosk to show like the note
+  area?: JobArea;
   templateName: string;
   // A shift marked as a sick call (or other absence) is not one they're rostered to work
   absent: boolean;
@@ -256,6 +263,9 @@ interface RosterCellShape {
   startTime: string;
   endTime: string;
   unpaidBreakMinutes: number;
+  breaks?: PlannedBreak[] | null;
+  staffNote?: string | null;
+  area?: JobArea | null;
   templateName: string;
 }
 
@@ -278,6 +288,10 @@ export function rosterCandidateFor(
     startTime: source.startTime,
     endTime: source.endTime,
     unpaidBreakMinutes: source.unpaidBreakMinutes,
+    ...copiedBreaks(source),
+    ...copiedArea(source),
+    // Staff only ever see a published note, even where the draft decides the times
+    ...(published?.staffNote && published.startTime === source.startTime && published.endTime === source.endTime ? { staffNote: published.staffNote } : {}),
     templateName: source.templateName,
     absent,
   };
@@ -288,6 +302,8 @@ export interface RosteredMatch {
   startTime: string;
   endTime: string;
   unpaidBreakMinutes: number;
+  // When the breaks were planned for, only to remind. What was clocked decides pay.
+  breaks?: PlannedBreak[];
   templateName: string;
   startAt: string;
   endAt: string;
@@ -325,6 +341,7 @@ export function matchRosteredShift(zone: StoreTimeZone, nowMillis: number, candi
         startTime: shift.startTime,
         endTime: shift.endTime,
         unpaidBreakMinutes: shift.unpaidBreakMinutes,
+        ...copiedBreaks(shift),
         templateName: shift.templateName,
         startAt: new Date(startAt).toISOString(),
         endAt: new Date(endAt).toISOString(),
@@ -345,7 +362,8 @@ export function candidateDates(zone: StoreTimeZone, nowMillis: number): string[]
 
 // missingClockOut: the record was closed with no clock out (forgotten, or the person was deleted), so a manager sets the finish
 // noMealBreak: long enough for the award to require a meal break, and none was clocked (clock-corrections.ts works it out)
-export type DecisionKind = "earlyStart" | "lateFinish" | "unrostered" | "missingClockOut" | "noMealBreak";
+// tabletTime: the tablet had no connection and kept a tap itself, so a manager says whether the times are right (held-taps.ts)
+export type DecisionKind = "earlyStart" | "lateFinish" | "unrostered" | "missingClockOut" | "noMealBreak" | "tabletTime";
 
 // Whole minutes the clock in was before the rostered start (0 when on time or late)
 export function earlyStartMinutes(inAt: string, rosteredStartAt: string): number {

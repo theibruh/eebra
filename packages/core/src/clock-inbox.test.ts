@@ -58,9 +58,17 @@ test("a late finish, a clock in with no shift, a missing clock out and a kiosk l
   assert.equal(late.question, "Pay to 6:25pm or to 5:00pm?");
   const unrostered = noteWords(note({ kind: "unrostered", rosteredStartAt: null, rosteredEndAt: null, minutes: null }));
   assert.equal(unrostered.title, "Sam clocked in with no rostered shift");
+  assert.equal(unrostered.detail, "Clocked in 8:51am Tue 22 Dec");
+  const finished = noteWords(note({ kind: "unrostered", rosteredStartAt: null, rosteredEndAt: null, minutes: null, outAt: at("2026-12-22", "16:00") }));
+  assert.equal(finished.detail, "Clocked in 8:51am Tue 22 Dec, out 4:00pm");
+  assert.equal(noteWords({ ...note({ kind: "unrostered", rosteredStartAt: null, rosteredEndAt: null, minutes: null }), stillIn: true }).detail, "Clocked in 8:51am Tue 22 Dec, still in");
+  const overnight = noteWords(note({ kind: "unrostered", rosteredStartAt: null, rosteredEndAt: null, minutes: null, outAt: at("2026-12-23", "01:00") }));
+  assert.equal(overnight.detail, "Clocked in 8:51am Tue 22 Dec, out 1:00am Wed 23 Dec");
   assert.deepEqual(unrostered.choices.map((choice) => choice.choice), ["approve", "reject"]);
   const missing = noteWords(note({ kind: "missingClockOut" }));
   assert.equal(missing.title, "Sam didn't clock out");
+  assert.match(missing.detail, /never clocked out\. Rostered to finish at 5:00pm Tue 22 Dec$/);
+  assert.match(noteWords(note({ kind: "missingClockOut", rosteredStartAt: null, rosteredEndAt: null })).detail, /They weren't rostered$/);
   assert.deepEqual(missing.choices.map((choice) => choice.choice), ["setFinish"]);
   const held = noteWords(note({ kind: "personHeld", timeSK: null, inAt: null, rosteredStartAt: null, rosteredEndAt: null, minutes: null }));
   assert.equal(held.title, "Sam was locked out of the kiosk");
@@ -147,4 +155,19 @@ test("day words and time keys", () => {
   assert.equal(readTimeKey("2026-12-22", id, id, ID), `TIME#2026-12-22#${id}#${id}`);
   assert.equal(readTimeKey("2026-13-22", id, id, ID), null);
   assert.equal(readTimeKey("2026-12-22", "x", id, ID), null);
+});
+
+test("a late meal break says when it was due, what it costs and how to avoid it, and asks nothing", () => {
+  const fields = { kind: "lateMealBreak" as const, needsDecision: false, inAt: at("2026-12-22", "09:00"), extraFromAt: at("2026-12-22", "15:00"), breakAt: at("2026-12-22", "15:40"), extraPercent: 50, minutes: 40, minBreakMinutes: 30, opensAt: at("2026-12-22", "10:00"), notCounted: null };
+  const words = noteWords(note(fields), 933);
+  assert.equal(words.title, "Sam's meal break came 40 minutes late");
+  assert.equal(words.detail, "Started work 9:00am Tue 22 Dec and went on break at 3:40pm. The award says by 3:00pm, so the time from 3:00pm until the break pays an extra 50%, about $9.33 more");
+  assert.equal(words.hint, "Nothing to do, it's already in your wage estimate. To avoid it next time, start a meal break of at least 30 minutes between 1 and 6 hours after they start work.");
+  assert.equal(words.question, null);
+  assert.deepEqual(words.choices, []);
+  // Without an amount it still reads as a whole sentence
+  assert.match(noteWords(note(fields)).detail, /pays an extra 50%$/);
+  assert.match(noteWords(note(fields)).hint!, /^Eebra can't work out the amount for Sam, so check it with whoever runs your payroll/);
+  assert.match(noteWords(note({ ...fields, notCounted: { why: "short", minutes: 29 } }), 933).detail, /\$9\.33 more\. The earlier 29 minute break was too short to count$/);
+  assert.match(noteWords(note({ ...fields, notCounted: { why: "early", minutes: 35 } }), 933).detail, /too soon after starting to count$/);
 });

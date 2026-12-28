@@ -373,7 +373,7 @@ export const RETAIL_AWARD: AwardData = {
     triggers: {
       fullTime: {
         ref: { clause: "21.2(a) Table 10" },
-        triggers: [{ kind: "pastOrdinaryHours" }, { kind: "outsideSpan" }, { kind: "outsideRosterConditions" }],
+        triggers: [{ kind: "pastOrdinaryHours" }, { kind: "outsideSpan" }, { kind: "outsideRosterConditions" }, { kind: "workedThroughBreak" }],
       },
       partTime: {
         ref: { clause: "21.2(a) Table 10" },

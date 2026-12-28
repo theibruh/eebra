@@ -2,12 +2,16 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { MANAGER_CEILING } from "@eebra/core/constants";
 import { AppFrame } from "../components/AppFrame";
+import { NoStoresYet } from "../components/NoStoresYet";
 import {
+  ApiRejection,
   fetchManagers,
   fetchStores,
   fetchWhoAmI,
   inviteManager,
+  makeManagerStaff,
   removeManager,
+  resendManagerInvite,
   setManagerAdminAccess,
   updateManagerStores,
   type ManagerStatus,
@@ -102,9 +106,11 @@ export function ManagersPage() {
   const [editStores, setEditStores] = useState<string[]>([]);
   const [savingEdit, setSavingEdit] = useState(false);
 
+  const [pendingStaffId, setPendingStaffId] = useState<string | null>(null);
   const [pendingRemovalId, setPendingRemovalId] = useState<string | null>(null);
   const [pendingAccessId, setPendingAccessId] = useState<string | null>(null);
   const [savingAccess, setSavingAccess] = useState(false);
+  const [resendingId, setResendingId] = useState<string | null>(null);
   const [removingId, setRemovingId] = useState<string | null>(null);
   const [cardProblem, setCardProblem] = useState<{ userId: string; message: string } | null>(null);
 
@@ -140,6 +146,7 @@ export function ManagersPage() {
     setEditingId(null);
     setPendingRemovalId(null);
     setPendingAccessId(null);
+    setPendingStaffId(null);
     setCardProblem(null);
   }
 
@@ -222,6 +229,13 @@ export function ManagersPage() {
     setPendingRemovalId(userId);
   }
 
+  function askStaff(userId: string) {
+    setInviteOpen(false);
+    setNotice("");
+    clearCardState();
+    setPendingStaffId(userId);
+  }
+
   function askAccess(userId: string) {
     setInviteOpen(false);
     setNotice("");
@@ -245,6 +259,27 @@ export function ManagersPage() {
     }
   }
 
+  async function resend(row: ManagerView) {
+    setInviteOpen(false);
+    setNotice("");
+    clearCardState();
+    setResendingId(row.userId);
+    try {
+      await resendManagerInvite(row.userId);
+      setNotice(`Invite sent again to ${row.email}. The new temporary password lasts 7 days, and the old one no longer works.`);
+    } catch (caught) {
+      setCardProblem({ userId: row.userId, message: describeFailure(caught) });
+      // They may have signed in since the page loaded: show it
+      if (caught instanceof ApiRejection && caught.statusCode === 409) {
+        await fetchManagers()
+          .then((fresh) => setManagers(sortByEmail(fresh)))
+          .catch(() => undefined);
+      }
+    } finally {
+      setResendingId(null);
+    }
+  }
+
   async function confirmRemoval(row: ManagerView) {
     setRemovingId(row.userId);
     setCardProblem(null);
@@ -253,6 +288,21 @@ export function ManagersPage() {
       setManagers((current) => current.filter((entry) => entry.userId !== row.userId));
       setPendingRemovalId(null);
       setNotice(`Removed ${row.email}. They can't sign in any more.`);
+    } catch (caught) {
+      setCardProblem({ userId: row.userId, message: describeFailure(caught) });
+    } finally {
+      setRemovingId(null);
+    }
+  }
+
+  async function confirmStaff(row: ManagerView) {
+    setRemovingId(row.userId);
+    setCardProblem(null);
+    try {
+      await makeManagerStaff(row.userId);
+      setManagers((current) => current.filter((entry) => entry.userId !== row.userId));
+      setPendingStaffId(null);
+      setNotice(`${row.email} is now staff. They keep the same sign in and see only their own shifts.`);
     } catch (caught) {
       setCardProblem({ userId: row.userId, message: describeFailure(caught) });
     } finally {
@@ -294,13 +344,7 @@ export function ManagersPage() {
       )}
 
       {loadPhase === "ready" && isOwner && stores.length === 0 && managers.length === 0 && (
-        <section className="managerEmpty">
-          <h2 className="cardTitle">Add a store first</h2>
-          <p>Managers look after one or more of your stores, so you need at least one store before inviting anyone.</p>
-          <Link to="/stores" className="primaryButton">
-            Go to stores
-          </Link>
-        </section>
+        <NoStoresYet isOwner ownerEmail={null} why="Managers look after the stores you choose for them." />
       )}
 
       {loadPhase === "ready" && isOwner && (stores.length > 0 || managers.length > 0) && (
@@ -389,6 +433,7 @@ export function ManagersPage() {
               {managers.map((row) => {
                 const isEditing = editingId === row.userId;
                 const isConfirming = pendingRemovalId === row.userId;
+                const isMakingStaff = pendingStaffId === row.userId;
                 const isRemoving = removingId === row.userId;
                 const knownStores = row.storeIds
                   .map((storeId) => ({ storeId, name: storeName(storeId) }))
@@ -430,11 +475,11 @@ export function ManagersPage() {
                         </p>
                         <p className="fieldHint">
                           {row.adminAccess
-                            ? `Since ${row.adminAccessSince ? formatInviteDate(row.adminAccessSince) : "earlier"}. They can approve their own time off, availability and clock times, and unlock a locked week, at their stores.`
+                            ? `Since ${row.adminAccessSince ? formatInviteDate(row.adminAccessSince) : "earlier"}. They can approve their own time off, availability and clock times, change their own pay details, and unlock a locked week, at their stores.`
                             : "You decide their own time off, availability and clock times. Turn it on if you want them to decide these themselves."}
                         </p>
                       </div>
-                      {pendingAccessId !== row.userId && !isEditing && !isConfirming && (
+                      {pendingAccessId !== row.userId && !isEditing && !isConfirming && !isMakingStaff && (
                         <button type="button" className="secondaryButton" onClick={() => askAccess(row.userId)}>
                           {row.adminAccess ? "Take away admin access" : "Give admin access"}
                         </button>
@@ -445,7 +490,7 @@ export function ManagersPage() {
                         <p>
                           {row.adminAccess
                             ? "Take away admin access? It stops straight away. You go back to deciding their own time off, availability and clock times, and unlocking weeks."
-                            : "Give admin access? They will be able to approve their own time off, availability and clock times, which can change what they are paid, and unlock a locked week, only at the stores they manage. They still can't add or remove stores, or change managers. Everything they do shows on the Activity page."}
+                            : "Give admin access? They will be able to approve their own time off, availability and clock times and change their own pay details, which can change what they are paid, and unlock a locked week, only at the stores they manage. They still can't add or remove stores, or change managers. Everything they do shows on the Activity page."}
                         </p>
                         <div className="requestActions">
                           <button type="button" className="primaryButton" disabled={savingAccess} onClick={() => void confirmAccess(row)}>
@@ -473,7 +518,9 @@ export function ManagersPage() {
                     <div className="managerCardActions">
                       {isConfirming ? (
                         <>
-                          <span className="managerConfirmText">Remove this manager?</span>
+                          <span className="managerConfirmText">
+                            {row.worksShifts ? "Remove this manager? They won't be able to sign in at all, not even to see their own shifts." : "Remove this manager?"}
+                          </span>
                           <button
                             type="button"
                             className="dangerButtonFilled"
@@ -489,6 +536,16 @@ export function ManagersPage() {
                             onClick={() => setPendingRemovalId(null)}
                           >
                             Keep
+                          </button>
+                        </>
+                      ) : isMakingStaff ? (
+                        <>
+                          <span className="managerConfirmText">Change them to staff? They keep their sign in and shifts, and lose every manager page straight away.</span>
+                          <button type="button" className="primaryButton" disabled={isRemoving} onClick={() => void confirmStaff(row)}>
+                            {isRemoving ? "Saving" : "Yes, make them staff"}
+                          </button>
+                          <button type="button" className="secondaryButton" disabled={isRemoving} onClick={() => setPendingStaffId(null)}>
+                            Keep as manager
                           </button>
                         </>
                       ) : isEditing ? (
@@ -515,6 +572,11 @@ export function ManagersPage() {
                         </>
                       ) : (
                         <>
+                          {row.status === "invited" && (
+                            <button type="button" className="secondaryButton" disabled={resendingId !== null} onClick={() => void resend(row)}>
+                              {resendingId === row.userId ? "Sending" : "Resend invite"}
+                            </button>
+                          )}
                           {stores.length > 0 && (
                             <button type="button" className="secondaryButton" onClick={() => startEdit(row)}>
                               Change stores
@@ -523,6 +585,11 @@ export function ManagersPage() {
                           <Link className="secondaryButton" to={`/activity?by=${encodeURIComponent(row.userId)}`}>
                             See activity
                           </Link>
+                          {row.worksShifts && row.status !== "missing" && (
+                            <button type="button" className="secondaryButton" onClick={() => askStaff(row.userId)}>
+                              Change to staff
+                            </button>
+                          )}
                           <button type="button" className="dangerButton" onClick={() => askRemoval(row.userId)}>
                             Remove
                           </button>

@@ -4,6 +4,7 @@ import { costWeek, type WeekCostInput } from "./awards/week-cost.ts";
 import type { PayClockRecord, PayDecision } from "./clock-pay.ts";
 import { utcFromLocal } from "./kiosk.ts";
 import type { RosterCostPerson, RosterCostShift } from "./roster-cost.ts";
+import { addDays } from "./roster-week.ts";
 import { rosteredSideOfWeek, type DraftShift } from "./rostered-side.ts";
 import { NO_WAGE_EXTRAS } from "./staff-wage-settings.ts";
 import { emptyStandingShifts } from "./standing-shifts.ts";
@@ -534,4 +535,57 @@ test("lines add up to the total for shifts, roster days still to come, and peopl
   assert.equal(mixed.lines.reduce((sum, line) => sum + line.cents!, 0), mixed.person.clocked!.cents);
   const rosterOnly = linesFor({ records: [] });
   assert.deepEqual(rosterOnly.lines.map((line) => [line.title, line.source, line.cents]), [["9:00am to 1:00pm", "roster", rosterOnly.person.rostered.cents]]);
+});
+
+test("a month counts only its own clock times that aren't in the cost yet", () => {
+  const waiting = clock(TUESDAY, "09:00", "12:00", { rostered: null, needsDecision: ["unrostered"], timeId: "U1" });
+  const stillIn = clock("2027-03-10", "09:00", "12:00", { rostered: null, needsDecision: ["unrostered"], timeId: "U2", outAt: null, status: "open" });
+  const weeks = costReportWeeks(input({ shifts: [], records: [waiting, stillIn], nowMillis: Date.parse(at("2027-03-10", "11:00")) }));
+  const whole = summarisePeriod(weeks, RANGE);
+  assert.deepEqual([whole.waitingRecords, whole.stillInNotCounted], [1, 1]);
+  const later = summarisePeriod(weeks, { from: "2027-03-10", to: "2027-03-31" });
+  assert.deepEqual([later.waitingRecords, later.stillInNotCounted], [0, 1]);
+  const last = summarisePeriod(weeks, { from: "2027-03-11", to: "2027-03-31" });
+  assert.deepEqual([last.waitingRecords, last.stillInNotCounted], [0, 0]);
+});
+
+test("someone Eebra can't cost, back in on the same shift, shows only the part they finished", () => {
+  const { rostered } = clock(TUESDAY, "09:00", "13:00");
+  const morning = clock(TUESDAY, "09:00", "10:00", { rostered });
+  const back = clock(TUESDAY, "10:40", "13:00", { timeId: "T2", outAt: null, status: "open", rostered });
+  const weeks = costReportWeeks(input({ people: [person({ classification: null })], shifts: [shift(TUESDAY, "09:00", "13:00")], records: [morning, back], nowMillis: Date.parse(at(TUESDAY, "11:00")) }));
+  const [sam] = summarisePeriod(weeks, RANGE).people;
+  assert.equal(sam?.clocked?.hours, 1);
+});
+
+test("someone still in on their rostered shift is told it counts from the roster", () => {
+  const open = clock(TUESDAY, "09:00", "13:00", { outAt: null, status: "open" });
+  const report = input({ shifts: [shift(TUESDAY, "09:00", "13:00")], records: [open], nowMillis: Date.parse(at(TUESDAY, "11:00")) });
+  const weeks = costReportWeeks(report);
+  const lines = personLines(weeks, report, RANGE, summarisePeriod(weeks, RANGE).people[0]!);
+  assert.deepEqual(lines.map((line) => [line.source, line.hours]), [["roster", 4], ["notPaid", null]]);
+  assert.match(lines[1]!.why[0]!, /counted from the roster until they clock out/);
+});
+
+test("hours of someone Eebra can't cost aren't doubled when they clock in the night before their week starts", () => {
+  const { rostered } = clock(WEEK, "00:00", "08:00");
+  const sunday = "2027-03-07";
+  const first = { ...clock(WEEK, "00:00", "04:00", { rostered }), date: sunday, inAt: at(sunday, "23:50") };
+  const back = clock(WEEK, "04:40", "08:00", { timeId: "T2", outAt: null, status: "open", rostered });
+  const weeks = costReportWeeks(input({ weekStarts: ["2027-03-01", WEEK], people: [person({ classification: null })], shifts: [shift(WEEK, "00:00", "08:00")], records: [first, back], nowMillis: Date.parse(at(WEEK, "05:00")) }));
+  const [sam] = summarisePeriod(weeks, { from: "2027-03-01", to: "2027-03-31" }).people;
+  assert.equal(Math.round(sam!.clocked!.hours * 60), 250);
+});
+
+test("hours for someone Eebra can't cost are the real ones on the nights the clocks change", () => {
+  const noLevel = person({ classification: null });
+  for (const [date, hours] of [["2026-10-03", 7], ["2027-04-03", 9]] as const) {
+    const week = addDays(date, -5);
+    const night = clock(date, "22:00", "23:00", { outAt: at(addDays(date, 1), "06:00") });
+    const range = { from: week, to: addDays(week, 6) };
+    const weeks = costReportWeeks(input({ people: [noLevel], shifts: [shift(date, "22:00", "06:00")], records: [night], weekStarts: [week], nowMillis: Date.parse(at(addDays(date, 5), "12:00")) }));
+    assert.equal(payrollExport(weeks, range).rows[0]!.hours, hours);
+    const [one] = summarisePeriod(weeks, range).people;
+    assert.deepEqual([one!.rostered.hours, one!.clocked!.hours], [hours, hours]);
+  }
 });

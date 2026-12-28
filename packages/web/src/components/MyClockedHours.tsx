@@ -1,7 +1,6 @@
 import { breakWords, type BreakKind } from "@eebra/core/clock-times";
 import { useEffect, useState } from "react";
-import { clockTimesWords } from "@eebra/core/clock-corrections";
-import { timeWords } from "@eebra/core/clock-inbox";
+import { clockTimesWords, timeWords } from "@eebra/core/clock-inbox";
 import { addDays } from "@eebra/core/roster-week";
 import { formatClockTime, formatDuration } from "@eebra/core/shift-math";
 import { fetchMyTimes, type MyClockedTime, type MyTimesPlace, type MyTimesWeek } from "../api-client";

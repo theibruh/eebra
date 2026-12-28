@@ -28,7 +28,8 @@
 // normally work; Eebra can't tell, so it is costed as paid, which never understates.
 
 import type { AwardCode, AwardData, CalendarDate, SpanExceptionId } from "./awards/award-types.ts";
-import { AWARDS } from "./awards/base-rate.ts";
+import { AWARDS, resolveBaseRate, type BaseRateResult } from "./awards/base-rate.ts";
+import { realHoursBetween, rosteredHoursBetween } from "./awards/daylight-saving.ts";
 import { holidaysOn, type Jurisdiction } from "./awards/public-holidays.ts";
 import {
   costWeek,
@@ -40,7 +41,7 @@ import {
   type WeekShiftInput,
 } from "./awards/week-cost.ts";
 import { isWorkedShift, type AbsenceReason } from "./shift-absence.ts";
-import { addDays, isoWeekday, isWithinWeek } from "./roster-week.ts";
+import { addDays, isoWeekday, isWithinWeek, weekStartFor } from "./roster-week.ts";
 import { isSchoolDay } from "./school-terms.ts";
 import { measureShift } from "./shift-math.ts";
 import {
@@ -92,9 +93,15 @@ export interface RosterCostShift {
   // With extraHoursAgreed on a clocked shift: the paid minutes agreed in writing (the rostered shift's), so clocked
   // time past them is still overtime. A roster shift leaves it out and its own paid minutes are the agreement.
   agreedPaidMinutes?: number;
+  // Clocked shifts only: the minutes really worked less unpaid breaks, from the real moments
+  clockedPaidMinutes?: number;
   // Only when the times above are clocked times: the breaks really taken, so Restaurant and Hospitality stores can
   // cost the extra for a late or missed meal break. Missing on every roster shift.
   mealBreaks?: MealBreaksInput | null;
+  // Only when the times above are clocked times and part of the roster's unpaid break was worked: how much, and the
+  // shift's paid and unpaid minutes on the roster
+  // confirmed: a manager answered that they had no meal break. Otherwise all anyone knows is that none was clocked.
+  workedBreak?: { minutes: number; plannedMinutes: number; rosteredPaidMinutes: number; confirmed: boolean };
 }
 
 export interface RosterCostInput {
@@ -184,6 +191,27 @@ export function partTimeAgreedHoursCapOvertime(awardCode: AwardCode | null): boo
   return awardFor(awardCode)?.overtime.triggers.partTime.triggers.some((trigger) => trigger.kind === "pastAgreedHours") ?? false;
 }
 
+// Paid minutes really worked: an hour less than the clock says for a shift across the clocks going forward, an hour more
+// when they go back. With no state set there is nothing to tell which nights those are.
+export function realPaidMinutes(shift: RosterCostShift, jurisdiction: Jurisdiction | null): number {
+  return shift.clockedPaidMinutes ?? paidMinutesBy(rosteredHoursBetween, shift, jurisdiction);
+}
+
+// The paid minutes the wage engine counts for a shift. It only sees clock readings, so for one that starts or finishes
+// inside the hour that happens twice it takes the middle. Anything the engine compares with its own hours has to be
+// measured this way, or the difference would be read as overtime (or hide some).
+function engineMinutes(shift: RosterCostShift, jurisdiction: Jurisdiction | null): number {
+  return paidMinutesBy(realHoursBetween, shift, jurisdiction);
+}
+
+function paidMinutesBy(measure: typeof realHoursBetween, shift: RosterCostShift, jurisdiction: Jurisdiction | null): number {
+  const span = measureShift(shift.startTime, shift.endTime, shift.unpaidBreakMinutes);
+  if (jurisdiction === null) return span.paidMinutes;
+  const day = Date.parse(`${shift.date}T00:00:00Z`);
+  const gross = Math.round(measure(day + span.startMinute * 60000, day + span.endMinute * 60000, jurisdiction) * 60);
+  return Math.max(0, gross - shift.unpaidBreakMinutes);
+}
+
 export function shiftTickOffers(
   store: RosterCostStore,
   person: RosterCostPerson,
@@ -197,8 +225,9 @@ export function shiftTickOffers(
   if (person.employmentType === "partTime" && partTimeAgreedHoursCapOvertime(store.awardCode)) {
     const templateId = person.standingShifts[String(isoWeekday(shift.date)) as WeekdayKey];
     const agreedMinutes = templateId ? (templatePaidMinutes.get(templateId) ?? 0) : 0;
-    if (span.paidMinutes > agreedMinutes || shift.extraHoursAgreed) {
-      offers.extraHours = { agreedMinutes, paidMinutes: span.paidMinutes };
+    const paidMinutes = realPaidMinutes(shift, store.jurisdiction);
+    if (paidMinutes > agreedMinutes || shift.extraHoursAgreed) {
+      offers.extraHours = { agreedMinutes, paidMinutes };
     }
   }
 
@@ -262,8 +291,13 @@ function spanExceptionsFor(store: RosterCostStore, awardCode: AwardCode): SpanEx
   return exceptions;
 }
 
+// Real minutes to compare with a shift's own, moved by however far the engine's count of that shift is from the real one
+function inEngineMinutes(real: number, shift: RosterCostShift, jurisdiction: Jurisdiction | null): number {
+  return Math.max(0, real + engineMinutes(shift, jurisdiction) - realPaidMinutes(shift, jurisdiction));
+}
+
 // A shift on the person's rostered day off is costed as one, unless the roster says the day off was moved
-function toEngineShift(shift: RosterCostShift, person: RosterCostPerson): WeekShiftInput {
+function toEngineShift(shift: RosterCostShift, person: RosterCostPerson, jurisdiction: Jurisdiction | null): WeekShiftInput {
   const onDayOff = isDayOffOn(person.dayOffPattern, shift.date) && shift.dayOffMoved !== true;
   return {
     shiftDate: shift.date,
@@ -275,6 +309,9 @@ function toEngineShift(shift: RosterCostShift, person: RosterCostPerson): WeekSh
       ? { rosteredStartTime: shift.rosteredStartTime, rosteredEndTime: shift.rosteredEndTime }
       : {}),
     ...(shift.mealBreaks ? { mealBreaks: shift.mealBreaks } : {}),
+    ...(shift.workedBreak
+      ? { workedBreak: { rosteredPaidHours: inEngineMinutes(shift.workedBreak.rosteredPaidMinutes, shift, jurisdiction) / 60, hours: shift.workedBreak.minutes / 60 } }
+      : {}),
   };
 }
 
@@ -300,6 +337,62 @@ function agreedDayMinutes(context: PersonWeekContext, date: CalendarDate): numbe
   if (!templateId) return 0;
   // A standing shift pointing at a deleted template counts as no agreed hours
   return context.templatePaidMinutes.get(templateId) ?? 0;
+}
+
+// The apprentice details the engine takes for a week, or null when they aren't one then
+export function apprenticeFor(person: RosterCostPerson, awardCode: AwardCode, weekStart: CalendarDate): NonNullable<WeekCostInput["apprentice"]> | null {
+  const award = awardFor(awardCode);
+  if (!person.apprentice || !award?.apprentices) return null;
+  const scheme = award.apprentices.schemes.find((candidate) => candidate.id === person.apprentice?.schemeId);
+  const stage = scheme?.sixMonthStages != null ? apprenticeStageOn(person.apprentice.startDate, weekStart) : null;
+  const year = stage != null ? Math.ceil(stage / 2) : apprenticeYearOn(person.apprentice.startDate, weekStart);
+  // Before it starts or after its last year, they are paid as their own classification
+  if (!scheme || person.apprentice.startDate > weekStart || year > scheme.lengthYears) return null;
+  return {
+    schemeId: scheme.id,
+    year,
+    ...(stage != null ? { stage } : {}),
+    adultApprentice: isAdultApprentice(person.dateOfBirth, person.apprentice.startDate),
+    keepsPriorRate: person.apprentice.keepsPriorRate,
+  };
+}
+
+// The person's plain hourly rate on a day: no casual loading, penalties or overtime. For words that name one small
+// amount without costing the week. Null when they can't be costed.
+export function plainHourlyCents(store: Pick<RosterCostStore, "awardCode" | "weekStartDay">, person: RosterCostPerson, date: CalendarDate): number | null {
+  return baseRateOn(store, person, date)?.permanentHourlyCents ?? null;
+}
+
+// The same, with the casual rate beside it. `tablesFrom` prices the day from another week's award tables, to tell a
+// change in the person from a yearly rise.
+export function baseRateOn(
+  store: Pick<RosterCostStore, "awardCode" | "weekStartDay">,
+  person: RosterCostPerson,
+  date: CalendarDate,
+  tablesFrom?: CalendarDate,
+): BaseRateResult | null {
+  const { awardCode } = store;
+  const classification = classificationForStore(person.classification, awardCode);
+  if (awardCode === null || classification === null || person.employmentType === null) return null;
+  if (person.employmentType === "fullTime" && person.payArrangement !== null) return null;
+  const weekStart = weekStartFor(date, store.weekStartDay);
+  try {
+    return resolveBaseRate({
+      awardCode,
+      classificationId: classification.levelId,
+      payPeriodStart: tablesFrom ?? weekStart,
+      shiftDate: date,
+      dateOfBirth: person.dateOfBirth,
+      startDate: person.startDate,
+      employmentType: person.employmentType,
+      apprentice: apprenticeFor(person, awardCode, weekStart),
+      servesAlcohol: person.servesAlcohol,
+      tradeQualified: person.tradeQualified,
+    });
+  } catch {
+    // Something saved that the award has no rate for: the week's own cost says so
+    return null;
+  }
 }
 
 function engineInputFor(context: PersonWeekContext, weekStart: CalendarDate, ordinaryHoursEarlierInCycle: number | null): WeekCostInput {
@@ -328,7 +421,7 @@ function engineInputFor(context: PersonWeekContext, weekStart: CalendarDate, ord
       const dayAgreed = agreedDayMinutes(context, shift.date);
       let pool = dayPool.get(shift.date) ?? dayAgreed;
       if (shift.extraHoursAgreed) {
-        const agreedInWriting = shift.agreedPaidMinutes ?? measureShift(shift.startTime, shift.endTime, shift.unpaidBreakMinutes).paidMinutes;
+        const agreedInWriting = inEngineMinutes(shift.agreedPaidMinutes ?? realPaidMinutes(shift, store.jurisdiction), shift, store.jurisdiction);
         pool = Math.max(pool, agreedInWriting);
       }
       dayPool.set(shift.date, pool);
@@ -341,11 +434,11 @@ function engineInputFor(context: PersonWeekContext, weekStart: CalendarDate, ord
   for (const shift of inTimeOrder) {
     const left = agreedLeft.get(shift.date) ?? 0;
     agreedFor.set(shift, left);
-    agreedLeft.set(shift.date, Math.max(0, left - measureShift(shift.startTime, shift.endTime, shift.unpaidBreakMinutes).paidMinutes));
+    agreedLeft.set(shift.date, Math.max(0, left - engineMinutes(shift, store.jurisdiction)));
   }
 
   const shifts: WeekShiftInput[] = weekShifts.map((shift) => {
-    const engineShift = toEngineShift(shift, person);
+    const engineShift = toEngineShift(shift, person, store.jurisdiction);
     if (agreedHoursCap) engineShift.agreedShiftHours = hours(agreedFor.get(shift) ?? 0);
     if (schoolStudent) {
       const schoolDay = shift.noSchoolToday ? false : isSchoolDay(shift.date, store.jurisdiction, context.regions);
@@ -353,24 +446,6 @@ function engineInputFor(context: PersonWeekContext, weekStart: CalendarDate, ord
     }
     return engineShift;
   });
-
-  const award = awardFor(store.awardCode);
-  let apprentice: WeekCostInput["apprentice"] = null;
-  if (person.apprentice && award?.apprentices) {
-    const scheme = award.apprentices.schemes.find((candidate) => candidate.id === person.apprentice?.schemeId);
-    const stage = scheme?.sixMonthStages != null ? apprenticeStageOn(person.apprentice.startDate, weekStart) : null;
-    const year = stage != null ? Math.ceil(stage / 2) : apprenticeYearOn(person.apprentice.startDate, weekStart);
-    // Before it starts or after its last year, they are paid as their own classification
-    if (scheme && person.apprentice.startDate <= weekStart && year <= scheme.lengthYears) {
-      apprentice = {
-        schemeId: scheme.id,
-        year,
-        ...(stage != null ? { stage } : {}),
-        adultApprentice: isAdultApprentice(person.dateOfBirth, person.apprentice.startDate),
-        keepsPriorRate: person.apprentice.keepsPriorRate,
-      };
-    }
-  }
 
   return {
     awardCode: store.awardCode,
@@ -382,7 +457,7 @@ function engineInputFor(context: PersonWeekContext, weekStart: CalendarDate, ord
     jurisdiction: store.jurisdiction,
     includeRegions: context.regions,
     shifts,
-    previousWeekShifts: previousWeekShifts.map((shift) => toEngineShift(shift, person)),
+    previousWeekShifts: previousWeekShifts.map((shift) => toEngineShift(shift, person, store.jurisdiction)),
     // A week with no shifts for them may just not be rostered yet, so it counts as not known.
     // The engine then treats a 6th day as overtime, which never understates.
     previousWeekWorkedDays: knownDays(previousWeekShifts),
@@ -398,7 +473,7 @@ function engineInputFor(context: PersonWeekContext, weekStart: CalendarDate, ord
     isShiftworker: person.isShiftworker,
     isBakingProduction: person.isShiftworker && person.isBakingProduction,
     isFullTimeSchoolStudent: schoolStudent,
-    apprentice,
+    apprentice: apprenticeFor(person, store.awardCode, weekStart),
     servesAlcohol: person.servesAlcohol,
     tradeQualified: person.tradeQualified,
     fullTimeDailyOrdinaryHours:

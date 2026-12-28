@@ -1,15 +1,17 @@
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient, GetCommand } from "@aws-sdk/lib-dynamodb";
-import type { DecisionChoice } from "@eebra/core/clock-inbox";
+import type { ClockNoteRecord, DecisionChoice } from "@eebra/core/clock-inbox";
 import {
   clashWith,
   finishInForce,
   inForce,
+  lateMealBreakOf,
   mealBreakExtraFrom,
   questionsFor,
   shiftStartAt,
   type ClockTimes,
   type InForce,
+  type LateMealBreak,
   type TimeAnswer,
   type TimeCorrection,
 } from "@eebra/core/clock-corrections";
@@ -18,7 +20,7 @@ import { localMomentIn } from "@eebra/core/kiosk";
 import { addDays } from "@eebra/core/roster-week";
 import type { StaffRecord, StoreRecord } from "@eebra/core/types";
 import type { TransactItem } from "./activity-log";
-import { noteKeysOf, notePuts, notesForRecord } from "./clock-notes";
+import { lateMealBreakNote, noteKeysOf, notePuts, notesForRecord } from "./clock-notes";
 import { queryAllPages } from "./query-pages";
 import type { ClockRecord } from "./routes/kiosk";
 
@@ -201,8 +203,49 @@ export function settleItems(input: {
   const { saved } = before;
   const after = entryOf(saved, correction ? [...before.corrections, correction] : before.corrections, answer ? [...before.answers, answer] : before.answers);
   const needs = questionsNow(after, store, isShiftworker, at, siblings);
-  const items = settleRecord({ before, after, needs, correction, answer, shiftStart: shiftStartAt(after.record, after.decisions, siblings, Date.parse(at)), store, at, byEmail });
-  return { items: [...items, ...settleSiblings(after, siblings, store, isShiftworker, at, byEmail)], after, needs };
+  const lateBreak = settleLateBreak(input, after);
+  const items = settleRecord({ before, after, needs, correction, answer, shiftStart: shiftStartAt(after.record, after.decisions, siblings, Date.parse(at)), store, at, byEmail, lateBreakNote: lateBreak.note });
+  return { items: [...items, ...settleSiblings(after, siblings, store, isShiftworker, at, byEmail), ...lateBreak.closing], after, needs };
+}
+
+// The late meal break of the whole shift this record belongs to, as told to a manager: past the store's own window
+function toldLateBreak(entry: Pick<ClockEntry, "saved" | "record" | "decisions">, siblings: readonly ClockEntry[], store: StoreRecord, at: string): LateMealBreak | null {
+  const all = [entry, ...siblings];
+  for (const one of all) {
+    const late = lateMealBreakOf(one.record, one.decisions, store.awardCode ?? null, Date.parse(at), all.filter((other) => other !== one));
+    if (late) return late.minutes > entry.saved.earlyLateWindowMinutes ? late : null;
+  }
+  return null;
+}
+
+// A late meal break is read again after every answer and correction. The same as before: its note is still true and
+// stays. Different, or nothing owed any more: the note is closed as history. A new one is written when an answer made the
+// extra owed (a shift approved, a forgotten finish set) or changed how late it was, and when a correction moved one
+// already told. A break time a manager typed never makes the first note: they already know.
+function settleLateBreak(input: Parameters<typeof settleItems>[0], after: ClockEntry): { note: ClockNoteRecord | null; closing: TransactItem[] } {
+  const { before, correction, siblings, store, at, byEmail } = input;
+  const was = toldLateBreak(before, siblings, store, at);
+  const now = toldLateBreak(after, siblings, store, at);
+  if (was?.minutes === now?.minutes && was?.dueAt === now?.dueAt && was?.breakAt === now?.breakAt) return { note: null, closing: [] };
+  const keys = [before.saved, ...siblings.map((entry) => entry.saved)].flatMap((saved) => (saved.noteKeys?.lateMealBreak ? [saved.noteKeys.lateMealBreak] : []));
+  const told = was !== null && keys.length > 0;
+  return {
+    note: now && (!correction || told) ? lateMealBreakNote({ ...after.record, earlyStartMinutes: null, lateFinishMinutes: null }, now, at) : null,
+    closing: told ? keys.map((SK) => closeLateNote(before.saved.PK, SK, at, byEmail, correction !== undefined)) : [],
+  };
+}
+
+// A note about a late meal break stays as what was true then, and says the times or the pay changed since
+function closeLateNote(PK: string, SK: string, at: string, byEmail: string, corrected: boolean): TransactItem {
+  return {
+    Update: {
+      TableName: recordsTableName,
+      Key: { PK, SK },
+      UpdateExpression: `SET ${corrected ? "correctedAt = :at" : "closedUnasked = :yes"}, resolvedAt = if_not_exists(resolvedAt, :at), resolvedByEmail = if_not_exists(resolvedByEmail, :by)`,
+      ConditionExpression: "attribute_exists(PK)",
+      ExpressionAttributeValues: { ":at": at, ":by": byEmail, ...(corrected ? {} : { ":yes": true }) },
+    },
+  };
 }
 
 // The meal break question of the other records of a shift, once one of them has changed. changed is the record as it
@@ -237,8 +280,10 @@ function settleRecord(input: {
   store: StoreRecord;
   at: string;
   byEmail: string;
+  // The new note about a late meal break, if there is one to write
+  lateBreakNote?: ClockNoteRecord | null;
 }): TransactItem[] {
-  const { before, after, needs, correction, answer, shiftStart, store, at, byEmail } = input;
+  const { before, after, needs, correction, answer, shiftStart, store, at, byEmail, lateBreakNote } = input;
   const { saved } = before;
   const waitingOf = (entry: ClockEntry, kinds: readonly DecisionKind[]) => kinds.filter((kind) => !entry.decisions.some((made) => made.kind === kind));
   const wasWaiting = new Set(waitingOf(before, saved.needsDecision));
@@ -261,7 +306,9 @@ function settleRecord(input: {
       },
     });
   };
-  for (const kind of Object.keys(noteKeys) as DecisionKind[]) {
+  for (const kind of Object.keys(noteKeys) as (DecisionKind | "lateMealBreak")[]) {
+    // Settled on its own (settleLateBreak)
+    if (kind === "lateMealBreak") continue;
     if (answer?.kind === kind) {
       updateNote(kind, "resolvedAt = :at, resolvedByEmail = :by, resolvedChoice = :choice, resolvedFinishAt = :finish, resolvedChanged = :changed", {
         ":at": at,
@@ -287,6 +334,7 @@ function settleRecord(input: {
     times.outAt ? mealBreakExtraFrom(store.awardCode ?? null, shiftStart, times.outAt) : null,
     shiftStart,
   );
+  if (lateBreakNote) notes.push(lateBreakNote);
   items.push(
     {
       Update: {

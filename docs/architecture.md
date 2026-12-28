@@ -4,6 +4,13 @@ How Eebra fits together today, from the outside in, following the C4 levels: con
 
 Everything runs in one AWS account in `ap-southeast-2`, defined in `sst.config.ts` (SST v4).
 
+## How the website loads
+
+- Each page is a file of its own (`packages/web/src/lazy-pages.ts`), fetched when it is first opened. The page in the address starts loading before the sign in check (someone signed out gets the sign in page instead). About 2.5 seconds later the pages that person opens all day are fetched in the background, unless the phone is saving data. Staff pages and the kiosk never load award data.
+- `components/PageLoader.tsx` keeps the last page up until the next is ready, says "Opening the page" when that takes over a quarter of a second, and shows a card with a way out when a file can't be fetched or a page breaks.
+- **The kiosk without Wi-Fi:** the build lists the kiosk page's files in a `kiosk-files` tag in `index.html` (`vite.config.ts`), and `public/kiosk-sw.js` keeps every one of them. The build fails if the kiosk page isn't found, so the list can't go missing quietly.
+- All stylesheets are imported in one fixed order in `styles.ts`, so how pages are split never changes which rule wins. New ones go at the end.
+
 ## Request flow
 
 ```
@@ -87,7 +94,7 @@ flowchart TB
   guard --> me["/me<br/>caller profile"]
   guard --> attention["/attention<br/>every store the caller can access:<br/>hours, staff, shifts from 3 weeks back<br/>to the week after next"]
   guard --> gate["requireStoreAccess<br/>owner or manager, store scope, store in caller org"]
-  guard --> staffGate["staff.ts own store check<br/>same rules, to be replaced by requireStoreAccess"]
+  guard --> staffGate["staff.ts, staff-access-routes.ts<br/>requireStoreAccess"]
   guard --> owners["ownersOnly"]
   guard --> managers["/managers<br/>owner only: invite, list, change stores, remove"]
   managers -- "AdminCreateUser, AdminGetUser, AdminDeleteUser" --> pool["Cognito user pool"]
@@ -140,7 +147,7 @@ flowchart TB
 
   authPages --> amplify["Amplify Auth<br/>Cognito sign in, sign up, tokens"]
   dashboard -. "collectAttention" .-> coreWeb["@eebra/core attention<br/>runs in the browser"]
-  dashboard --> client["api-client.ts<br/>callApi, one function per endpoint"]
+  dashboard --> client["api-client.ts, split by subject in src/api<br/>callApi, one function per endpoint"]
   storesPage --> client
   picker --> client
   staffPage --> client
@@ -182,6 +189,8 @@ There are two fixed roles. An owner signs up and gets a new org. A manager is in
 5. The API returns the new manager with status invited.
 6. The manager signs in with the temporary password. Cognito asks for a new password, then issues tokens. The post confirmation Lambda does not run for invited users, so no new org is made.
 7. From then on `authGuard` finds the `USER#` item by `sub` on every request, so store changes and removals apply straight away.
+
+Resending an invite (26 Dec 2026): `POST /managers/:userId/invite` emails a new temporary password while the manager still hasn't chosen their own (409 after that, or when the email now belongs to another login).
 
 Routes, all owner only: `GET /managers` (status invited or active, read from Cognito), `POST /managers`, `PATCH /managers/:userId` with `{ storeIds }`, and `DELETE /managers/:userId`. Delete removes the Cognito user first and then the `USER#` item, so a retry after a failure still finishes. An email that already has an Eebra account gets a 409, and an org can have up to 10 managers.
 
@@ -229,7 +238,7 @@ No new AWS resources and no new IAM permissions: it reuses `AdminCreateUser`, `A
 
 ### Standing shifts
 
-Each staff member can have a usual week: a shift template for each weekday, or none. A roster week is only filled from it when someone presses "Fill from standing shifts". Loading a week never writes anything.
+Each staff member can have a usual week: a shift template for each weekday, or none. A roster week is only filled from it when someone presses "Fill the week" and picks Standing shifts. Loading a week never writes anything.
 
 ```
  BROWSER                              AWS ap-southeast-2
@@ -259,6 +268,10 @@ Each staff member can have a usual week: a shift template for each weekday, or n
 7. The Standing shifts tab loads `GET /stores/:storeId/availability` and marks each usual shift outside the approved availability in force today, or outside an approved change that starts later (`standingAvailabilityNotes`). Red for Restaurant and Hospitality part timers, amber for everyone else.
 
 No new AWS resources. A fill is one Lambda run with at most one write per person per day.
+
+**Copying last week (26 Dec 2026).** The same button and route: `{ today, from: "lastWeek" }` (missing `from` means `"standing"`). `planLastWeekCopy` turns the week before into a pattern per person and runs `planStandingFill` on it, so the skips and reasons are the same, plus `wasCover` (a shift taken for someone away, not copied; the away person's own shift is) and `leftStaff`. A saved shift goes in by template, with the times it has now. A one-off shift, or one changed by hand, goes in exactly as it was (27 Dec 2026). A note is not copied. The preview runs in the browser from `nearbyShifts`, which carry `templateId` and `coversStaffId`.
+
+**Printing (26 Dec 2026).** `components/RosterPrint.tsx` holds a hidden page that replaces everything else on paper: names, days and times only. It prints the published copy once there is one, so the wall matches what staff see, and says Draft before that. Browser only, nothing stored.
 
 ### Roster wage costs
 
@@ -360,7 +373,7 @@ When someone can't come in, the manager marks their shift instead of deleting it
 | reason, note, paid tick      |       | locked week refused          |       |  { reason, note,          |
 |                              |       +------------------------------+       |    paidLeave, recordedAt, |
 | "Who's covering?" pick Alex  |  (3)  | PUT Alex's cell              |  (4)  |    recordedByEmail }      |
-|                              |------>| { templateId, coversStaffId }|------>| Alex's shift item         |
+|                              |------>| { coversStaffId }            |------>| Alex's shift item         |
 |                              |       | cell empty + Sam absent,     |       |  coversStaffId [new]      |
 |                              |       | checked in one transaction   |       +---------------------------+
 | costRosterWeek [changing]    |  (5)  |                              |
@@ -419,7 +432,7 @@ flowchart LR
 
 A staff login (or an owner or manager who is on a Staff list) sees their own published shifts and the changes made to them, and can agree to each change. Everything comes from the links on their own login; the browser only sends today's date.
 
-- `GET /my/roster?today=YYYY-MM-DD`: for every store the login is linked to (the Staff list entry must still exist and still point at this login), the week holding today, two weeks back and six ahead, in that store's own week start day. Each week reads its `ROSTER#<weekStart>` header only (one GetItem a week), and only the `published` copy, never the draft shifts, so unpublished edits never reach staff. Draft weeks are left out. One Query reads the store's `PUBLISH#` history records for those weeks and one Query its `AGREE#` records. Returns `places`, `weeks` (the person's own published shifts with paid minutes) and `changes` (newest publish first, at most 100, each with before and after, `current`, `agreedAt` and `cannotAgree`: `dayPassed` or `replaced`).
+- `GET /my/roster?today=YYYY-MM-DD`: for every store the login is linked to (the Staff list entry must still exist and still point at this login), the week holding today, two weeks back and six ahead, in that store's own week start day. Each week reads its `ROSTER#<weekStart>` header only (one GetItem a week), and only the `published` copy, never the draft shifts, so unpublished edits never reach staff. Draft weeks are left out. One Query reads the store's `PUBLISH#` history records for those weeks and one Query its `AGREE#` records. Returns `places`, `weeks` (the person's own published shifts with paid minutes, and `away: true` on one the manager recorded them as not working, read with one BatchGetItem of those exact shifts and never the reason or note) and `changes` (newest publish first, at most 100, each with before and after, `current`, `agreedAt` and `cannotAgree`: `dayPassed` or `replaced`).
 - `POST /my/roster/agreements` `{ storeId, weekStart, publishAt, date, today }`: the person agrees to the change to their own shift on `date` in the publish at `publishAt`. Refused (404) when the change isn't theirs or doesn't exist, (409) when the day has passed or a later publish replaced it. Written with `attribute_not_exists`, never changed or deleted; agreeing again returns the first agreement (200).
 - `GET /stores/:storeId/rosters/:weekStart/history` now adds `agreements` to each entry, a map of `"date|staffId"` to when that person agreed, shown as "Agreed by Sam on 24 Dec" in the Publish history.
 
@@ -443,9 +456,10 @@ Tips that wait for "Got it" the first time and come back later as a 4 second rem
 
 - `USER#` item gains `seenTips`: a list of tip ids, only ids from `TIP_IDS` in `@eebra/core/first-time-help` (about a dozen), so it can never grow past that. Missing means nothing seen. `authGuard` reads it into `req.auth.seenTips` (unknown ids dropped) and `GET /me` returns it.
 - `POST /me/seen-tips` `{ tipId }`, every role (owner, manager, staff), changes only the caller's own record (keys from `req.auth`). Unknown id or any other key 400. Always 204: `SET seenTips = list_append(if_not_exists(seenTips, :none), :tip)` with `attribute_exists(PK) AND (attribute_not_exists(seenTips) OR NOT contains(seenTips, :tipId))`, so two tabs or a retry add it once; no write at all when the sign in already shows it.
+- `GET /attention` also sends `payChanges` (`payChangesAround` in `@eebra/core/pay-changes`: juniors' birthdays, six months in the job and apprenticeship stages that move a base rate, a week either side of today, worked out on the server so the Dashboard never loads award data) and `standingMinutes` per person, for the part timer at 38 hours line. One more Query per store (`TEMPLATE#`).
 - `GET /attention` adds `setup { hasShiftTemplates, hasPublished }` per store, only for an owner who has not seen `gettingStarted` yet: two `Limit 1` key only Queries per store (`TEMPLATE#`, `PUBLISH#`), plus any non draft week header already in the window it reads. The checklist (`gettingStartedSteps`, pure, in the browser) ticks each step off from that and the store data. Finishing or hiding it marks `gettingStarted` seen, and the facts stop being read.
 - Reminders (25 Dec 2026): `usePageTip` wraps `useFirstTip` on every page with tips. Once a tip was seen it comes back on a later visit as a small corner reminder that leaves after 4 seconds (resting the mouse on it or tapping it keeps it): at most one each time a page opens, and not again once it has run its 4 seconds until the app is loaded again. The Dashboard checklist never comes back by itself.
-- `PATCH /me/settings` `{ showTips?, homeStoreId?, restartTips?: true }`, every role, changes only the caller's own record. `showTips` false hides every tip, `homeStoreId` is the store the store pages open on (a live store the caller runs, else 404; null for the first by name), `restartTips` empties `seenTips`. Both settings come back on `/me`. The `/settings` page also changes the password and signs out every device, straight with Cognito.
+- `PATCH /me/settings` `{ showTips?, homeStoreId?, restartTips?: true }`, every role, changes only the caller's own record. `showTips` false hides every tip, `homeStoreId` is the store the store pages open on until another is picked (a live store the caller runs, else 404; null for the first by name). The picked one is kept in the browser tab only (`store-in-hand.ts`), so every page stays on it, `restartTips` empties `seenTips`. Both settings come back on `/me`. The `/settings` page also changes the password and signs out every device, straight with Cognito.
 - Web: `useFirstTip(profile, candidates)` shows at most one tip per page; "Got it" hides it at once, saves it on the account, and keeps a per person copy in the browser in case the save fails (offline). The old per browser keys (`eebra.tip.sickCall`, `eebra.tip.staffTap`, `eebra.tip.agreeChange`) are copied onto the account once and then removed.
 
 ```mermaid
@@ -468,7 +482,8 @@ A wall tablet becomes a kiosk for one store. It never holds a person's sign in: 
 - Every `/kiosk` request sends `X-Eebra-Kiosk: <key>`. `kioskGuard` parses it, reads the `KIOSK#` item with a consistent read, compares the hash in constant time, refuses a switched off kiosk or a deleted store (401), and takes the org and store from the saved item, never from the request. Cognito tokens are ignored on `/kiosk`, and the kiosk header is ignored everywhere else. The key is never logged. The last used time is written at most every 5 minutes, best effort.
 - `GET /stores/:storeId/kiosks` lists them (never the key or hash); `POST .../kiosks/:deviceId/revoke` switches one off for good (the first time and name are kept). Removing a store switches all its kiosks off.
 - PINs: `PUT /stores/:storeId/pins/:staffId` `{ pin }` (4 to 6 digits; no repeated digits, runs, common picks or years) or `{ generate: true }` (a random 6 digit PIN, returned once), `DELETE` clears, `GET /stores/:storeId/pins` lists who has one (`staffId`, `setAt`, `setByEmail`). Saved as `PIN#<staffId>` apart from the Staff list entry, hashed with scrypt (N 2^14, r 8, p 1, 16 byte salt), never returned. PINs need not be unique: the kiosk asks for the name first, so each try is one scrypt check. Deleting the person deletes the PIN in the same transaction. A person in two stores has a PIN per store.
-- `GET /kiosk/me`: store name, time zone (worked out from the state by `storeTimeZone` in `@eebra/core/kiosk`), kiosk name, and the people with a PIN as first name and last initial. `POST /kiosk/check-pin` `{ staffId, pin }`: 200 `{ staffId, displayName }`, 403 `wrongPin` with `triesLeft`, 423 `personLocked`, `personHeld` or `kioskLocked`, 404 `noPin`, 409 `busy`. Each try is counted before the PIN is checked (conditional on a version number), so tries sent at once all count; a right PIN gives the try back. A person locks for 15 minutes after 5 wrong tries in an hour, and after 3 locks in a day until a manager sets a new PIN. A kiosk pauses for 15 minutes after 20 wrong tries in 15 minutes. `checkKioskPin` is shared with the clock routes (part B).
+- Choosing your own PIN (26 Dec 2026, Settings page): `GET /my/pins` `{ places: [{ storeId, storeName, pin: { setAt, setByYou, setByEmail } or null }] }` and `PUT /my/pins/:storeId` `{ pin }`, for any login on a store's Staff list, its own entry only (checked again as it saves). Same rules and banned PINs as a manager's, same `writePin`, same line in the activity history. The old PIN isn't asked for, since the password already proved who they are, and a new one lifts a lockout just as a manager's does. A PIN is never sent back.
+- `GET /kiosk/me`: store name, time zone (worked out from the state by `storeTimeZone` in `@eebra/core/kiosk`), kiosk name, and the people with a PIN as first name and last initial. `POST /kiosk/check-pin` `{ staffId, pin }`: 200 `{ staffId, displayName }`, 403 `wrongPin` with `triesLeft`, 423 `personLocked`, `personHeld` or `kioskLocked`, 404 `noPin`, 409 `busy`. Each try is counted before the PIN is checked (conditional on a version number), so tries sent at once all count; a right PIN gives the try back. A person locks for 15 minutes after 5 wrong tries in an hour, and after 3 locks in a day until a new PIN is set, by a manager or by the person in their Settings. A kiosk pauses for 15 minutes after 20 wrong tries in 15 minutes. `checkKioskPin` is shared with the clock routes (part B).
 
 ```mermaid
 flowchart LR
@@ -513,7 +528,60 @@ flowchart LR
 - Store `kioskSettings` `{ earlyLateWindowMinutes 0 to 60, overstayMinutes 5 to 240 }`, default 10 and 10, on store POST and PATCH (owners only, merged, locked on `updatedAt`), always returned with defaults. Managers see the window on the Stores table.
 - A store with any `TIME#` record can only be deleted for good 30 days after it was removed, since clock records are time and wage records (see "Removing a store").
 - A person may clock out mid shift and back in; the second record matches the same rostered shift. Part D must allow several records against one roster shift.
-- Kiosk page (`/kiosk`, `packages/web/src/kiosk`): a teal panel that never changes (logo, Eebra's clock with seconds, date, "Brisbane time", store) beside the task side (under it when upright). Names (search and first letters past 12 people, never who is in or on a break, since customers can see it), PIN pad, the person's day and four fixed slots, a saved screen. Back to the names after 8 seconds (saved) or 20 seconds with no taps. See "Meal and rest breaks, and setting up a kiosk" below.
+- Kiosk page (`/kiosk`, `packages/web/src/kiosk`): a teal panel that never changes (logo, Eebra's clock with seconds, date, "Brisbane time", store) beside the task side (under it when upright). Names (search and first letters past 12 people, with each person's times under them, see "Times under the names and the staff bell"), PIN pad, the person's day and four fixed slots, each asking "are you sure" before it saves, a saved screen. Back to the names after 8 seconds (saved) or 20 seconds with no taps. See "Meal and rest breaks, and setting up a kiosk" below.
+
+## Times under the names and the staff bell (28 Dec 2026)
+
+```mermaid
+flowchart LR
+  Tablet[Clock in tablet] -->|1 GET /kiosk/me with its key| KioskMe[/kiosk/me/]
+  KioskMe -->|2 today's shifts, open records, away days| Table[(DynamoDB table)]
+  KioskMe -->|3 a day for each name| Tablet
+  Phone[Staff phone] -->|4 GET /my/notices| Notices[/my/notices/]
+  Notices -->|5 own requests, roster changes, offers, clock corrections| Table
+  Phone -->|6 POST /my/notices/seen| Notices
+  Notices -->|7 noticesSeenAt on their own USER item| Table
+```
+
+- **Times under the names:** each person in `GET /kiosk/me` may carry `day` (the shift, the open clock record's times and breaks, or when they finished). `@eebra/core/wall-day` turns it into the lines, the tabs (Everyone, On shift, Late, Meal break, Rest break) and the order, in the browser. If reading the days fails, the names still come, without times. Customers can see this screen, so leave, a sick call and a day off all read "No shift today", and the API never sends which one it was. Only shifts the person was shown (published, or covering for someone) are there, the same rule as "late" on the Dashboard. Times are hidden once Eebra's last answer is an hour old, and for anyone with a tap still waiting on the tablet.
+- **Asking first:** every start, break and finish asks once, with or without a connection. The yes button wakes after 400ms, so a double tap never lands on it. Nothing is sent before yes.
+- **The staff bell:** nothing extra is stored. `GET /my/notices?today=` works the news out from records Eebra already keeps (`@eebra/core/my-notices`): time off and availability answered, cancelled or put in by a manager, a roster published, their shifts changed, a shift offered to them or not given, clock times corrected. Own links only, the last 30 days, at most 50, and never who decided. `POST /my/notices/seen` `{ upTo }` moves `noticesSeenAt` forward, never back. A manager who also works shifts has one bell for both, and the Inbox links on to `/my/notices`.
+- It is asked when a page opens and when the tab comes back into view, reused for 5 minutes, and opening the list always asks. It can't reach a phone with Eebra closed.
+
+## Small extras (27 Dec 2026)
+
+- **Weekly wage target:** a store's optional `wageTarget`, `{ kind: "budget", dollars }` or `{ kind: "sales", dollars, percent | null }`, set by the owner on store POST and PATCH (null takes it off) and returned to managers. `checkWageTarget` in `@eebra/core/wage-target` compares it with the week's estimated cost, before super, in the browser. It never blocks anything. One figure per store, the same every week.
+- **Shifts in a phone's calendar:** My shifts makes an `.ics` file in the browser (`@eebra/core/calendar-file`) from the published shifts still to come. No public link and no route. Times are exact moments in the store's time zone (`GET /my/roster` places carry `timeZone`). A shift keeps the same id, so calendars that support it update it when it is added again.
+- **A manager back to staff:** `POST /managers/:userId/make-staff` `{}` (owner only, 204). Same login, links and password; stores and admin access go; the staff sign in count goes up in the same transaction. 409 for someone on no Staff list (`worksShifts` on the manager view says so first).
+- **Dashboard:** three or more of the same roster rule in one week are one line that opens (`groupAttention` in `@eebra/core/attention`). The count at the top still counts each one.
+
+- **Certificates:** a person's optional `certificates`, up to 10 `{ name, expiresOn | null }`, sent whole on staff POST and PATCH (`@eebra/core/certificates`). `GET /attention` returns only the ones that ran out or do within 30 days. Names and dates only: no files, no numbers, and nothing is blocked.
+- **Who is on now:** `GET /attention` returns `onNow` for a store with a kiosk switched on: who is clocked in, who is on a break, and who hasn't clocked in 5 minutes after their published start (`@eebra/core/on-now`). It uses the same choice between the draft and the published copy as the kiosk. The Dashboard reads it again when someone comes back to the page.
+
+## The kiosk without a connection: kept taps (27 Dec 2026)
+
+A morning with no internet must not lose anyone. The tablet keeps each tap with its own time and sends it later. A manager confirms every one, because the tablet's clock is the only witness.
+
+```mermaid
+flowchart LR
+  subgraph Tablet[Wall tablet, /kiosk page]
+    Pin[Name and PIN] -->|1 no answer| Keep[What are you doing, WallKeep]
+    Keep -->|2 PIN locked with the kiosk's public key| Queue[(localStorage, held-queue.ts)]
+  end
+  Queue -->|3 when /kiosk/me answers, oldest first| Held[POST /kiosk/held]
+  Held -->|4 one transaction: HELD item and the clock record| Table[(STORE partition)]
+  Held -->|can't be used| Note[Inbox note heldTap]
+  Table -->|5 tabletTime waits| Inbox[Inbox, Times are right]
+```
+
+- **The PIN is never readable on the tablet.** `GET /kiosk/me` gives `sealKey`, the public half of an RSA 2048 pair made for that kiosk. The tablet locks `tapId|staffId|action|at|pin` with it (RSA-OAEP, SHA-256). The private half stays on the `KIOSK#` item and is never returned. Changing the person, action or time of a kept tap breaks the seal.
+- **`POST /kiosk/held`** `{ tapId, staffId, action, at, sealed }` answers 200 `{ received: true }` whatever came of it, so a tablet can't be used to test PINs. 409 means keep it and try later, 400 that it can't be read, 401 that the kiosk is switched off.
+- **Once only.** `HELD#<deviceId>#<tapId>` is written in the same transaction as the change, so sending again after a lost answer does nothing. The same action as the person's latest saved tap, within 3 minutes of it, counts as the same tap, which covers a normal tap whose answer never arrived.
+- **What can't be used** (wrong PIN, no PIN any more, over 7 days old, ahead of the real time, something later already saved, doesn't fit) becomes a `heldTap` note with who, what and when. At most 100 a day for each tablet.
+- **An outage that runs overnight:** Eebra closes a shift with no clock out after 16 hours. A kept break or finish that belongs to it opens it again and that question goes, unless a manager answered or corrected it first (then it is a note).
+- **Confirming:** the Inbox sends back `seenAt`, the latest time that was on screen, and gets 409 if more came in since.
+- **On the tablet:** kept taps wait while someone is on the PIN pad. Nothing on it says who tapped what, only how many wait and from whom. Taps leave the list only when Eebra says 200. If one person's tap has to wait, their later ones wait too. At most 500 are kept. Names, store and clock offset from last time are kept as well, so with the page files from `kiosk-sw.js` a tablet that restarts with no connection still opens. A tablet without WebCrypto or a seal key says to tell the manager, as before.
+- **Slow PIN guessing:** 20 wrong PINs in 24 hours hold a PIN until a new one is set.
 
 ## Meal and rest breaks, and setting up a kiosk (24 Dec 2026)
 
@@ -546,7 +614,7 @@ flowchart LR
 - `/attention` adds `hasKiosk` per store (one small Query for `KIOSK#`, true when any is switched on). The Dashboard offers to set one up for a store that has staff and none; Not now is remembered as the tip `dashboardKiosk`.
 - Time zone: the Kiosk page says which city's time the kiosk will show, and warns before turning on when the tablet is on a different time from the store's state (`tabletTimeWarning`). A store with no state can't be turned on at all.
 - Turning on signs the manager out and replaces the page. If the sign out or saving the key fails, the new kiosk is switched off again. A kiosk the tablet was before is switched off.
-- Keeping going: the service worker keeps the page and its own files (never the API, names or times) so it opens after a power cut; no connection shows a notice and retries every 15 seconds; it looks for a newer Eebra twice an hour while resting and reloads into it (each version at most once in 6 hours); a crash restarts after 10 seconds; Back stays on the kiosk; the sign in page sends a kiosk tablet back to `/kiosk`. A web page can't lock the tablet, so the page explains Guided Access and app pinning.
+- Keeping going: the service worker keeps the page and its own files (never the API, names or times) so it opens after a power cut; no connection shows a notice, keeps taps (section above) and retries every 15 seconds; it looks for a newer Eebra twice an hour while resting and reloads into it (each version at most once in 6 hours); a crash restarts after 10 seconds; Back stays on the kiosk; the sign in page sends a kiosk tablet back to `/kiosk`. A web page can't lock the tablet, so the page explains Guided Access and app pinning.
 
 ### Time left on the kiosk (25 Dec 2026)
 
@@ -565,7 +633,7 @@ flowchart LR
   subgraph Browser[Owner or manager browser]
     Bell[4 bell count on load, focus and changes]
     Inbox[5 Inbox page]
-    Dash[Dashboard: N clock times need a decision]
+    Dash[Dashboard: N clock in questions to answer]
   end
   Tap -->|2 POST /kiosk/clock| Clock[/kiosk/clock/]
   Clock -->|3 one transaction: TIME record plus NOTE when early, late, no shift, missing clock out| Table[(STORE partition)]
@@ -577,12 +645,12 @@ flowchart LR
   Dash -->|GET /attention pendingClockDecisions| Table
 ```
 
-- Notes `STORE#<storeId>` / `NOTE#<createdAt>#<noteId>`: `kind` (`earlyStart`, `lateFinish`, `unrostered`, `missingClockOut`, `noMealBreak`, `personHeld`), the person's id and name, the store time zone, the clock record key (`timeSK`, null for a lockout), its in, out and rostered times, minutes early or late, `readBy` (user ids, at most 120), `needsDecision`. A note waiting for a decision carries gsi1 `DECIDE#<storeId>` / `<createdAt>#<noteId>` until decided, so the waiting ones are one small query; deciding removes the index keys and sets `resolvedAt`, `resolvedByEmail`, `resolvedChoice`, `resolvedFinishAt`. The words are worked out on read (`noteWords` in `@eebra/core/clock-inbox`).
-- When notes are written: early start and clock in with no shift at clock in; late finish at clock out; missing clock out when a record open 16 hours is closed (next kiosk tap, the inbox read, or the person being deleted); a kiosk lockout when a person is held for a manager after three locks in a day (best effort, outside the lockout write). The clock record gains `noteKeys` (decision kind to note key) so a decision settles its note with a plain key.
+- Notes `STORE#<storeId>` / `NOTE#<createdAt>#<noteId>`: `kind` (`earlyStart`, `lateFinish`, `unrostered`, `missingClockOut`, `noMealBreak`, `personHeld`, `lateMealBreak`), the person's id and name, the store time zone, the clock record key (`timeSK`, null for a lockout), its in, out and rostered times, minutes early or late, `readBy` (user ids, at most 120), `needsDecision`. A note waiting for a decision carries gsi1 `DECIDE#<storeId>` / `<createdAt>#<noteId>` until decided, so the waiting ones are one small query; deciding removes the index keys and sets `resolvedAt`, `resolvedByEmail`, `resolvedChoice`, `resolvedFinishAt`. The words are worked out on read (`noteWords` in `@eebra/core/clock-inbox`).
+- When notes are written: early start and clock in with no shift at clock in; late finish at clock out; missing clock out when a record open 16 hours is closed (next kiosk tap, the inbox read, or the person being deleted); a kiosk lockout when a person is held for a manager after three locks in a day (best effort, outside the lockout write); a late meal break (`lateMealBreak`) at clock out in Restaurant and Hospitality, once a shift and only when it came later than the store's early and late window, never for times a manager typed. It asks nothing and holds minutes and times, never money: `GET /inbox` works out the amount from the person's plain rate (`plainHourlyCents` in `@eebra/core/roster-cost`) each time. Every answer and correction reads it again (`settleLateBreak` in `backend/src/clock-records.ts`): unchanged, the note stays; different, it is closed and a new one written if extra is still owed. Approving a shift or setting a forgotten finish writes it too. A clock in with no shift is noted while the person is still working, so `GET /inbox` looks up when they finished (the newest 40 waiting a store) and says it beside the clock in. The clock record gains `noteKeys` (decision kind to note key) so a decision settles its note with a plain key.
 - `GET /inbox` (owners every store, managers their stores, staff 403, no query allowed) returns `notes` (newest 50 a store plus up to 200 waiting a store, newest first), `live` (open records past `rostered.endAt` plus the overstay minutes), `unreadCount`, `waitingCount` (the full count) and `serverTime`. It also closes forgotten clock outs it finds, so a manager hears about one even if the person never taps again.
 - `POST /inbox/read` `{ notes: [{ storeId, createdAt, noteId }] }` (1 to 100) adds the caller to `readBy`; notes from stores the caller can't see, other businesses or already read are skipped. Returns `{ marked }`.
 - `POST /stores/:storeId/times/:date/:staffId/:timeId/decision` `{ kind, choice, reason?, finishDate?, finishTime? }`: `earlyStart` `clockIn` or `rostered`, `lateFinish` `clockOut` or `rostered`, `unrostered` `approve` or `reject`, `missingClockOut` `setFinish` with the store's own date and time. A reason (up to 200 characters) is needed for `rostered`, `reject` and `setFinish`. A set finish must be after the clock in and every break, within 24 hours and not in the future. 404 for a record not in this store or business, 409 for a kind the record doesn't need (or a finish on a record that has its clock out) and for a second decision (the answer names who decided and what). Saved as `DECISION#<date>#<staffId>#<timeId>#<kind>` with `choice`, `reason`, `finishAt`, `decidedAt`, `decidedByUserId`, `decidedByEmail`.
-- `/attention` sends `pendingClockDecisions` per store (gsi1 keys only), shown on the Dashboard as "N clock times need a decision" linking to `/inbox?store=ID`.
+- `/attention` sends `pendingClockDecisions` per store (gsi1 keys only), shown on the Dashboard as "N clock in questions to answer" linking to `/inbox?store=ID`.
 - Deleting a store for good removes its notes and decisions too (see "Removing a store").
 - Web: the bell (`InboxBell` in `AppFrame`) counts waiting decisions, new notes that need none and overstays, from one shared answer reused for a minute, asked again on focus, tab return and after any change, never on a timer. The Inbox page (`pages/InboxPage.tsx`) has Waiting and All, a store filter for owners with several stores, a "Still clocked in past their finish" box, and each note's choices inline: a tap opens "Yes, save" with the reason field (and day and time for a missing clock out). Only notes on screen are marked read. First time tip `inboxDecide`.
 
@@ -613,7 +681,7 @@ flowchart LR
 
 - `GET /stores/:storeId/times?weekStart=` (owners, managers of the store; staff 403; the week must start on the store's week start day; any other query field 400): `timeZone`, `serverTime`, `rosterWeek` (`weekStart`, `source` published or draft, `publishedAt`, `changesNotCounted`), `shifts` and `notPublished` (3 weeks before to the week after, see above), `records` (date, person, name, in, breaks, out, status, `forgotten` for one open 16 hours, the rostered shift saved at clock in, minutes early and late, `needsDecision`, `overstayMinutesNow`, `workedMinutes`, null without a clock out) and `decisions` (kind, choice, reason, finish, who and when). Never the kiosk ids on each punch. Read only: it doesn't close forgotten clock outs.
 - `GET /my/times?today=` (anyone with Staff list links, own links only, like `/my/roster`): per store, this week and the two before, the published copy of their own shifts (never the draft) and their own clock records with the hours paid after decisions (`pay.status` paid, stillIn, waitingApproval, notApproved or waitingFinish; paid minutes; whether the start or finish came from the roster or a set finish). No money, no reasons, no names of who decided.
-- How clocked times are paid (`recordPay`): the real clock in and out unless a manager chose the rostered start or finish; to the minute in the person's favour (start rounded down, finish up, breaks down); meal breaks come off and rest breaks are paid, whatever their length (a break saved with no kind is paid when under 30 minutes); a clock in with no shift costs nothing until approved (not approved stays $0); a record with no clock out costs nothing until a finish is set (a break still going ends there); someone still clocked in costs nothing yet.
+- How clocked times are paid (`recordPay`): the real clock in and out unless a manager chose the rostered start or finish; to the minute in the person's favour (start rounded down, finish up, breaks down); meal breaks come off and rest breaks are paid, whatever their length (a break saved with no kind is paid when under 30 minutes); a clock in with no shift costs nothing until approved (not approved stays $0); a record with no clock out costs nothing until a finish is set (a break still going ends there); someone still clocked in costs nothing yet. In the week's total (`costClockedWeek`) their rostered shift stands in for them until they clock out, unless they already finished part of that shift and came back: then the finished part counts and the rest is added at clock out.
 - Into the engine (`clockedShifts`): records of one rostered shift no more than an hour apart are one shift (gaps of 30 minutes or more unpaid), further apart they are separate shifts. Each shift gets the roster's start and finish as saved at clock in, so work outside the roster is overtime where the award says; an approved clock in with no shift is all outside the roster. The roster's ticks (extra hours agreed in writing, no school, day off moved) carry over, and agreed hours in writing are the rostered shift's, never the clocked length. A shift is dated by when it started.
 - The week (`costClockedWeek`): today and earlier days use the clock records in place of the roster shift; later days, today's shifts nobody has clocked in for yet, and shifts someone is still clocked in for use the roster. Sick calls cost as on the roster. Weeks around it (rest breaks, the 6th day, roster cycles) stay as rostered. Flags shown on the page: started the day before the rostered day (outside roster overtime not costed), longer than a day, started in the week next door, worked across a daylight saving change.
 - Web: `pages/TimesPage.tsx` at `/times` (drawer entry "Clock times", link from the Roster week bar): the estimate card in the cream band ("Estimated wage cost from clocked times", plus super, published or draft roster estimate and the difference), a line saying which roster was used, a waiting decisions line linking to the inbox, then a card per day with each person's rostered shift, clocked times, flags (early, late finish, no shift, no clock in, no clock out, past their finish), decisions with who made them, and paid hours. `components/MyClockedHours.tsx` on My shifts: per week, rostered so far against paid, and each day's rostered shift, clocked times and paid hours.
@@ -646,6 +714,7 @@ flowchart LR
 - A shift clocked in two pieces (out for lunch, back in) is judged as one shift: the question is asked once, on one record, and the time off the clock between the pieces counts as the break when it is long enough.
 - No meal break: asked when a finished, paid record is long enough for the store's award to need one (the same limits as the roster rules) and no break counts. Restaurant and Hospitality pay 50% extra until it is answered; Retail and Fast Food have no extra. Never asked without an award or of a Retail shiftworker.
 - The extra is worked out by the wage engine (`mealBreaks`), shown in words on Clock times, as a line on Reports, as its own "meal break extra" row in the payroll export and its own column in the cost export.
+- Working through part of the roster's unpaid break: `clockedShifts` compares the break really taken with the one saved on the clock record and passes the difference to the engine as `workedBreak`. Full and part timers are paid overtime for what took them past their rostered (or agreed) paid hours, casuals normal hours. `workedBreakWords` says so on Clock times and Reports. Nothing new is stored. Readings: `sources.md` "Working through an unpaid break".
 - `GET /stores/:storeId/times` records add `version`, `notWorked`, `added`, `addedBy`, `original` and `corrections`; the answer adds `rosterLocked` and `pastDecisions`. A locked roster doesn't stop a correction. `GET /my/times` adds `added` and `changes` (when, and the times before and after), never who or why.
 - Web: `components/ClockForms.tsx` holds the inline forms and History, used by `pages/TimesPage.tsx` and `pages/InboxPage.tsx`.
 
@@ -673,7 +742,11 @@ flowchart LR
 - Worked hours export (`payrollExport`, `payrollCsv`): clock times after decisions only, never roster hours. A week goes in only once it is over in the store's own time, nobody is still clocked in for it and it has clock records; the others are listed as left out with the reason (no clock times, not over yet, store has no state). Each costed shift is split by pay type exactly as the engine paid it (ordinary, each penalty, each overtime rate, public holiday, rostered day off, rest breach, minimum engagement top ups as extra hours), the unpaid break taken off the lowest rate first like the engine, so hours equal paid hours and the estimates add up to the shift's pay. Where the engine takes a break longer than the shift's cheapest part off at that cheapest rate (or higher duties pay sits outside the pieces), the hours rows are each priced at their own rate and the difference goes as an "Adjustment to Eebra's estimate" amount, so every row is hours times its own rate and nothing is lost. A week is held back while anyone is still clocked in on a record of the week or of the day after it. Guaranteed hours not worked is flagged "Check" with no amount when the person missed a rostered shift with no sick call. Allowances go as amounts, paid personal leave and guaranteed hours not worked as hours at the base rate, people Eebra can't cost as plain "Hours worked (not costed)" with the reason. Records waiting on a manager are left out and counted. Columns: store, week starting, date, staff ID, person, pay type, percent of base rate, base rate per hour, hours (4 decimals), allowance amount, Eebra estimate, note. This is the shape a later Xero export sends.
 - CSV safety (`csvCell`): text starting with = + - @ (or a tab or return) gets a leading quote so a spreadsheet can't run it; commas, quotes and line breaks are quoted; a byte order mark and Windows line endings for Excel.
 - Excel files (`costXlsx`, `payrollXlsx`, written by `writeXlsx` in `@eebra/core/xlsx`, no packages): the main download, for reading and printing; the CSVs are for loading into other software and keep their shape. Real dates and numbers, columns wide enough to read, a bold header that stays put, the person first and the staff ID last, and an "About" sheet with the store, period, roster used and weeks left out. Text is always an inline string, never a formula, and characters XML can't hold are dropped.
+- MYOB timesheet file (`myobTimesheets` in `@eebra/core/myob-timesheets`, 26 Dec 2026): the same rows laid out the way MYOB Business's help page asks ("Importing timesheets"): tab separated, `{}` first, headings second, one line per person, day and pay item, decimal hours, DD/MM/YYYY. MYOB finds pay items and people by its own names and employee numbers, so a store matches them once: `GET` and `PUT /stores/:storeId/payroll-match` `{ match: { payItems, people }, expectUpdatedAt }` (owners, managers of the store; 409 when someone saved in between; the change goes on the activity history without the numbers). No file while anything is unmatched. Dollar amounts can't go in a timesheet, so the page lists them to add by hand. People Eebra can't cost are named and left out (a salary would be paid twice). One employee number on two entries is allowed only for the same name, which is someone taken off the Staff list and added again. Not tried in a real MYOB account yet.
+- Xero has no timesheet file import that its own pages mention (checked 26 Dec 2026), so it gets a direct connection instead ("Sending hours to Xero" below); QuickBooks and Employment Hero map a file's columns on screen, so the CSV is offered for those.
 - Why a person costs what they do: pressing a name lists each shift with its rates in words, clock ins that cost nothing with the reason, and one line for allowances, leave and guaranteed hours (`personLines`). The lines add up to exactly the person's total. Worked out in the browser from what is already loaded, no extra call.
+
+- **Records download** (owner only, `routes/records.ts`, web `/records`): `GET /stores/:storeId/records` gives the store as it is now (staff with level and pay details in words, shifts, availability) and the first and last day it has records for. `GET /stores/:storeId/records/days?from=&to=` gives everything dated in at most 31 days: roster weeks and publishes by the day the week starts, clock times by shift day with every correction and answer, requests by first day, agreements to changes. `GET /stores/:storeId/records/earlier-requests?from=` adds time off that began before the period and runs into it. People deleted from the Staff list are named from the activity history. The browser asks for one span after another (`readRecordsSpans` in `@eebra/core/records-reading`: a span that fails with a 5xx, a 429 or no reply at all, which is how the browser sees an answer too big for the API, is tried once more, then halved down to a week) and `storeRecordsXlsx` in `@eebra/core/store-records` builds one Excel file. It works on a removed store until its delete for good starts (409). No PINs, kiosk keys, kiosk ids or login ids, and no money. Nothing is stored. Cost: about 7 small Queries a month of records, a fraction of a cent for years of them.
 
 ## Suggest cheapest roster, the optimiser (Ticket 9, 24 Dec 2026)
 
@@ -760,9 +833,10 @@ BROWSER                                       AWS
 - The rule is one function, `rulingOn` in `@eebra/core/manager-access`, used by the API and by the pages. A person is matched by the Staff entries linked to their login (and by who asked, for requests and availability).
 - Access is read from the `USER#` item on every request, never from the token. That read goes through an index that can run a moment behind, so a change allowed only because of admin access also checks the item itself inside its transaction: taking it away stops the very next change.
 - It never lets a manager add, remove or delete stores, invite, change or remove managers, or give admin access. It only works at the manager's own stores.
+- **Their own pay (27 Dec 2026).** Without admin access a manager can put themselves on the roster and change shifts to come, but can't give themselves paid leave, set the pay ticks, or change their own shift once its day has passed (`ownShiftProblem`). On their own Staff list entry they can change name, position, hour limit and contact details, nothing that decides pay. The link between a manager's login and their entry can only be cut by the owner or a manager with admin access. `backend/test/own-hours.test.ts` tries every way.
+- What this can't stop: a manager changing the times of a saved shift that is one of their own usual shifts, since that is everyday work. It shows on the Activity page with the times before and after.
 - A manager without it can't enter approved time off or availability for themselves either. No manager, with or without it, can cut their own link to the Staff list (delete their own entry or sign in), since that would get around the rule.
 - Known gap: Eebra only knows an entry is a manager's own when it is linked to their login. A manager with an unlinked entry (or a second one in their name) is treated as deciding for someone else. Every step still shows on the Activity page. Owners should link managers who work shifts.
-- Marking your own shift on the roster (away, paid leave, extra hours agreed) is not limited, only recorded as their own.
 - Own items a manager can't decide are left out of their bell and Dashboard counts. The inbox marks them `ownerDecides`.
 
 ### Activity history
@@ -799,25 +873,42 @@ One DynamoDB table, keys `PK` and `SK`, plus index `gsi1` on `GSI1PK` and `GSI1S
 | Item | PK | SK | Written by |
 | --- | --- | --- | --- |
 | Org | `ORG#<orgId>` | `META` | post confirmation Lambda. Holds `ownerEmail` and `staffAccountCount` |
-| User | `ORG#<orgId>` | `USER#<userId>` (gsi1 `SUB#<sub>` / `USER`) | post confirmation Lambda (owners), `/managers` (managers), the staff access route (staff). Optional `staffLinks`, `firstSignedInAt`, `adminAccess`, `seenTips`, `showTips` and `homeStoreId` |
+| User | `ORG#<orgId>` | `USER#<userId>` (gsi1 `SUB#<sub>` / `USER`) | post confirmation Lambda (owners), `/managers` (managers), the staff access route (staff). Optional `staffLinks`, `firstSignedInAt`, `inviteSentAt` (an invite is sent again at most once in 5 minutes), `adminAccess`, `seenTips`, `showTips` and `homeStoreId` |
 | Activity record | `ORG#<orgId>` | `ACTIVITY#<at>#<id>` (gsi1 `ACT#<storeId>` / `<at>#<id>`, none for managers' records) | every owner and manager change, in the same transaction. Never changed or deleted |
-| Store | `ORG#<orgId>` | `STORE#<storeId>` | `/stores`, includes optional `openingHours` Optional `removedAt`, `removedByUserId`, `removedByEmail` while removed, and `deletingSince`, `deletingByUserId`, `deletingByEmail` once a delete for good has started |
-| Staff | `STORE#<storeId>` | `STAFF#<staffId>` | `/stores/:storeId/staff`, includes optional `standingShifts` and `userId` (the linked login) |
-| Shift template | `STORE#<storeId>` | `TEMPLATE#<templateId>` | `/stores/:storeId/shift-templates` |
+| Store | `ORG#<orgId>` | `STORE#<storeId>` | `/stores`, includes optional `openingHours` and `areas` (`{ areaId, name }`, at most 12). Optional `removedAt`, `removedByUserId`, `removedByEmail` while removed, and `deletingSince`, `deletingByUserId`, `deletingByEmail` once a delete for good has started |
+| Staff | `STORE#<storeId>` | `STAFF#<staffId>` | `/stores/:storeId/staff`, includes optional `standingShifts`, `areaIds` (missing means anywhere) and `userId` (the linked login) |
+| Shift template | `STORE#<storeId>` | `TEMPLATE#<templateId>` | `/stores/:storeId/shift-templates`, includes optional `areaId` |
 | Roster week | `STORE#<storeId>` | `ROSTER#<weekStart>` | `/stores/:storeId/rosters`, created on the first assign or publish. Holds `status`, the `published` copy and `lockedAt` |
 | Roster shift | `STORE#<storeId>` | `ROSTER#<weekStart>#SHIFT#<date>#<staffId>` | `/stores/:storeId/rosters`, including the fill |
 | Publish history | `STORE#<storeId>` | `PUBLISH#<weekStart>#<at>` | the publish route, one per publish, never changed |
 | Change agreement | `STORE#<storeId>` | `AGREE#<weekStart>#<publishAt>#<date>#<staffId>` | `POST /my/roster/agreements`, one per change a person agreed to, with `userId`, `email`, `agreedAt` and a copy of the change, never changed |
 | Kiosk device | `STORE#<storeId>` | `KIOSK#<deviceId>` | `/stores/:storeId/kiosks`. `label`, `keyHash` (SHA-256, never returned), `createdByEmail`, `lastSeenAt`, `revokedAt` (never undone), `pinLockout` and `pinLockVersion` (wrong PINs on this kiosk) |
-| Kiosk PIN | `STORE#<storeId>` | `PIN#<staffId>` | `/stores/:storeId/pins`. `pinHash`, `pinSalt`, `pinScheme` (scrypt, never returned), `setAt`, `setByEmail`, `pinLockout`, `pinLockVersion`. Deleted with the person |
+| Kept tap | `STORE#<storeId>` | `HELD#<deviceId>#<tapId>` | `POST /kiosk/held`. One per tap a tablet kept without a connection, so it is only ever used once |
+| Kiosk PIN | `STORE#<storeId>` | `PIN#<staffId>` | `/stores/:storeId/pins`, `/my/pins` for your own. `pinHash`, `pinSalt`, `pinScheme` (scrypt, never returned), `setAt`, `setByEmail`, `pinLockout`, `pinLockVersion`. Deleted with the person |
+| Xero connection | `STORE#<storeId>` | `XERO#CONNECTION`, `XERO#STATE`, `XERO#LISTS`, `XERO#MATCH` | The sign in (locked with AES 256 GCM, tied to the store), a connect under way (10 minutes, one use), names, ids and pay types read from Xero, and which is which |
+| Xero businesses in use | `XERO#APP` | `BUSINESSES` | Which stores use which Xero business, five at most, moved in the same transaction as a connection |
+| Hours sent | `STORE#<storeId>` | `SEND#<product>#<accountId>#<from>#<staffId>` | One per person and pay period: `status` waiting, sending, sent, failed or unsure, the hours sent, the reason, who and when. No money |
+| Who sends for someone | `SENDTO#<product>#<accountId>` | `<their id>#<from>` | Which store and person sends to that employee for the pay period, claimed before the timesheet goes, so two stores paid from one Xero never send two. Counts only while that store's own Hours sent item says it went, is going or may have |
+| MYOB names | `STORE#<storeId>` | `PAYROLL#MYOB` | `/stores/:storeId/payroll-match`. `payItems` (Eebra pay type and percent to MYOB pay item), `people` (staff id to last name, first name, employee number), `updatedAt`, `updatedByEmail`. No money. People removed from Staff stay, as last week's file can still need them |
 | Clock record | `STORE#<storeId>` | `TIME#<date>#<staffId>#<timeId>` | `POST /kiosk/clock`. `date` is the matched roster shift's day, else the store's date at clock in. `inAt`, `breaks` (`kind` meal or rest, `startAt`, `endAt`), `outAt`, `status` (`open`, `closed`, `noClockOut`), `punches` (action, time, kiosk), `rostered` (the shift at clock in, with real `startAt` and `endAt`) or null, `earlyStartMinutes`, `lateFinishMinutes`, `needsDecision`, `noteKeys`, the store's window and overstay minutes at clock in, `fullName` at clock in, `version`. Times never rounded or edited |
 | Open clock pointer | `STORE#<storeId>` | `OPENTIME#<staffId>` | `POST /kiosk/clock`. `timeSK` of the person's one open record; put at clock in only if missing, deleted at clock out |
 | Inbox note | `STORE#<storeId>` | `NOTE#<createdAt>#<noteId>` (gsi1 `DECIDE#<storeId>` / `<createdAt>#<noteId>` while waiting) | the kiosk clock routes, the inbox read and staff delete. `kind`, person, clock record key, times, `readBy`, `resolvedAt` and choice once decided |
 | Clock decision | `STORE#<storeId>` | `DECISION#<date>#<staffId>#<timeId>#<kind>` | `POST /stores/:storeId/times/.../decision`. `choice`, `reason`, `finishAt`, who and when, `about` (the times it was about). A changed answer is another item with `#<nn>` on the end and `number`. Never changed |
 | Clock correction | `STORE#<storeId>` | `CORRECT#<date>#<staffId>#<timeId>#<nn>` | `POST /stores/:storeId/times/.../corrections`. `number`, `at`, `byEmail`, `reason`, `before`, `after` (null: not worked). At most 20 a record, never changed |
 | Clock edit count | `STORE#<storeId>` | `TIMEEDIT#<staffId>` | `count`, moved by every correction and added record, so two managers can't save overlapping times at once |
+| Shift offer | `STORE#<storeId>` | `OFFER#<date>#<offerId>` | `/stores/:storeId/open-shifts` and `/my/open-shifts`. `offerId` is the person's staff id for a shift they offered, or a new id for one a manager left open. `kind`, a copy of the `shift`, `owner`, `toStaffId`, `asks`, `status` (`open`, `filled`, `closed`, `withdrawn`), who answered, `version` |
+| Asking count | `STORE#<storeId>` | `ASK#<staffId>` | `version`, `day`, `sent`, `lastRequestSK`. Moved by every new time off request and availability change, so a double tap saves one, and a person can send 20 a day at most |
+| Invite count | `ORG#<orgId>` | `INVITECOUNT` | `day`, `total`, `addresses` (hashed), `version`. At most 30 invite emails a business a day and 5 to one address |
 
-A roster shift keeps a copy of the template's name, times and break taken at assign time, so editing a template never changes an existing roster. It can also hold two wage ticks, `extraHoursAgreed` and `noSchoolToday` (missing reads as false). A sick call is saved on the shift as `absence` `{ reason, note, paidLeave, recordedAt, recordedByEmail }`, and a replacement shift can carry `coversStaffId`, the person it covers for. Paid hours are calculated with `measureShift` on read. Loading a week is one Query over the key range from three weeks before to the week after, which returns the header, every shift of the week and the nearby shifts the wage estimate needs. There is one shift per staff member per day.
+A roster shift keeps a copy of the template's name, times and break taken at assign time, so editing a template never changes an existing roster. It can also hold two wage ticks, `extraHoursAgreed` and `noSchoolToday` (missing reads as false). A sick call is saved on the shift as `absence` `{ reason, note, paidLeave, recordedAt, recordedByEmail }`, and a replacement shift can carry `coversStaffId`, the person it covers for. Paid hours are calculated with `measureShift` on read.
+
+Templates, roster shifts and published copies can hold `breaks`, a list of `{ kind, minutes, startTime }` (`kind` meal or rest, `startTime` `HH:MM` or null for any time, at most 6). Meal breaks are unpaid and rest breaks are paid, so `unpaidBreakMinutes` is always the sum of the meal breaks. An older record without `breaks` only knows its total, and a time is never made up for it. `PATCH /stores/:storeId/rosters/:weekStart/shifts/:date/:staffId/details` `{ updatedAt, times?, staffNote? }` changes one person's shift on one day, where `times` is `{ startTime, endTime, breaks }` (409 if the shift changed meanwhile). A break that only moves is published to staff without asking them to agree. The rules live in `@eebra/core/shift-breaks`. Planned times never decide pay: before a week is worked the cost uses the meal minutes, and afterwards the clocked breaks.
+
+### One-off shifts and notes (27 Dec 2026)
+
+A roster shift with `templateId: null` was made or changed by hand. It has its own name ("One-off", or the name of the saved shift it came from), so nothing can put a saved shift's times back over it, and the optimiser never moves it. `PUT .../shifts/:date/:staffId` takes exactly one of `{ templateId }`, `{ times }`, or `{ coversStaffId }` alone, which gives the cover person the away person's own times and breaks. `staffNote` is one line of up to 140 characters on the shift and the published copy. The person sees it on My shifts and on the kiosk after their PIN once it is published, never on the wall print, and a clock record never keeps it. A new note is a published change that needs no agreement. The rules live in `@eebra/core/one-off-shift`.
+
+Loading a week is one Query over the key range from three weeks before to the week after, which returns the header, every shift of the week and the nearby shifts the wage estimate needs. There is one shift per staff member per day.
 
 A store can hold `openingHours`, a map keyed `"1"` (Monday) to `"7"` (Sunday). Each day is `null` for closed or `{ open, close, minStaff }` with `HH:MM` times, close after open on the same day (`24:00` allowed for midnight) and `minStaff` from 1 to 20. A store without the field has no hours set, and the cover check is skipped for it.
 
@@ -902,3 +993,102 @@ WAGE ENGINE (Ticket 7)
 - Nothing on record means free any time. The pattern in force on a day is the latest approved one that has started.
 - The roster week answer carries the approved patterns in force that week, and the browser flags shifts outside them (`availabilityConflicts`): amber "check" for most people, red "must fix" for Restaurant and Hospitality part timers (clause 10.7(a)).
 - Needs attention counts waiting changes per store. Routes: `/my/availability` (staff) and `/stores/:storeId/availability` (owners and managers).
+
+## Open shifts and giving a shift away (27 Dec 2026)
+
+```mermaid
+flowchart LR
+  subgraph browser["Browser"]
+    my["My shifts<br/>offer my shift, ask for one, say yes or no"]
+    page["Open shifts page<br/>who asked, extra cost, rules broken"]
+    grid["Roster<br/>Open shifts row on top"]
+  end
+  subgraph aws["AWS"]
+    mine["/my/open-shifts<br/>only the caller's own Staff entries"]
+    shop["/stores/:storeId/open-shifts<br/>requireStoreAccess"]
+    table[("EebraTable<br/>OFFER#date#offerId")]
+  end
+  my -- "1. offer or ask" --> mine --> table
+  grid -- "or leave a shift open" --> shop
+  page -- "2. see who asked" --> shop
+  page -- "3. give it to one person" --> shop --> table
+  core["@eebra/core/shift-offers<br/>who can take it, what it would cost"]
+  page -. "previewOffer, in the browser" .-> core
+  shop -. "offerBlock" .-> core
+  mine -. "offerBlock" .-> core
+```
+
+A manager can leave a shift open for staff to ask for, and a person can offer their own published shift to one person or to everyone who could work it. Nothing on the roster moves until a manager gives the shift to someone.
+
+- **Who can take it:** same store, no shift that day, not on approved leave, inside approved availability, no overlap with the night before or the next morning. The same rules (`offerBlock`) run when it is shown, when someone asks and when a manager approves. Passing the person's own weekly hour limit only warns.
+- **Approving** is one transaction: the new roster shift (only if that box is empty), the old one removed (only if unchanged), the offer marked `filled` (only at the version the manager saw), and an activity record. In a published week it also changes just those two boxes in the published copy, adds a `PUBLISH#` record and saves an `AGREE#` record for both people, because both asked for it. Someone's other unpublished changes stay unpublished.
+- **Refused** when the shift has started, the week is locked, the shift changed since it was offered, or someone else got it first. A manager without admin access can't approve anything they are part of.
+- **Limits:** 200 open at once in a store. Asking and offering count towards the 20 a day a person can send. Staff see names only, never emails or a change nobody published, and nothing further than six weeks ahead. No messages are sent, and the screens say so.
+- **To swap two shifts on different days**, each person offers theirs. On the same day a manager changes both on the Roster, since each person has a shift that day already. An open shift can't be edited: close it and make another.
+
+## Where someone works: job areas (27 Dec 2026)
+
+```mermaid
+flowchart LR
+  store["Store form (owner)<br/>areas: Kitchen, Bar"] --> pick
+  person["Staff form<br/>areas this person works in"] --> pick
+  saved["Saved shift<br/>optional area"] --> pick
+  pick["shiftAreaFor in @eebra/core/job-areas<br/>picked one, else the saved shift's, else the person's only one"] --> shift["Roster shift<br/>copy of areaId and name"]
+  shift --> published["Published copy"] --> seen["My shifts, tablet, print"]
+```
+
+- **Optional.** A store without areas sees nothing new, and a person with none ticked can work anywhere.
+- **A copy, like the times.** A shift keeps the area's id and its name. Renaming an area isn't a change staff are told about, and an area taken off the list stays on shifts that already have it.
+- **Warns, never blocks a manager.** They can put anyone in any area and the roster marks it. Fill puts usual shifts in as they were set, Suggest only adds people to their own areas and never moves a shift that has an area, and an open shift in an area is only offered to people who work there.
+- **Publishing:** a new area is shown to staff and needs no agreement. It never changes pay.
+
+## Sending hours to Xero (27 Dec 2026)
+
+Built and switched off. Without `XERO_CLIENT_ID`, `XERO_CLIENT_SECRET`, `XERO_RETURN_URL` and `XERO_TOKEN_KEY` (32 bytes, base64) `GET /stores/:storeId/xero` says `{ available: false }`, every other route is a 404, `/me` says `xero: false`, and the web shows nothing of it.
+
+```mermaid
+sequenceDiagram
+  participant O as Owner or manager
+  participant E as Eebra API
+  participant T as DynamoDB
+  participant X as Xero
+  O->>E: Connect (owner only)
+  E->>T: State and verifier, 10 minutes, one use
+  E-->>O: Address of Xero's sign in
+  O->>X: Signs in and says yes
+  X-->>O: Back to /xero/return with a code
+  O->>E: Code and state
+  E->>X: Swap the code for tokens
+  E->>T: Tokens, locked, and a place among the five
+  O->>E: Send this pay period (what they saw)
+  E->>T: Work the hours out again, stop if they changed
+  E->>X: Timesheets already there?
+  loop each person, 8 a request
+    E->>T: "sending", with what is about to go
+    E->>X: One draft timesheet, with a repeat key
+    E->>T: sent, failed with Xero's reason, or not sure
+  end
+  O->>E: Asks again until nobody is left
+```
+
+- **Whose hours:** worked out on the server (`readWorkedHours`) by the same code as Reports, never taken from the browser. Nothing goes while any clock time in the period waits for a decision, so nobody can send their own unapproved hours.
+- **Never twice:** a person's item is claimed with a version check before the call. A lost answer is "unsure" and is looked for in Xero before anything goes again. Any other timesheet of theirs that shares a day stops them. Nothing in Xero is ever changed or replaced.
+- **Too many requests:** the pause Xero asks for is saved on the connection, so the whole store waits. The page counts down and carries on; at the day's limit it stops.
+- **Tokens:** a refresh token works once, so one request at a time may swap it and the others wait. When Xero says no twice, the store is asked to connect again.
+- **What is kept from Xero:** names, ids, pay items and pay calendars. Everything else in its answers is dropped as it is read (`readXeroPeople`).
+- **Not sent:** dollar allowances, paid personal leave and people Eebra can't cost. The page lists them.
+- **Parts:** `send-records.ts` knows nothing about Xero and is for any later payroll product; `xero/` holds the client, the connection and the sending; `@eebra/core/xero-timesheets` is the pure part. Tests use a pretend Xero (`test/fakes/xero.ts`).
+
+## Click-through tests (27 Dec 2026)
+
+`pnpm --filter @eebra/web journeys` builds the website, starts it beside the real backend on the tests' in memory table (`packages/web/journeys/server.mjs`), and drives a real Chrome through whole jobs: a new business from its first store to its first report, a one-off shift, a server that only answers with errors, an answer lost on the way back, double taps, a wrong PIN, and which pages a manager and a staff member are kept out of (what the API refuses is in the backend tests). It looks for the words a person would, and fails when a button is missing, greyed out or behind something else. It needs Chrome and no packages, AWS or sign in. The sign ins are made up tokens that only the tests' fake checker accepts, and calls to Amazon are answered inside the browser. GitHub runs it on every push. Add a journey with each new screen.
+
+```mermaid
+flowchart LR
+  run[run.mjs] -->|starts| server[server.mjs]
+  run -->|clicks and types| chrome[Chrome, one per person]
+  chrome -->|pages on 5283| server
+  chrome -->|API on 5299| server
+  server --> app[Real Express app]
+  app --> table[(In memory table)]
+```

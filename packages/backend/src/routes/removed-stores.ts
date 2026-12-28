@@ -13,6 +13,8 @@ import type { AuthenticatedContext, StoreRecord } from "@eebra/core/types";
 import { activityOf } from "@eebra/core/activity";
 import { activityPut, saveTogether } from "../activity-log";
 import { listStoresEvenRemoved, readStoreEvenRemoved } from "../live-stores";
+import { describeError } from "../safe-log";
+import { dropConnection } from "../xero/xero-connection";
 import type { KioskDeviceRecord } from "../middleware/kiosk-guard";
 import { queryAllPages } from "../query-pages";
 import { ID_PATTERN, readBody, readParam } from "../route-helpers";
@@ -159,6 +161,9 @@ removedStoresRouter.post("/:storeId/remove", ownersOnly, async (req, res) => {
   }
   // Also on a repeat, so a removal cut off half way still switches the last kiosk off
   await switchOffKiosks(store, req.auth!);
+  // Its Xero connection ends too, and stops counting as one of the few there are. If Xero can't be reached now, deleting
+  // the store for good tries again.
+  await dropConnection(store, false).catch((caught) => console.error("Xero wasn't disconnected:", describeError(caught)));
   res.json({ store: await toRemovedView(removed, Date.now()) });
 });
 
@@ -172,7 +177,7 @@ removedStoresRouter.post("/:storeId/restore", ownersOnly, async (req, res) => {
     res.json({ store: toStoreView(store) });
     return;
   }
-  const { orgId, userId, email } = req.auth!;
+  const { orgId } = req.auth!;
   const beingDeleted = () => res.status(409).json({ error: "This store is already being deleted, so it can't be restored" });
   if (store.deletingSince) {
     beingDeleted();

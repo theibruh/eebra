@@ -34,19 +34,27 @@ export interface OptimiserTemplate {
   startTime: string;
   endTime: string;
   unpaidBreakMinutes: number;
+  // Only people who work in this area are put on it
+  areaId?: string | null;
 }
 
 export interface OptimiserPerson extends RosterCostPerson {
+  // The areas they can work in, empty or missing for anywhere
+  areaIds?: readonly string[];
   // The manager's own limit on the person's weekly hours, null for none
   maxWeeklyHours: number | null;
 }
 
 // A shift in the week being optimised
 export interface OptimiserShift extends RosterCostShift {
-  // Null only for an odd record without one; such a shift is never moved
+  // Null for a shift made or changed by hand, which is never moved
   templateId: string | null;
   // Set on a shift covering someone's sick call
   coversStaffId?: string | null;
+  // A note for the person means the shift was meant for them, so it isn't moved
+  staffNote?: string | null;
+  // A shift in an area isn't moved: cover is counted for the whole store, so it can't see that the kitchen needs them
+  area?: object | null;
 }
 
 export interface OptimiserInput {
@@ -285,7 +293,9 @@ export function optimiseRoster(input: OptimiserInput): OptimiserResult {
   const allowed = (person: OptimiserPerson, date: CalendarDate, template: OptimiserTemplate): boolean => {
     if (date <= today || !isWithinWeek(date, weekStart) || openHours(date) === null) return false;
     if (state.has(cellOf(date, person.staffId))) return false;
-    return placementBlock(placementWeek, person, newShift(person, date, template), personShifts(person.staffId)) === null;
+    // A usual shift was the manager's own choice for them, whatever area it is in
+    const usual = normalizeStandingShifts(person.standingShifts)[weekdayKeyOf(date)] === template.templateId;
+    return placementBlock(placementWeek, person, { ...newShift(person, date, template), areaId: usual ? null : template.areaId }, personShifts(person.staffId)) === null;
   };
 
   const newShift = (person: OptimiserPerson, date: CalendarDate, template: OptimiserTemplate): OptimiserShift => ({
@@ -449,7 +459,7 @@ export function optimiseRoster(input: OptimiserInput): OptimiserResult {
       const origin = origins.get(cell);
       if (origin) return origin.why === "cover" || origin.why === "cheaper";
       if (!rearrange || shift.templateId === null) return false;
-      if (shift.extraHoursAgreed || shift.noSchoolToday || shift.dayOffMoved) return false;
+      if (shift.extraHoursAgreed || shift.noSchoolToday || shift.dayOffMoved || shift.staffNote || shift.area) return false;
       // A shift wholly outside opening hours (stocktake, setting up before open) is there for a reason cover can't see
       if (!touchesOpenHours(shift)) return false;
       // A part timer's agreed shift stays

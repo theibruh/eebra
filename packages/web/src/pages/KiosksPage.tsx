@@ -1,10 +1,10 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { AppFrame } from "../components/AppFrame";
+import { NoStoresYet } from "../components/NoStoresYet";
 import { FirstTimeTip } from "../components/FirstTimeTip";
 import { KioskDevices } from "../components/KioskDevices";
 import { KioskTurnOn } from "../components/KioskTurnOn";
-import { OwnerContact } from "../components/OwnerContact";
 import { StorePicker } from "../components/StorePicker";
 import { fetchPins, fetchStaff } from "../api-client";
 import { usePageTip } from "../hooks/use-first-tip";
@@ -120,20 +120,7 @@ export function KiosksPage() {
         </section>
       )}
 
-      {ready && !store && (
-        <section className="readCard">
-          <h2 className="cardTitle">No stores yet</h2>
-          <p>
-            {isOwner ? (
-              <>
-                Add a store first. <Link to="/stores">Go to stores</Link>
-              </>
-            ) : (
-              <OwnerContact ownerEmail={profile?.ownerEmail} task="to add you to a store" />
-            )}
-          </p>
-        </section>
-      )}
+      {ready && !store && <NoStoresYet isOwner={isOwner} ownerEmail={profile?.ownerEmail} why="A kiosk is the clock in tablet for one store." />}
 
       {ready && store && (
         <>

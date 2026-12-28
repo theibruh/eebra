@@ -23,6 +23,8 @@ export function inviteNotice(outcome: StaffInviteOutcome, row: StaffView): strin
 }
 
 interface StaffSignInCellProps {
+  // In the desktop table: only what is still to do. Removing access is on the person's own page.
+  brief?: boolean;
   storeId: string;
   row: StaffView;
   onInvite: (row: StaffView) => void;
@@ -32,7 +34,7 @@ interface StaffSignInCellProps {
 }
 
 // Status pill plus Invite, Resend invite or Remove access. Removing asks first, inside the cell.
-export function StaffSignInCell({ storeId, row, onInvite, onResent, onRemoved, onProblem }: StaffSignInCellProps) {
+export function StaffSignInCell({ brief = false, storeId, row, onInvite, onResent, onRemoved, onProblem }: StaffSignInCellProps) {
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const { status, email } = row.access;
@@ -73,6 +75,19 @@ export function StaffSignInCell({ storeId, row, onInvite, onResent, onRemoved, o
         <button type="button" className="linkButton staffSignInAction" onClick={() => onInvite(row)}>
           Invite to Eebra
         </button>
+      </div>
+    );
+  }
+
+  if (brief) {
+    return (
+      <div className="staffSignInCell">
+        <span className={`statusPill statusPill-${status}`}>{STATUS_LABELS[status]}</span>
+        {status === "invited" && (
+          <button type="button" className="linkButton staffSignInAction" disabled={busy} onClick={() => void resend()}>
+            {busy ? "Sending" : "Resend invite"}
+          </button>
+        )}
       </div>
     );
   }

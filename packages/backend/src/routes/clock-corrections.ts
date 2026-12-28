@@ -8,7 +8,6 @@ import {
   CORRECTION_CEILING,
   TYPED_TIME_KEYS,
   answerNumber,
-  clockTimesWords,
   inForce,
   mealBreakExtraFrom,
   planMealBreakAdded,
@@ -20,7 +19,7 @@ import {
   startsNearDay,
   type ClockTimes,
 } from "@eebra/core/clock-corrections";
-import { readTimeKey } from "@eebra/core/clock-inbox";
+import { clockTimesWords, readTimeKey } from "@eebra/core/clock-inbox";
 import { earlyStartMinutes, isStaleOpen, kioskSettingsOf, lateFinishMinutes, matchRosteredShift } from "@eebra/core/clock-times";
 import { localMomentIn, storeTimeZone } from "@eebra/core/kiosk";
 import { isClockTime } from "@eebra/core/shift-math";

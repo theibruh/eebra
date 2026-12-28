@@ -1,6 +1,10 @@
+import { sameArea } from "@eebra/core/job-areas";
+import { breaksInWords } from "@eebra/core/shift-breaks";
 import { useRef, useState } from "react";
 import { formatClockTime } from "@eebra/core/shift-math";
 import {
+  isAreaMove,
+  isNoteOnly,
   canLockWeek,
   changesNeedingNotice,
   publishHistorySummary,
@@ -23,6 +27,7 @@ import {
   type RosterWeekStatusView,
   type RosterWeekView,
 } from "../api-client";
+import { stampLabel } from "../dates";
 import "./roster-status-bar.css";
 
 interface RosterStatusBarProps {
@@ -83,18 +88,20 @@ function formatShortDay(calendarDate: string): string {
   );
 }
 
-// "18 Dec, 3:04 pm" in this device's time zone
-function formatMoment(stamp: string): string {
-  return new Intl.DateTimeFormat("en-AU", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }).format(
-    new Date(stamp),
-  );
-}
-
 function times(shift: PublishedShift): string {
   return `${formatClockTime(shift.startTime)} to ${formatClockTime(shift.endTime)}`;
 }
 
+// The note is named too when it changed along with the shift
 function describeChange(change: PublishedChange, staffNames: Map<string, string>): string {
+  const { before, after } = change;
+  const areaMoved = after && !sameArea(before ?? {}, after) && !(before && isAreaMove(before, after));
+  const words = `${describeShiftChange(change, staffNames)}${areaMoved ? `, ${after.area?.name ?? "no area"}` : ""}`;
+  if (!after || (before && isNoteOnly(before, after)) || (before?.staffNote ?? null) === (after.staffNote ?? null)) return words;
+  return `${words}, ${after.staffNote ? `note "${after.staffNote}"` : "note taken off"}`;
+}
+
+function describeShiftChange(change: PublishedChange, staffNames: Map<string, string>): string {
   const name = staffNames.get(change.staffId) ?? "Removed staff member";
   const day = formatShortDay(change.date);
   if (change.kind === "added") return `${name}: new shift ${day}, ${times(change.after!)}`;
@@ -105,6 +112,9 @@ function describeChange(change: PublishedChange, staffNames: Map<string, string>
   if (sameTimes && before.unpaidBreakMinutes !== after.unpaidBreakMinutes) {
     return `${name}: ${day} break now ${after.unpaidBreakMinutes} minutes (was ${before.unpaidBreakMinutes})`;
   }
+  if (isAreaMove(before, after)) return `${name}: ${day} now ${after.area ? `in ${after.area.name}` : "in no area"} (was ${before.area?.name ?? "no area"})`;
+  if (isNoteOnly(before, after)) return `${name}: ${day} ${after.staffNote ? `note now "${after.staffNote}"` : "note taken off"}`;
+  if (sameTimes && before.templateName === after.templateName) return `${name}: ${day} breaks now ${breaksInWords(after)} (was ${breaksInWords(before)})`;
   if (sameTimes) return `${name}: ${day} now ${after.templateName} (was ${before.templateName})`;
   return `${name}: ${day} now ${times(after)} (was ${times(before)})`;
 }
@@ -136,7 +146,7 @@ function ChangeList({
             {agreedAt && (
               <span className="rosterHistoryAgreed">
                 {" "}
-                Agreed by {staffNames.get(change.staffId) ?? "them"} on {formatMoment(agreedAt)}
+                Agreed by {staffNames.get(change.staffId) ?? "them"} on {stampLabel(agreedAt)}
               </span>
             )}
           </li>
@@ -193,7 +203,7 @@ function PublishHistory({
       {entries !== null && entries.length > 0 && (
         <ul className="rosterHistoryList">
           {entries.map((entry) => {
-            const heading = `${formatMoment(entry.at)} by ${entry.byEmail}: ${publishHistorySummary(entry)}`;
+            const heading = `${stampLabel(entry.at)} by ${entry.byEmail}: ${publishHistorySummary(entry)}`;
             if (entry.changes.length === 0) {
               return (
                 <li key={entry.at}>
@@ -237,7 +247,7 @@ function PublishHistory({
 
       {oldest && !history.nextBefore && !oldest.firstPublish && (
         <p className="rosterStatusQuiet">
-          Publishes before {formatMoment(oldest.at)} weren't recorded. They happened before Eebra kept a history.
+          Publishes before {stampLabel(oldest.at)} weren't recorded. They happened before Eebra kept a history.
         </p>
       )}
 
@@ -412,20 +422,20 @@ export function RosterStatusBar({
     tone = "rosterStatusPublished";
     if (pending.length > 0) {
       tone = "rosterStatusPending";
-      line = `${plural(pending.length, "unpublished change", "unpublished changes")}. Staff still see the version published ${formatMoment(published.at)}.`;
+      line = `${plural(pending.length, "unpublished change", "unpublished changes")}. Staff still see the version published ${stampLabel(published.at)}.`;
       action = { label: "Publish changes", run: () => void openPublishCheck() };
     } else if (canLockWeek(weekStart, today)) {
-      line = `Published ${formatMoment(published.at)} by ${published.byEmail}.`;
+      line = `Published ${stampLabel(published.at)} by ${published.byEmail}.`;
       action = { label: "Lock week", run: () => setConfirmLock(true) };
     } else {
       // Locking is for a finished week, so sick calls and replacements can still be recorded while it runs
-      line = `Published ${formatMoment(published.at)} by ${published.byEmail}. You can lock this week once it ends on ${formatShortDay(weekLastDay(weekStart))}.`;
+      line = `Published ${stampLabel(published.at)} by ${published.byEmail}. You can lock this week once it ends on ${formatShortDay(weekLastDay(weekStart))}.`;
       action = null;
     }
   } else if (status === "locked") {
     pill = "Locked";
     tone = "rosterStatusLocked";
-    line = `Locked${lifecycle.lockedAt ? ` ${formatMoment(lifecycle.lockedAt)}` : ""}${
+    line = `Locked${lifecycle.lockedAt ? ` ${stampLabel(lifecycle.lockedAt)}` : ""}${
       lifecycle.lockedByEmail ? ` by ${lifecycle.lockedByEmail}` : ""
     }. Nothing in this week can change${canUnlock ? " until you unlock it" : ". Ask the owner to unlock it"}.`;
     action = canUnlock ? { label: "Unlock week", run: () => void runLockChange("unlock") } : null;
@@ -504,8 +514,8 @@ export function RosterStatusBar({
 
           {check.noNoticeNeeded.length > 0 && (
             <p className="rosterStatusQuiet">
-              Not listed: {check.noNoticeNeeded.join(", ")}. Under this store's award their shifts can change without
-              notice.
+              No notice needed for {check.noNoticeNeeded.join(", ")}. Under this store's award their shifts can change
+              without it.
             </p>
           )}
 

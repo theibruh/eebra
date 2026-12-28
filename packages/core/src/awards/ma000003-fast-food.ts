@@ -272,6 +272,7 @@ export const FAST_FOOD_AWARD: AwardData = {
           { kind: "pastDailyHours", dailyHours: 11, longDayHours: null, longDaysPerWeek: null },
           { kind: "beforeRosteredStart" },
           { kind: "afterRosteredFinish" },
+          { kind: "workedThroughBreak" },
           { kind: "outsideOrdinaryHours" },
         ],
       },

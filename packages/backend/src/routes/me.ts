@@ -7,6 +7,7 @@ import { isTipId } from "@eebra/core/first-time-help";
 import { isRemovedStore } from "@eebra/core/store-removal";
 import { readLiveStore } from "../live-stores";
 import { ID_PATTERN, readBody } from "../route-helpers";
+import { xeroSettings } from "../xero/settings";
 
 const meDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 const meTableName = process.env.EEBRA_TABLE_NAME!;
@@ -155,6 +156,8 @@ meRouter.get("/", async (req, res) => {
     // Settings page: whether tips show at all, and the store pages open on. A store since taken away is ignored by the pages.
     showTips: authContext.showTips,
     homeStoreId: authContext.homeStoreId,
+    // Whether this Eebra has its Xero keys, so nothing about Xero shows until it does
+    xero: authContext.role !== "staff" && xeroSettings() !== null,
   });
 });
 

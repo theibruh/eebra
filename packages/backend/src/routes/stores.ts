@@ -6,6 +6,7 @@ import {
   QueryCommand,
 } from "@aws-sdk/lib-dynamodb";
 import { ulid } from "ulid";
+import { unknownKey } from "../route-helpers";
 import { listLiveStores, readStoreEvenRemoved } from "../live-stores";
 import { activityOf } from "@eebra/core/activity";
 import { activityPut, saveTogether } from "../activity-log";
@@ -20,10 +21,14 @@ import {
   storeWageSettingsOf,
   type StoreWageSettingsPatch,
 } from "@eebra/core/store-wage-settings";
+import { readWageTarget, type WageTarget } from "@eebra/core/wage-target";
 import { mergeStorePolicies, readStorePoliciesPatch, storePoliciesOf, type SavedStorePolicies } from "@eebra/core/store-policies";
 import { kioskSettingsOf, mergeKioskSettings, readKioskSettingsPatch, type SavedKioskSettings } from "@eebra/core/clock-times";
+import { STORE_AREAS_CEILING, readStoreAreas, type JobArea } from "@eebra/core/job-areas";
 import { storeTimeZone } from "@eebra/core/kiosk";
-import { SUPPORT_EMAIL } from "@eebra/core/constants";
+import { STORE_CEILING, SUPPORT_EMAIL } from "@eebra/core/constants";
+import { readOffersFrom, storeNow } from "../shift-offer-store";
+import { holdsAtLeast } from "../query-pages";
 
 const storeDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 const storeTableName = process.env.EEBRA_TABLE_NAME!;
@@ -51,13 +56,18 @@ interface ParsedStoreFields {
   wage: StoreWageSettingsPatch;
   // Only the notice settings sent; merged into the saved ones
   policies?: SavedStorePolicies;
+  // Null takes it off
+  wageTarget?: WageTarget | null;
   // Only the kiosk settings sent; merged into the saved ones
   kioskSettings?: SavedKioskSettings;
+  // The whole list, new ones with their id already
+  areas?: JobArea[];
 }
 
 type ParseOutcome =
   | { ok: true; fields: ParsedStoreFields }
-  | { ok: false; message: string };
+  // changed: someone else saved something newer than this was read from, a 409
+  | { ok: false; message: string; changed?: true };
 
 export function toStoreView(record: StoreRecord) {
   return {
@@ -68,7 +78,9 @@ export function toStoreView(record: StoreRecord) {
     openingHours: record.openingHours ?? null,
     ...storeWageSettingsOf(record),
     policies: storePoliciesOf(record),
+    wageTarget: record.wageTarget ?? null,
     kioskSettings: kioskSettingsOf(record),
+    areas: record.areas ?? [],
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,
   };
@@ -159,11 +171,18 @@ function readOpeningHours(rawHours: unknown): HoursOutcome {
   return { ok: true, hours };
 }
 
-function readStoreFields(rawBody: unknown): ParseOutcome {
+const STORE_FIELDS = [
+  "name", "address", "weekStartDay", "openingHours", "policies", "kioskSettings", "areas", "areaIdsSeen", "wageTarget",
+  "awardCode", "jurisdiction", "holidayRegion", "spanException", "inBrokenHill", "hospitalityBusiness",
+];
+
+function readStoreFields(rawBody: unknown, saved: Pick<StoreRecord, "areas"> | null): ParseOutcome {
   if (typeof rawBody !== "object" || rawBody === null) {
     return { ok: false, message: "Request body must be a JSON object" };
   }
   const body = rawBody as Record<string, unknown>;
+  const extra = unknownKey(body, STORE_FIELDS);
+  if (extra !== null) return { ok: false, message: `Unknown field: ${extra}` };
   const wageReading = readStoreWageSettingsPatch(body);
   if (!wageReading.ok) {
     return wageReading;
@@ -227,12 +246,38 @@ function readStoreFields(rawBody: unknown): ParseOutcome {
     fields.policies = policiesReading.patch;
   }
 
+  if ("wageTarget" in body) {
+    const targetReading = readWageTarget(body.wageTarget);
+    if (!targetReading.ok) return targetReading;
+    fields.wageTarget = targetReading.target;
+  }
+
   if ("kioskSettings" in body) {
     const kioskReading = readKioskSettingsPatch(body.kioskSettings);
     if (!kioskReading.ok) {
       return kioskReading;
     }
     fields.kioskSettings = kioskReading.patch;
+  }
+
+  // The areas on the list the person was looking at. Someone else's newer area would vanish from an older list otherwise,
+  // and everyone's link to it with it.
+  if (("areas" in body && saved) || "areaIdsSeen" in body) {
+    const seen = body.areaIdsSeen;
+    if (!saved || !("areas" in body) || !Array.isArray(seen) || seen.length > STORE_AREAS_CEILING || seen.some((id) => typeof id !== "string")) {
+      return { ok: false, message: "Send areaIdsSeen, the ids of the areas as they were loaded, with areas" };
+    }
+    if (seen.length !== (saved.areas ?? []).length || !(saved.areas ?? []).every((area) => seen.includes(area.areaId))) {
+      return { ok: false, changed: true, message: "Someone changed this store's areas a moment ago. Reload the page and try again" };
+    }
+  }
+
+  if ("areas" in body) {
+    const areasReading = readStoreAreas(body.areas, saved?.areas ?? [], ulid);
+    if (!areasReading.ok) {
+      return areasReading;
+    }
+    fields.areas = areasReading.areas;
   }
 
   return { ok: true, fields };
@@ -262,7 +307,7 @@ storesRouter.get("/", async (req, res) => {
 });
 
 storesRouter.post("/", ownersOnly, async (req, res) => {
-  const outcome = readStoreFields(req.body);
+  const outcome = readStoreFields(req.body, null);
   if (!outcome.ok) {
     res.status(400).json({ error: outcome.message });
     return;
@@ -279,6 +324,10 @@ storesRouter.post("/", ownersOnly, async (req, res) => {
   }
 
   const orgId = req.auth!.orgId;
+  if (await holdsAtLeast(storeDocClient, storeTableName, `ORG#${orgId}`, "STORE#", STORE_CEILING)) {
+    res.status(409).json({ error: `A business can have up to ${STORE_CEILING} stores. To add more, contact Eebra support at ${SUPPORT_EMAIL}` });
+    return;
+  }
   const storeId = ulid();
   const stamp = new Date().toISOString();
   const freshRecord: StoreRecord = {
@@ -300,8 +349,15 @@ storesRouter.post("/", ownersOnly, async (req, res) => {
   if (outcome.fields.policies) {
     freshRecord.policies = mergeStorePolicies({}, outcome.fields.policies);
   }
+  if (outcome.fields.wageTarget) {
+    freshRecord.wageTarget = outcome.fields.wageTarget;
+  }
   if (outcome.fields.kioskSettings) {
     freshRecord.kioskSettings = mergeKioskSettings({}, outcome.fields.kioskSettings);
+  }
+
+  if (outcome.fields.areas && outcome.fields.areas.length > 0) {
+    freshRecord.areas = outcome.fields.areas;
   }
 
   await saveTogether([
@@ -317,12 +373,12 @@ storesRouter.patch("/:storeId", ownersOnly, requireStoreAccess, async (req, res)
   const current = readGatedStore(res);
   const storeId = current.storeId;
 
-  const outcome = readStoreFields(req.body);
+  const outcome = readStoreFields(req.body, current);
   if (!outcome.ok) {
-    res.status(400).json({ error: outcome.message });
+    res.status(outcome.changed ? 409 : 400).json({ error: outcome.message });
     return;
   }
-  const { name, address, weekStartDay, openingHours, wage, policies, kioskSettings } = outcome.fields;
+  const { name, address, weekStartDay, openingHours, wage, policies, kioskSettings, areas, wageTarget } = outcome.fields;
   const wageSent = hasWageSettings(wage);
   if (
     name === undefined &&
@@ -331,6 +387,8 @@ storesRouter.patch("/:storeId", ownersOnly, requireStoreAccess, async (req, res)
     openingHours === undefined &&
     policies === undefined &&
     kioskSettings === undefined &&
+    areas === undefined &&
+    wageTarget === undefined &&
     !wageSent
   ) {
     res.status(400).json({ error: "Nothing to update" });
@@ -340,8 +398,12 @@ storesRouter.patch("/:storeId", ownersOnly, requireStoreAccess, async (req, res)
   const storeKey = { PK: `ORG#${req.auth!.orgId}`, SK: `STORE#${storeId}` };
 
   // Saved rosters are keyed by their week start date, so the week start day is fixed once any exist.
-  // The edit form always sends the field, so only a real change is refused.
-  if (weekStartDay !== undefined) {
+  // A shift left open belongs to a week too. The edit form always sends the field, so only a real change is refused.
+  if (weekStartDay !== undefined && weekStartDay !== (current.weekStartDay ?? DEFAULT_WEEK_START_DAY)) {
+    if ((await readOffersFrom(storeId, storeNow(current).date)).some((offer) => offer.status === "open")) {
+      res.status(409).json({ error: "This store has open shifts waiting for someone. Close them before changing its week start day" });
+      return;
+    }
     const rosterProbe = await storeDocClient.send(
       new QueryCommand({
         TableName: storeTableName,
@@ -351,11 +413,8 @@ storesRouter.patch("/:storeId", ownersOnly, requireStoreAccess, async (req, res)
       }),
     );
     if ((rosterProbe.Items?.length ?? 0) > 0) {
-      const currentDay = current.weekStartDay ?? DEFAULT_WEEK_START_DAY;
-      if (weekStartDay !== currentDay) {
-        res.status(409).json({ error: "This store already has rosters, so its week start day can't change" });
-        return;
-      }
+      res.status(409).json({ error: "This store already has rosters, so its week start day can't change" });
+      return;
     }
   }
 
@@ -434,6 +493,15 @@ storesRouter.patch("/:storeId", ownersOnly, requireStoreAccess, async (req, res)
     lockedOnVersion = true;
   }
 
+  // The list was read against the saved one, so an area added meanwhile must not be lost
+  if (areas !== undefined) {
+    setClauses.push("areas = :storeAreas");
+    sent.areas = areas;
+    valueMap[":storeAreas"] = areas;
+    valueMap[":readVersion"] = current.updatedAt;
+    lockedOnVersion = true;
+  }
+
   // "name" is a DynamoDB reserved word, so it needs an alias
   if (name !== undefined) {
     setClauses.push("#storeName = :storeName");
@@ -456,6 +524,14 @@ storesRouter.patch("/:storeId", ownersOnly, requireStoreAccess, async (req, res)
     setClauses.push("openingHours = :storeHours");
     valueMap[":storeHours"] = openingHours;
   }
+  if (wageTarget !== undefined) {
+    sent.wageTarget = wageTarget;
+    if (wageTarget === null) removeClauses.push("wageTarget");
+    else {
+      setClauses.push("wageTarget = :wageTarget");
+      valueMap[":wageTarget"] = wageTarget;
+    }
+  }
   const removePart = removeClauses.length > 0 ? ` REMOVE ${removeClauses.join(", ")}` : "";
 
   const event = activityOf.storeEdited(
@@ -466,6 +542,8 @@ storesRouter.patch("/:storeId", ownersOnly, requireStoreAccess, async (req, res)
       openingHours: current.openingHours ?? null,
       policies: storePoliciesOf(current),
       kioskSettings: kioskSettingsOf(current),
+      areas: current.areas ?? [],
+      wageTarget: current.wageTarget ?? null,
     },
     sent,
   );

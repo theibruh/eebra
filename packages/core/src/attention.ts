@@ -1,13 +1,19 @@
 // Turns one store's hours, staff and shifts into the Dashboard's "Needs attention" list.
 // Pure, so it runs in the browser with the browser's own date and is easy to test. Nothing here is stored.
 import type { EmploymentType, OpeningHours, RosterStatus, WeekdayKey } from "./types.ts";
+import { FULL_TIME_WEEK_MINUTES } from "./constants.ts";
 import { measureShift } from "./shift-math.ts";
-import { addDays, isWithinWeek, isoWeekday, weekDates, weekStartFor } from "./roster-week.ts";
+import { addDays, ageOn, isWithinWeek, isoWeekday, weekDates, weekStartFor } from "./roster-week.ts";
 import { checkDayCover, type CoverGap } from "./cover-check.ts";
+import { groupSameGaps, type DayGaps } from "./cover-words.ts";
 import type { AwardCode } from "./awards/award-types.ts";
 import { partTimeAgreedHoursMatter } from "./store-wage-settings.ts";
 import { availabilityConflicts, type AvailabilityPattern } from "./staff-availability.ts";
 import { timeOffConflicts, type TimeOffItem } from "./staff-requests.ts";
+import { certificateState, type Certificate } from "./certificates.ts";
+import type { OnNow } from "./on-now.ts";
+import type { PayChange } from "./pay-changes.ts";
+import type { PlannedBreak } from "./shift-breaks.ts";
 import { checkRosterRules, type RosterRuleKind, type RosterRuleSeverity } from "./roster-rules.ts";
 
 export interface AttentionStaff {
@@ -25,6 +31,8 @@ export interface AttentionStaff {
   hasStandingShifts?: boolean;
   // Retail shiftworkers have paid meal breaks. Missing reads as false.
   isShiftworker?: boolean;
+  // The paid minutes of their standing shifts in a week. Missing means not known.
+  standingMinutes?: number;
 }
 
 export interface AttentionShift {
@@ -33,6 +41,7 @@ export interface AttentionShift {
   startTime: string;
   endTime: string;
   unpaidBreakMinutes: number;
+  breaks?: PlannedBreak[] | null;
   // The person didn't work it (sick, caring, no show). Missing reads as worked.
   absent?: boolean;
 }
@@ -65,10 +74,23 @@ export interface AttentionStoreInput {
   // Kiosk clock times waiting for a manager's decision (early starts, late finishes, clock ins with no shift,
   // missing clock outs). Missing means not known (older answers) and the line is skipped.
   pendingClockDecisions?: number;
+  // Open or offered shifts someone has asked for, waiting for a manager to choose
+  pendingShiftAsks?: number;
   // True when a clock in tablet is switched on here. Missing means not known (older answers).
   hasKiosk?: boolean;
+  // Base rates that move by themselves about now, worked out on the server. Missing means not known (older answers).
+  payChanges?: PayChange[];
+  // Certificates that ran out or are about to. Missing means not known (older answers).
+  certificates?: AttentionCertificate[];
+  // Who is clocked in and who is late. Only for a store with a clock in tablet.
+  onNow?: OnNow | null;
   // For the owner's Get started checklist. Only sent to an owner who has not finished or hidden it.
   setup?: AttentionStoreSetup;
+}
+
+export interface AttentionCertificate extends Certificate {
+  staffId: string;
+  fullName: string;
 }
 
 export interface AttentionStoreSetup {
@@ -91,8 +113,9 @@ export interface AttentionWeekStatus {
 }
 
 export type AttentionItem =
-  // One per open day with a problem. level is "none" when anyone is missing at some point, else "short".
-  | { kind: "cover"; date: string; weekStart: string; level: "none" | "short"; minStaff: number; gaps: CoverGap[] }
+  // One per problem, with every open day of the week that has exactly the same gaps, in date order.
+  // level is "none" when nobody is on at some point, else "short".
+  | { kind: "cover"; dates: string[]; weekStart: string; level: "none" | "short"; minStaff: number; gaps: CoverGap[] }
   | {
       kind: "overHours";
       weekStart: string;
@@ -102,6 +125,8 @@ export type AttentionItem =
       maxWeeklyHours: number;
     }
   | { kind: "noOpeningHours" }
+  // Nobody works here yet. Said once, instead of "Nobody on" for every open day.
+  | { kind: "noStaff" }
   // The store has no award or state, so no wages can be worked out
   | { kind: "noAward" }
   // Staff with no classification level under the store's award, sorted by name
@@ -132,12 +157,19 @@ export type AttentionItem =
   | { kind: "pendingAvailability"; count: number; shortNoticeCount: number }
   // Kiosk clock times waiting for an owner or manager to decide how they're paid
   | { kind: "pendingClockDecisions"; count: number }
+  | { kind: "pendingShiftAsks"; count: number }
   // The week's roster is still a draft, so staff can't see it
   | { kind: "notPublished"; weekStart: string }
   // The week is published but has changes staff can't see yet
   | { kind: "unpublishedChanges"; weekStart: string; count: number }
   // Shifts from today on whose staff member no longer exists. The roster grid hides them.
-  | { kind: "removedStaffShifts"; weekStart: string; count: number };
+  | { kind: "removedStaffShifts"; weekStart: string; count: number }
+  // A birthday, six months in the job or an apprenticeship stage moves someone's base rate
+  | { kind: "payChange"; change: PayChange; past: boolean }
+  // An RSA, a first aid certificate and so on that ran out or is about to
+  | { kind: "certificate"; staffId: string; fullName: string; name: string; expiresOn: string; ranOut: boolean }
+  // Part timers whose standing shifts add up to a full time week, sorted by name
+  | { kind: "partTimeFullWeek"; fullNames: string[] };
 
 export interface StoreAttention {
   storeId: string;
@@ -149,6 +181,10 @@ export interface StoreAttention {
   setup: AttentionItem[];
   // Things waiting for the person to answer, such as time off requests
   requests: AttentionItem[];
+  certificates: AttentionItem[];
+  onNow: OnNow | null;
+  // Changes to what people are paid, to pass on to payroll. Not in the total: nothing in Eebra makes them go away
+  pay: AttentionItem[];
   total: number;
 }
 
@@ -176,7 +212,8 @@ function weekItems(
   }
 
   // Days already past can't be fixed, so they are skipped
-  if (store.openingHours) {
+  if (store.openingHours && store.staff.length > 0) {
+    const problemDays: DayGaps[] = [];
     for (const date of weekDates(weekStart)) {
       if (date < today) continue;
       const hours = store.openingHours[String(isoWeekday(date)) as WeekdayKey];
@@ -187,15 +224,12 @@ function weekItems(
         workedShifts.filter((shift) => shift.date === previousDate),
       );
       if (cover.status === "uncovered" || cover.status === "short") {
-        items.push({
-          kind: "cover",
-          date,
-          weekStart,
-          level: cover.status === "uncovered" ? "none" : "short",
-          minStaff: cover.minStaff,
-          gaps: cover.gaps,
-        });
+        problemDays.push({ date, minStaff: cover.minStaff, gaps: cover.gaps });
       }
+    }
+    for (const { dates, minStaff, gaps } of groupSameGaps(problemDays)) {
+      const level = gaps.some((gap) => gap.level === "none") ? "none" : "short";
+      items.push({ kind: "cover", dates, weekStart, level, minStaff, gaps });
     }
   }
 
@@ -241,6 +275,8 @@ function weekItems(
     });
     for (const warning of warnings) {
       if (warning.date !== null && warning.date < today) continue;
+      // Missing rest breaks are often on every shift at once, so they stay on the Roster page where they are fixed
+      if (warning.kind === "restBreak") continue;
       items.push({
         kind: "rosterRule",
         weekStart,
@@ -275,12 +311,6 @@ function weekItems(
   return items;
 }
 
-// Whole years old on a date. Both are YYYY-MM-DD, so the month and day compare as text.
-function ageOn(dateOfBirth: string, onDate: string): number {
-  const years = Number(onDate.slice(0, 4)) - Number(dateOfBirth.slice(0, 4));
-  return onDate.slice(5) < dateOfBirth.slice(5) ? years - 1 : years;
-}
-
 // Stores ready for a clock in tablet but without one: they have staff, and no kiosk is switched on.
 // The Dashboard offers to set one up. It is an offer, not a problem, so it never adds to a store's count.
 export function storesWithoutKiosk(stores: readonly AttentionStoreInput[]): { storeId: string; name: string }[] {
@@ -299,6 +329,7 @@ export function collectAttention(store: AttentionStoreInput, today: string): Sto
   const workedShifts = knownShifts.filter((shift) => shift.absent !== true);
 
   const setup: AttentionItem[] = [];
+  if (store.staff.length === 0) setup.push({ kind: "noStaff" });
   if (!store.openingHours) setup.push({ kind: "noOpeningHours" });
   const untyped = store.staff
     .filter((member) => member.employmentType === null)
@@ -323,12 +354,23 @@ export function collectAttention(store: AttentionStoreInput, today: string): Sto
   const agreedShiftsMatter = store.awardCode === undefined || store.awardCode === null || partTimeAgreedHoursMatter(store.awardCode);
   const unagreed = namesWhere((member) => member.employmentType === "partTime" && member.hasStandingShifts === false);
   if (unagreed.length > 0) setup.push({ kind: agreedShiftsMatter ? "noAgreedShifts" : "noGuaranteedHours", fullNames: unagreed });
+  const fullWeek = namesWhere((member) => member.employmentType === "partTime" && (member.standingMinutes ?? 0) >= FULL_TIME_WEEK_MINUTES);
+  if (fullWeek.length > 0) setup.push({ kind: "partTimeFullWeek", fullNames: fullWeek });
   for (const weekStart of [thisWeekStart, nextWeekStart]) {
     const count = store.shifts.filter(
       (shift) => !staffIds.has(shift.staffId) && shift.date >= today && isWithinWeek(shift.date, weekStart),
     ).length;
     if (count > 0) setup.push({ kind: "removedStaffShifts", weekStart, count });
   }
+
+  const pay: AttentionItem[] = (store.payChanges ?? []).map((change) => ({ kind: "payChange", change, past: change.date <= today }));
+
+  const certificates = (store.certificates ?? [])
+    .flatMap(({ staffId, fullName, name, expiresOn }) => {
+      const state = certificateState({ name, expiresOn }, today);
+      return expiresOn === null || state === "fine" ? [] : [{ kind: "certificate" as const, staffId, fullName, name, expiresOn, ranOut: state === "ranOut" }];
+    })
+    .sort((left, right) => left.expiresOn.localeCompare(right.expiresOn) || left.fullName.localeCompare(right.fullName));
 
   const requests: AttentionItem[] = [];
   if (store.pendingRequests && store.pendingRequests.count > 0) {
@@ -339,6 +381,9 @@ export function collectAttention(store: AttentionStoreInput, today: string): Sto
     requests.push({ kind: "pendingAvailability", count: store.pendingAvailability.count, shortNoticeCount: store.pendingAvailability.shortNoticeCount });
   }
 
+  if (store.pendingShiftAsks !== undefined && store.pendingShiftAsks > 0) {
+    requests.push({ kind: "pendingShiftAsks", count: store.pendingShiftAsks });
+  }
   if (store.pendingClockDecisions !== undefined && store.pendingClockDecisions > 0) {
     requests.push({ kind: "pendingClockDecisions", count: store.pendingClockDecisions });
   }
@@ -354,6 +399,55 @@ export function collectAttention(store: AttentionStoreInput, today: string): Sto
     nextWeek,
     setup,
     requests,
-    total: thisWeek.length + nextWeek.length + setup.length + requests.length,
+    certificates,
+    onNow: store.onNow ?? null,
+    pay,
+    // Someone who should be there now counts too, so the store never reads as all clear above their name
+    total: thisWeek.length + nextWeek.length + setup.length + requests.length + certificates.length + (store.onNow?.late.filter((person) => !person.finished).length ?? 0),
   };
 }
+
+// ---------------------------------------------------------------- the same thing over and over
+
+type RuleItem = Extract<AttentionItem, { kind: "rosterRule" }>;
+export type AttentionGrouping = { together: false; item: AttentionItem } | { together: true; rule: RosterRuleKind; mustFix: boolean; items: RuleItem[] };
+
+// From this many of one kind they become a single line that opens
+const TOGETHER_FROM = 3;
+
+// Ten people without a meal break shouldn't push the day with nobody on off the screen. Everything keeps its place, and a
+// group stands where the first of its kind was.
+export function groupAttention(items: readonly AttentionItem[]): AttentionGrouping[] {
+  const byRule = new Map<string, RuleItem[]>();
+  for (const item of items) {
+    if (item.kind === "rosterRule") byRule.set(item.rule, [...(byRule.get(item.rule) ?? []), item]);
+  }
+  return items.flatMap((item): AttentionGrouping[] => {
+    const same = item.kind === "rosterRule" ? byRule.get(item.rule)! : [];
+    if (item.kind !== "rosterRule" || same.length < TOGETHER_FROM) return [{ together: false, item }];
+    return same[0] === item ? [{ together: true, rule: item.rule, mustFix: same.some((one) => one.severity === "mustFix"), items: same }] : [];
+  });
+}
+
+const RULE_GROUP_WORDS: Record<RosterRuleKind, string> = {
+  mealBreak: "Meal breaks missing or too short",
+  mealBreakTime: "Meal breaks planned at the wrong time",
+  restBreak: "Rest breaks missing",
+  breakCover: "Breaks that leave nobody on",
+  juniorLongShift: "Shifts too long for someone under 18",
+  restBetweenShifts: "Not enough rest between shifts",
+  partTimeTwoDaysOff: "Part timers without 2 days off",
+  consecutiveDaysOff: "People without 2 days off in a row",
+  moreThanFiveDays: "People working more than 5 days",
+  tooManyDaysInARow: "Too many days in a row",
+  sundayWorkerWeekendOff: "Sunday workers due a weekend off",
+  eightDaysOffInFourWeeks: "Fewer than 8 days off in 4 weeks",
+  breakAfterLongDays: "Less than 48 hours off after several long days",
+  tooManyLongDays: "Too many days over 10 hours",
+  fullTimeDaysOff: "Full timers short of days off",
+  fullTimeDaysInARow: "Full timers with too many days in a row",
+  timeOff: "Shifts on a day someone asked to have off",
+  outsideAvailability: "Shifts outside someone's availability",
+};
+
+export const ruleGroupWords = (rule: RosterRuleKind): string => RULE_GROUP_WORDS[rule];

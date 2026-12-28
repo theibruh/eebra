@@ -1,8 +1,9 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
+import { asksNothing } from "@eebra/core/clock-inbox";
 import { Wordmark } from "./Wordmark";
 import { useSession } from "../session-keeper";
-import { fetchInbox, lastInboxCount, onInboxChange, rememberInboxCount, type InboxPayload, type WhoAmIPayload } from "../api-client";
+import { fetchInbox, fetchMyNotices, lastInboxCount, lastNoticeCount, onInboxChange, onNoticesSeen, rememberInboxCount, type InboxPayload, type WhoAmIPayload } from "../api-client";
 
 interface AppFrameProps {
   activeLabel: string;
@@ -15,7 +16,7 @@ interface AppFrameProps {
   children: ReactNode;
 }
 
-type GlyphName = "menu" | "dashboard" | "calendar" | "clock" | "bell";
+type GlyphName = "menu" | "dashboard" | "calendar" | "clock" | "bell" | "person" | "dayOff" | "dayTicked";
 
 interface NavEntry {
   label: string;
@@ -35,17 +36,21 @@ const DASHBOARD_ENTRY: NavEntry = { label: "Dashboard", to: "/", glyph: "dashboa
 const ROSTER_ENTRY: NavEntry = { label: "Roster", to: "/roster", glyph: "calendar" };
 const SHIFTS_ENTRY: NavEntry = { label: "Shifts", to: "/shifts", glyph: "clock", hint: "The start and finish times you pick from on the roster" };
 // Their own shifts, for staff and for owners or managers who also work shifts
-const MY_SHIFTS_ENTRY: NavEntry = { label: "My shifts", to: "/my", glyph: "calendar" };
+const MY_SHIFTS_ENTRY: NavEntry = { label: "My shifts", to: "/my", glyph: "person" };
 // Asking for days off. Staff have it in their nav; owners and managers reach it from My shifts.
-const TIME_OFF_ENTRY: NavEntry = { label: "Time off", to: "/my/requests", glyph: "clock" };
+const TIME_OFF_ENTRY: NavEntry = { label: "Time off", to: "/my/requests", glyph: "dayOff" };
 // The weekly hours someone can work. Same reach as Time off.
-const AVAILABILITY_ENTRY: NavEntry = { label: "Availability", to: "/my/availability", glyph: "menu" };
+const AVAILABILITY_ENTRY: NavEntry = { label: "Availability", to: "/my/availability", glyph: "dayTicked" };
 const STAFF_ENTRIES = [MY_SHIFTS_ENTRY, TIME_OFF_ENTRY, AVAILABILITY_ENTRY];
+
+// The page behind the staff bell. The bell is its only way in, so it is in no menu.
+const NOTICES_LABEL = "Notifications";
 
 const TEAM_GROUP: NavGroup = {
   label: "Team",
   entries: [
     { label: "Staff", to: "/staff", hint: "Their details, pay, usual shifts and sign ins" },
+    { label: "Open shifts", to: "/open-shifts", hint: "Shifts that need someone, and who asked" },
     { label: "Requests", to: "/requests", hint: "Time off to approve or turn down" },
     { label: "Availability", to: "/availability", hint: "The hours each person can work" },
   ],
@@ -57,7 +62,9 @@ const HOURS_GROUP: NavGroup = {
     { label: "Reports", to: "/reports", hint: "Wage costs, and the file for payroll" },
   ],
 };
+const XERO_ENTRY: NavEntry = { label: "Xero", to: "/xero", hint: "Send worked hours to Xero" };
 const MANAGERS_ENTRY: NavEntry = { label: "Managers", to: "/managers", hint: "Who runs which store" };
+const RECORDS_ENTRY: NavEntry = { label: "Records", to: "/records", hint: "Download a store's records as Excel" };
 
 function businessGroup(isOwner: boolean): NavGroup {
   return {
@@ -66,9 +73,10 @@ function businessGroup(isOwner: boolean): NavGroup {
       { label: "Stores", to: "/stores", hint: "Opening hours, award and rules" },
       SHIFTS_ENTRY,
       { label: "Kiosk", to: "/kiosks", hint: "The tablet staff clock in on" },
-      // Only the owner can invite or change managers
+      // Only the owner can invite or change managers, or download a whole store
       ...(isOwner ? [MANAGERS_ENTRY] : []),
       { label: "Activity", to: "/activity", hint: "Who changed what, and when" },
+      ...(isOwner ? [RECORDS_ENTRY] : []),
     ],
   };
 }
@@ -89,13 +97,13 @@ function navPlanFor(profile: WhoAmIPayload | null, activeLabel: string): NavPlan
   const staffPlan: NavPlan = { bar: STAFF_ENTRIES, groups: [], bottom: STAFF_ENTRIES, own: [] };
   if (profile?.role === "staff") return staffPlan;
   // Availability exists on both sides, so the address says which one this is
-  if (profile === null && window.location.pathname.startsWith("/my") && STAFF_ENTRIES.some((entry) => entry.label === activeLabel)) return staffPlan;
+  if (profile === null && window.location.pathname.startsWith("/my") && (activeLabel === NOTICES_LABEL || STAFF_ENTRIES.some((entry) => entry.label === activeLabel))) return staffPlan;
   // Every owner and manager gets My shifts (the page explains itself to someone with none). Only someone who works
   // shifts needs it in the top bar.
   const worksShifts = (profile?.staffPlaces?.length ?? 0) > 0;
   return {
     bar: [DASHBOARD_ENTRY, ROSTER_ENTRY, ...(worksShifts ? [MY_SHIFTS_ENTRY] : [])],
-    groups: [TEAM_GROUP, HOURS_GROUP, businessGroup(profile?.role === "owner")],
+    groups: [TEAM_GROUP, profile?.xero ? { ...HOURS_GROUP, entries: [...HOURS_GROUP.entries, XERO_ENTRY] } : HOURS_GROUP, businessGroup(profile?.role === "owner")],
     bottom: [DASHBOARD_ENTRY, ROSTER_ENTRY, SHIFTS_ENTRY, ...(profile ? [MY_SHIFTS_ENTRY] : [])],
     own: profile && !worksShifts ? [MY_SHIFTS_ENTRY] : [],
   };
@@ -131,6 +139,31 @@ const GLYPH_SHAPES: Record<GlyphName, ReactNode> = {
       <polyline points="12 6 12 12 16 14" />
     </>
   ),
+  person: (
+    <>
+      <circle cx="12" cy="8" r="4.5" />
+      <path d="M4 21a8 8 0 0 1 16 0" />
+    </>
+  ),
+  dayOff: (
+    <>
+      <path d="M8 2v4" />
+      <path d="M16 2v4" />
+      <rect width="18" height="18" x="3" y="4" rx="2" />
+      <path d="M3 10h18" />
+      <path d="M10 13.5l4 4" />
+      <path d="M14 13.5l-4 4" />
+    </>
+  ),
+  dayTicked: (
+    <>
+      <path d="M8 2v4" />
+      <path d="M16 2v4" />
+      <rect width="18" height="18" x="3" y="4" rx="2" />
+      <path d="M3 10h18" />
+      <path d="M9 16l2 2 4-4" />
+    </>
+  ),
   bell: (
     <>
       <path d="M6 9a6 6 0 0 1 12 0c0 6 2.5 7.5 2.5 7.5h-17S6 15 6 9z" />
@@ -146,7 +179,7 @@ let inboxAskSeq = 0;
 // Waiting decisions, new notes that need no decision, and overstays
 function inboxCountOf(inbox: InboxPayload): number {
   // The same rule as the inbox's Waiting list: a clock time already answered has nothing left to open
-  return inbox.waitingCount + inbox.notes.filter((note) => note.unread && !note.waiting && !note.time).length + inbox.live.length;
+  return inbox.waitingCount + inbox.notes.filter((note) => note.unread && !note.resolved && asksNothing(note.kind)).length + inbox.live.length;
 }
 
 function useInboxCount(enabled: boolean): number | null {
@@ -187,14 +220,47 @@ function useInboxCount(enabled: boolean): number | null {
   return enabled ? count : null;
 }
 
-function InboxBell({ count, active }: { count: number | null; active: boolean }) {
+// News about the person themselves, for anyone who works shifts
+function useNoticeCount(enabled: boolean): number | null {
+  const [count, setCount] = useState<number | null>(lastNoticeCount());
+  useEffect(() => {
+    if (!enabled) return;
+    let abandoned = false;
+    function ask() {
+      fetchMyNotices()
+        .then(() => {
+          // The newest answer, which may not be this one
+          if (!abandoned) setCount(lastNoticeCount());
+        })
+        .catch(() => {
+          // The bell keeps its last number
+        });
+    }
+    function handleVisible() {
+      if (document.visibilityState === "visible") ask();
+    }
+    ask();
+    const stopListening = onNoticesSeen(() => setCount(lastNoticeCount()));
+    window.addEventListener("focus", handleVisible);
+    document.addEventListener("visibilitychange", handleVisible);
+    return () => {
+      abandoned = true;
+      stopListening();
+      window.removeEventListener("focus", handleVisible);
+      document.removeEventListener("visibilitychange", handleVisible);
+    };
+  }, [enabled]);
+  return enabled ? count : null;
+}
+
+function HeaderBell({ to, label, count, active }: { to: string; label: string; count: number | null; active: boolean }) {
   const shown = count !== null && count > 0 ? (count > 99 ? "99+" : String(count)) : null;
   return (
     <Link
-      to="/inbox"
+      to={to}
       className={`inboxBell${active ? " inboxBellActive" : ""}`}
-      aria-label={shown ? `Inbox, ${count} to look at` : "Inbox"}
-      title="Inbox"
+      aria-label={shown ? `${label}, ${count} to look at` : label}
+      title={label}
       aria-current={active ? "page" : undefined}
     >
       <NavGlyph name="bell" />
@@ -386,6 +452,10 @@ export function AppFrame({ activeLabel: pageLabel, title, subtitle, profile, ban
 
   const showBell = profile !== null && (profile.role === "owner" || profile.role === "manager");
   const inboxCount = useInboxCount(showBell);
+  // A manager who also works shifts has one bell for both. The Inbox links to the news about themselves.
+  const worksShifts = (profile?.staffPlaces?.length ?? 0) > 0;
+  const noticeCount = useNoticeCount(worksShifts);
+  const bellCount = inboxCount === null && noticeCount === null ? null : (inboxCount ?? 0) + (noticeCount ?? 0);
   const plan = navPlanFor(profile, pageLabel);
   // An owner's or manager's own Time off and Availability pages open from My shifts, so that is what lights up, not the
   // Availability page for the whole team
@@ -418,7 +488,8 @@ export function AppFrame({ activeLabel: pageLabel, title, subtitle, profile, ban
             <NavMenu key={group.label} group={group} activeLabel={activeLabel} />
           ))}
         </nav>
-        {showBell && <InboxBell count={inboxCount} active={activeLabel === "Inbox"} />}
+        {showBell && <HeaderBell to="/inbox" label="Inbox" count={bellCount} active={activeLabel === "Inbox"} />}
+        {profile?.role === "staff" && <HeaderBell to="/my/notices" label="Notifications" count={noticeCount} active={activeLabel === NOTICES_LABEL} />}
         <div className="appNavTail">
           <div className="accountArea" ref={accountAreaRef}>
             <button

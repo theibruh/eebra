@@ -3,10 +3,12 @@ import { Link } from "react-router-dom";
 import { fetchAuthSession, updatePassword } from "aws-amplify/auth";
 import { saveMySettings, type MySettings } from "../api-client";
 import { AppFrame } from "../components/AppFrame";
+import { MyPins } from "../components/MyPins";
 import { PasswordField } from "../components/PasswordField";
 import { forgetTips } from "../hooks/use-first-tip";
 import { useOwnerStores } from "../hooks/use-owner-stores";
 import { useSession } from "../session-keeper";
+import { keepStoreInHand } from "../store-in-hand";
 import "./stores-page.css";
 import "../components/store-picker.css";
 import "./settings-page.css";
@@ -54,12 +56,13 @@ export function SettingsPage() {
             start={{ showTips: profile.showTips !== false, homeStoreId: profile.homeStoreId ?? null, seenTips: profile.seenTips ?? [] }}
             stores={canManage && stores.length > 1 ? stores : []}
           />
+          {profile.staffPlaces.length > 0 && <MyPins />}
           <SignInCard email={profile.email} role={ROLE_WORDS[profile.role] ?? profile.role} />
           {canManage && (
             <section className="settingsCard">
               <h2 className="cardTitle">Store settings</h2>
               <p>Each store keeps its own, on the Stores page.</p>
-              <SettingsRow title="Opening hours, award, notice days and clock in rules" hint={profile.role === "owner" ? "Press Edit on a store to change them" : "Only the owner can change these"}>
+              <SettingsRow title="Opening hours, award, notice days and clock in rules" hint={profile.role === "owner" ? "Find the store there and press Edit to change them" : "Only the owner can change these"}>
                 <Link className="secondaryButton" to="/stores">
                   Open Stores
                 </Link>
@@ -92,6 +95,8 @@ function ChoicesCards({ userId, start, stores }: { userId: string; start: MySett
       const saved = await saveMySettings(change);
       setSettings(saved);
       if (change.restartTips) forgetTips(userId);
+      // Their new main store is where they expect to land next
+      if (change.homeStoreId !== undefined) keepStoreInHand(userId, null);
       setNote({ card, good: true, words });
     } catch (caught) {
       setNote({ card, good: false, words: wordsOf(caught) });
@@ -136,7 +141,7 @@ function ChoicesCards({ userId, start, stores }: { userId: string; start: MySett
       {stores.length > 0 && (
         <section className="settingsCard">
           <h2 className="cardTitle">Your main store</h2>
-          <p>The store that is already picked when you open Roster, Staff, Clock times and the rest.</p>
+          <p>The store that is already picked when you open Eebra. If you pick another one on a page, it stays picked until you sign out or close Eebra.</p>
           <div className="settingsRow">
             <label className="settingsRowWords" htmlFor="homeStore">
               <span>Open on</span>

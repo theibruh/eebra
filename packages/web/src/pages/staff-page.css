@@ -16,7 +16,7 @@
 }
 
 .staffTable {
-  min-width: 1000px;
+  min-width: 820px;
 }
 
 .staffContactCell {
@@ -26,19 +26,6 @@
   overflow-wrap: anywhere;
 }
 /* Pay settings most people never need, folded away under the pay details */
-.staffMoreSettings {
-  border-top: 1px solid var(--border-hairline);
-}
-
-.staffMoreSettings > summary {
-  display: flex;
-  align-items: center;
-  min-height: var(--touch-min);
-  cursor: pointer;
-  color: var(--teal);
-  font-weight: 500;
-}
-
 .staffMoreBody {
   display: flex;
   flex-direction: column;
@@ -104,7 +91,60 @@
   max-width: 640px;
 }
 
-/* Phones (option B): a short list, tap a person for their own page. Desktop keeps the table. */
+/* Desktop table: the row opens the person */
+.staffRow { cursor: pointer; }
+.staffRow:hover { background: var(--cream-pale); }
+.staffRow .staffRowName {
+  display: block;
+  min-height: 0;
+  padding: 0;
+  color: var(--text-primary);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.staffRow:hover .staffRowName { color: var(--teal); text-decoration: underline; }
+.staffRowUnder {
+  display: block;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.staffRow .staffAgreedLink,
+.staffRow .staffSignInAction {
+  display: block;
+  min-height: 24px;
+}
+.staffRow .staffSignInCell,
+.staffRow .staffPinCell {
+  min-width: 0;
+  gap: 2px;
+}
+.staffRowArrow { color: var(--teal); text-align: right; }
+
+/* One person's own page, on every screen */
+.staffPerson {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-md);
+}
+.staffPersonHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap-sm) var(--gap-md);
+  max-width: 1000px;
+}
+.staffPersonCard .cardTitle { margin-top: 0; }
+.staffPersonCards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  align-items: start;
+  gap: var(--gap-md);
+  max-width: 1000px;
+}
+.staffPersonSide { display: grid; gap: var(--gap-md); }
+
+/* Phones (option B): a short list, tap a person for their own page. Desktop has the table. */
 .staffPhoneOnly {
   display: none;
 }
@@ -118,59 +158,6 @@
   .staffDesktopOnly {
     display: none;
   }
-}
-
-.staffPhoneRows {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.staffPhoneRow {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  width: 100%;
-  min-height: 64px;
-  padding: 10px 0;
-  border: none;
-  border-bottom: 1px solid var(--border-hairline);
-  background: none;
-  color: var(--text-primary);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.staffPhoneRow > svg {
-  flex: 0 0 auto;
-  color: var(--text-muted);
-}
-
-.staffPhoneRowText {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.staffPhoneName {
-  font-size: 15px;
-  font-weight: 500;
-  overflow-wrap: anywhere;
-}
-
-.staffPhoneSummary {
-  color: var(--text-secondary);
-  overflow-wrap: anywhere;
-}
-
-.staffBackLink {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  align-self: flex-start;
-  padding: 0;
 }
 
 .staffPersonName {
@@ -188,25 +175,11 @@
   min-width: 0;
 }
 
-.staffDetailRow {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-  min-height: 40px;
-  border-top: 1px solid var(--border-hairline);
-}
-
-.staffDetailRow > span:last-child {
-  text-align: right;
-  overflow-wrap: anywhere;
-}
-
-.staffDetailLabel {
-  flex: 0 0 auto;
-  color: var(--text-secondary);
-}
-
 .staffPersonActions {
   justify-content: flex-start;
+}
+
+/* Groups fields so they can be switched off together, without changing the form's grid */
+.staffPayBasics {
+  display: contents;
 }

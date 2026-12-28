@@ -1,0 +1,137 @@
+/* "Rostered day off?" under a full or part timer's shift cost: looks like a link, works as a button.
+   Sits above the see through select so a click opens the day off box, with an invisible bigger tap area. */
+.rosterDayOffLink {
+  position: relative;
+  z-index: 1;
+  align-self: flex-start;
+  margin-top: 2px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--teal);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.rosterDayOffLink::before {
+  content: "";
+  position: absolute;
+  inset: -8px -6px;
+}
+
+.rosterDayOffLink:hover {
+  text-decoration-thickness: 2px;
+}
+
+.rosterDayOffLink:focus-visible {
+  outline: 2px solid var(--teal);
+  outline-offset: 2px;
+}
+
+/* Ticked: amber, so a worked day off stands out on the grid */
+.rosterDayOffLinkOn {
+  color: #6b4e00;
+  font-weight: 600;
+}
+
+.rosterDayOffLinkOn:focus-visible {
+  outline-color: #c7961f;
+}
+
+/* Cost notes from the wage estimate: short minimums, rostered days off and so on */
+.rosterNotes {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 4px;
+  background: #ffffff;
+  border: 1px solid var(--border-cool);
+  border-left: var(--strip-width) solid var(--teal);
+}
+
+.rosterNotes summary,
+.rosterNotesTitle {
+  margin: 0;
+  font-weight: 600;
+}
+
+.rosterNotes summary {
+  cursor: pointer;
+  /* With the line height this makes a 44px tap target */
+  padding: 12px 0;
+  margin: -8px 0;
+}
+
+.rosterNotesList {
+  margin: 10px 0 0;
+  padding-left: 18px;
+}
+
+.rosterNotesList li + li {
+  margin-top: 4px;
+}
+
+.rosterNotesWho {
+  font-weight: 600;
+}
+
+.rosterNotesDay {
+  margin-top: 12px;
+}
+
+.rosterDayOffBox {
+  margin-top: 12px;
+}
+
+/* Roster rule warnings (meal breaks, rest, days off): the cost notes box with an amber strip, red when
+   something breaks a rule. Each line has a dot in its colour. */
+.rosterRules {
+  border-left-color: var(--warning);
+}
+
+.rosterRulesMust {
+  border-left-color: var(--danger);
+}
+
+.rosterRulesList {
+  list-style: none;
+  padding-left: 0;
+}
+
+.rosterRulesList li {
+  position: relative;
+  padding-left: 16px;
+}
+
+.rosterRulesList li::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0.45em;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.rosterRuleMust::before {
+  background: var(--danger);
+}
+
+.rosterRuleCheck::before {
+  background: var(--warning);
+}
+
+/* The short line on a shift with a rule warning */
+.rosterRuleMark {
+  margin-top: 2px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #6b4e00;
+}
+
+.rosterRuleMarkMust {
+  color: var(--danger-text);
+}

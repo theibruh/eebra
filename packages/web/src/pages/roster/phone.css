@@ -1,0 +1,143 @@
+/* Phone view, one day at a time */
+.rosterNarrow {
+  display: none;
+}
+
+.rosterDayTabs {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  /* Runs edge to edge so each tab stays wide enough to tap on a 320px phone */
+  margin: 0 -16px;
+}
+
+.rosterDayTab {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 52px;
+  padding: 4px 0;
+  background: none;
+  border: none;
+  border-bottom: 2px solid var(--border);
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.rosterDayTab[aria-pressed="true"] {
+  border-bottom-color: var(--teal);
+  color: var(--teal);
+  font-weight: 600;
+}
+
+.rosterDayHead {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--gap-sm);
+  padding: 16px 0 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.rosterDayHead h2 {
+  font-size: 16px;
+}
+
+/* Phone day timeline, from opening to closing time */
+.rosterTimeline {
+  margin-top: 12px;
+}
+
+.rosterTimelineAxis {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.rosterLaneLabel {
+  display: block;
+  overflow-wrap: anywhere;
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.rosterLane {
+  position: relative;
+  height: 30px;
+  margin-top: 2px;
+  background: #f7f4ec;
+  border-radius: 4px;
+}
+
+.rosterLaneBar,
+.rosterLaneGap {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  padding: 6px;
+  overflow: hidden;
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+.rosterLaneAm {
+  background: #fde7c8;
+  color: #7a3e00;
+  border-left: 4px solid #e08a1e;
+}
+
+.rosterLanePm {
+  background: #d9e7f5;
+  color: #1d3557;
+  border-left: 4px solid #2f5d8a;
+}
+
+.rosterLaneGapNone {
+  background: #fbe3e7;
+  border: 1px dashed var(--danger-text);
+  color: var(--danger-text);
+}
+
+.rosterLaneGapShort {
+  background: #fdf0d9;
+  border: 1px dashed #c07a12;
+  color: #8a5300;
+}
+
+.rosterDayList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.rosterDayList li {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: var(--gap-sm);
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.rosterPerson {
+  min-width: 0;
+  padding-top: 4px;
+}
+
+.rosterPersonName {
+  display: block;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.rosterPick {
+  flex: 0 0 150px;
+}

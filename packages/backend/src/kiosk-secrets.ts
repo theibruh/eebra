@@ -1,4 +1,4 @@
-import { createHash, randomBytes, randomInt, scrypt, timingSafeEqual, type ScryptOptions } from "node:crypto";
+import { constants, createHash, createPrivateKey, generateKeyPair, privateDecrypt, randomBytes, randomInt, scrypt, timingSafeEqual, type ScryptOptions } from "node:crypto";
 import { isWeakPin } from "@eebra/core/kiosk";
 
 // Hashing for kiosk keys and staff PINs. Nothing here is ever logged or returned.
@@ -49,6 +49,32 @@ export async function pinMatches(pin: string, saved: { pinHash?: unknown; pinSal
   const expected = Buffer.from(saved.pinHash, "base64");
   const derived = await scryptBytes(pin, Buffer.from(saved.pinSalt, "base64"));
   return expected.length === derived.length && timingSafeEqual(expected, derived);
+}
+
+// A tablet with no connection keeps a tap with the PIN locked by its public key, and only the private half here opens it,
+// so nobody can read a PIN off the tablet (core/held-taps.ts). Each tablet has its own pair. The private one is never returned.
+export interface SealKeys {
+  sealPublic: string;
+  sealPrivate: string;
+}
+
+export function newSealKeys(): Promise<SealKeys> {
+  return new Promise((resolve, reject) => {
+    generateKeyPair("rsa", { modulusLength: 2048, publicKeyEncoding: { type: "spki", format: "der" }, privateKeyEncoding: { type: "pkcs8", format: "der" } }, (err, open, secret) =>
+      err ? reject(err) : resolve({ sealPublic: open.toString("base64"), sealPrivate: secret.toString("base64") }),
+    );
+  });
+}
+
+// What was locked, or null when it wasn't locked with this tablet's key
+export function openSeal(sealed: string, sealPrivate: string | undefined): string | null {
+  if (!sealPrivate) return null;
+  try {
+    const key = createPrivateKey({ key: Buffer.from(sealPrivate, "base64"), format: "der", type: "pkcs8" });
+    return privateDecrypt({ key, padding: constants.RSA_PKCS1_OAEP_PADDING, oaepHash: "sha256" }, Buffer.from(sealed, "base64")).toString("utf8");
+  } catch {
+    return null;
+  }
 }
 
 // A random 6 digit PIN that is not too easy to guess (a typed one may be 4 to 6 digits)

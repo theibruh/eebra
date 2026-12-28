@@ -1,9 +1,10 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { BREAK_CEILINGS, longRestBreakMinutes, oddMealBreaks } from "@eebra/core/clock-times";
 import type { StoreTimeZone } from "@eebra/core/kiosk";
-import { breakCountdown, breakEndsAt, shiftEndCountdown, shiftStartCountdown, type Countdown } from "@eebra/core/kiosk-countdown";
+import { breakCountdown, breakEndsAt, plannedBreakReminder, shiftEndCountdown, shiftStartCountdown, type Countdown } from "@eebra/core/kiosk-countdown";
+import { breaksInWords } from "@eebra/core/shift-breaks";
 import { formatClockTime, formatDuration } from "@eebra/core/shift-math";
-import { KioskRejection, sendKioskClock, type KioskClockAction, type KioskClockDone, type KioskClockSummary, type KioskStatus } from "../api-client";
+import { KioskRejection, isNoAnswer, sendKioskClock, type KioskClockAction, type KioskClockDone, type KioskClockSummary, type KioskStatus } from "../api-client";
 import { useStillShowing } from "./kiosk-hooks";
 import { SlotIcon, storeTime, useEebraNow, type SlotName } from "./WallPanel";
 import { BackArrow } from "./WallPin";
@@ -62,6 +63,12 @@ function countdownsFor(status: KioskStatus, now: number): Countdown[] {
   const running = openBreakOf(open);
   const length = breakLengthOf(open, running);
   if (running?.kind && length !== null) lines.push(breakCountdown(running.kind, running.startAt, length, now));
+  // The breaks planned for the shift matched at clock in, once one is close. Not while they're on a break already
+  if (open && !running && shift) {
+    const had = (kind: "meal" | "rest") => open.breaks.filter((piece) => piece.kind === kind).length;
+    const planned = plannedBreakReminder({ ...shift, breaks: open.rostered?.breaks ?? shift.breaks }, { meal: had("meal"), rest: had("rest") }, now);
+    if (planned) lines.push(planned);
+  }
   if (shift) lines.push(open ? shiftEndCountdown(shift.endAt, now) : shiftStartCountdown(shift.startAt, now));
   return lines;
 }
@@ -71,6 +78,7 @@ function DaySoFar({ zone, status, now }: { zone: StoreTimeZone; status: KioskSta
   const { open, shift } = status;
   // The shift matched at clock in is the one being worked, whatever the roster says since
   const words = open ? open.rostered : shift;
+  const plannedWords = words?.breaks && words.breaks.length > 0 ? breaksInWords({ ...words, unpaidBreakMinutes: 0 }) : "";
   const inAt = open ? Date.parse(open.inAt) : null;
   const from = Math.min(shift ? Date.parse(shift.startAt) : (inAt ?? now), inAt ?? Infinity);
   const to = Math.max(shift ? Date.parse(shift.endAt) : now, open ? now : 0);
@@ -94,6 +102,7 @@ function DaySoFar({ zone, status, now }: { zone: StoreTimeZone; status: KioskSta
           </dd>
         </div>
       </dl>
+      {plannedWords !== "" && <p className="wallPlanned">Planned breaks: {plannedWords}</p>}
       {(shift || open) && (
         <div>
           <div className="wallBar" aria-hidden="true">
@@ -175,15 +184,19 @@ interface WallDayProps {
   onNoConnection: () => void;
   onDone: (done: KioskClockDone) => void;
   onInfo: (message: string) => void;
+  // Saved after the screen had already gone back to the names
+  onSavedLate: () => void;
   onPinAgain: (problem: string) => void;
+  // Keeps the tap on the tablet. False when it couldn't. Missing when this tablet can't.
+  onKeep?: (action: KioskClockAction, atMillis: number, show: boolean) => Promise<boolean>;
 }
 
 // One person's day after their PIN: what they've done so far and the four slots, always in the same places
-export function WallDay({ kioskKey, zone, offset, pin, status: initialStatus, onCancel, onRefused, onNoConnection, onDone, onInfo, onPinAgain }: WallDayProps) {
+export function WallDay({ kioskKey, zone, offset, pin, status: initialStatus, onCancel, onRefused, onNoConnection, onDone, onInfo, onSavedLate, onPinAgain, onKeep }: WallDayProps) {
   const [sending, setSending] = useState<KioskClockAction | null>(null);
   const [problem, setProblem] = useState("");
-  // Ending a shift while on a break asks once
-  const [asking, setAsking] = useState(false);
+  // Every button asks once before anything is saved, since people tap the wrong one
+  const [asking, setAsking] = useState<KioskClockAction | null>(null);
   // Fresh standing after a clash, so the slots always match what is saved
   const [status, setStatus] = useState(initialStatus);
   const showing = useStillShowing();
@@ -194,12 +207,20 @@ export function WallDay({ kioskKey, zone, offset, pin, status: initialStatus, on
   async function act(action: KioskClockAction) {
     if (inFlight.current) return;
     inFlight.current = true;
+    // The moment of the tap, not of giving up on an answer
+    const tappedAt = Date.now() + offset;
     setSending(action);
     setProblem("");
     try {
       const done = await sendKioskClock(kioskKey, status.staffId, pin, action);
       if (showing.current) onDone(done);
+      else onSavedLate();
     } catch (caught) {
+      // Kept even when the screen has gone back to the names meanwhile: they tapped it. One that did arrive isn't counted twice.
+      if (isNoAnswer(caught) && onKeep) {
+        onNoConnection();
+        if (await onKeep(action, tappedAt, showing.current)) return;
+      }
       if (!showing.current) return;
       inFlight.current = false;
       setSending(null);
@@ -221,7 +242,7 @@ export function WallDay({ kioskKey, zone, offset, pin, status: initialStatus, on
         if (caught.standing) {
           const standing = caught.standing;
           setStatus((current) => ({ ...current, ...standing }));
-          setAsking(false);
+          setAsking(null);
         }
         // Already done (a second tap, or a reply lost on the way back): say what is saved
         if (caught.statusCode === 409 && caught.reason !== "busy" && caught.reason !== "noTimeZone") {
@@ -244,11 +265,8 @@ export function WallDay({ kioskKey, zone, offset, pin, status: initialStatus, on
   if (!status.open) standingWords = "You're not clocked in";
   else if (running) standingWords = running.kind ? `You're on a ${breakName}` : "You're on a break";
 
-  function tapSlot(look: SlotLook) {
-    if (!look.action) return;
-    if (look.action === "clockOut" && running) setAsking(true);
-    else void act(look.action);
-  }
+  // Ending a shift while on a break ends both
+  const endsBoth = asking === "clockOut" && running;
 
   return (
     <>
@@ -271,6 +289,8 @@ export function WallDay({ kioskKey, zone, offset, pin, status: initialStatus, on
           ))}
         </div>
       )}
+      {status.shift?.areaName && <p className="wallNotice">You're in {status.shift.areaName} today</p>}
+      {status.shift?.staffNote && <p className="wallNotice">Note from your manager: {status.shift.staffNote}</p>}
       <DaySoFar zone={zone} status={status} now={now} />
       {status.missedClockOut && <p className="wallNotice wallNotice-amber">{status.missedClockOut}</p>}
       {!status.open && !status.shift && <p className="wallNotice">You're not on the roster right now. You can still start, and your manager will check it</p>}
@@ -285,19 +305,15 @@ export function WallDay({ kioskKey, zone, offset, pin, status: initialStatus, on
           {problem}
         </p>
       )}
-      {asking && running ? (
-        <div className="wallAsk" role="group" aria-label="End your shift">
-          <h2 className="wallTitle">You're still on your {breakName}</h2>
-          <p className="wallSub">Ending your shift now ends the break at the same time.</p>
-          <div className="wallAskButtons">
-            <button type="button" className="wallButton" onClick={() => void act("clockOut")} disabled={sending !== null}>
-              {sending ? "Saving" : "End break and shift"}
-            </button>
-            <button type="button" className="wallButton wallButton-plain" onClick={() => setAsking(false)} disabled={sending !== null}>
-              Go back
-            </button>
-          </div>
-        </div>
+      {asking ? (
+        <WallAsk
+          title={endsBoth ? `You're still on your ${breakName}` : askWords(asking, breakName).title}
+          note={endsBoth ? "Ending your shift now ends the break at the same time" : askWords(asking, breakName).note}
+          yes={endsBoth ? "Yes, end break and shift" : askWords(asking, breakName).yes}
+          saving={sending !== null}
+          onYes={() => void act(asking)}
+          onNo={() => setAsking(null)}
+        />
       ) : (
         <div className="wallSlots">
           {SLOTS.map((name) => {
@@ -308,7 +324,10 @@ export function WallDay({ kioskKey, zone, offset, pin, status: initialStatus, on
             if (look.since) classes.push("wallSlot-on");
             if (saving) classes.push("wallSlot-saving");
             return (
-              <button key={name} type="button" className={classes.join(" ")} disabled={!look.action || sending !== null} onClick={() => tapSlot(look)}>
+              <button key={name} type="button" className={classes.join(" ")} disabled={!look.action || sending !== null} onClick={() => {
+                setProblem("");
+                setAsking(look.action);
+              }}>
                 {look.since ? <SlotTimer since={look.since} until={look.until} now={now} /> : <SlotIcon name={name} />}
                 <span className="wallSlotWords">
                   <span className="wallSlotName">{saving ? "Saving" : look.title}</span>
@@ -320,6 +339,51 @@ export function WallDay({ kioskKey, zone, offset, pin, status: initialStatus, on
         </div>
       )}
     </>
+  );
+}
+
+// What each button asks before it saves. breakName: the break they are ending, "meal break", or "break" when it has no kind.
+export function askWords(action: KioskClockAction, breakName = "break"): { title: string; note: string; yes: string } {
+  switch (action) {
+    case "clockIn":
+      return { title: "Start your shift now?", note: "Your time starts when you press yes", yes: "Yes, start shift" };
+    case "mealStart":
+      return { title: "Start your meal break now?", note: "Meal breaks are unpaid. Your break starts when you press yes", yes: "Yes, start meal break" };
+    case "restStart":
+      return { title: "Start your rest break now?", note: "Rest breaks are paid. Your break starts when you press yes", yes: "Yes, start rest break" };
+    case "breakEnd":
+      return { title: `End your ${breakName} now?`, note: "You go back to work when you press yes", yes: `Yes, end ${breakName}` };
+    case "clockOut":
+      return { title: "End your shift now?", note: "This clocks you out when you press yes", yes: "Yes, end shift" };
+  }
+}
+
+// Stands where the buttons were, so it wakes up a moment later: a quick double tap on a button never lands on yes.
+const YES_WAKES_MS = 400;
+export function WallAsk({ title, note, yes, saving, onYes, onNo }: { title: string; note: string; yes: string; saving: boolean; onYes: () => void; onNo: () => void }) {
+  const [awake, setAwake] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setAwake(true), YES_WAKES_MS);
+    box.current?.scrollIntoView({ block: "nearest" });
+    box.current?.querySelector<HTMLElement>("h2")?.focus({ preventScroll: true });
+    return () => window.clearTimeout(timer);
+  }, []);
+  return (
+    <div className="wallAsk" role="group" aria-label={title} ref={box}>
+      <h2 className="wallTitle" tabIndex={-1}>
+        {title}
+      </h2>
+      <p className="wallSub">{note}</p>
+      <div className="wallAskButtons">
+        <button type="button" className="wallButton" onClick={onYes} disabled={saving || !awake}>
+          {saving ? "Saving" : yes}
+        </button>
+        <button type="button" className="wallButton wallButton-plain" onClick={onNo} disabled={saving || !awake}>
+          No, go back
+        </button>
+      </div>
+    </div>
   );
 }
 

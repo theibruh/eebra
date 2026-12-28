@@ -1,4 +1,8 @@
+import type { Certificate } from "./certificates.ts";
+import type { JobArea } from "./job-areas.ts";
+import type { PlannedBreak } from "./shift-breaks.ts";
 import type { SavedStorePolicies } from "./store-policies.ts";
+import type { WageTarget } from "./wage-target.ts";
 import type { SavedKioskSettings } from "./clock-times.ts";
 import type { EebraAccessTier } from "./constants.ts";
 import type { AwardCode } from "./awards/award-types.ts";
@@ -50,6 +54,8 @@ export interface UserRecord {
   // Set by /me the first time this login gets through, which is after the person chose their
   // own password. Missing means an invited person has not signed in yet.
   firstSignedInAt?: string;
+  // When their invite was last sent again. Missing means only the first one went out
+  inviteSentAt?: string;
   // Managers only, given and taken away by the owner: they may decide their own time off, availability and clock
   // times and unlock a week, at their own stores. Missing means no.
   adminAccess?: boolean;
@@ -61,6 +67,8 @@ export interface UserRecord {
   // Settings page choices, changed only by this person. Missing means tips on and no store picked.
   showTips?: boolean;
   homeStoreId?: string | null;
+  // How far they have read their own bell. Missing means never opened.
+  noticesSeenAt?: string;
   createdAt: string;
 }
 
@@ -111,6 +119,10 @@ export interface StoreRecord {
   policies?: SavedStorePolicies;
   // Kiosk clock in window and overstay minutes. Missing keys read as 10.
   kioskSettings?: SavedKioskSettings;
+  // The parts of the store people work in (job-areas.ts). Missing or empty means the store doesn't use them.
+  areas?: JobArea[];
+  // Weekly wage budget or expected sales. Missing means not set.
+  wageTarget?: WageTarget;
   // Set while the store is removed: hidden everywhere, nothing deleted, taken off again by a restore
   removedAt?: string;
   removedByUserId?: string;
@@ -141,21 +153,6 @@ export type OpeningHours = Record<WeekdayKey, DayOpeningHours | null>;
 // A shift template id for each weekday, or null for no standing shift that day
 export type StandingShifts = Record<WeekdayKey, string | null>;
 
-// What the client sends when creating or editing a store
-export interface StoreDraft {
-  name: string;
-  address: string | null;
-  weekStartDay: number;
-  // Null clears the hours back to not set
-  openingHours?: OpeningHours | null;
-  awardCode: AwardCode;
-  jurisdiction: Jurisdiction;
-  holidayRegion: HolidayRegionId | null;
-  spanException: StoreSpanException | null;
-  inBrokenHill: boolean;
-  hospitalityBusiness: HospitalityBusiness | null;
-}
-
 // Decides casual loading and how penalty rates apply once wages exist
 export const EMPLOYMENT_TYPES = ["casual", "partTime", "fullTime"] as const;
 export type EmploymentType = (typeof EMPLOYMENT_TYPES)[number];
@@ -180,6 +177,10 @@ export interface StaffRecord extends Partial<StaffWageExtras> {
   // Older records may still hold a typed contractedWeeklyHours, which nothing reads and any edit removes.
   // Their usual week, a shift template per weekday. Missing on older records, which means none.
   standingShifts?: StandingShifts | null;
+  // The store's areas they can work in. Missing or empty means anywhere.
+  areaIds?: string[];
+  // What they hold and when it runs out. Missing means none.
+  certificates?: Certificate[];
   // Old free text, kept until the Staff form moves to the pick list. The wage engine never reads it.
   classificationLevel: string | null;
   // Their level under the award it was picked from. Missing on older records, which means not set.
@@ -194,18 +195,6 @@ export interface StaffRecord extends Partial<StaffWageExtras> {
   updatedAt: string;
 }
 
-// What the client sends when creating or editing a staff member
-export interface StaffDraft {
-  fullName: string;
-  dateOfBirth: string;
-  positionTitle: string | null;
-  maxWeeklyHours: number | null;
-  employmentType: EmploymentType;
-  classificationLevel: string | null;
-  contactEmail: string | null;
-  contactPhone: string | null;
-}
-
 // Stored as PK STORE#<storeId>, SK TEMPLATE#<templateId>
 export interface ShiftTemplateRecord {
   PK: string;
@@ -217,17 +206,14 @@ export interface ShiftTemplateRecord {
   // 24 hour clock times as HH:MM. An end time earlier than the start means the shift runs past midnight.
   startTime: string;
   endTime: string;
+  // Always the sum of the meal breaks
   unpaidBreakMinutes: number;
+  // Missing on records saved before breaks had kinds and times
+  breaks?: PlannedBreak[];
+  // Where a roster shift made from it goes, null or missing for no area
+  areaId?: string | null;
   createdAt: string;
   updatedAt: string;
-}
-
-// What the client sends when creating or editing a shift template
-export interface ShiftTemplateDraft {
-  name: string;
-  startTime: string;
-  endTime: string;
-  unpaidBreakMinutes: number;
 }
 
 // Draft: staff never see it. Published: staff see the published copy, edits wait for "Publish changes".
@@ -241,7 +227,14 @@ export interface PublishedShift {
   templateName: string;
   startTime: string;
   endTime: string;
+  // Always the sum of the meal breaks
   unpaidBreakMinutes: number;
+  // Missing on records saved before breaks had kinds and times
+  breaks?: PlannedBreak[] | null;
+  // A short note from the manager that the person sees. Missing when there is none.
+  staffNote?: string | null;
+  // Where in the store they work, null or missing for a shift with no area
+  area?: JobArea | null;
 }
 
 // Saved on the week header each time it is published
@@ -292,11 +285,19 @@ export interface RosterShiftRecord {
   date: string;
   staffId: string;
   // Reference only. The fields below are a copy taken at assign time, so later template edits never change this shift.
-  templateId: string;
+  // Null for a shift made or changed by hand (one-off-shift.ts).
+  templateId: string | null;
   templateName: string;
   startTime: string;
   endTime: string;
+  // Always the sum of the meal breaks
   unpaidBreakMinutes: number;
+  // Missing on records saved before breaks had kinds and times
+  breaks?: PlannedBreak[];
+  // A short note from the manager that the person sees. Missing when there is none.
+  staffNote?: string;
+  // Where in the store they work, missing for a shift with no area
+  area?: JobArea;
   // Ticks used by the wage estimate, missing means false. A new assign writes a fresh record, so they clear.
   // Part time: the hours past this day's agreed shift were agreed in writing.
   extraHoursAgreed?: boolean;

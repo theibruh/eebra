@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
+import { stampTime } from "../dates";
 import { ACTIVITY_KINDS, ACTIVITY_KIND_LABELS, isActivityKind } from "@eebra/core/activity";
 import { AppFrame } from "../components/AppFrame";
 import { useOwnerStores } from "../hooks/use-owner-stores";
@@ -29,10 +30,6 @@ function dayWords(iso: string): string {
   if (moment.toDateString() === new Date().toDateString()) return `Today, ${words}`;
   if (moment.toDateString() === yesterday.toDateString()) return `Yesterday, ${words}`;
   return words;
-}
-
-function timeWords(iso: string): string {
-  return new Date(iso).toLocaleTimeString("en-AU", { hour: "numeric", minute: "2-digit", hour12: true }).replace(/\s/g, "").toLowerCase();
 }
 
 function groupByDay(entries: ActivityEntry[]): { day: string; entries: ActivityEntry[] }[] {
@@ -231,7 +228,7 @@ export function ActivityPage() {
                       return (
                         <li key={entry.id} className={`activityRow${decidedOwn ? " activityRowOwn" : ""}`}>
                           <time className="activityTime" dateTime={entry.at}>
-                            {timeWords(entry.at)}
+                            {stampTime(entry.at)}
                           </time>
                           <div className="activityText">
                             <p>

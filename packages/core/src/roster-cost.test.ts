@@ -2,7 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { costWeek } from "./awards/week-cost.ts";
 import { AWARD_CODES, partTimeAgreedHoursMatter } from "./store-wage-settings.ts";
-import { costRosterWeek, partTimeAgreedHoursCapOvertime, shiftKey, shiftTickOffers, type RosterCostInput, type RosterCostPerson, type RosterCostShift } from "./roster-cost.ts";
+import { costRosterWeek, partTimeAgreedHoursCapOvertime, realPaidMinutes, shiftKey, shiftTickOffers, type RosterCostInput, type RosterCostPerson, type RosterCostShift } from "./roster-cost.ts";
+import { measureShift } from "./shift-math.ts";
 import { NO_WAGE_EXTRAS } from "./staff-wage-settings.ts";
 import { emptyStandingShifts } from "./standing-shifts.ts";
 import { addDays } from "./roster-week.ts";
@@ -585,4 +586,25 @@ test("breaks taken on a clocked shift reach the engine, and the extra is in the 
   const salaried = withPerson([{ ...noBreak, mealBreaks: { taken: [] } }], { employmentType: "fullTime", payArrangement: "managerSalary" });
   assert.equal(salaried.people[0]!.status, "notCosted");
   assert.equal(salaried.weekCents, 0);
+});
+
+test("on the nights the clocks change, hours are the real ones and the agreed in writing box is offered for the extra one", () => {
+  const cases: [date: string, from: string, to: string, hours: number][] = [
+    ["2027-04-03", "22:00", "06:00", 9],
+    ["2027-04-03", "22:00", "02:30", 4.5],
+    ["2027-04-04", "02:30", "10:00", 8.5],
+    ["2027-04-04", "03:00", "10:00", 7],
+    ["2026-10-03", "22:00", "06:00", 7],
+    ["2026-10-04", "02:30", "10:00", 6.5],
+    ["2026-10-03", "22:00", "02:30", 4.5],
+    ["2026-10-03", "22:00", "03:00", 4],
+  ];
+  for (const [date, from, to, hours] of cases) {
+    const one = shift(date, from, to, { unpaidBreakMinutes: 0 });
+    assert.equal(realPaidMinutes(one, "NSW") / 60, hours, `${date} ${from} to ${to}`);
+    assert.equal(realPaidMinutes(one, "QLD"), measureShift(from, to, 0).paidMinutes);
+  }
+  const partTimer = person({ employmentType: "partTime", standingShifts: { ...emptyStandingShifts(), "6": "T8" } });
+  const offers = shiftTickOffers(input().store, partTimer, shift("2027-04-03", "22:00", "06:00", { unpaidBreakMinutes: 0 }), new Map([["T8", 480]]));
+  assert.deepEqual(offers.extraHours, { agreedMinutes: 480, paidMinutes: 540 });
 });

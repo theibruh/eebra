@@ -1,18 +1,23 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { formatClockTime, formatDuration } from "@eebra/core/shift-math";
+import { formatDuration } from "@eebra/core/shift-math";
+import { breakLines } from "@eebra/core/shift-breaks";
+import { calendarFile } from "@eebra/core/calendar-file";
 import { addDays } from "@eebra/core/roster-week";
 import { MY_ROSTER_WEEKS_BACK } from "@eebra/core/my-roster";
 import { AppFrame } from "../components/AppFrame";
 import { OwnerContact } from "../components/OwnerContact";
 import { FirstTimeTip } from "../components/FirstTimeTip";
+import { MyShiftOffers, OfferOwnShift } from "../components/MyShiftOffers";
 import { MyClockedHours } from "../components/MyClockedHours";
 import { usePageTip } from "../hooks/use-first-tip";
 import {
   ApiRejection,
   agreeToChange,
+  fetchMyOffers,
   fetchMyRoster,
   fetchWhoAmI,
+  type MyOffersPayload,
   type MyRosterChange,
   type MyRosterPayload,
   type MyRosterPlace,
@@ -20,7 +25,9 @@ import {
   type MyShiftView,
   type WhoAmIPayload,
 } from "../api-client";
-import { dayLabel, formatDay, localToday, stampLabel } from "../dates";
+import { dayLabel, dayRange, formatDay, localToday, stampLabel, weekRange } from "../dates";
+import { shiftChangeWords, shiftTimes } from "../shift-change-words";
+import { saveFile } from "../save-file";
 import "./stores-page.css";
 import "./my-shifts-page.css";
 
@@ -34,22 +41,22 @@ function changeKey(change: MyRosterChange): string {
   return `${change.storeId}|${change.publishAt}|${change.date}`;
 }
 
-// "7:00am to 3:00pm", or "10:00pm to 6:00am next day"
-function shiftTimes(shift: MyShiftView): string {
-  return `${formatClockTime(shift.startTime)} to ${formatClockTime(shift.endTime)}${shift.crossesMidnight ? " next day" : ""}`;
-}
-
 function shiftDetail(shift: MyShiftView): string {
-  const breakPart = shift.unpaidBreakMinutes > 0 ? ` · ${shift.unpaidBreakMinutes}m break` : "";
-  return `${shiftTimes(shift)}${breakPart} · ${formatDuration(shift.paidMinutes)}`;
+  // The hours never split over two lines on a small phone
+  return `${shiftTimes(shift)} · ${formatDuration(shift.paidMinutes).replace(" ", "\u00a0")}`;
 }
 
-// "21 to 27 Dec", or "28 Dec to 3 Jan" across a month
-function weekRange(weekStart: string): string {
-  const last = addDays(weekStart, 6);
-  const sameMonth = weekStart.slice(0, 7) === last.slice(0, 7);
-  const first = formatDay(weekStart, sameMonth ? { day: "numeric" } : { day: "numeric", month: "short" });
-  return `${first} to ${formatDay(last, { day: "numeric", month: "short" })}`;
+// The weeks ahead, with later ones nobody has published yet joined into one line. This week and the next always have
+// their own place, so "is next week out yet?" is answered where people look for it.
+function foldUnpublished(weekStarts: string[], isPublished: (weekStart: string) => boolean): { from: string; to: string; folded: boolean }[] {
+  const rows: { from: string; to: string; folded: boolean }[] = [];
+  weekStarts.forEach((weekStart, index) => {
+    const folded = index > 1 && !isPublished(weekStart);
+    const last = rows[rows.length - 1];
+    if (folded && last?.folded) last.to = weekStart;
+    else rows.push({ from: weekStart, to: weekStart, folded });
+  });
+  return rows;
 }
 
 function weekHeading(weekStart: string, currentWeek: string): string {
@@ -59,35 +66,74 @@ function weekHeading(weekStart: string, currentWeek: string): string {
   return `Week of ${formatDay(weekStart, { day: "numeric", month: "short" })}`;
 }
 
-// What changed, in a line: "Now 12:00pm to 8:00pm" with the old times under it
-function changeWords(change: MyRosterChange): { now: string; was: string | null } {
-  if (change.kind === "added") return { now: `New shift ${shiftTimes(change.after!)}`, was: null };
-  if (change.kind === "removed") return { now: "Shift removed", was: `Was ${shiftTimes(change.before!)}` };
-  const before = change.before!;
-  const after = change.after!;
-  if (shiftTimes(before) === shiftTimes(after)) {
-    if (before.unpaidBreakMinutes !== after.unpaidBreakMinutes) {
-      return { now: `Break now ${after.unpaidBreakMinutes} minutes`, was: `Was ${before.unpaidBreakMinutes} minutes` };
-    }
-    return { now: `Now ${after.templateName}`, was: `Was ${before.templateName}` };
-  }
-  return { now: `Now ${shiftTimes(after)}`, was: `Was ${shiftTimes(before)}` };
-}
-
 function isWaiting(change: MyRosterChange): boolean {
   return change.agreedAt === null && change.cannotAgree === null;
 }
 
-function ShiftCard({ shift, today }: { shift: MyShiftView; today: string }) {
+// Offering a shift, for the cards of shifts still to come
+interface Offering {
+  offers: MyOffersPayload;
+  onChanged: () => Promise<void>;
+}
+
+function hasStarted(shift: MyShiftView, today: string): boolean {
+  const now = new Date();
+  const clock = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+  return shift.date < today || (shift.date === today && shift.startTime <= clock);
+}
+
+function ShiftCard({ shift, today, storeId, offering }: { shift: MyShiftView; today: string; storeId: string; offering: Offering | null }) {
   const tone = shift.period === "AM" ? "myShiftAm" : "myShiftPm";
   return (
-    <li className={`myShiftCard ${tone}${shift.date < today ? " myShiftPast" : ""}`}>
+    <li className={`myShiftCard ${shift.away ? "myShiftAway" : tone}${shift.date < today ? " myShiftPast" : ""}`}>
       <p className="myShiftDay">
         {dayLabel(shift.date)} · {shift.templateName}
         {shift.date === today && <span className="myShiftToday">Today</span>}
       </p>
       <p className="myShiftTimes">{shiftDetail(shift)}</p>
+      {!shift.away && shift.area && <p className="myShiftArea">{shift.area.name}</p>}
+      {!shift.away && breakLines(shift).map((line, index) => <p key={index} className="myShiftBreak">{line}</p>)}
+      {!shift.away && shift.staffNote && <p className="myShiftNote">{shift.staffNote}</p>}
+      {offering && !shift.away && !hasStarted(shift, today) && (
+        <OfferOwnShift storeId={storeId} date={shift.date} offer={offering.offers.mine.find((mine) => mine.storeId === storeId && mine.date === shift.date)} onChanged={offering.onChanged} />
+      )}
+      {shift.away && <p className="myShiftAwayWords">{shift.date < today ? "You were marked as not working" : "You're marked as not working this shift. If that's wrong, tell your manager"}</p>}
     </li>
+  );
+}
+
+// Every published shift still to come, as one file the phone's own calendar opens
+function AddToCalendar({ places, weeks, today }: { places: MyRosterPlace[]; weeks: MyRosterWeek[]; today: string }) {
+  const coming = weeks.flatMap((week) => {
+    const place = places.find((one) => one.storeId === week.storeId);
+    return place ? week.shifts.filter((shift) => !shift.away && !hasStarted(shift, today)).map((shift) => ({ place, shift })) : [];
+  });
+  if (coming.length === 0) return null;
+  function save() {
+    const file = calendarFile(
+      coming.map(({ place, shift }) => ({
+        storeId: place.storeId,
+        storeName: place.storeName,
+        staffId: place.staffId,
+        zone: place.timeZone ?? null,
+        date: shift.date,
+        startTime: shift.startTime,
+        endTime: shift.endTime,
+        name: shift.templateName,
+        area: shift.area?.name ?? null,
+        lines: [...breakLines(shift), ...(shift.staffNote ? [shift.staffNote] : [])],
+      })),
+      Date.now(),
+    );
+    saveFile("my-shifts", "ics", file);
+  }
+  return (
+    <div className="myCalendar">
+      <button type="button" className="secondaryButton" onClick={save}>
+        Add {coming.length === 1 ? "my shift" : `my ${coming.length} shifts`} to my calendar
+      </button>
+      <p className="fieldHint">Saves a file. Open it to put the shifts in your calendar. They won't change there by themselves, so check here for the latest</p>
+    </div>
   );
 }
 
@@ -97,27 +143,40 @@ function WeekBlock({
   week,
   currentWeek,
   today,
+  offering,
 }: {
   place: MyRosterPlace;
   weekStart: string;
   week: MyRosterWeek | undefined;
   currentWeek: string;
   today: string;
+  offering: Offering | null;
 }) {
-  const minutes = week ? week.shifts.reduce((total, shift) => total + shift.paidMinutes, 0) : 0;
+  const minutes = week ? week.shifts.reduce((total, shift) => total + (shift.away ? 0 : shift.paidMinutes), 0) : 0;
   let summary = "Not published yet";
   if (week) summary = week.shifts.length === 0 ? `${weekRange(weekStart)} · no shifts` : `${weekRange(weekStart)} · ${formatDuration(minutes)}`;
   const isCurrent = weekStart === currentWeek;
+  // Late in the week, earlier days would push today off a phone's first screen. Last night's overnight shift stays
+  const [doneShown, setDoneShown] = useState(false);
+  const isDone = (shift: MyShiftView) => shift.date < (shift.crossesMidnight ? addDays(today, -1) : today);
+  const done = isCurrent && week ? week.shifts.filter(isDone) : [];
+  const shown = !week || doneShown || done.length === 0 ? (week?.shifts ?? []) : week.shifts.filter((shift) => !isDone(shift));
   return (
     <section className="myWeek" aria-label={`${weekHeading(weekStart, currentWeek)} at ${place.storeName}`}>
       <div className={`myWeekHead${isCurrent ? " myWeekHeadCurrent" : ""}`}>
         <h3>{weekHeading(weekStart, currentWeek)}</h3>
         <span>{summary}</span>
       </div>
-      {week && week.shifts.length > 0 && (
+      {done.length > 0 && (
+        <button type="button" className="linkButton myToggle" aria-expanded={doneShown} onClick={() => setDoneShown((was) => !was)}>
+          {doneShown ? "Hide earlier days" : `Show ${done.length === 1 ? "1 earlier day" : `${done.length} earlier days`}`}
+        </button>
+      )}
+      {done.length > 0 && shown.length === 0 && <p className="myWeekQuiet">No more shifts this week.</p>}
+      {week && shown.length > 0 && (
         <ul className="myShiftList">
-          {week.shifts.map((shift) => (
-            <ShiftCard key={shift.date} shift={shift} today={today} />
+          {shown.map((shift) => (
+            <ShiftCard key={shift.date} shift={shift} today={today} storeId={place.storeId} offering={week.status === "locked" ? null : offering} />
           ))}
         </ul>
       )}
@@ -147,7 +206,7 @@ function ChangeItem({
   busy: boolean;
   onAgree: () => void;
 }) {
-  const words = changeWords(change);
+  const words = shiftChangeWords(change);
   return (
     <li className="myChange">
       <p className="myChangeDay">
@@ -181,6 +240,8 @@ export function MyShiftsPage() {
   const [loadPhase, setLoadPhase] = useState<LoadPhase>("loading");
   const [profile, setProfile] = useState<WhoAmIPayload | null>(null);
   const [roster, setRoster] = useState<MyRosterPayload | null>(null);
+  // Null while they load or if they fail: the shifts themselves still show
+  const [offers, setOffers] = useState<MyOffersPayload | null>(null);
   const [failureText, setFailureText] = useState("");
   const [attemptCount, setAttemptCount] = useState(0);
   // Stores whose earlier weeks are open
@@ -199,6 +260,8 @@ export function MyShiftsPage() {
         setProfile(who);
         setRoster(mine);
         setLoadPhase("ready");
+        // Someone on no Staff list has none
+        if (mine.places.length > 0) void loadOffers(() => abandoned);
       })
       .catch((caught: unknown) => {
         if (abandoned) return;
@@ -209,6 +272,22 @@ export function MyShiftsPage() {
       abandoned = true;
     };
   }, [attemptCount]);
+
+  async function loadOffers(isAbandoned: () => boolean = () => false) {
+    try {
+      const found = await fetchMyOffers();
+      if (!isAbandoned()) setOffers(found);
+    } catch {
+      // The shifts above are what people came for
+    }
+  }
+
+  // After asking for a shift or offering one. The roster is read again too, since a manager may have answered meanwhile.
+  async function refreshAfterOffer() {
+    const [, fresh] = await Promise.all([loadOffers(), fetchMyRoster(localToday()).catch(() => null)]);
+    if (fresh) setRoster(fresh);
+  }
+  const offering: Offering | null = offers && { offers, onChanged: refreshAfterOffer };
 
   async function agree(change: MyRosterChange) {
     if (agreeing !== null) return;
@@ -283,7 +362,7 @@ export function MyShiftsPage() {
               <p>If you work shifts too, do this and your shifts will show here:</p>
               <ol>
                 <li>Open the Staff page and add yourself at one of your stores.</li>
-                <li>Press Invite to Eebra on your row and use your own sign in email.</li>
+                <li>Open yourself in the list, press Invite to Eebra and use your own sign in email.</li>
               </ol>
               <Link className="primaryButton" to="/staff">
                 Go to the Staff page
@@ -300,14 +379,17 @@ export function MyShiftsPage() {
 
       {loadPhase === "ready" && places.length > 0 && (
         <div className="myShiftsPage">
+          <div className="myShiftsColumn">
           {tip.tipId === "myAgreeChange" && (
             <FirstTimeTip again={tip.again} onDismiss={tip.dismiss}>Your manager changed a shift? Tap I agree so they know you're fine with it</FirstTimeTip>
           )}
           {tip.tipId === "myTimeOff" && (
             <FirstTimeTip again={tip.again} onDismiss={tip.dismiss}>
-              Can't work a day or need leave? Use the Time off and Availability boxes further down this page
+              Can't work a day or need leave? Use the Time off and Availability boxes on this page
             </FirstTimeTip>
           )}
+
+          {offers && <MyShiftOffers offers={offers.offers} manyStores={manyStores} onChanged={refreshAfterOffer} />}
 
           {changes.length > 0 && (
             <section className="readCard myChanges">
@@ -370,10 +452,16 @@ export function MyShiftsPage() {
               roster?.weeks.find((week) => week.storeId === place.storeId && week.weekStart === weekStart);
             return (
               <section key={`${place.storeId}|${place.staffId}`} className="myPlace" aria-label={`Shifts at ${place.storeName}`}>
-                {manyStores && <h2 className="myPlaceName">{place.storeName}</h2>}
-                {ahead.map((weekStart) => (
-                  <WeekBlock key={weekStart} place={place} weekStart={weekStart} week={weekOf(weekStart)} currentWeek={currentWeek} today={today} />
-                ))}
+                <h2 className={manyStores ? "myPlaceName" : "visuallyHidden"}>{place.storeName}</h2>
+                {foldUnpublished(ahead, (weekStart) => weekOf(weekStart) !== undefined).map(({ from, to, folded }) =>
+                  folded ? (
+                    <p key={from} className="myWeeksLater">
+                      {dayRange(from, addDays(to, 6))} isn't published yet
+                    </p>
+                  ) : (
+                    <WeekBlock key={from} place={place} weekStart={from} week={weekOf(from)} currentWeek={currentWeek} today={today} offering={offering} />
+                  ),
+                )}
                 <button
                   type="button"
                   className="secondaryButton myToggleButton"
@@ -391,12 +479,16 @@ export function MyShiftsPage() {
                 </button>
                 {earlierShown &&
                   behind.map((weekStart) => (
-                    <WeekBlock key={weekStart} place={place} weekStart={weekStart} week={weekOf(weekStart)} currentWeek={currentWeek} today={today} />
+                    <WeekBlock key={weekStart} place={place} weekStart={weekStart} week={weekOf(weekStart)} currentWeek={currentWeek} today={today} offering={null} />
                   ))}
               </section>
             );
           })}
 
+          <AddToCalendar places={places} weeks={roster?.weeks ?? []} today={today} />
+
+          </div>
+          <div className="myShiftsColumn">
           <MyClockedHours />
 
           <section className="readCard">
@@ -414,6 +506,7 @@ export function MyShiftsPage() {
               Set your availability
             </Link>
           </section>
+          </div>
         </div>
       )}
     </AppFrame>

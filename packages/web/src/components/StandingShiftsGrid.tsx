@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { formatClockTime, formatDuration } from "@eebra/core/shift-math";
+import { FULL_TIME_WEEK_MINUTES } from "@eebra/core/constants";
 import { WEEKDAY_NAMES } from "@eebra/core/roster-week";
 import type { OpeningHours, WeekdayKey } from "@eebra/core/types";
+import { OWNER_DECIDES_WORDS } from "@eebra/core/manager-access";
 import type { AwardCode } from "@eebra/core/awards/award-types";
 import { partTimeAgreedHoursMatter } from "@eebra/core/store-wage-settings";
 import { standingAvailabilityNotes, type StandingAvailabilityNote } from "@eebra/core/standing-shifts";
@@ -23,13 +25,12 @@ interface StandingShiftsGridProps {
   // Under Retail and Fast Food a part timer's standing shifts are their agreed hours (past them is
   // overtime). Under Restaurant and Hospitality they are guaranteed hours, a weekly floor.
   awardCode: AwardCode | null;
+  // A manager's own row, which only the owner changes
+  ownerDecides: (staffId: string) => boolean;
 }
 
 // A day pointing at a deleted template gets its own option, so it shows and can be cleared
 const REMOVED = "removed";
-
-// A full time week under both awards we cost
-const FULL_TIME_WEEK_MINUTES = 38 * 60;
 
 function cellKey(staffId: string, dayKey: WeekdayKey): string {
   return `${staffId}|${dayKey}`;
@@ -65,6 +66,7 @@ export function StandingShiftsGrid({
   templates,
   onSaved,
   awardCode,
+  ownerDecides,
 }: StandingShiftsGridProps) {
   // A store with no award yet keeps the agreed shifts wording, the stricter reading
   const agreedHoursMatter = awardCode === null || partTimeAgreedHoursMatter(awardCode);
@@ -182,6 +184,8 @@ export function StandingShiftsGrid({
         className={className}
         aria-label={`${member.fullName}, ${dayName(dayKey)}`}
         value={value === null ? "" : removed ? REMOVED : value}
+        disabled={ownerDecides(member.staffId)}
+        title={ownerDecides(member.staffId) ? OWNER_DECIDES_WORDS : undefined}
         onChange={(event) => pick(member, dayKey, event.target.value)}
       >
         <option value="">Off</option>
@@ -278,12 +282,15 @@ export function StandingShiftsGrid({
   return (
     <>
       <p className="standingIntro">
-        Pick each person's usual shift for each day. Changes save straight away. On the Roster page, "Fill from
-        standing shifts" copies this into a week's empty cells.{" "}
-        {agreedHoursMatter
-          ? "For part timers these are their agreed shifts: hours past them are costed as overtime unless the extra hours were agreed in writing."
-          : "For part timers these are their guaranteed hours, paid each week even when not rostered. Hours rostered past them are paid at normal rates."}
+        Pick each person's usual shift for each day. It saves as you go. Then Fill the week on the Roster page copies it in.
       </p>
+      {staff.some((member) => member.employmentType === "partTime") && (
+        <p className="standingIntro">
+          {agreedHoursMatter
+            ? "For part timers these are their agreed shifts: hours past them are costed as overtime unless the extra hours were agreed in writing."
+            : "For part timers these are their guaranteed hours, paid each week even when not rostered. Hours rostered past them are paid at normal rates."}
+        </p>
+      )}
 
       {problem && (
         <p className="bannerProblem" role="alert">
@@ -309,7 +316,7 @@ export function StandingShiftsGrid({
               </li>
             ))}
           </ul>
-          <p className="standingAvailabilityHint">Fill from standing shifts skips a usual shift on the days it falls outside their hours.</p>
+          <p className="standingAvailabilityHint">Fill the week, on the Roster page, skips a usual shift on the days it falls outside their hours.</p>
         </div>
       )}
 

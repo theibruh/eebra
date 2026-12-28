@@ -185,7 +185,7 @@ export function ClockTimesForm(props: ClockTimesFormProps) {
                 <label className="fieldLabel" htmlFor={`${fieldId}-kind-${index}`}>
                   Break {index + 1}
                 </label>
-                <select id={`${fieldId}-kind-${index}`} className="textField" value={piece.kind} onChange={(event) => changeBreak(index, { kind: event.target.value as BreakKind })}>
+                <select id={`${fieldId}-kind-${index}`} className="textField pickerSelect" value={piece.kind} onChange={(event) => changeBreak(index, { kind: event.target.value as BreakKind })}>
                   <option value="meal">Meal break, unpaid</option>
                   <option value="rest">Rest break, paid</option>
                 </select>
@@ -285,13 +285,15 @@ interface ClockAnswerFormProps {
   inAt: string | null;
   // The number of the answer this changes, or null for a first answer
   replaces: number | null;
+  // The latest time shown, for times a tablet kept
+  seenAt?: string | null;
   onSaved: () => void;
   onCancel: () => void;
   // Someone answered it first: the page reloads and shows the message
   onStale: (message: string) => void;
 }
 
-export function ClockAnswerForm({ place, kind, choice, label, name, timeZone, inAt, replaces, onSaved, onCancel, onStale }: ClockAnswerFormProps) {
+export function ClockAnswerForm({ place, kind, choice, label, name, timeZone, inAt, replaces, seenAt, onSaved, onCancel, onStale }: ClockAnswerFormProps) {
   const [reason, setReason] = useState("");
   const [finishDate, setFinishDate] = useState(() => (inAt ? localMomentIn(timeZone, Date.parse(inAt)).date : ""));
   const [finishTime, setFinishTime] = useState("");
@@ -318,6 +320,7 @@ export function ClockAnswerForm({ place, kind, choice, label, name, timeZone, in
         ...(choice === "setFinish" ? { finishDate, finishTime } : {}),
         ...(choice === "hadBreak" ? { breakStart, breakEnd } : {}),
         ...(replaces !== null ? { replaces } : {}),
+        ...(seenAt ? { seenAt } : {}),
       });
       onSaved();
     } catch (caught) {

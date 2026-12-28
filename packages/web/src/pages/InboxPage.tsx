@@ -2,9 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { AppFrame } from "../components/AppFrame";
 import { ClockAnswerForm } from "../components/ClockForms";
+import { InboxApproveAll, unrosteredGroups } from "../components/InboxApproveAll";
 import { FirstTimeTip } from "../components/FirstTimeTip";
 import { usePageTip } from "../hooks/use-first-tip";
 import { useOwnerStores } from "../hooks/use-owner-stores";
+import { AboutYouLink } from "../components/AboutYouLink";
 import {
   announceInboxChange,
   fetchInbox,
@@ -14,6 +16,7 @@ import {
   type InboxNote,
   type InboxPayload,
 } from "../api-client";
+import { asksNothing } from "@eebra/core/clock-inbox";
 import { OWNER_DECIDES_WORDS } from "@eebra/core/manager-access";
 import "./stores-page.css";
 import "../components/request-parts.css";
@@ -42,7 +45,7 @@ function whenWords(iso: string, timeZone: string): string {
 }
 
 // Clock time questions from the kiosk: early starts, late finishes, clock ins with no shift, forgotten clock outs,
-// missing meal breaks, kiosk lockouts, and who is still clocked in past their finish. Each answer is saved with the person's name.
+// missing and late meal breaks, times a tablet kept without a connection, kiosk lockouts, and who is still clocked in past their finish. Each answer is saved with the person's name.
 export function InboxPage() {
   const { phase, failure, profile, stores, retry } = useOwnerStores();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -62,6 +65,8 @@ export function InboxPage() {
 
   const [pending, setPending] = useState<Pending>(null);
   const [rowProblem, setRowProblem] = useState("");
+  // Approving several together: the list isn't reloaded under it, and no single question opens meanwhile
+  const [approvingAll, setApprovingAll] = useState(false);
 
   // Links such as /inbox?store=ID open on that store, then the address is cleared
   useEffect(() => {
@@ -101,7 +106,7 @@ export function InboxPage() {
   // visibilitychange). Never while a choice is open.
   useEffect(() => {
     function handleVisible() {
-      if (document.visibilityState === "visible" && pending === null) setAttempt((count) => count + 1);
+      if (document.visibilityState === "visible" && pending === null && !approvingAll) setAttempt((count) => count + 1);
     }
     window.addEventListener("focus", handleVisible);
     document.addEventListener("visibilitychange", handleVisible);
@@ -109,7 +114,7 @@ export function InboxPage() {
       window.removeEventListener("focus", handleVisible);
       document.removeEventListener("visibilitychange", handleVisible);
     };
-  }, [pending]);
+  }, [pending, approvingAll]);
 
   const notes = (inbox?.notes ?? [])
     .filter((note) => !storeFilter || note.storeId === storeFilter)
@@ -117,8 +122,8 @@ export function InboxPage() {
   const live = (inbox?.live ?? []).filter((item) => !storeFilter || item.storeId === storeFilter);
   // Their own clock times stay on the list, but only the owner can answer them
   const waiting = notes.filter((note) => note.waiting && !note.ownerDecides);
-  // The Waiting list also shows a new note that needs no decision (a kiosk lockout), so it is never missed
-  const toLookAt = notes.filter((note) => note.waiting || (!note.time && newIds.has(note.noteId)));
+  // The Waiting list also shows a new note that needs no decision (a kiosk lockout, a late meal break), so it is never missed
+  const toLookAt = notes.filter((note) => note.waiting || (asksNothing(note.kind) && !note.resolved && newIds.has(note.noteId)));
   const shown = filter === "waiting" ? toLookAt : notes;
   const manyStores = stores.length > 1;
   // Waiting notes beyond what the page shows (it lists at most 200 a store)
@@ -162,6 +167,7 @@ export function InboxPage() {
 
   return (
     <AppFrame activeLabel="Inbox" title="Inbox" subtitle={subtitle} profile={profile}>
+      {(profile?.staffPlaces?.length ?? 0) > 0 && <AboutYouLink />}
       {phase === "loading" && <p>Loading your inbox</p>}
       {phase === "failed" && (
         <section className="readCard problemCard" role="alert">
@@ -197,6 +203,7 @@ export function InboxPage() {
                 type="button"
                 className={filter === choice ? "primaryButton" : "secondaryButton"}
                 aria-pressed={filter === choice}
+                disabled={approvingAll}
                 onClick={() => setFilter(choice)}
               >
                 {choice === "waiting" ? `Waiting${waitingTotal > 0 ? ` (${waitingTotal})` : ""}` : "All"}
@@ -205,7 +212,7 @@ export function InboxPage() {
             {manyStores && (
               <label className="inboxStoreFilter">
                 <span className="visuallyHidden">Store</span>
-                <select className="textField pickerSelect" value={storeFilter} onChange={(event) => setStoreFilter(event.target.value)}>
+                <select className="textField pickerSelect" disabled={approvingAll} value={storeFilter} onChange={(event) => setStoreFilter(event.target.value)}>
                   <option value="">All stores</option>
                   {stores.map((store) => (
                     <option key={store.storeId} value={store.storeId}>
@@ -242,9 +249,25 @@ export function InboxPage() {
           {shown.length === 0 && (
             <section className="readCard">
               <h2 className="cardTitle">{filter === "waiting" ? "Nothing waiting" : "Nothing here yet"}</h2>
-              <p>Early clock ins, late finishes, clock ins with no shift, forgotten clock outs and missing meal breaks show here for you to decide.</p>
+              <p>Early clock ins, late finishes, clock ins with no shift, forgotten clock outs, missing meal breaks and times a tablet kept without a connection show here for you to decide. You are also told here when a meal break came late or someone is locked out of the kiosk.</p>
             </section>
           )}
+
+          {filter === "waiting" &&
+            unrosteredGroups(waiting).map((group) => (
+              <InboxApproveAll
+                key={group.key}
+                group={group}
+                showStore={manyStores}
+                held={pending !== null || approvingAll}
+                onBusy={setApprovingAll}
+                onDone={(answeredIds, problem) => {
+                  setDecidedIds((current) => new Set([...current, ...answeredIds]));
+                  setRowProblem(problem);
+                  reload();
+                }}
+              />
+            ))}
 
           <ul className="requestList">
             {shown.map((note) => {
@@ -271,8 +294,7 @@ export function InboxPage() {
 
                   {note.resolved && (
                     <p className="inboxResolved">
-                      {note.resolved.words}
-                      {note.resolved.byEmail ? `, by ${note.resolved.byEmail}` : ""} on {whenWords(note.resolved.at, note.timeZone)}
+                      {note.resolved.words}. {note.resolved.byEmail ? `${note.resolved.answered ? "Answered" : "Changed"} by ${note.resolved.byEmail}` : "Closed"} on {whenWords(note.resolved.at, note.timeZone)}
                     </p>
                   )}
 
@@ -284,17 +306,21 @@ export function InboxPage() {
                     </div>
                   )}
 
+                  {(note.kind === "lateMealBreak" || note.kind === "heldTap") && !note.resolved && note.words.hint && <p className="fieldHint">{note.words.hint}</p>}
+
                   {note.waiting && note.ownerDecides && <p className="requestHint">{OWNER_DECIDES_WORDS}</p>}
                   {note.waiting && note.time && active === null && !note.ownerDecides && (
                     <>
                       {note.words.question && <p className="inboxQuestion">{note.words.question}</p>}
                       {note.words.hint && <p className="fieldHint">{note.words.hint}</p>}
                       <div className="requestActions">
-                        {note.words.choices.map((option, index) => (
+                        {/* All alike: a stronger button would push one answer, and an answer decides someone's pay */}
+                        {note.words.choices.map((option) => (
                           <button
                             key={option.choice}
                             type="button"
-                            className={index === 0 ? "primaryButton" : "secondaryButton"}
+                            className="secondaryButton"
+                            disabled={approvingAll}
                             onClick={() => openChoice(note, option.choice, option.label)}
                           >
                             {option.label}
@@ -315,6 +341,7 @@ export function InboxPage() {
                       timeZone={note.timeZone}
                       inAt={note.inAt}
                       replaces={null}
+                      seenAt={note.seenAt}
                       onSaved={() => {
                         setDecidedIds((current) => new Set([...current, note.noteId]));
                         reload();
@@ -328,9 +355,14 @@ export function InboxPage() {
                     />
                   )}
 
+                  {note.day && (
+                    <Link className="inboxTimesLink" to={`/times?store=${encodeURIComponent(note.storeId)}&week=${note.day}`}>
+                      Open clock times
+                    </Link>
+                  )}
                   {note.time && active === null && (
                     <Link className="inboxTimesLink" to={`/times?store=${encodeURIComponent(note.storeId)}&week=${note.time.date}`}>
-                      {note.waiting ? "Open clock times" : "Open clock times to change this"}
+                      {note.waiting || asksNothing(note.kind) ? "Open clock times" : "Open clock times to change this"}
                     </Link>
                   )}
                 </li>

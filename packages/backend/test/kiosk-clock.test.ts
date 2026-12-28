@@ -251,7 +251,7 @@ describe("kiosk clock in and out", () => {
         at: new Date().toISOString(),
         byUserId: "x",
         byEmail: "x",
-        shifts: [{ date: told.date, staffId: world.staffA1, templateName: "Open", startTime: told.time, endTime: toldEnd.time, unpaidBreakMinutes: 30 }],
+        shifts: [{ date: told.date, staffId: world.staffA1, templateName: "Open", startTime: told.time, endTime: toldEnd.time, unpaidBreakMinutes: 30, staffNote: "Bring the keys" }],
       },
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
@@ -263,6 +263,12 @@ describe("kiosk clock in and out", () => {
     const moved = await clock(made.key, "clockIn");
     assert.equal(moved.status, 201, moved.text);
     assert.equal(moved.body.record.rostered.startTime, told.time);
+    // The note shows after the PIN, before and after clocking in, and is never on the names screen or in the clock record
+    assert.equal(status.body.shift.staffNote, "Bring the keys");
+    const clockedIn = await kioskCall("POST", "/kiosk/status", made.key, { staffId: world.staffA1, pin: "4821" });
+    assert.equal(clockedIn.body.shift.staffNote, "Bring the keys");
+    assert.equal((await kioskCall("GET", "/kiosk/me", made.key)).text.includes("Bring the keys"), false);
+    assert.equal(JSON.stringify(dynamo.partition(`STORE#${world.storeA1}`, "TIME#")).includes("Bring the keys"), false);
     assert.deepEqual(moved.body.record.needsDecision, [], "on time for the shift they were told about");
 
     const covering = await clock(made.key, "clockIn", world.staffA1Other, "5937");

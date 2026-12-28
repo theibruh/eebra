@@ -1,14 +1,15 @@
+import { inShiftOrder, type PlannedBreak } from "./shift-breaks.ts";
 import { AWARDS } from "./awards/base-rate.ts";
 import type { AwardCode } from "./awards/award-types.ts";
 import type { DecisionChoice } from "./clock-inbox.ts";
-import { momentWords, timeWords } from "./clock-inbox.ts";
-import { SAME_SHIFT_GAP_MINUTES, recordPay, type PayClockRecord, type PayDecision } from "./clock-pay.ts";
+import { clockTimesWords, momentWords, timeWords } from "./clock-inbox.ts";
+import { SAME_SHIFT_GAP_MINUTES, realEdges, recordPay, type PayClockRecord, type PayDecision } from "./clock-pay.ts";
 import { PAID_BREAK_UNDER_MINUTES, breakWords, decisionsNeeded, earlyStartMinutes, isStaleOpen, isUnpaidBreak, lateFinishMinutes, type BreakKind, type ClockBreak, type DecisionKind } from "./clock-times.ts";
 import { localMomentIn, utcFromLocal, type StoreTimeZone } from "./kiosk.ts";
 import { addDays, isCalendarDate } from "./roster-week.ts";
 import type { BreakLengths } from "./kiosk-countdown.ts";
 import { mealBreakNeededFor } from "./roster-rules.ts";
-import { formatDuration, isClockTime } from "./shift-math.ts";
+import { isClockTime } from "./shift-math.ts";
 import { readReason } from "./staff-requests.ts";
 
 // Correcting clock times. What the kiosk saved is never changed (Fair Work Regulations r.3.44: an error is corrected
@@ -72,11 +73,14 @@ export interface SavedClockRecord extends Omit<PayClockRecord, "notWorked" | "ad
   lateFinishMinutes?: number | null;
   // A manager added the whole record: there was never a clock in on a kiosk
   addedBy?: AddedBy | null;
+  // The latest tap on it a tablet kept without a connection. Missing when none was.
+  tabletUntil?: string;
 }
 
 export type InForce<R extends SavedClockRecord, D extends TimeAnswer> = {
   // finishTyped: they never clocked out, so any finish is one a manager gave
-  record: R & { notWorked: boolean; added: boolean; finishTyped: boolean };
+  // tabletTime: some of these times were kept by a tablet, and no manager has typed them since
+  record: R & { notWorked: boolean; added: boolean; finishTyped: boolean; tabletTime: boolean };
   // The latest answer of each kind, when it is still about the times in force
   decisions: D[];
   corrections: TimeCorrection[];
@@ -111,7 +115,7 @@ export function latestAnswers<D extends TimeAnswer>(timeId: string, answers: rea
 
 // Whether an answer still counts for the times in force. An answer about a start or finish that has been corrected
 // since is not carried over to the new one: the question is asked again, and until then the corrected times are paid.
-function stands(answer: TimeAnswer, now: ClockTimes, finish: string | null, original: ClockTimes): boolean {
+function stands(answer: TimeAnswer, now: ClockTimes, finish: string | null, original: ClockTimes, tabletUntil: string | undefined): boolean {
   const about = answer.about ?? original;
   switch (answer.kind) {
     case "earlyStart":
@@ -127,6 +131,9 @@ function stands(answer: TimeAnswer, now: ClockTimes, finish: string | null, orig
       return now.outAt === null;
     case "noMealBreak":
       return sameTimes(about, { ...now, outAt: finish });
+    case "tabletTime":
+      // It covers the kept taps there were. One that came in later is asked about again.
+      return tabletUntil !== undefined && [about.inAt, about.outAt, ...about.breaks.flatMap((piece) => [piece.startAt, piece.endAt])].some((at) => at !== null && Date.parse(at) >= Date.parse(tabletUntil));
   }
 }
 
@@ -143,6 +150,7 @@ export function inForce<R extends SavedClockRecord, D extends TimeAnswer>(saved:
     notWorked: latest !== undefined && latest.after === null,
     added: !!saved.addedBy,
     finishTyped: saved.outAt === null,
+    tabletTime: saved.tabletUntil !== undefined && !latest,
     ...(latest && saved.rostered
       ? {
           earlyStartMinutes: earlyStartMinutes(now.inAt, saved.rostered.startAt),
@@ -153,7 +161,7 @@ export function inForce<R extends SavedClockRecord, D extends TimeAnswer>(saved:
   const answers = latestAnswers(saved.timeId, allAnswers);
   const finishAnswer = answers.get("missingClockOut");
   const finish = now.outAt ?? finishAnswer?.finishAt ?? null;
-  return { record, decisions: [...answers.values()].filter((answer) => stands(answer, now, finish, original)), corrections };
+  return { record, decisions: [...answers.values()].filter((answer) => stands(answer, now, finish, original, saved.tabletUntil)), corrections };
 }
 
 // The finish in force: clocked, corrected, or set by a manager for a missing clock out. Null while none is known.
@@ -187,6 +195,9 @@ export interface ShiftSibling {
 interface RunPiece extends ShiftSibling {
   start: number;
   end: number;
+  // To the second, for how long they were away between two pieces (realEdges in clock-pay.ts)
+  realStart: number;
+  realEnd: number;
   paidMinutes: number;
 }
 
@@ -199,8 +210,14 @@ function shiftRun(record: PayClockRecord, decisions: readonly PayDecision[], sib
   );
   const pieces = [{ record, decisions }, ...same].flatMap((one): RunPiece[] => {
     const pay = recordPay(one.record, one.decisions, nowMillis);
-    if (pay.status === "paid" && pay.paidMinutes > 0) return [{ ...one, start: Date.parse(pay.paidStartAt!), end: Date.parse(pay.paidEndAt!), paidMinutes: pay.paidMinutes }];
-    if (pay.status === "stillIn" && one.record !== record && !isStaleOpen(one.record, nowMillis)) return [{ ...one, start: Date.parse(one.record.inAt), end: Infinity, paidMinutes: 0 }];
+    if (pay.status === "paid" && pay.paidMinutes > 0) {
+      const [start, end] = [Date.parse(pay.paidStartAt!), Date.parse(pay.paidEndAt!)];
+      return [{ ...one, start, end, ...realEdges(one.record, start, end), paidMinutes: pay.paidMinutes }];
+    }
+    if (pay.status === "stillIn" && one.record !== record && !isStaleOpen(one.record, nowMillis)) {
+      const start = Date.parse(one.record.inAt);
+      return [{ ...one, start, end: Infinity, realStart: start, realEnd: Infinity, paidMinutes: 0 }];
+    }
     return [];
   });
   pieces.sort((left, right) => left.start - right.start);
@@ -242,16 +259,18 @@ export function mealBreakMissing(
   const shiftStart = new Date(run[0]!.start).toISOString();
   let paid = 0;
   let end = run[0]!.start;
+  let realEnd = run[0]!.realStart;
   for (const piece of run) {
     const gap = (piece.start - end) / MINUTE;
     if (gap > 0) {
-      if (countsAsMealBreak(awardCode, shiftStart, { startAt: new Date(end).toISOString(), endAt: new Date(piece.start).toISOString() })) return false;
-      if (gap < PAID_BREAK_UNDER_MINUTES) paid += gap;
+      if (countsAsMealBreak(awardCode, shiftStart, { startAt: new Date(realEnd).toISOString(), endAt: new Date(piece.realStart).toISOString() })) return false;
+      if (piece.realStart - realEnd < PAID_BREAK_UNDER_MINUTES * MINUTE) paid += gap;
     }
     const finish = Number.isFinite(piece.end) ? piece.end : nowMillis;
     if (piece.record.breaks.some((one) => countsAsMealBreak(awardCode, shiftStart, { startAt: one.startAt, endAt: one.endAt ?? new Date(finish).toISOString() }))) return false;
     paid += piece.paidMinutes;
     end = Math.max(end, finish);
+    realEnd = Math.max(realEnd, piece.realEnd);
   }
   return mealBreakNeededFor(awardCode, isShiftworker, paid) !== null;
 }
@@ -265,13 +284,88 @@ export function mealBreakExtraFrom(awardCode: AwardCode | null, startAt: string,
   return from < Date.parse(endAt) ? { at: new Date(from).toISOString(), percent: rules.extraPercent } : null;
 }
 
+export interface LateMealBreak {
+  // When the shift's pay starts, when the award wanted the break by, and when it started, to the minute
+  startAt: string;
+  dueAt: string;
+  breakAt: string;
+  minutes: number;
+  percent: number;
+  // What counts as the meal break: this long, and not before this moment
+  minBreakMinutes: number;
+  opensAt: string;
+  // A meal break they did have in time that doesn't count, too short or too soon after starting
+  notCounted: { why: "short" | "early"; minutes: number } | null;
+}
+
+// A finished shift whose meal break came later than the award allows, read the way the wage engine reads it
+// (addMealBreakPenalty in week-cost.ts, for the breaks clock-pay.ts hands it). Null when the break was in time, there
+// was none (that is the No meal break question), the award pays no extra, or this isn't the shift's last record.
+export function lateMealBreakOf(
+  record: PayClockRecord,
+  decisions: readonly PayDecision[],
+  awardCode: AwardCode | null,
+  nowMillis: number,
+  siblings: readonly ShiftSibling[] = [],
+): LateMealBreak | null {
+  const award = awardOf(awardCode);
+  const rules = award?.breaks.lateMealBreakPenalty;
+  if (!award || !rules) return null;
+  const run = shiftRun(record, decisions, siblings, nowMillis);
+  if (run.length === 0 || run[run.length - 1]!.record !== record || !Number.isFinite(run[run.length - 1]!.end)) return null;
+  // Offered and declined: no extra is owed
+  if (run.some((piece) => piece.decisions.some((made) => made.timeId === piece.record.timeId && made.kind === "noMealBreak" && made.choice === "declined"))) return null;
+  const start = run[0]!.start;
+  let paid = 0;
+  let end = start;
+  let realEnd = run[0]!.realStart;
+  const breaks: { at: number; minutes: number; rest: boolean }[] = [];
+  for (const piece of run) {
+    const gap = piece.start - end;
+    if (gap > 0) {
+      const away = piece.realStart - realEnd;
+      breaks.push({ at: end, minutes: Math.floor(away / MINUTE), rest: false });
+      if (away < PAID_BREAK_UNDER_MINUTES * MINUTE) paid += gap / MINUTE;
+    }
+    for (const one of piece.record.breaks) {
+      const from = Date.parse(one.startAt);
+      if (from < piece.start || from >= piece.end) continue;
+      const to = one.endAt ? Date.parse(one.endAt) : piece.end;
+      breaks.push({ at: Math.floor(from / MINUTE) * MINUTE, minutes: Math.floor((to - from) / MINUTE), rest: one.kind === "rest" });
+    }
+    paid += piece.paidMinutes;
+    end = Math.max(end, piece.end);
+    realEnd = Math.max(realEnd, piece.realEnd);
+  }
+  if (rules.onlyShiftsOverHours !== null && paid <= rules.onlyShiftsOverHours * 60) return null;
+  const opensAt = start + rules.notBeforeHours * HOUR;
+  const dueAt = start + rules.afterHours * HOUR;
+  const minBreakMinutes = award.breaks.mealBreakMinMinutes;
+  const first = breaks.sort((left, right) => left.at - right.at).find((one) => one.minutes >= minBreakMinutes && one.at >= opensAt);
+  if (!first || first.at <= dueAt) return null;
+  const inTime = breaks.filter((one) => !one.rest && one.at <= dueAt);
+  const early = inTime.find((one) => one.minutes >= minBreakMinutes);
+  const missed = early ?? inTime[inTime.length - 1];
+  const iso = (millis: number) => new Date(millis).toISOString();
+  return {
+    startAt: iso(start),
+    dueAt: iso(dueAt),
+    breakAt: iso(first.at),
+    minutes: (first.at - dueAt) / MINUTE,
+    percent: rules.extraPercent,
+    minBreakMinutes,
+    opensAt: iso(opensAt),
+    notCounted: missed ? { why: early ? "early" : "short", minutes: missed.minutes } : null,
+  };
+}
+
 // ---------------------------------------------------------------- what needs a decision
 
 // Every question a finished record raises for the times in force. A record a manager added raises none about its start,
 // finish or missing shift: the manager typed what was worked, and the same goes for the finish of someone who never
 // clocked out. A record not worked raises none at all.
 export function questionsFor(
-  record: PayClockRecord & { finishTyped?: boolean },
+  record: PayClockRecord & { finishTyped?: boolean; tabletTime?: boolean },
   decisions: readonly PayDecision[],
   store: { awardCode: AwardCode | null; windowMinutes: number; isShiftworker: boolean },
   nowMillis: number,
@@ -287,6 +381,7 @@ export function questionsFor(
       ).filter((kind) => kind !== "lateFinish" || !record.finishTyped);
   if (record.outAt === null) kinds.push("missingClockOut");
   if (mealBreakMissing(record, decisions, store.awardCode, store.isShiftworker, nowMillis, siblings)) kinds.push("noMealBreak");
+  if (record.tabletTime) kinds.push("tabletTime");
   return kinds;
 }
 
@@ -439,14 +534,6 @@ export function clashWith(
 
 // ---------------------------------------------------------------- words
 
-// "9:00am to 5:00pm, meal break 12:00pm to 12:30pm". A finish on another day says so.
-export function clockTimesWords(zone: StoreTimeZone, times: ClockTimes): string {
-  const day = localMomentIn(zone, Date.parse(times.inAt)).date;
-  const finish = times.outAt === null ? "no clock out" : localMomentIn(zone, Date.parse(times.outAt)).date === day ? timeWords(zone, times.outAt) : momentWords(zone, times.outAt);
-  const breaks = times.breaks.map((piece) => `${breakWords(piece.kind)} ${timeWords(zone, piece.startAt)}${piece.endAt ? ` to ${timeWords(zone, piece.endAt)}` : ", not ended"}`);
-  return [`${timeWords(zone, times.inAt)} to ${finish}`, ...(breaks.length > 0 ? breaks : ["no breaks"])].join(", ");
-}
-
 // The kind to show in the edit form for a break saved before breaks had one: how it is paid now
 export function kindInForce(piece: ClockBreak, finish: string | null): BreakKind {
   return piece.kind ?? (isUnpaidBreak(piece, Date.parse(piece.endAt ?? finish ?? piece.startAt)) ? "meal" : "rest");
@@ -466,6 +553,7 @@ const QUESTION_NAMES: Record<DecisionKind, string> = {
   unrostered: "the clock in with no shift",
   missingClockOut: "the missing clock out",
   noMealBreak: "the missing meal break",
+  tabletTime: "the times the tablet kept",
 };
 
 // Everything that happened to one record, oldest first, in plain words: what the kiosk saved (or who added it), every
@@ -497,21 +585,22 @@ export function historyLines(
   return [first, ...[...changes, ...answered].sort((left, right) => left.at.localeCompare(right.at))];
 }
 
-// "8h 30m" between two moments, for the edit form
-export function spanWords(times: { inAt: string; outAt: string }): string {
-  return formatDuration(Math.max(0, Math.round((Date.parse(times.outAt) - Date.parse(times.inAt)) / MINUTE)));
-}
-
 // How long a break the kiosk counts down from. The first meal break is as long as the roster planned; anything the
 // roster doesn't say (no shift, nothing planned, a second meal break, or a plan that is really two breaks) is the
 // store's award length. A store with no award yet uses the shortest lengths any of them has.
-export function breakLengths(awardCode: AwardCode | null, plannedUnpaidMinutes: number | null, mealBreaksBefore: number, shiftPaidMinutes = 0): BreakLengths {
+export function breakLengths(awardCode: AwardCode | null, plannedUnpaidMinutes: number | null, mealBreaksBefore: number, shiftPaidMinutes = 0, planned?: { startTime: string; breaks: readonly PlannedBreak[]; restsBefore: number }): BreakLengths {
   const rules = AWARDS.find((award) => award.code === awardCode)?.breaks ?? null;
   const shortest = rules?.mealBreakMinMinutes ?? PAID_BREAK_UNDER_MINUTES;
   const longest = rules?.mealBreakMaxMinutes ?? 60;
   const hours = shiftPaidMinutes / 60;
   const needsTwo = !!rules?.bands.some((band) => band.unpaidMealBreaks > 1 && (band.minInclusive ? hours >= band.minHours : hours > band.minHours));
-  const planned = plannedUnpaidMinutes ?? 0;
-  const fromRoster = mealBreaksBefore === 0 && planned >= shortest && planned <= longest && !(needsTwo && planned >= shortest * 2);
-  return { meal: fromRoster ? planned : shortest, rest: rules?.restBreakMinutes ?? 10 };
+  const usualRest = rules?.restBreakMinutes ?? 10;
+  // With each break written on the shift, the next one of its kind is as long as it says
+  if (planned) {
+    const next = (kind: PlannedBreak["kind"], before: number) => inShiftOrder(planned.startTime, planned.breaks).filter((one) => one.kind === kind)[before]?.minutes;
+    return { meal: next("meal", mealBreaksBefore) ?? shortest, rest: next("rest", planned.restsBefore) ?? usualRest };
+  }
+  const total = plannedUnpaidMinutes ?? 0;
+  const fromRoster = mealBreaksBefore === 0 && total >= shortest && total <= longest && !(needsTwo && total >= shortest * 2);
+  return { meal: fromRoster ? total : shortest, rest: usualRest };
 }

@@ -1,0 +1,25 @@
+/* Where in the store people work: the store's list, a person's ticks, and the row that shows one area on the Roster */
+.areaFields { margin: 0; padding: 0; border: 0; min-width: 0; }
+.areaRows { display: grid; gap: 8px; margin: 8px 0; padding: 0; list-style: none; max-width: 420px; }
+.areaRows > li { display: flex; align-items: center; gap: 8px; }
+.areaRows .textField { flex: 1 1 auto; min-width: 0; }
+.areaRows .linkButton { flex: none; min-height: 44px; }
+.areaTicks { display: flex; flex-wrap: wrap; gap: 4px 20px; }
+.areaTick { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; font-size: 14px; overflow-wrap: anywhere; }
+.areaTick input { width: 20px; height: 20px; accent-color: var(--teal); flex: none; }
+
+.areaFilter { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: var(--gap-md); }
+.areaFilterButton {
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--border-cool);
+  border-radius: 22px;
+  background: #ffffff;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+.areaFilterButton[aria-pressed="true"] { border-color: var(--teal); background: var(--teal); color: #ffffff; }
+.areaFilterWords { margin: 0; font-size: 13px; color: var(--text-secondary); flex: 1 1 240px; }
+.areaGone { margin: 8px 0 0; padding: 8px 12px; border-left: 4px solid var(--warning); background: var(--cream-pale); font-size: 13px; }

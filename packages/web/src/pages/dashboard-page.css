@@ -6,6 +6,16 @@
   max-width: 760px;
 }
 
+/* Two stores side by side once each still has room for a full line */
+@media (min-width: 1280px) and (pointer: fine) {
+  .attentionList:has(> :nth-child(2)) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    max-width: 1540px;
+  }
+}
+
 .attentionCard {
   background: #ffffff;
   border: 1px solid var(--border);
@@ -100,6 +110,26 @@ a.attentionRow:hover {
   font-weight: 500;
   white-space: nowrap;
 }
+
+/* Several of the same roster rule, one line until it is opened */
+.attentionTogether { border-bottom: 1px solid var(--border-hairline); }
+.attentionTogether:last-child { border-bottom: none; }
+.attentionTogether summary { list-style: none; cursor: pointer; border-bottom: none; }
+.attentionTogether summary::-webkit-details-marker { display: none; }
+.attentionTogether summary:hover { background: var(--cream-pale); }
+.attentionTogether summary .attentionGo::after { content: " \25BE"; }
+.attentionTogether[open] summary .attentionGo::after { content: " \25B4"; }
+.attentionTogether:not([open]) .attentionGoOpen, .attentionTogether[open] .attentionGoShut { display: none; }
+.attentionTogether[open] > a.attentionRow { padding-left: calc(var(--pad-card) + 22px); background: var(--cream-pale); }
+
+/* Who is at the store now */
+.onNow { padding: 10px var(--pad-card); border-bottom: 1px solid var(--border-hairline); }
+.onNowTitle { margin: 0 0 4px; font-size: 14px; font-weight: 600; }
+.onNowTitle span, .onNowPeople small, .onNowNobody { font-size: 13px; font-weight: 400; color: var(--text-secondary); }
+.onNowPeople { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 0; padding: 0; list-style: none; overflow-wrap: anywhere; }
+.onNowNobody { margin: 0; }
+.onNowLate { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 44px; margin: 0; overflow-wrap: anywhere; }
+.onNowLate > span:nth-child(2) { flex: 0 1 auto; min-width: 0; max-width: calc(100% - 20px); }
 
 .attentionClearRow {
   padding: 12px var(--pad-card);

@@ -1,6 +1,7 @@
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { UnsupportedUserStateException } from "@aws-sdk/client-cognito-identity-provider";
 import { SUPPORT_EMAIL } from "@eebra/core/constants";
 import { MANAGER_CEILING } from "@eebra/core/constants";
 import {
@@ -133,6 +134,69 @@ describe("managers", () => {
     });
   });
 
+  describe("send the invite again", () => {
+    const again = (userId: string) => call("POST", `/managers/${userId}/invite`, { token });
+    const invite = async () => (await call("POST", "/managers", { token, body: { email: "sam@example.com", storeIds: [storeId] } })).body.manager.userId as string;
+    // As if the first invite went out this many minutes ago
+    const age = (userId: string, minutes: number, field = "createdAt") =>
+      dynamo.put({ ...dynamo.get(`ORG#${org.orgId}`, `USER#${userId}`)!, [field]: new Date(Date.now() - minutes * 60_000).toISOString() });
+    const invitedEarlier = async () => {
+      const userId = await invite();
+      age(userId, 60);
+      return userId;
+    };
+
+    it("emails a new temporary password and puts it on the history", async () => {
+      const reply = await again(await invitedEarlier());
+      assert.equal(reply.status, 200, reply.text);
+      assert.deepEqual(cognito.emailsSent, [{ email: "sam@example.com", resend: false }, { email: "sam@example.com", resend: true }]);
+      assert.ok(dynamo.all().some((item) => item.action === "manager.inviteResent"));
+    });
+
+    it("refuses someone who can already sign in, whose sign in is gone, or who isn't a manager here", async () => {
+      const active = seedManager(org, [storeId], "active");
+      assert.equal((await again(active.userId)).status, 409);
+      const gone = await invite();
+      // The same email, a newer account: it must not be emailed
+      cognito.add("sam@example.com", "FORCE_CHANGE_PASSWORD");
+      assert.equal((await again(gone)).status, 409);
+      assert.equal((await again(randomUUID())).status, 404);
+      assert.equal((await again(org.owner.userId)).status, 404);
+      assert.equal((await again(seedManager(seedOrg("other"), [], "x").userId)).status, 404);
+      assert.equal(cognito.emailsSent.filter((sent) => sent.resend).length, 0);
+    });
+
+    it("says when the daily email allowance is used up", async () => {
+      const userId = await invitedEarlier();
+      cognito.failNext("AdminCreateUserCommand", emailLimitError());
+      const reply = await again(userId);
+      assert.equal(reply.status, 429);
+      assert.ok(reply.body.error.includes(SUPPORT_EMAIL));
+      assert.equal((await again(userId)).status, 200, "nothing was sent, so nobody has to wait");
+    });
+
+    it("sends at most one every few minutes, however often it is pressed", async () => {
+      const userId = await invite();
+      const tooSoon = await again(userId);
+      assert.equal(tooSoon.status, 409);
+      assert.match(tooSoon.body.error, /junk mail/);
+      age(userId, 60);
+      const both = await Promise.all([again(userId), again(userId)]);
+      assert.deepEqual(both.map((reply) => reply.status).sort(), [200, 409]);
+      assert.equal(cognito.emailsSent.length, 2);
+      age(userId, 6, "inviteSentAt");
+      assert.equal((await again(userId)).status, 200);
+    });
+
+    it("says so when they set their password in the last moment", async () => {
+      const userId = await invitedEarlier();
+      cognito.failNext("AdminCreateUserCommand", new UnsupportedUserStateException({ message: "x", $metadata: {} }));
+      const reply = await again(userId);
+      assert.equal(reply.status, 409);
+      assert.match(reply.body.error, /already set their password/);
+    });
+  });
+
   describe("promote a staff login", () => {
     it("keeps the password and links, sends no email, and counts one fewer staff login", async () => {
       const staffId = seedStaff(org, storeId);
@@ -159,6 +223,98 @@ describe("managers", () => {
       });
       const reply = await call("POST", "/managers", { token, body: { email: login.email, storeIds: [storeId] } });
       assert.equal(reply.status, 409, reply.text);
+    });
+  });
+
+  describe("change a manager to staff", () => {
+    const makeStaff = (userId: string) => call("POST", `/managers/${userId}/make-staff`, { token, body: {} });
+
+    it("keeps the login, the links and the password, and takes away the stores and admin access", async () => {
+      const staffId = seedStaff(org, storeId);
+      const login = seedStaffLogin(org, { storeId, staffId });
+      const key = [`ORG#${org.orgId}`, `USER#${login.userId}`] as const;
+      dynamo.put({ ...dynamo.get(...key)!, role: "manager", storeIds: [storeId], adminAccess: true, adminAccessSince: "2026-01-01T00:00:00.000Z" });
+      dynamo.put({ ...dynamo.get(`ORG#${org.orgId}`, "META")!, staffAccountCount: 2 });
+      assert.equal((await call("GET", `/stores/${storeId}/staff`, { token: login.token })).status, 200);
+
+      assert.equal((await makeStaff(login.userId)).status, 204);
+      const saved = dynamo.get(...key)!;
+      assert.equal(saved.role, "staff");
+      assert.deepEqual(saved.storeIds, []);
+      assert.equal("adminAccess" in saved, false);
+      assert.deepEqual(saved.staffLinks, [{ storeId, staffId }]);
+      assert.equal(dynamo.get(`ORG#${org.orgId}`, "META")!.staffAccountCount, 3);
+      assert.ok(cognito.find(login.email));
+      assert.equal((await call("GET", `/stores/${storeId}/staff`, { token: login.token })).status, 403);
+      assert.equal((await call("GET", "/my/roster?today=" + new Date().toISOString().slice(0, 10), { token: login.token })).status, 200);
+      // A second tap
+      assert.equal((await makeStaff(login.userId)).status, 404);
+      assert.equal(dynamo.get(`ORG#${org.orgId}`, "META")!.staffAccountCount, 3);
+    });
+
+    it("refuses someone on no Staff list, and one changed at the same moment", async () => {
+      const manager = seedManager(org, [storeId], "nolist");
+      assert.equal((await makeStaff(manager.userId)).status, 409);
+      const login = seedStaffLogin(org, { storeId, staffId: seedStaff(org, storeId) });
+      const key = [`ORG#${org.orgId}`, `USER#${login.userId}`] as const;
+      dynamo.put({ ...dynamo.get(...key)!, role: "manager", storeIds: [storeId] });
+      dynamo.onCommand((command) => {
+        if (command === "TransactWriteCommand") dynamo.put({ ...dynamo.get(...key)!, storeIds: [] });
+      });
+      assert.equal((await makeStaff(login.userId)).status, 409);
+      assert.equal(dynamo.get(...key)!.role, "manager");
+    });
+
+    // A manager who is also on a Staff list
+    const workingManager = () => {
+      const login = seedStaffLogin(org, { storeId, staffId: seedStaff(org, storeId) });
+      const key = [`ORG#${org.orgId}`, `USER#${login.userId}`] as const;
+      dynamo.put({ ...dynamo.get(...key)!, role: "manager", storeIds: [storeId] });
+      return { login, key };
+    };
+
+    it("refuses when their only store was removed, their sign in is gone or being deleted, or the business has the most staff sign ins", async () => {
+      const { login, key } = workingManager();
+      const refused = async (words: RegExp) => {
+        const reply = await makeStaff(login.userId);
+        assert.equal(reply.status, 409, reply.text);
+        assert.match(reply.body.error, words);
+        assert.equal(dynamo.get(...key)!.role, "manager");
+      };
+      const store = dynamo.get(`ORG#${org.orgId}`, `STORE#${storeId}`)!;
+      dynamo.put({ ...store, removedAt: "2026-12-01T00:00:00.000Z" });
+      await refused(/Staff list/);
+      assert.equal((await call("GET", "/managers", { token })).body.managers.find((one: any) => one.userId === login.userId).worksShifts, false);
+      dynamo.put(store);
+
+      const before = dynamo.get(...key)!;
+      dynamo.put({ ...before, loginDeletingAt: new Date().toISOString() });
+      await refused(/changed somewhere else/);
+      dynamo.put(before);
+
+      const meta = dynamo.get(`ORG#${org.orgId}`, "META")!;
+      dynamo.put({ ...meta, staffAccountCount: 100_000 });
+      await refused(/staff sign ins/);
+      dynamo.put(meta);
+
+      const user = cognito.find(login.email)!;
+      const sub = user.sub;
+      user.sub = "someone-else";
+      await refused(/sign in was deleted/);
+      user.sub = sub;
+      assert.equal((await makeStaff(login.userId)).status, 204);
+      const note = dynamo.all().find((item: any) => item.action === "manager.demote");
+      assert.ok(note, "written in Activity");
+    });
+
+    it("Remove at the same moment never deletes the sign in of someone who just became staff", async () => {
+      const { login, key } = workingManager();
+      dynamo.onCommand((command, input: any) => {
+        if (command === "UpdateCommand" && String(input.UpdateExpression).includes("loginDeletingAt")) dynamo.put({ ...dynamo.get(...key)!, role: "staff", storeIds: [] });
+      });
+      assert.equal((await call("DELETE", `/managers/${login.userId}`, { token })).status, 409);
+      assert.ok(cognito.find(login.email));
+      assert.equal(dynamo.get(...key)!.role, "staff");
     });
   });
 

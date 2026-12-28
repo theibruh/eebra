@@ -84,7 +84,7 @@ describe("kiosk devices and PINs", () => {
     assert.equal(me.body.timeZone, "Australia/Broken_Hill");
     assert.equal(me.body.label, "Front counter iPad");
     // Only people with a PIN, by first name and initial, with nothing else about them
-    assert.deepEqual(me.body.staff, [{ staffId: world.staffA1, displayName: "Alex A" }]);
+    assert.deepEqual(me.body.staff, [{ staffId: world.staffA1, displayName: "Alex A", day: { shift: null, open: null, finishedAt: null } }]);
     assert.ok(!me.text.includes("dateOfBirth"));
     assert.ok(dynamo.get(`STORE#${world.storeA1}`, `KIOSK#${made.kiosk.deviceId}`)!.lastSeenAt, "last used time noted");
   });

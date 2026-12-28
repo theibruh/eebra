@@ -1,7 +1,9 @@
 import { Router } from "express";
 import { ConditionalCheckFailedException, DynamoDBClient } from "@aws-sdk/client-dynamodb";
-import { DynamoDBDocumentClient, GetCommand, PutCommand } from "@aws-sdk/lib-dynamodb";
-import type { AuthenticatedContext, PublishedShift, PublishHistoryRecord, RosterRecord, StaffLink, StaffRecord, StoreRecord } from "@eebra/core/types";
+import { BatchGetCommand, DynamoDBDocumentClient, GetCommand, PutCommand } from "@aws-sdk/lib-dynamodb";
+import { areaNameOf } from "@eebra/core/job-areas";
+import { storeTimeZone } from "@eebra/core/kiosk";
+import type { AuthenticatedContext, PublishedShift, PublishHistoryRecord, RosterRecord, RosterShiftRecord, StaffLink, StaffRecord, StoreRecord } from "@eebra/core/types";
 import { measureShift } from "@eebra/core/shift-math";
 import { isCalendarDate, isWithinWeek } from "@eebra/core/roster-week";
 import {
@@ -47,7 +49,25 @@ export async function readPlace(auth: AuthenticatedContext, link: StaffLink): Pr
   return { link, store, person };
 }
 
-function toMyShift(shift: PublishedShift) {
+// The days a manager has recorded this person as not working (they called in sick, say), among shifts already
+// published to them. Only that fact is read: never the reason, the note or anything still in the draft.
+async function readAwayDays(storeId: string, staffId: string, shifts: readonly { weekStart: string; date: string }[]): Promise<Set<string>> {
+  const away = new Set<string>();
+  for (let start = 0; start < shifts.length; start += 100) {
+    let pending: Record<string, unknown>[] | undefined = shifts
+      .slice(start, start + 100)
+      .map((shift) => ({ PK: `STORE#${storeId}`, SK: `ROSTER#${shift.weekStart}#SHIFT#${shift.date}#${staffId}` }));
+    for (let round = 0; pending && pending.length > 0; round += 1) {
+      if (round >= 5) throw new Error("Could not read who is away");
+      const batch = await myRosterDocClient.send(new BatchGetCommand({ RequestItems: { [myRosterTableName]: { Keys: pending } } }));
+      for (const item of (batch.Responses?.[myRosterTableName] ?? []) as RosterShiftRecord[]) if (item.absence) away.add(item.date);
+      pending = batch.UnprocessedKeys?.[myRosterTableName]?.Keys as Record<string, unknown>[] | undefined;
+    }
+  }
+  return away;
+}
+
+function toMyShift(shift: PublishedShift, areas: StoreRecord["areas"]) {
   const span = measureShift(shift.startTime, shift.endTime, shift.unpaidBreakMinutes);
   return {
     date: shift.date,
@@ -55,6 +75,10 @@ function toMyShift(shift: PublishedShift) {
     startTime: shift.startTime,
     endTime: shift.endTime,
     unpaidBreakMinutes: shift.unpaidBreakMinutes,
+    breaks: shift.breaks ?? null,
+    staffNote: shift.staffNote ?? null,
+    // By the name it has today, so staff and the Roster say the same
+    area: shift.area ? { areaId: shift.area.areaId, name: areaNameOf(shift.area, areas)! } : null,
     paidMinutes: span.paidMinutes,
     crossesMidnight: span.crossesMidnight,
     period: span.period,
@@ -72,16 +96,16 @@ function toAgreementView(record: ChangeAgreementRecord) {
 }
 
 // The history records of a store's weeks from firstWeek to lastWeek, only the fields this needs (a record
-// also keeps names and who published, which staff never see). "~" sorts after every key character.
-function readHistory(storeId: string, firstWeek: string, lastWeek: string): Promise<HistoryForWeek[]> {
-  return queryAllPages<Pick<PublishHistoryRecord, "at" | "weekStart" | "changes">>(myRosterDocClient, {
+// also keeps names, which staff never see, nor who published). "~" sorts after every key character.
+function readHistory(storeId: string, firstWeek: string, lastWeek: string): Promise<(HistoryForWeek & { byUserId: string })[]> {
+  return queryAllPages<Pick<PublishHistoryRecord, "at" | "byUserId" | "weekStart" | "changes">>(myRosterDocClient, {
     TableName: myRosterTableName,
     KeyConditionExpression: "PK = :store AND SK BETWEEN :fromKey AND :toKey",
-    ProjectionExpression: "#at, weekStart, changes",
+    ProjectionExpression: "#at, byUserId, weekStart, changes",
     // "at" is a DynamoDB reserved word
     ExpressionAttributeNames: { "#at": "at" },
     ExpressionAttributeValues: { ":store": `STORE#${storeId}`, ":fromKey": `PUBLISH#${firstWeek}#`, ":toKey": `PUBLISH#${lastWeek}#~` },
-  }).then((records) => records.map((record) => ({ at: record.at, weekStart: record.weekStart, changes: record.changes ?? [] })));
+  }).then((records) => records.map((record) => ({ at: record.at, byUserId: record.byUserId, weekStart: record.weekStart, changes: record.changes ?? [] })));
 }
 
 function readHeader(storeId: string, weekStart: string) {
@@ -122,7 +146,8 @@ myRosterRouter.get("/", async (req, res) => {
 });
 
 // One store's part of GET /my/roster, or null when the link no longer leads to this person
-async function readMyStore(auth: AuthenticatedContext, link: StaffLink, today: string) {
+// Also read by the bell (my-notices.ts)
+export async function readMyStore(auth: AuthenticatedContext, link: StaffLink, today: string) {
   const place = await readPlace(auth, link);
   if (!place) return null;
   const { store, person } = place;
@@ -143,8 +168,8 @@ async function readMyStore(auth: AuthenticatedContext, link: StaffLink, today: s
     }),
   ]);
 
-  const placeView = { storeId: store.storeId, storeName: store.name, staffId: person.staffId, fullName: person.fullName, weekStartDay, weekStarts };
-  const weeks = [];
+  const placeView = { storeId: store.storeId, storeName: store.name, staffId: person.staffId, fullName: person.fullName, timeZone: storeTimeZone(store), weekStartDay, weekStarts };
+  const weeks: { storeId: string; weekStart: string; status: string; publishedAt: string; firstPublishedAt: string; shifts: (ReturnType<typeof toMyShift> & { away?: true })[] }[] = [];
   const changes = [];
 
   const publishedNow = new Map<string, PublishedShift[]>();
@@ -157,9 +182,14 @@ async function readMyStore(auth: AuthenticatedContext, link: StaffLink, today: s
       weekStart: header.weekStart,
       status: header.status,
       publishedAt: header.published.at,
-      shifts: header.published.shifts.filter((shift) => shift.staffId === person.staffId).map(toMyShift),
+      // A week published before history was kept has only its latest
+      firstPublishedAt: history.filter((entry) => entry.weekStart === header.weekStart).reduce((first, entry) => (entry.at < first ? entry.at : first), header.published.at),
+      shifts: header.published.shifts.filter((shift) => shift.staffId === person.staffId).map((shift) => toMyShift(shift, store.areas)),
     });
   }
+
+  const away = await readAwayDays(store.storeId, person.staffId, weeks.flatMap((week) => week.shifts.map((shift) => ({ weekStart: week.weekStart, date: shift.date }))));
+  for (const week of weeks) week.shifts = week.shifts.map((shift) => (away.has(shift.date) ? { ...shift, away: true } : shift));
 
   const agreed = new Map<string, { agreedAt: string }>();
   for (const record of agreements) {
@@ -174,15 +204,17 @@ async function readMyStore(auth: AuthenticatedContext, link: StaffLink, today: s
       publishAt: item.publishAt,
       kind: item.change.kind,
       date: item.change.date,
-      before: item.change.before ? toMyShift(item.change.before) : null,
-      after: item.change.after ? toMyShift(item.change.after) : null,
+      before: item.change.before ? toMyShift(item.change.before, store.areas) : null,
+      after: item.change.after ? toMyShift(item.change.after, store.areas) : null,
       current: item.current,
       agreedAt: agreement?.agreedAt ?? null,
       // Null when the person can still agree, otherwise why not
       cannotAgree: agreement ? null : refusal,
     });
   }
-  return { place: placeView, weeks, changes };
+  // For the bell only, which leaves out what they published themselves
+  const ownPublishes = new Set(history.filter((entry) => entry.byUserId === auth.userId).map((entry) => `${entry.weekStart}|${entry.at}`));
+  return { place: placeView, weeks, changes, ownPublishes };
 }
 
 // POST /my/roster/agreements { storeId, weekStart, publishAt, date, today }. The person agrees to one change
@@ -250,6 +282,10 @@ myRosterRouter.post("/agreements", async (req, res) => {
   const refusal = agreeRefusal(change, current, todayReading.today);
   if (refusal === "dayPassed") {
     res.status(409).json({ error: "That day has passed, so there is nothing to agree to" });
+    return;
+  }
+  if (refusal === "noNeed") {
+    res.status(409).json({ error: "Your hours stayed the same, so there is nothing to agree to" });
     return;
   }
   if (refusal === "replaced") {

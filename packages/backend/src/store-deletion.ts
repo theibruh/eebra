@@ -4,6 +4,7 @@ import { activityOf } from "@eebra/core/activity";
 import type { AuthenticatedContext, StaffRecord, StoreRecord, UserRecord } from "@eebra/core/types";
 import { activityPut, saveTogether } from "./activity-log";
 import { queryAllPages } from "./query-pages";
+import { dropConnection } from "./xero/xero-connection";
 import { refusedAt, removeStaffAccess } from "./staff-logins";
 
 // Deletes a removed store a part at a time, since one request has 20 seconds at most. Each step starts from what
@@ -54,6 +55,7 @@ export async function deleteStoreStep(caller: AuthenticatedContext, store: Store
   const deadline = Date.now() + STEP_MS;
   try {
     if (!(await removeSignIns(orgId, storeId, progress, deadline))) return progress;
+    await dropConnection(store, true);
     if (!(await emptyPartition(storeId, progress, deadline))) return progress;
     if (!(await dropOrgPointers(orgId, storeId))) return progress;
     await deleteStoreItem(caller, store);

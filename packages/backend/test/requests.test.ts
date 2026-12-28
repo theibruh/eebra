@@ -1,5 +1,6 @@
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { ASKS_PER_DAY } from "@eebra/core/constants";
 import {
   addDaysTo,
   call,
@@ -144,14 +145,45 @@ describe("staff requests", () => {
       assert.equal((await submit({}, otherStaff)).status, 201, "a different person on the same days is fine");
     });
 
-    it("stops a person filling the inbox", async () => {
-      for (let index = 0; index < 30; index += 1) {
-        const day = addDaysTo(FAR, index * 3);
-        const reply = await submit({ startDate: day, endDate: day });
-        assert.equal(reply.status, 201, `request ${index}`);
+    it("stops a person filling the inbox, today and over many days", async () => {
+      const yesterday = () => {
+        const count = dynamo.get(`STORE#${storeId}`, `ASK#${staffId}`)!;
+        assert.equal(count.sent, ASKS_PER_DAY);
+        dynamo.put({ ...count, day: "2026-01-01" });
+      };
+      const send = (index: number) => submit({ startDate: addDaysTo(FAR, index * 3), endDate: addDaysTo(FAR, index * 3) });
+      for (let index = 0; index < ASKS_PER_DAY; index += 1) assert.equal((await send(index)).status, 201, `request ${index}`);
+      assert.equal((await send(40)).status, 429);
+      yesterday();
+      for (let index = ASKS_PER_DAY; index < 30; index += 1) assert.equal((await send(index)).status, 201, `request ${index}`);
+      // Thirty waiting is the most, however many days it took
+      assert.equal((await send(41)).status, 409);
+    });
+
+    it("counts cancelled requests too, but never a manager's entries", async () => {
+      for (let index = 0; index < ASKS_PER_DAY; index += 1) {
+        const made = await submit();
+        assert.equal(made.status, 201, `request ${index}: ${made.text}`);
+        const gone = await call("POST", `/my/requests/${storeId}/${made.body.startDate}/${made.body.requestId}/cancel`, { token: staff.token, body: { today: today() } });
+        assert.equal(gone.status, 200, gone.text);
       }
-      const day = addDaysTo(FAR, 200);
-      assert.equal((await submit({ startDate: day, endDate: day })).status, 409);
+      assert.equal((await submit()).status, 429);
+      const entered = await call("POST", `/stores/${storeId}/requests`, { token: manager.token, body: { staffId, kind: "annualLeave", startDate: FAR, endDate: FAR, today: today() } });
+      assert.equal(entered.status, 201, entered.text);
+    });
+
+    it("saves only one of several sent at the same moment, by the person or by managers", async () => {
+      const replies = await Promise.all(Array.from({ length: 6 }, () => submit()));
+      assert.deepEqual(replies.map((reply) => reply.status).sort(), [201, 409, 409, 409, 409, 409]);
+      const enter = () => call("POST", `/stores/${storeId}/requests`, { token: manager.token, body: { staffId: otherStaffId, kind: "annualLeave", startDate: FAR, endDate: FAR, today: today() } });
+      const entered = await Promise.all([enter(), enter(), enter()]);
+      assert.deepEqual(entered.map((reply) => reply.status).sort(), [201, 409, 409]);
+      assert.equal(dynamo.partition(`STORE#${storeId}`, "REQUEST#").length, 2);
+    });
+
+    it("refuses someone whose Staff list entry now belongs to another sign in", async () => {
+      dynamo.put({ ...dynamo.get(`STORE#${storeId}`, `STAFF#${staffId}`)!, userId: "someone-else" });
+      assert.equal((await submit()).status, 404);
     });
   });
 
@@ -186,6 +218,7 @@ describe("staff requests", () => {
       const working = seedStaff(org, storeId, { fullName: "Boss Person" });
       const record = dynamo.get(`ORG#${org.orgId}`, `USER#${manager.userId}`)!;
       dynamo.put({ ...record, staffLinks: [{ storeId, staffId: working }] });
+      dynamo.put({ ...dynamo.get(`STORE#${storeId}`, `STAFF#${working}`)!, userId: manager.userId });
       const reply = await submit({}, manager);
       assert.equal(reply.status, 201, reply.text);
       assert.equal(reply.body.staffId, working);

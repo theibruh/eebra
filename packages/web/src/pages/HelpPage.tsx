@@ -1,3 +1,4 @@
+import { CopyrightLine } from "../components/CopyrightLine";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { SUPPORT_EMAIL } from "@eebra/core/constants";
@@ -12,7 +13,7 @@ export function HelpPage() {
   const { phase, failure, profile, retry } = useOwnerStores();
   const [search, setSearch] = useState("");
   const ready = phase === "ready" && profile !== null;
-  const groups = ready ? helpFor(profile.role as HelpRole) : [];
+  const groups = ready ? helpFor(profile.role as HelpRole, profile.xero) : [];
   const shown = findTopics(groups, search);
   const searching = search.trim() !== "";
   const found = shown.reduce((sum, group) => sum + group.topics.length, 0);
@@ -100,6 +101,7 @@ export function HelpPage() {
           </div>
 
           <SupportCard isStaff={profile.role === "staff"} />
+          <CopyrightLine />
         </div>
       )}
     </AppFrame>
@@ -125,7 +127,7 @@ function SupportCard({ isStaff }: { isStaff: boolean }) {
       <p>
         Email <strong>{SUPPORT_EMAIL}</strong> and say which page you were on and what happened. A screenshot helps. Never send your password or PIN.
       </p>
-      {isStaff && <p>For your shifts, pay or PIN, ask your manager first. Eebra support can't change those.</p>}
+      {isStaff && <p>For your shifts or pay, ask your manager first. Eebra support can't change those.</p>}
       <div className="storeFormActions">
         <a className="primaryButton" href={`mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent("Help with Eebra")}`}>
           Email support

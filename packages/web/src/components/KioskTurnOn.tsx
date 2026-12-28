@@ -4,6 +4,7 @@ import { signOut } from "aws-amplify/auth";
 import { localMomentIn, parseKioskKey, storeTimeZone, tabletTimeWarning, zoneTimeWords } from "@eebra/core/kiosk";
 import { formatClockTime } from "@eebra/core/shift-math";
 import { createKiosk, forgetWhoAmI, revokeKiosk, type StoreView } from "../api-client";
+import { forgetTablet } from "../kiosk/held-queue";
 import { clearKioskKey, readKioskKey, saveKioskKey } from "../kiosk-key";
 import { OwnerContact } from "./OwnerContact";
 import "./kiosk-devices.css";
@@ -40,7 +41,7 @@ export function KioskTurnOn({ store, isOwner, ownerEmail }: KioskTurnOnProps) {
     return (
       <p className="kioskWarning">
         {store.name} has no state set, so a kiosk couldn't tell the time there and nobody could clock in.{" "}
-        {isOwner ? <Link to="/stores">Set the state on the Stores page first</Link> : <OwnerContact ownerEmail={ownerEmail} task="to set the store's state first" />}
+        {isOwner ? <Link to={`/stores?store=${store.storeId}`}>Set the state on the Stores page first</Link> : <OwnerContact ownerEmail={ownerEmail} task="to set the store's state first" />}
       </p>
     );
   }
@@ -70,7 +71,10 @@ export function KioskTurnOn({ store, isOwner, ownerEmail }: KioskTurnOnProps) {
     }
     // A kiosk this tablet was before can never be used again once its key is replaced, so it is switched off
     const earlier = parseKioskKey(readKioskKey());
-    if (earlier) await revokeKiosk(earlier.storeId, earlier.deviceId).catch(() => undefined);
+    if (earlier) {
+      await revokeKiosk(earlier.storeId, earlier.deviceId).catch(() => undefined);
+      forgetTablet(earlier.deviceId);
+    }
     saveKioskKey(made.key);
     if (readKioskKey() !== made.key) {
       await revokeKiosk(store.storeId, made.kiosk.deviceId).catch(() => undefined);

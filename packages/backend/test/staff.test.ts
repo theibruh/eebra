@@ -265,6 +265,9 @@ describe("staff", () => {
       staffId = seedStaff(org, storeId, { fullName: "Pat Invite" });
     });
     const access = () => `${base}/${staffId}/access`;
+    // An invite is sent again at most once in a few minutes
+    const invitedLongAgo = () =>
+      dynamo.put({ ...dynamo.get(`ORG#${org.orgId}`, `USER#${cognito.find("pat@example.com")!.sub}`)!, createdAt: "2026-01-01T00:00:00.000Z" });
 
     it("invites a new email: creates the login, links both ways, counts it, sends one email", async () => {
       const reply = await call("POST", access(), { token, body: { email: " Pat@Example.com " } });
@@ -289,6 +292,10 @@ describe("staff", () => {
 
     it("sends the invite again before they sign in, and refuses once they have a password", async () => {
       await call("POST", access(), { token, body: { email: "pat@example.com" } });
+      const tooSoon = await call("POST", access(), { token, body: { email: "pat@example.com" } });
+      assert.equal(tooSoon.status, 409);
+      assert.match(tooSoon.body.error, /junk mail/);
+      invitedLongAgo();
       const resent = await call("POST", access(), { token, body: { email: "pat@example.com" } });
       assert.equal(resent.status, 200, resent.text);
       assert.equal(resent.body.outcome, "resent");
@@ -308,6 +315,7 @@ describe("staff", () => {
 
     it("says the same when a resend hits the limit", async () => {
       await call("POST", access(), { token, body: { email: "pat@example.com" } });
+      invitedLongAgo();
       cognito.failNext("AdminCreateUserCommand", emailLimitError());
       const reply = await call("POST", access(), { token, body: { email: "pat@example.com" } });
       assert.equal(reply.status, 429);
@@ -495,6 +503,23 @@ describe("staff", () => {
       const reply = await call("GET", base, { token });
       assert.equal(reply.body.staff.length, 21);
     });
+  });
+
+  it("keeps certificates, writes the change in Activity without the dates, and refuses odd ones", async () => {
+    const rsa = { name: "RSA", expiresOn: "2028-03-01" };
+    const added = await call("POST", `/stores/${storeId}/staff`, { token, body: { ...NEW_PERSON, certificates: [rsa] } });
+    assert.equal(added.status, 201, added.text);
+    assert.deepEqual(added.body.certificates, [rsa]);
+    const path = `/stores/${storeId}/staff/${added.body.staffId}`;
+    const notes = () => dynamo.all().filter((item: any) => item.action === "staff.edit");
+    assert.equal((await call("PATCH", path, { token, body: { certificates: [rsa] } })).status, 200);
+    assert.equal(notes().length, 0, "nothing changed");
+    assert.deepEqual((await call("PATCH", path, { token, body: { certificates: [] } })).body.certificates, []);
+    assert.equal(notes().length, 1);
+    assert.match(String(notes()[0]!.what), /certificates/);
+    for (const bad of [null, "RSA", [{ name: "RSA" }], [{ name: "RSA", expiresOn: "soon" }], [rsa, rsa], [{ ...rsa, number: "1" }]]) {
+      assert.equal((await call("PATCH", path, { token, body: { certificates: bad } })).status, 400, JSON.stringify(bad));
+    }
   });
 
   it("reads an old person record with no employment type, start date or wage extras", async () => {

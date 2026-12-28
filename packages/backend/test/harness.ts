@@ -1,4 +1,4 @@
-// Starts the real Express app on a local port with every outside service replaced by a fake:
+// Starts the real Express app on a local pipe with every outside service replaced by a fake:
 // the table by FakeDynamo, the user pool by FakeCognito, and token checking by a plain lookup.
 // Nothing here touches AWS, so the tests are free and can be run any time.
 
@@ -6,19 +6,29 @@ process.env.EEBRA_TABLE_NAME = "eebra-test-table";
 process.env.USER_POOL_ID = "ap-southeast-2_TESTPOOL";
 process.env.USER_POOL_CLIENT_ID = "testclientid";
 process.env.AWS_REGION = "ap-southeast-2";
+// Xero is switched on for the tests, with made up keys and a pretend Xero, so the sweeps reach its routes too
+process.env.XERO_CLIENT_ID = "TESTXEROID";
+process.env.XERO_CLIENT_SECRET = "TESTXEROSECRET";
+process.env.XERO_RETURN_URL = "http://localhost:5173/xero/return";
+process.env.XERO_TOKEN_KEY = Buffer.alloc(32, 7).toString("base64");
 
+import { localMomentIn } from "@eebra/core/kiosk";
 import { randomUUID } from "node:crypto";
-import type { AddressInfo } from "node:net";
-import type { Server } from "node:http";
+import { Agent, request, type IncomingMessage, type Server } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import { CognitoIdentityProviderClient } from "@aws-sdk/client-cognito-identity-provider";
 import { CognitoJwtVerifier } from "aws-jwt-verify";
 import { ulid } from "ulid";
 import { FakeDynamo } from "./fakes/fake-dynamo.ts";
 import { FakeCognito } from "./fakes/fake-cognito.ts";
+import { FakeXero } from "./fakes/xero.ts";
 
 export const dynamo = new FakeDynamo();
 export const cognito = new FakeCognito();
+export const xero = new FakeXero();
+xero.install();
 
 type SendFunction = (command: never) => Promise<unknown>;
 (DynamoDBDocumentClient.prototype as unknown as { send: SendFunction }).send = ((command: never) =>
@@ -51,15 +61,20 @@ export function showErrorsForDebugging(): void {
 const { eebraApp } = await import("../src/app.ts");
 
 let server: Server | undefined;
-let baseUrl = "";
+// Kept open between requests, and only ever used for the server it was made with
+let agent = new Agent({ keepAlive: true });
+// A named pipe (a socket file off Windows) in place of a port: the same HTTP to the same app, without the few
+// milliseconds a request that a virus scanner adds to every local port. The sweeps make thousands of requests.
+const socketPath = process.platform === "win32" ? `\\\\.\\pipe\\eebra-test-${process.pid}-${randomUUID()}` : join(tmpdir(), `eebra-${randomUUID().slice(0, 12)}.sock`);
 
 export async function startServer(): Promise<void> {
-  server = eebraApp.listen(0);
+  agent = new Agent({ keepAlive: true });
+  server = eebraApp.listen(socketPath);
   await new Promise<void>((resolve) => server!.once("listening", resolve));
-  baseUrl = `http://127.0.0.1:${(server!.address() as AddressInfo).port}`;
 }
 
 export async function stopServer(): Promise<void> {
+  agent.destroy();
   await new Promise<void>((resolve) => server?.close(() => resolve()));
   server?.closeAllConnections();
 }
@@ -67,6 +82,7 @@ export async function stopServer(): Promise<void> {
 export function resetWorld(): void {
   dynamo.reset();
   cognito.reset();
+  xero.reset();
   takeErrors();
 }
 
@@ -86,6 +102,26 @@ interface CallOptions {
   headers?: Record<string, string>;
 }
 
+// One request over the pipe. The address is tidied the way a browser would before it is sent.
+function send(method: string, path: string, headers: Record<string, string>, body: string | undefined): Promise<{ status: number; text: string; headers: Headers }> {
+  const address = new URL(path, "http://127.0.0.1");
+  const length = body !== undefined ? { "content-length": String(Buffer.byteLength(body)) } : method === "GET" || method === "DELETE" ? {} : { "content-length": "0" };
+  return new Promise((resolve, reject) => {
+    const outgoing = request({ agent, socketPath, method, path: address.pathname + address.search, headers: { host: "127.0.0.1", ...headers, ...length } }, (incoming: IncomingMessage) => {
+      const pieces: Buffer[] = [];
+      incoming.on("data", (piece: Buffer) => pieces.push(piece));
+      incoming.on("error", reject);
+      incoming.on("end", () => {
+        const received = new Headers();
+        for (const [name, value] of Object.entries(incoming.headers)) for (const one of [value ?? []].flat()) received.append(name, one);
+        resolve({ status: incoming.statusCode!, text: Buffer.concat(pieces).toString("utf8"), headers: received });
+      });
+    });
+    outgoing.on("error", reject);
+    outgoing.end(body);
+  });
+}
+
 export async function call(method: string, path: string, options: CallOptions = {}): Promise<Reply> {
   const headers: Record<string, string> = { ...(options.headers ?? {}) };
   if (options.token) headers.authorization = `Bearer ${options.token}`;
@@ -97,8 +133,8 @@ export async function call(method: string, path: string, options: CallOptions = 
     body = JSON.stringify(options.body);
     headers["content-type"] = "application/json";
   }
-  const response = await fetch(`${baseUrl}${path}`, { method, headers, body });
-  const text = await response.text();
+  const response = await send(method, path, headers, body);
+  const { text } = response;
   let parsed: unknown = null;
   try {
     parsed = text.length > 0 ? JSON.parse(text) : null;
@@ -276,7 +312,7 @@ export function seedStaffLogin(org: Org, link: { storeId: string; staffId: strin
 }
 
 export function today(): string {
-  return new Date().toISOString().slice(0, 10);
+  return localMomentIn("Australia/Sydney", Date.now()).date;
 }
 
 // The Monday of the week that holds the given date, as YYYY-MM-DD

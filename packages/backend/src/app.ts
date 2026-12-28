@@ -13,13 +13,20 @@ import { managersRouter } from "./routes/managers";
 import { activityRouter } from "./routes/activity";
 import { myRequestsRouter, storeRequestsRouter } from "./routes/requests";
 import { myAvailabilityRouter, storeAvailabilityRouter } from "./routes/availability";
+import { myNoticesRouter } from "./routes/my-notices";
+import { myPinsRouter } from "./routes/my-pins";
 import { myRosterRouter } from "./routes/my-roster";
+import { myShiftOffersRouter } from "./routes/my-shift-offers";
+import { shiftOffersRouter } from "./routes/shift-offers";
 import { kiosksRouter } from "./routes/kiosks";
 import { kioskPinsRouter } from "./routes/kiosk-pins";
 import { kioskRouter } from "./routes/kiosk";
 import { clockTimesRouter, inboxRouter } from "./routes/inbox";
 import { myTimesRouter, storeTimesRouter } from "./routes/times";
 import { clockCorrectionsRouter } from "./routes/clock-corrections";
+import { payrollMatchRouter } from "./routes/payroll-match";
+import { xeroRouter } from "./routes/xero";
+import { recordsRouter } from "./routes/records";
 import { reportsRouter } from "./routes/reports";
 import { isClashOnly } from "./activity-log";
 import { authGuard } from "./middleware/auth-guard";
@@ -34,6 +41,9 @@ eebraApp.use((_req, res, next) => {
   res.set({ "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
   next();
 });
+// A store of 1,000 people has a longer list of payroll names than the usual 100 KB
+eebraApp.use("/stores/:storeId/payroll-match", express.json({ limit: "300kb" }));
+eebraApp.use("/stores/:storeId/xero/match", express.json({ limit: "300kb" }));
 eebraApp.use(express.json());
 
 eebraApp.use("/health", healthRouter);
@@ -46,7 +56,10 @@ eebraApp.use("/inbox", authGuard, inboxRouter);
 eebraApp.use("/my/requests", authGuard, myRequestsRouter);
 eebraApp.use("/my/availability", authGuard, myAvailabilityRouter);
 eebraApp.use("/my/roster", authGuard, myRosterRouter);
+eebraApp.use("/my/open-shifts", authGuard, myShiftOffersRouter);
+eebraApp.use("/my/notices", authGuard, myNoticesRouter);
 eebraApp.use("/my/times", authGuard, myTimesRouter);
+eebraApp.use("/my/pins", authGuard, myPinsRouter);
 // A kiosk tablet signs in with its own key (kioskGuard inside the router), never a person's token
 eebraApp.use("/kiosk", kioskRouter);
 
@@ -54,6 +67,7 @@ eebraApp.use("/kiosk", kioskRouter);
 eebraApp.use("/stores/:storeId/staff", authGuard, staffRouter);
 eebraApp.use("/stores/:storeId/shift-templates", authGuard, shiftTemplatesRouter);
 eebraApp.use("/stores/:storeId/rosters", authGuard, rostersRouter);
+eebraApp.use("/stores/:storeId/open-shifts", authGuard, shiftOffersRouter);
 eebraApp.use("/stores/:storeId/requests", authGuard, storeRequestsRouter);
 eebraApp.use("/stores/:storeId/availability", authGuard, storeAvailabilityRouter);
 eebraApp.use("/stores/:storeId/kiosks", authGuard, kiosksRouter);
@@ -61,6 +75,10 @@ eebraApp.use("/stores/:storeId/pins", authGuard, kioskPinsRouter);
 // The week view has the store gate on its own route and hands anything else on to the decision route
 eebraApp.use("/stores/:storeId/times", authGuard, storeTimesRouter, clockTimesRouter, clockCorrectionsRouter);
 eebraApp.use("/stores/:storeId/reports", authGuard, reportsRouter);
+// Owner only, with its own gate: it also works on a removed store
+eebraApp.use("/stores/:storeId/records", authGuard, recordsRouter);
+eebraApp.use("/stores/:storeId/payroll-match", authGuard, payrollMatchRouter);
+eebraApp.use("/stores/:storeId/xero", authGuard, xeroRouter);
 eebraApp.use("/stores", authGuard, removedStoresRouter, storesRouter);
 
 // Anything that matched no route

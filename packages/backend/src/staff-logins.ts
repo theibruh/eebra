@@ -1,9 +1,12 @@
+import { createHash } from "node:crypto";
 import { describeError } from "./safe-log";
+import { INVITES_PER_ADDRESS_PER_DAY, INVITES_PER_DAY, SUPPORT_EMAIL } from "@eebra/core/constants";
 import { ConditionalCheckFailedException, DynamoDBClient, TransactionCanceledException } from "@aws-sdk/client-dynamodb";
 import {
   BatchGetCommand,
   DynamoDBDocumentClient,
   GetCommand,
+  PutCommand,
   QueryCommand,
   UpdateCommand,
 } from "@aws-sdk/lib-dynamodb";
@@ -12,6 +15,8 @@ import {
   AdminDeleteUserCommand,
   AdminGetUserCommand,
   CognitoIdentityProviderClient,
+  LimitExceededException,
+  TooManyRequestsException,
   UserNotFoundException,
 } from "@aws-sdk/client-cognito-identity-provider";
 import { saveTogether, type TransactItem } from "./activity-log";
@@ -92,12 +97,16 @@ export async function readLinkedLogins(orgId: string, records: StaffRecord[]): P
 }
 
 // What the sign in service knows about an email: null when unused, "noRecord" when it exists
-// there with no Eebra login record (an unfinished sign up), otherwise the login record
+// there with no Eebra login record or an unconfirmed email (an unfinished sign up), otherwise the login record
 export async function findLoginByEmail(email: string): Promise<UserRecord | "noRecord" | null> {
   let cognitoSub: string | undefined;
   try {
     const found = await cognito.send(new AdminGetUserCommand({ UserPoolId: userPoolId, Username: email }));
-    cognitoSub = found.UserAttributes?.find((attribute) => attribute.Name === "sub")?.Value;
+    // Someone signed in could change their own email to one they don't own. Until it is confirmed it proves nothing, so
+    // nobody is given a store or a Staff list entry through it.
+    if (found.UserAttributes?.find((attribute) => attribute.Name === "email_verified")?.Value === "true") {
+      cognitoSub = found.UserAttributes.find((attribute) => attribute.Name === "sub")?.Value;
+    }
   } catch (err) {
     if (err instanceof UserNotFoundException) return null;
     throw err;
@@ -112,11 +121,15 @@ export async function findLoginByEmail(email: string): Promise<UserRecord | "noR
       ExpressionAttributeValues: { ":sub": `SUB#${cognitoSub}`, ":userSort": "USER" },
     }),
   );
-  return (found.Items?.[0] as UserRecord | undefined) ?? "noRecord";
+  const login = found.Items?.[0] as UserRecord | undefined;
+  // The email they joined with, not one the account was given since
+  return login && login.email.toLowerCase() === email.toLowerCase() ? login : "noRecord";
 }
 
 // Cognito makes the login and emails a temporary password. Returns the new login's sub.
-export async function createCognitoLogin(email: string): Promise<string> {
+// Throws InviteLimitError, with nothing sent, when the business has used up its invites for the day.
+export async function createCognitoLogin(orgId: string, email: string): Promise<string> {
+  await claimInviteEmail(orgId, email);
   const created = await cognito.send(
     new AdminCreateUserCommand({
       UserPoolId: userPoolId,
@@ -133,16 +146,124 @@ export async function createCognitoLogin(email: string): Promise<string> {
   return cognitoSub;
 }
 
-// A fresh temporary password, emailed again. Only works before they choose their own password.
-export async function resendCognitoInvite(email: string): Promise<void> {
-  await cognito.send(
-    new AdminCreateUserCommand({
-      UserPoolId: userPoolId,
-      Username: email,
-      MessageAction: "RESEND",
-      DesiredDeliveryMediums: ["EMAIL"],
-    }),
-  );
+// The default Cognito sender allows about 50 emails a day until SES is set up
+const INVITE_EMAIL_LIMIT_MESSAGE = `Eebra has sent as many invite emails as it can for now. Try again in a day, or contact Eebra support at ${SUPPORT_EMAIL}`;
+
+// Invites go to any address a manager types, so INVITES_PER_DAY and INVITES_PER_ADDRESS_PER_DAY limit them, even when a
+// person is removed and invited again each time.
+const INVITE_CLAIM_ATTEMPTS = 8;
+
+// Its message is for the person sending the invite
+export class InviteLimitError extends Error {}
+const ADDRESS_LIMIT_MESSAGE = "That email has been sent as many invites as it can get in a day. Ask them to check their junk mail, or try again in a day";
+// Many invites at the same moment, so this one was never counted or sent
+export class InviteBusyError extends Error {}
+export const INVITE_BUSY_MESSAGE = "A lot of invites are going out at once. Nothing was sent to this one. Try it again";
+
+// Eebra's own daily limit, or Cognito's
+export function isInviteLimit(err: unknown): boolean {
+  return err instanceof InviteLimitError || err instanceof LimitExceededException || err instanceof TooManyRequestsException;
+}
+
+export function inviteLimitMessage(err: unknown): string {
+  return err instanceof InviteLimitError ? err.message : INVITE_EMAIL_LIMIT_MESSAGE;
+}
+
+interface InviteCount {
+  day: string;
+  total: number;
+  // How many went to each address, under a hash so no email is kept here
+  addresses: Record<string, number>;
+  version: number;
+}
+
+// Counts one invite email before it is sent. One item per business, started again each day (UTC), so it never grows
+// past a day's invites. A send that then fails still counts: that only ever makes the limit stricter.
+async function claimInviteEmail(orgId: string, email: string): Promise<void> {
+  const key = { PK: `ORG#${orgId}`, SK: "INVITECOUNT" };
+  const address = createHash("sha256").update(email).digest("hex").slice(0, 32);
+  for (let attempt = 1; ; attempt += 1) {
+    const day = new Date().toISOString().slice(0, 10);
+    const lookup = await loginDocClient.send(new GetCommand({ TableName: loginTableName, Key: key, ConsistentRead: true }));
+    const saved = lookup.Item as InviteCount | undefined;
+    const today: Pick<InviteCount, "total" | "addresses"> = saved?.day === day ? saved : { total: 0, addresses: {} };
+    const toAddress = today.addresses[address] ?? 0;
+    if (today.total >= INVITES_PER_DAY) throw new InviteLimitError(INVITE_EMAIL_LIMIT_MESSAGE);
+    if (toAddress >= INVITES_PER_ADDRESS_PER_DAY) throw new InviteLimitError(ADDRESS_LIMIT_MESSAGE);
+    const next: InviteCount = { day, total: today.total + 1, addresses: { ...today.addresses, [address]: toAddress + 1 }, version: (saved?.version ?? 0) + 1 };
+    try {
+      await loginDocClient.send(
+        new PutCommand({
+          TableName: loginTableName,
+          Item: { ...key, ...next },
+          ...(saved
+            ? { ConditionExpression: "#version = :seen", ExpressionAttributeNames: { "#version": "version" }, ExpressionAttributeValues: { ":seen": saved.version } }
+            : { ConditionExpression: "attribute_not_exists(PK)" }),
+        }),
+      );
+      return;
+    } catch (err) {
+      // Another invite was counted at the same moment
+      if (!(err instanceof ConditionalCheckFailedException)) throw err;
+      if (attempt >= INVITE_CLAIM_ATTEMPTS) throw new InviteBusyError("Too many invites at once");
+      await new Promise((resolve) => setTimeout(resolve, 10 * attempt + Math.random() * 20));
+    }
+  }
+}
+
+// Each email cancels the password in the one before and uses up the daily allowance, so one person gets at most one
+// every few minutes, however often the button is pressed
+export const INVITE_WAIT_MINUTES = 5;
+export const INVITE_JUST_SENT_MESSAGE = `An invite went to them in the last ${INVITE_WAIT_MINUTES} minutes. Ask them to check their junk mail, or wait a few minutes and send it again`;
+
+// A fresh temporary password, emailed again. Only works before they choose their own password. False when one was sent
+// moments ago, and nothing is sent.
+export async function resendInvite(login: Pick<UserRecord, "orgId" | "userId" | "email">): Promise<boolean> {
+  const now = Date.now();
+  const cutoff = new Date(now - INVITE_WAIT_MINUTES * 60_000).toISOString();
+  const key = { PK: `ORG#${login.orgId}`, SK: `USER#${login.userId}` };
+  const stamp = new Date(now).toISOString();
+  try {
+    await loginDocClient.send(
+      new UpdateCommand({
+        TableName: loginTableName,
+        Key: key,
+        UpdateExpression: "SET inviteSentAt = :now",
+        // The first invite went out when the login was made
+        ConditionExpression: "attribute_exists(PK) AND createdAt < :cutoff AND (attribute_not_exists(inviteSentAt) OR inviteSentAt < :cutoff)",
+        ExpressionAttributeValues: { ":now": stamp, ":cutoff": cutoff },
+      }),
+    );
+  } catch (err) {
+    if (err instanceof ConditionalCheckFailedException) return false;
+    throw err;
+  }
+  try {
+    await claimInviteEmail(login.orgId, login.email);
+    await cognito.send(
+      new AdminCreateUserCommand({
+        UserPoolId: userPoolId,
+        Username: login.email,
+        MessageAction: "RESEND",
+        DesiredDeliveryMediums: ["EMAIL"],
+      }),
+    );
+  } catch (err) {
+    // Nothing was sent, so nobody has to wait. If this fails too, they wait a few minutes.
+    await loginDocClient
+      .send(
+        new UpdateCommand({
+          TableName: loginTableName,
+          Key: key,
+          UpdateExpression: "REMOVE inviteSentAt",
+          ConditionExpression: "inviteSentAt = :mine",
+          ExpressionAttributeValues: { ":mine": stamp },
+        }),
+      )
+      .catch(() => undefined);
+    throw err;
+  }
+  return true;
 }
 
 // With expectedSub, only that very login is deleted. A half finished removal can be picked up days later, and by
