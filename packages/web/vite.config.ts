@@ -1,3 +1,5 @@
+import { appendFile, readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 
@@ -22,14 +24,30 @@ function kioskFileList(): Plugin {
           chunks.find((chunk) => chunk.fileName === fileName)?.imports.forEach(add);
         };
         add(start.fileName);
+        // The lettering too, or the clock would change its look when the Wi-Fi is down
+        const lettering = Object.values(bundle).filter((file) => /(inter|space-grotesk)-latin-[^/]*\.woff2$/.test(file.fileName) && !file.fileName.includes("latin-ext"));
+        if (lettering.length !== 2) throw new Error("The kiosk page's two font files weren't found in the build");
+        lettering.forEach((file) => wanted.add(file.fileName));
         return [{ tag: "meta", attrs: { name: "kiosk-files", content: [...wanted].map((name) => `/${name}`).join(" ") }, injectTo: "head" }];
       },
     },
   };
 }
 
+// The fonts' licences must travel with them, so they go at the end of the list the footer links to
+function fontLicences(): Plugin {
+  return {
+    name: "eebra-font-licences",
+    apply: "build",
+    async writeBundle({ dir }) {
+      const words = await readFile(new URL("./src/fonts/licences.txt", import.meta.url), "utf8");
+      await appendFile(join(dir!, "licences.txt"), `\n\n# Fonts\n\n${words}`);
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), kioskFileList()],
+  plugins: [react(), kioskFileList(), fontLicences()],
   // The open source packages in the build ask for their licences to travel with it
   build: { license: { fileName: "licences.txt" } },
   server: {

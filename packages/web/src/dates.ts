@@ -36,6 +36,11 @@ export function stampTime(isoStamp: string): string {
   return new Date(isoStamp).toLocaleTimeString("en-AU", { hour: "numeric", minute: "2-digit", hour12: true }).replace(/\s/g, "").toLowerCase();
 }
 
+// "20 December 2026" from a saved time stamp, on this device's clock
+export function dateWords(isoStamp: string): string {
+  return new Date(isoStamp).toLocaleDateString("en-AU", { day: "numeric", month: "long", year: "numeric" });
+}
+
 // "20 Dec, 3:04pm" from a saved time stamp, on this device's clock
 export function stampLabel(isoStamp: string): string {
   const at = new Date(isoStamp);

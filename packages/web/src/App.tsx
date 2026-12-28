@@ -4,6 +4,7 @@ import { fetchWhoAmI } from "./api-client";
 import { readKioskKey } from "./kiosk-key";
 import { useSession } from "./session-keeper";
 import { pageAfterSignIn } from "./sign-in-return";
+import { AccountGate } from "./components/AccountGate";
 import { ErrorScroller } from "./components/ErrorScroller";
 import { PageLoader } from "./components/PageLoader";
 import {
@@ -23,6 +24,7 @@ import {
   MyRequestsPage,
   MyShiftsPage,
   OpenShiftsPage,
+  PrivacyPage,
   RecordsPage,
   ReportsPage,
   RequestsPage,
@@ -32,7 +34,9 @@ import {
   SignupPage,
   StaffPage,
   StoresPage,
+  TermsPage,
   TimesPage,
+  VisitorHelpPage,
   XeroPage,
   XeroReturnPage,
   loadOwnPages,
@@ -43,7 +47,18 @@ function MembersOnly({ children }: { children: ReactElement }) {
   const { phase } = useSession();
   if (phase === "checking") return <p className="bootNote">Loading</p>;
   if (phase === "signedOut") return <Navigate to="/login" replace />;
-  return children;
+  return <AccountGate>{children}</AccountGate>;
+}
+
+// Help is for anyone. Signed out, it has the answers about getting in.
+function HelpForAnyone() {
+  const { phase } = useSession();
+  if (phase === "signedOut") return <VisitorHelpPage />;
+  return (
+    <MembersOnly>
+      <HelpPage />
+    </MembersOnly>
+  );
 }
 
 // Owner and manager pages. A staff sign in is sent to their own page instead, so it never
@@ -118,7 +133,9 @@ export function App() {
       <Route path="/my/notices" element={<MembersOnly><OwnPages><MyNoticesPage /></OwnPages></MembersOnly>} />
       <Route path="/my/requests" element={<MembersOnly><OwnPages><MyRequestsPage /></OwnPages></MembersOnly>} />
       <Route path="/my/availability" element={<MembersOnly><OwnPages><MyAvailabilityPage /></OwnPages></MembersOnly>} />
-      <Route path="/help" element={<MembersOnly><HelpPage /></MembersOnly>} />
+      <Route path="/help" element={<HelpForAnyone />} />
+      <Route path="/privacy" element={<PrivacyPage />} />
+      <Route path="/terms" element={<TermsPage />} />
       <Route path="/settings" element={<MembersOnly><SettingsPage /></MembersOnly>} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

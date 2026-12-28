@@ -1,6 +1,7 @@
 // Every stylesheet, in one fixed order. Pages load on their own as they are opened, but styles that share a class name
 // must always win in the same order whichever page came first, so all of them (about 8 kB zipped) load at the start.
 // A new stylesheet goes at the end of this list.
+import "./fonts/fonts.css";
 import "./theme.css";
 import "./layout.css";
 import "./components/password-field.css";
@@ -36,3 +37,4 @@ import "./components/kiosk-devices.css";
 import "./pages/kiosks-page.css";
 import "./pages/help-page.css";
 import "./pages/settings-page.css";
+import "./legal.css";

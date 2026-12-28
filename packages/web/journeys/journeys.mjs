@@ -45,8 +45,26 @@ export const journeys = {
     const owner = await open("owner", DESK);
     await owner.signIn(await server("/__owner"));
 
+    step("reading and agreeing to the terms");
+    await owner.go("/");
+    await owner.sees("Before you start", "Scroll to the end to continue");
+    // Someone who won't agree can still leave with their records
+    await owner.click("close your account");
+    await owner.sees("Your Eebra account", "Close account");
+    await owner.seesNot("Before you start");
+    await owner.go("/");
+    await owner.sees("Before you start");
+    // The words arrive a moment after the pop-up, and the end only counts once they are there
+    await owner.sees("The short version");
+    await owner.run(`document.querySelector(".firstVisitBox").scrollTo(0, 1e6)`);
+    await owner.seesNot("Scroll to the end to continue");
+    await owner.tick("I agree to the terms for my business, and I can agree for it");
+    await owner.click("Agree and continue");
+    await owner.seesNot("Before you start");
+
     step("adding a store");
     await owner.go("/");
+    await owner.seesNot("Before you start");
     await owner.sees("Welcome to Eebra", "0 of 6 done");
     await owner.go("/stores");
     await owner.click("Add store");
@@ -98,6 +116,8 @@ export const journeys = {
     const ann = await open("Ann", PHONE);
     await ann.signIn(annLogin);
     await ann.go("/my");
+    await ann.sees("What Eebra keeps about you");
+    await ann.click("OK, got it");
     await ann.sees("Day", "9:00am to 5:00pm", "Today");
     await ann.fits();
     await ann.go("/my/requests");
@@ -573,5 +593,46 @@ export const journeys = {
       const where = await ann.run("location.pathname");
       if (where !== "/my") throw new Error(`Staff could open ${page}`);
     }
+  },
+
+  // Closing stops everyone but leaves the owner the records, and one button brings it all back
+  "closing the account": async ({ open, server, step }) => {
+    const { sub, ownerEmail, staffSub } = await server("/__shop", { today: sydneyDay() });
+    const owner = await open("owner", DESK);
+    await owner.signIn(sub);
+    const ann = await open("Ann", PHONE);
+    await ann.signIn(staffSub);
+
+    step("closing it in Settings");
+    await owner.go("/settings");
+    await owner.sees("Free trial until");
+    await owner.click("Close account");
+    await owner.sees("Do you have your 7 year records?", "section 535", "From your payroll provider");
+    await owner.click("I have them, continue");
+    await owner.tick("~I know my records are deleted after 90 days");
+    await owner.fill("~to confirm", "someone@else.com");
+    await owner.click("Close my account");
+    await owner.sees("Type the email you sign in with");
+    await owner.fill("~to confirm", ownerEmail);
+    await owner.click("Close my account");
+    await owner.sees("Your account is closed", "Your records are deleted on");
+
+    step("everyone else is stopped, the owner can only read");
+    await ann.go("/my");
+    await ann.sees("This account is closed", "Sign out");
+    await ann.fits();
+    await owner.go("/roster");
+    await owner.sees("Your account is closed");
+    await owner.click("Download records");
+    await owner.sees("Harbour Bistro");
+
+    step("opening it again");
+    await owner.go("/");
+    await owner.click("Open my account again");
+    await owner.sees("Needs attention");
+    await owner.go("/roster");
+    await owner.sees("Ann Nguyen");
+    await ann.go("/my");
+    await ann.sees("My shifts", "At Harbour Bistro");
   },
 };
