@@ -355,4 +355,35 @@ describe("my roster", () => {
       assert.equal(dynamo.partition(`STORE#${storeId}`, "AGREE#").length, 0);
     });
   });
+
+  it("marks a published shift on their approved day off as away", async () => {
+    const date = addDaysTo(nextWeek, 1);
+    await assign(nextWeek, date, morning);
+    await assign(nextWeek, addDaysTo(date, 1), morning);
+    await publish(nextWeek);
+    const leave = await call("POST", `/stores/${storeId}/requests`, { token: owner(), body: { staffId, kind: "annualLeave", startDate: date, endDate: date, today: TODAY, reason: "Family" } });
+    assert.equal(leave.status, 201, leave.text);
+    const read = await mine();
+    const shifts = read.body.weeks[0].shifts.map((shift: { date: string; away?: boolean; dayOff?: boolean }) => [shift.date, shift.away, shift.dayOff]);
+    assert.deepEqual(shifts, [[date, true, true], [addDaysTo(date, 1), undefined, undefined]]);
+    assert.doesNotMatch(read.text, /annualLeave|Family/);
+  });
+
+  it("asks for no agreement to a shift taken off for their own approved leave", async () => {
+    const date = addDaysTo(nextWeek, 1);
+    await assign(nextWeek, date, morning);
+    await assign(nextWeek, addDaysTo(date, 1), morning);
+    await publish(nextWeek);
+    for (const day of [date, addDaysTo(date, 1)]) assert.equal((await call("DELETE", `${weekPath(nextWeek)}/shifts/${day}/${staffId}`, { token: owner() })).status, 204);
+    const publishAt = await publish(nextWeek);
+    assert.deepEqual((await mine()).body.changes.map((change: { cannotAgree: string | null }) => change.cannotAgree), [null, null]);
+    const leave = await call("POST", `/stores/${storeId}/requests`, { token: owner(), body: { staffId, kind: "annualLeave", startDate: date, endDate: date, today: TODAY, reason: "Family" } });
+    assert.equal(leave.status, 201, leave.text);
+    const changes = (await mine()).body.changes.map((change: { date: string; cannotAgree: string | null }) => [change.date, change.cannotAgree]).sort();
+    assert.deepEqual(changes, [[date, "ownLeave"], [addDaysTo(date, 1), null]]);
+    const refused = await agree({ publishAt, date });
+    assert.equal(refused.status, 409);
+    assert.match(refused.body.error, /day off/);
+    assert.equal((await agree({ publishAt, date: addDaysTo(date, 1) })).status, 201);
+  });
 });

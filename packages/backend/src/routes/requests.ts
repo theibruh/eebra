@@ -2,7 +2,7 @@ import { Router, type Request, type Response } from "express";
 import { DynamoDBClient, ConditionalCheckFailedException, TransactionCanceledException } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient, GetCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { ulid } from "ulid";
-import type { StaffRecord } from "@eebra/core/types";
+import type { RosterShiftRecord, StaffRecord } from "@eebra/core/types";
 import { addDays, isCalendarDate } from "@eebra/core/roster-week";
 import { storePoliciesOf } from "@eebra/core/store-policies";
 import {
@@ -130,6 +130,33 @@ async function countPending(storeId: string, staffId: string): Promise<number> {
     ExpressionAttributeValues: { ":person": `REQ#${storeId}#${staffId}` },
   });
   return all.filter((record) => record.status === "pending").length;
+}
+
+// The days each request covers, from today on, that the person still has a shift on, so a manager sees them before they
+// approve and for as long as the shift stays. From the roster as it stands now, published or not.
+async function rosteredDaysOf(storeId: string, today: string, requests: readonly Pick<StaffRequestRecord, "requestId" | "staffId" | "status" | "startDate" | "endDate">[]): Promise<Map<string, string[]>> {
+  const coming = requests.filter((request) => isActiveStatus(request.status) && request.endDate >= today);
+  const days = new Map<string, string[]>();
+  if (coming.length === 0) return days;
+  const from = coming.reduce((first, request) => (request.startDate < first ? request.startDate : first), coming[0]!.startDate);
+  const to = coming.reduce((last, request) => (request.endDate > last ? request.endDate : last), coming[0]!.endDate);
+  const shifts = await queryAllPages<Pick<RosterShiftRecord, "staffId" | "date" | "absence">>(requestDocClient, {
+    TableName: requestTableName,
+    KeyConditionExpression: "PK = :store AND SK BETWEEN :from AND :to",
+    ProjectionExpression: "staffId, #date, absence",
+    ExpressionAttributeNames: { "#date": "date" },
+    ExpressionAttributeValues: {
+      ":store": `STORE#${storeId}`,
+      // A week is named by its first day, up to six days before the day itself
+      ":from": `ROSTER#${addDays(from < today ? today : from, -6)}`,
+      ":to": `ROSTER#${to}#~`,
+    },
+  });
+  for (const request of coming) {
+    const mine = shifts.filter((shift) => shift.staffId === request.staffId && !shift.absence && shift.date >= today && shift.date >= request.startDate && shift.date <= request.endDate);
+    if (mine.length > 0) days.set(request.requestId, mine.map((shift) => shift.date).sort());
+  }
+  return days;
 }
 
 // ---------------------------------------------------------------- staff: their own requests
@@ -343,7 +370,8 @@ storeRequestsRouter.get("/", async (req, res) => {
     .sort((left, right) => Number(right.status === "pending") - Number(left.status === "pending") || left.startDate.localeCompare(right.startDate) || left.requestId.localeCompare(right.requestId));
   const listed = shown.slice(0, INBOX_CEILING);
   listed.sort((left, right) => left.startDate.localeCompare(right.startDate) || left.requestId.localeCompare(right.requestId));
-  res.json({ requests: listed.map((record) => toRequestView(record, names.get(record.staffId) ?? "Removed person")) });
+  const rosteredDays = await rosteredDaysOf(storeId, today, listed);
+  res.json({ requests: listed.map((record) => ({ ...toRequestView(record, names.get(record.staffId) ?? "Removed person"), rosteredOn: rosteredDays.get(record.requestId) ?? [] })) });
 });
 
 // An owner or manager enters a request for someone (a phone call, a note on the fridge). It is approved straight away.
@@ -439,7 +467,8 @@ storeRequestsRouter.post("/", async (req, res) => {
     }
     throw caught;
   }
-  res.status(201).json(toRequestView(record));
+  const rosteredDays = await rosteredDaysOf(storeId, today, [record]);
+  res.status(201).json({ ...toRequestView(record), rosteredOn: rosteredDays.get(record.requestId) ?? [] });
 });
 
 storeRequestsRouter.post("/:startDate/:requestId/decision", async (req, res) => {

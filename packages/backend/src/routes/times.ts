@@ -8,12 +8,14 @@ import { isStaleOpen, workedMinutes } from "@eebra/core/clock-times";
 import { storeTimeZone } from "@eebra/core/kiosk";
 import { WEEKDAY_NAMES, addDays, isCalendarDate, isWithinWeek, isoWeekday, weekStartFor } from "@eebra/core/roster-week";
 import { measureShift } from "@eebra/core/shift-math";
+import type { StaffRequestRecord } from "@eebra/core/staff-requests";
 import type { AuthenticatedContext, PublishedShift, RosterRecord, StaffLink } from "@eebra/core/types";
 import { readBrowserToday } from "../browser-today";
 import { readGatedStore, readGatedStoreId, requireStoreAccess } from "../middleware/store-gate";
 import { readClockEntries, type ClockCorrectionRecord, type ClockDecisionRecord } from "../clock-records";
 import { readRosteredWeeks } from "../rostered-weeks";
-import { readPlace } from "./my-roster";
+import { isOnLeave, readApprovedLeave, readAwayDays, readPlace } from "./my-roster";
+import { queryAllPages } from "../query-pages";
 
 const timesDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 const timesTableName = process.env.EEBRA_TABLE_NAME!;
@@ -47,9 +49,17 @@ storeTimesRouter.get("/", requireStoreAccess, async (req, res) => {
   }
   const storeId = readGatedStoreId(res);
   const { orgId } = req.auth!;
-  const [entries, rostered] = await Promise.all([
+  const [entries, rostered, requests] = await Promise.all([
     readClockEntries({ storeId, orgId, from: addDays(weekStart, -1), to: addDays(weekStart, 7) }),
     readRosteredWeeks(timesDocClient, timesTableName, storeId, orgId, [weekStart]),
+    // Time off touching the week, so a day someone was given off isn't called a missed clock in. A request covers at most 366 days.
+    queryAllPages<Pick<StaffRequestRecord, "staffId" | "status" | "startDate" | "endDate">>(timesDocClient, {
+      TableName: timesTableName,
+      KeyConditionExpression: "PK = :store AND SK BETWEEN :from AND :to",
+      ProjectionExpression: "staffId, #status, startDate, endDate",
+      ExpressionAttributeNames: { "#status": "status" },
+      ExpressionAttributeValues: { ":store": `STORE#${storeId}`, ":from": `REQUEST#${addDays(weekStart, -366)}`, ":to": `REQUEST#${addDays(weekStart, 6)}#~` },
+    }),
   ]);
   const now = Date.now();
   const nowIso = new Date(now).toISOString();
@@ -66,6 +76,7 @@ storeTimesRouter.get("/", requireStoreAccess, async (req, res) => {
     rosterLocked: rostered.lockedWeeks.includes(weekStart),
     shifts: rostered.shifts,
     notPublished: rostered.notPublished,
+    approvedLeave: requests.filter((one) => one.status === "approved" && one.endDate >= weekStart).map(({ staffId, startDate, endDate }) => ({ staffId, startDate, endDate })),
     // The times in force, with what the kiosk saved and every correction beside them.
     // Never the kiosk ids on each punch: managers see times, not devices
     records: entries.map(({ record, saved, corrections }) => ({
@@ -187,15 +198,21 @@ async function readMyTimes(auth: AuthenticatedContext, link: StaffLink, today: s
   ]);
   const now = Date.now();
   const nowIso = new Date(now).toISOString();
+  const publishedShifts = (header: RosterRecord | undefined) =>
+    // A week only reaches staff once published. Its draft is never read here.
+    header?.published && (header.status === "published" || header.status === "locked") ? header.published.shifts.filter((shift) => shift.staffId === person.staffId) : null;
+  // Days marked as not working (only that fact), or approved time off
+  const [marked, leave] = await Promise.all([
+    readAwayDays(store.storeId, person.staffId, weekStarts.flatMap((weekStart, index) => (publishedShifts(headers[index]) ?? []).map((shift) => ({ weekStart, date: shift.date })))),
+    readApprovedLeave(store.storeId, person.staffId, firstWeek),
+  ]);
 
   const weeks = weekStarts.map((weekStart, index) => {
-    const header = headers[index];
-    // A week only reaches staff once published. Its draft is never read here.
-    const published = !!header?.published && (header.status === "published" || header.status === "locked");
+    const published = publishedShifts(headers[index]);
     return {
       weekStart,
-      published,
-      shifts: published ? header!.published!.shifts.filter((shift) => shift.staffId === person.staffId).map(toComparedShift) : [],
+      published: published !== null,
+      shifts: (published ?? []).map((shift) => ({ ...toComparedShift(shift), away: marked.has(shift.date) || isOnLeave(leave, shift.date) })),
       times: mine
         .filter((entry) => isWithinWeek(entry.record.date, weekStart))
         .sort((left, right) => left.record.inAt.localeCompare(right.record.inAt))

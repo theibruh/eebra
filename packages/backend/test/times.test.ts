@@ -354,4 +354,23 @@ describe("clock times", () => {
       assert.deepEqual(reply.body.places, []);
     });
   });
+
+  it("says which published days someone was marked away or given off, never why, and tells managers who had leave", async () => {
+    const week0 = mondayOf(TODAY);
+    const days = [week0, addDaysTo(week0, 1), addDaysTo(week0, 2)];
+    publishWeek(week0, days.map((date) => ({ date, staffId: alex, startTime: "09:00", endTime: "13:00" })));
+    seedDraftShift(days[0]!, { absence: { reason: "sick", note: "Private note", paidLeave: false, recordedAt: "x", recordedByEmail: "boss@example.com" } });
+    const seedLeave = (status: string, date: string, id: string) =>
+      dynamo.put({ PK: `STORE#${storeId}`, SK: `REQUEST#${date}#${id}`, GSI1PK: `REQ#${storeId}#${alex}`, GSI1SK: `${date}#${id}`, orgId: org.orgId, storeId, staffId: alex, requestId: id, kind: "other", note: "Private wedding", startDate: date, endDate: date, status });
+    seedLeave("approved", days[1]!, "R1");
+    seedLeave("pending", days[2]!, "R2");
+    const reply = await myTimes();
+    assert.equal(reply.status, 200, reply.text);
+    const mine = reply.body.places[0].weeks[2].shifts.map((shift: { away: boolean }) => shift.away);
+    assert.deepEqual(mine, [true, true, false]);
+    assert.doesNotMatch(reply.text, /Private|sick|wedding/);
+    const seen = await week(week0);
+    assert.deepEqual(seen.body.approvedLeave, [{ staffId: alex, startDate: days[1], endDate: days[1] }]);
+    assert.doesNotMatch(seen.text, /wedding/);
+  });
 });

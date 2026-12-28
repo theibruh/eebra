@@ -201,9 +201,10 @@ export async function readWeekAndAround(storePartition: string, weekStart: strin
         (record.effectiveFrom > weekStart || inForceFrom.get(record.staffId) === record.effectiveFrom),
     )
     .map((record) => ({ staffId: record.staffId, effectiveFrom: record.effectiveFrom, days: record.days }));
-  // Waiting and approved requests. Rejected and cancelled ones are over.
+  // Waiting and approved requests, from the night before the week, since that shift can run into its first morning.
+  // Rejected and cancelled ones are over.
   const timeOff = requestItems
-    .filter((request) => isActiveStatus(request.status) && request.endDate >= weekStart)
+    .filter((request) => isActiveStatus(request.status) && request.endDate >= addDays(weekStart, -1))
     .map((request) => ({
       requestId: request.requestId,
       staffId: request.staffId,

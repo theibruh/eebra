@@ -1,7 +1,7 @@
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import type { AwardCode } from "@eebra/core/awards/award-types";
-import type { RosterCostPerson, RosterCostStore } from "@eebra/core/roster-cost";
+import { addedOnOf, type RosterCostPerson, type RosterCostStore } from "@eebra/core/roster-cost";
 import { storeTimeZone } from "@eebra/core/kiosk";
 import { addDays } from "@eebra/core/roster-week";
 import { measureShift } from "@eebra/core/shift-math";
@@ -107,6 +107,7 @@ export async function readWorkedHours(store: StoreRecord, range: ReportRange): P
     records: payRecordsOf(entries),
     decisions: payDecisionsOf(entries),
     nowMillis: Date.now(),
+    addedOn: addedOnOf(staff, storeTimeZone(store)),
     weekStarts,
   });
   const here = new Set(staff.map((person) => person.staffId));
