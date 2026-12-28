@@ -67,6 +67,8 @@ export interface UserRecord {
   // Settings page choices, changed only by this person. Missing means tips on and no store picked.
   showTips?: boolean;
   homeStoreId?: string | null;
+  // How far they have read their own bell. Missing means never opened.
+  noticesSeenAt?: string;
   createdAt: string;
 }
 
