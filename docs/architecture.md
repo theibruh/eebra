@@ -9,6 +9,7 @@ Everything runs in one AWS account in `ap-southeast-2`, defined in `sst.config.t
 - Each page is a file of its own (`packages/web/src/lazy-pages.ts`), fetched when it is first opened. The page in the address starts loading before the sign in check (someone signed out gets the sign in page instead). About 2.5 seconds later the pages that person opens all day are fetched in the background, unless the phone is saving data. Staff pages and the kiosk never load award data.
 - `components/PageLoader.tsx` keeps the last page up until the next is ready, says "Opening the page" when that takes over a quarter of a second, and shows a card with a way out when a file can't be fetched or a page breaks.
 - **The kiosk without Wi-Fi:** the build lists the kiosk page's files in a `kiosk-files` tag in `index.html` (`vite.config.ts`), and `public/kiosk-sw.js` keeps every one of them. The build fails if the kiosk page isn't found, so the list can't go missing quietly.
+- The fonts (Inter and Space Grotesk, open licence) are our own files in `packages/web/src/fonts`, so no visitor's browser asks Google for them. The two everyday ones are in the kiosk's kept files too, and the build adds their licences to `licences.txt`.
 - All stylesheets are imported in one fixed order in `styles.ts`, so how pages are split never changes which rule wins. New ones go at the end.
 
 ## Request flow
@@ -92,6 +93,7 @@ flowchart TB
   app --> guard["authGuard<br/>verify access token, find User by gsi1 SUB#sub"]
 
   guard --> me["/me<br/>caller profile"]
+  guard --> account["/account<br/>owner only: close, reopen"]
   guard --> attention["/attention<br/>every store the caller can access:<br/>hours, staff, shifts from 3 weeks back<br/>to the week after next"]
   guard --> gate["requireStoreAccess<br/>owner or manager, store scope, store in caller org"]
   guard --> staffGate["staff.ts, staff-access-routes.ts<br/>requireStoreAccess"]
@@ -116,6 +118,7 @@ flowchart TB
   guard --> table
   gate --> table
   me --> table
+  account --> table
   attention --> table
   templates --> table
   rosters --> table
@@ -746,7 +749,7 @@ flowchart LR
 - Xero has no timesheet file import that its own pages mention (checked 26 Dec 2026), so it gets a direct connection instead ("Sending hours to Xero" below); QuickBooks and Employment Hero map a file's columns on screen, so the CSV is offered for those.
 - Why a person costs what they do: pressing a name lists each shift with its rates in words, clock ins that cost nothing with the reason, and one line for allowances, leave and guaranteed hours (`personLines`). The lines add up to exactly the person's total. Worked out in the browser from what is already loaded, no extra call.
 
-- **Records download** (owner only, `routes/records.ts`, web `/records`): `GET /stores/:storeId/records` gives the store as it is now (staff with level and pay details in words, shifts, availability) and the first and last day it has records for. `GET /stores/:storeId/records/days?from=&to=` gives everything dated in at most 31 days: roster weeks and publishes by the day the week starts, clock times by shift day with every correction and answer, requests by first day, agreements to changes. `GET /stores/:storeId/records/earlier-requests?from=` adds time off that began before the period and runs into it. People deleted from the Staff list are named from the activity history. The browser asks for one span after another (`readRecordsSpans` in `@eebra/core/records-reading`: a span that fails with a 5xx, a 429 or no reply at all, which is how the browser sees an answer too big for the API, is tried once more, then halved down to a week) and `storeRecordsXlsx` in `@eebra/core/store-records` builds one Excel file. It works on a removed store until its delete for good starts (409). No PINs, kiosk keys, kiosk ids or login ids, and no money. Nothing is stored. Cost: about 7 small Queries a month of records, a fraction of a cent for years of them.
+- **Records download** (owner only, `routes/records.ts`, web `/records`): `GET /stores/:storeId/records` gives the store as it is now (staff with level and pay details in words, shifts, availability) and the first and last day it has records for. `GET /stores/:storeId/records/days?from=&to=` gives everything dated in at most 31 days: roster weeks and publishes by the day the week starts, clock times by shift day with every correction and answer, requests by first day, agreements to changes. `GET /stores/:storeId/records/earlier-requests?from=` adds time off that began before the period and runs into it. People deleted from the Staff list are named from the activity history. The browser asks for one span after another (`readRecordsSpans` in `@eebra/core/records-reading`: a span that fails with a 5xx, a 429 or no reply at all, which is how the browser sees an answer too big for the API, is tried once more, then halved down to a week) and `storeRecordsXlsx` in `@eebra/core/store-records` builds one Excel file. It works on a removed store until its delete for good starts (409). No PINs, kiosk keys, kiosk ids or login ids. The file opens on a clickable list of its sheets, then a "7 year checklist" (`@eebra/core/seven-year-records`: the rule in section 535 of the Fair Work Act, each regulation, what is in the file and what the payroll provider has), then a real Excel table per sheet. Wages are Eebra's estimates, worked out in the browser by `recordsWages` in `@eebra/core/records-wages`, one week at a time, with the same code as Reports; so spans start 27 days before the period and end 7 after. A week that isn't finished gets no clocked total, and someone with no start date counts from the day they were added. `writeSmallXlsx` has the browser compress the file (7 years of 26 people: 168 MB down to 8 MB). Nothing is stored. Cost: about 7 small Queries a month of records, a fraction of a cent for years of them.
 
 ## Suggest cheapest roster, the optimiser (Ticket 9, 24 Dec 2026)
 
@@ -800,6 +803,35 @@ BROWSER (Stores page, owner)                 AWS
 - The first 30 seconds after a removal only answer "wait", which is longer than a request can run, so a clock in or sign in already being saved lands before the clock record check and the delete.
 - Each call works for about 5 seconds on whatever is left, with no saved position, so a closed tab, a failed call or two tabs at once only mean the next call carries on. The `STORE` item goes last, so an unfinished delete is always still listed under Removed stores.
 - Staff sign ins used only at that store are deleted and the staff count goes down; people with another store keep theirs; owners and managers always keep their login. No route deletes an owner's login (`owner-login.test.ts`).
+
+## Closing the account, the terms and the staff notice (29 Dec 2026)
+
+```
+BROWSER                                      AWS
+                                             EebraApi Lambda              EebraTable
+1 any page     GET /me                  -->  terms or notice to see?  --> USER item, META          [changing]
+2 owner        POST /me/agreement       -->  version must be today's  --> AGREED# record, USER     [new]
+  others       POST /me/notice-seen     -->  version must be today's  --> USER item                [new]
+3 Settings     POST /account/close      -->  email typed, tick        --> META closedAt            [new]
+                                             tablets off, Xero off    --> KIOSK#, XERO# items
+4 within 90 d  POST /account/reopen     -->  clear closedAt           --> META                     [new]
+5 every request                         -->  auth guard reads META: closed?                        [changing]
+
+                                             Once a day (timer not added to sst.config.ts yet)
+                                             closed-accounts-handler  --> finds META by gsi1       [new]
+6 after 90 days                              a purgingSince: no way back
+                                             b each store, as "delete for good" does
+                                             c everyone's sign in     --> Cognito, USER# items
+                                             d the rest of ORG#, the owner, then META
+                                             e one line with no names --> DELETEDACCOUNTS
+```
+
+- **Closed means read only for the owner.** The auth guard reads the business's `META` on every request. Managers and staff get 403 with `accountClosed: true`. The owner can use GET routes, `/account/close` and `/account/reopen`. Tablets are switched off. Once `purgingSince` is set, everyone is refused.
+- **The daily delete** (`packages/backend/src/closed-accounts.ts`) keeps no saved position. It works on what is still there, `META` goes last, and a run that is cut off is finished by the next. One business failing never stops the others. Deleting a store also clears its "Who sends for someone" items, which sit outside its partition. Reopening and deleting are both conditional writes on `META`, so only one can win.
+- **Closing is a pop-up in two steps** (`CloseAccount`). First "Do you have your 7 year records?": the rule word for word, what to download from Eebra, and what only the payroll provider has (`RecordsToKeep`, shown again on the closed page). Then the tick and the typed email.
+- **`AccountGate`** (web) sits around every signed in page: the closed page, the terms pop-up for an owner (never over Records, Reports, Help or Settings, so someone who won't agree can still take their records and leave), the short notice for managers and staff. Staff are told, not asked to agree.
+- **The words** live in `packages/core/src/legal` and are shown at `/privacy` and `/terms` without a sign in. `legal-words.test.ts` fails when they change, until someone decides if `TERMS_VERSION` or `NOTICE_VERSION` moves. Moving one asks everyone again.
+- **Deleting a person** writes `FORMER#<staffId>` in the same transaction: name, date of birth, job, level, type, start date, usual shifts, pay details, `payInputs` (what the wage estimate needs, so past weeks can still be costed), who removed them and when. Phone, email and PIN go. Only the owner's Records download shows it.
 
 ## Help (25 Dec 2026)
 
@@ -872,8 +904,11 @@ One DynamoDB table, keys `PK` and `SK`, plus index `gsi1` on `GSI1PK` and `GSI1S
 
 | Item | PK | SK | Written by |
 | --- | --- | --- | --- |
-| Org | `ORG#<orgId>` | `META` | post confirmation Lambda. Holds `ownerEmail` and `staffAccountCount` |
-| User | `ORG#<orgId>` | `USER#<userId>` (gsi1 `SUB#<sub>` / `USER`) | post confirmation Lambda (owners), `/managers` (managers), the staff access route (staff). Optional `staffLinks`, `firstSignedInAt`, `inviteSentAt` (an invite is sent again at most once in 5 minutes), `adminAccess`, `seenTips`, `showTips` and `homeStoreId` |
+| Org | `ORG#<orgId>` | `META` | post confirmation Lambda. Holds `ownerEmail` and `staffAccountCount`. Optional `closedAt`, `closedByEmail` (gsi1 `CLOSEDACCOUNTS` / `<closedAt>#<orgId>` while closed) and `purgingSince` |
+| User | `ORG#<orgId>` | `USER#<userId>` (gsi1 `SUB#<sub>` / `USER`) | post confirmation Lambda (owners), `/managers` (managers), the staff access route (staff). Optional `staffLinks`, `firstSignedInAt`, `inviteSentAt` (an invite is sent again at most once in 5 minutes), `adminAccess`, `seenTips`, `showTips`, `homeStoreId`, `agreedTerms` and `seenNotice` (`version`, `at`) |
+| Terms agreement | `ORG#<orgId>` | `AGREED#<version>#<userId>` | `POST /me/agreement`. Who, which version and when. Never changed |
+| Deleted business | `DELETEDACCOUNTS` | `<deletedAt>#<orgId>` | the daily delete. `closedAt` and `deletedAt`, nobody's name |
+| Former staff | `STORE#<storeId>` | `FORMER#<staffId>` | staff delete. What an employer must keep for 7 years. Owner's Records download only |
 | Activity record | `ORG#<orgId>` | `ACTIVITY#<at>#<id>` (gsi1 `ACT#<storeId>` / `<at>#<id>`, none for managers' records) | every owner and manager change, in the same transaction. Never changed or deleted |
 | Store | `ORG#<orgId>` | `STORE#<storeId>` | `/stores`, includes optional `openingHours` and `areas` (`{ areaId, name }`, at most 12). Optional `removedAt`, `removedByUserId`, `removedByEmail` while removed, and `deletingSince`, `deletingByUserId`, `deletingByEmail` once a delete for good has started |
 | Staff | `STORE#<storeId>` | `STAFF#<staffId>` | `/stores/:storeId/staff`, includes optional `standingShifts`, `areaIds` (missing means anywhere) and `userId` (the linked login) |
@@ -1081,7 +1116,7 @@ sequenceDiagram
 
 ## Click-through tests (27 Dec 2026)
 
-`pnpm --filter @eebra/web journeys` builds the website, starts it beside the real backend on the tests' in memory table (`packages/web/journeys/server.mjs`), and drives a real Chrome through whole jobs: a new business from its first store to its first report, a one-off shift, a server that only answers with errors, an answer lost on the way back, double taps, a wrong PIN, and which pages a manager and a staff member are kept out of (what the API refuses is in the backend tests). It looks for the words a person would, and fails when a button is missing, greyed out or behind something else. It needs Chrome and no packages, AWS or sign in. The sign ins are made up tokens that only the tests' fake checker accepts, and calls to Amazon are answered inside the browser. GitHub runs it on every push. Add a journey with each new screen.
+`pnpm --filter @eebra/web journeys` builds the website, starts it beside the real backend on the tests' in memory table (`packages/web/journeys/server.mjs`), and drives a real Chrome through whole jobs: a new business from its first store to its first report, a one-off shift, a server that only answers with errors, an answer lost on the way back, double taps, a wrong PIN, closing an account and opening it again, and which pages a manager and a staff member are kept out of (what the API refuses is in the backend tests). It looks for the words a person would, and fails when a button is missing, greyed out or behind something else. It needs Chrome and no packages, AWS or sign in. The sign ins are made up tokens that only the tests' fake checker accepts, and calls to Amazon are answered inside the browser. GitHub runs it on every push. Add a journey with each new screen.
 
 ```mermaid
 flowchart LR
