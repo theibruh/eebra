@@ -66,6 +66,14 @@ export function RosterShiftBox({ idPrefix, fullName, date, shift: latest, areas,
     setProblem("This shift was just changed somewhere else. Its new times are shown here, so check them before you save.");
   }, [latest, shift, saving, note, areaId]);
 
+  // What was wrong may be fixed by the next change, so the old message goes. Save checks again.
+  const editing =
+    <T,>(set: (value: T) => void) =>
+    (value: T) => {
+      setProblem("");
+      set(value);
+    };
+
   const reading = readBreakRows(rows, startTime, endTime);
   const timesSet = startTime !== "" && endTime !== "" && startTime !== endTime;
   const span = timesSet && reading.ok ? measureShift(startTime, endTime, unpaidMinutesOf(reading.breaks)) : null;
@@ -123,15 +131,15 @@ export function RosterShiftBox({ idPrefix, fullName, date, shift: latest, areas,
       </p>
       <p className="rosterTickIntro">{shift ? `${shift.templateName} shift. Changes here are for this day only.` : "A shift just for this day. It won't be added to the Shifts page."}</p>
       <div className="rosterShiftTimes">
-        <FormField fieldId={`${idPrefix}-start`} label="Starts" inputType="time" value={startTime} onChange={setStartTime} />
-        <FormField fieldId={`${idPrefix}-end`} label="Finishes" inputType="time" value={endTime} onChange={setEndTime} />
+        <FormField fieldId={`${idPrefix}-start`} label="Starts" inputType="time" value={startTime} onChange={editing(setStartTime)} />
+        <FormField fieldId={`${idPrefix}-end`} label="Finishes" inputType="time" value={endTime} onChange={editing(setEndTime)} />
       </div>
       {span && (
         <p className="fieldHint">
           {formatDuration(span.paidMinutes)} paid{span.crossesMidnight ? ", finishes the next morning" : ""}
         </p>
       )}
-      <BreaksFields idPrefix={idPrefix} rows={rows} onRows={setRows} startTime={startTime} endTime={endTime} awardCode={awardCode} isShiftworker={isShiftworker} disabled={saving} />
+      <BreaksFields idPrefix={idPrefix} rows={rows} onRows={editing(setRows)} startTime={startTime} endTime={endTime} awardCode={awardCode} isShiftworker={isShiftworker} disabled={saving} />
       {awardCode === "MA000119" && rows.some((row) => row.kind === "meal" && row.startTime !== "") && (
         <p className="fieldHint">
           If you don't let someone take a meal break at its time, the Restaurant award gives them 50% extra from then until they get it. Eebra adds that from 6 hours into the shift, so add any earlier part
@@ -145,7 +153,7 @@ export function RosterShiftBox({ idPrefix, fullName, date, shift: latest, areas,
         gone={shift?.area}
         disabled={saving}
         hint={areaId !== null && !worksInArea(areaIds, areaId) ? `${firstName} isn't set to work here. You can still put them here.` : undefined}
-        onChange={setAreaId}
+        onChange={editing(setAreaId)}
       />
       <FormField
         fieldId={`${idPrefix}-note`}
@@ -153,7 +161,7 @@ export function RosterShiftBox({ idPrefix, fullName, date, shift: latest, areas,
         value={note}
         maxLength={STAFF_NOTE_CEILING}
         hint={`${firstName} sees this on My shifts and on the tablet, once the roster is published. For example, bring the keys.`}
-        onChange={setNote}
+        onChange={editing(setNote)}
       />
       {problem && (
         <p className="bannerProblem" role="alert">

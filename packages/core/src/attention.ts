@@ -9,7 +9,7 @@ import { groupSameGaps, type DayGaps } from "./cover-words.ts";
 import type { AwardCode } from "./awards/award-types.ts";
 import { partTimeAgreedHoursMatter } from "./store-wage-settings.ts";
 import { availabilityConflicts, type AvailabilityPattern } from "./staff-availability.ts";
-import { timeOffConflicts, type TimeOffItem } from "./staff-requests.ts";
+import { timeOffConflicts, withoutApprovedLeave, type TimeOffItem } from "./staff-requests.ts";
 import { certificateState, type Certificate } from "./certificates.ts";
 import type { OnNow } from "./on-now.ts";
 import type { PayChange } from "./pay-changes.ts";
@@ -214,14 +214,15 @@ function weekItems(
   // Days already past can't be fixed, so they are skipped
   if (store.openingHours && store.staff.length > 0) {
     const problemDays: DayGaps[] = [];
+    const comingIn = withoutApprovedLeave(workedShifts, store.timeOff ?? []);
     for (const date of weekDates(weekStart)) {
       if (date < today) continue;
       const hours = store.openingHours[String(isoWeekday(date)) as WeekdayKey];
       const previousDate = addDays(date, -1);
       const cover = checkDayCover(
         hours,
-        workedShifts.filter((shift) => shift.date === date),
-        workedShifts.filter((shift) => shift.date === previousDate),
+        comingIn.filter((shift) => shift.date === date),
+        comingIn.filter((shift) => shift.date === previousDate),
       );
       if (cover.status === "uncovered" || cover.status === "short") {
         problemDays.push({ date, minStaff: cover.minStaff, gaps: cover.gaps });

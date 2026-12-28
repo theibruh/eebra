@@ -14,10 +14,12 @@ import "../components/area-fields.css";
 import { RosterPrint } from "../components/RosterPrint";
 import { formatDay } from "../dates";
 import { dayOffPatternThatCounts, isDayOffOn } from "@eebra/core/staff-wage-settings";
-import { costRosterWeek, shiftKey, shiftTickOffers, type RosterCost, type ShiftCost, type ShiftTickOffers } from "@eebra/core/roster-cost";
+import { storeTimeZone } from "@eebra/core/kiosk";
+import { addedOnOf, costRosterWeek, peopleInWeek, shiftKey, shiftTickOffers, type RosterCost, type ShiftCost, type ShiftTickOffers } from "@eebra/core/roster-cost";
 import { checkRosterRules, type RosterWarning } from "@eebra/core/roster-rules";
 import { availabilityConflicts, shiftInsideAvailability } from "@eebra/core/staff-availability";
-import { timeOffCellWords, timeOffConflicts, timeOffOn } from "@eebra/core/staff-requests";
+import { timeOffCellWords, timeOffConflicts, timeOffOn, withoutApprovedLeave } from "@eebra/core/staff-requests";
+import { storeHolidayNames } from "@eebra/core/store-holidays";
 import { changeNoticeRule } from "@eebra/core/roster-lifecycle";
 import { ABSENCE_REASON_LABELS, defaultPaidLeave, isWorkedShift } from "@eebra/core/shift-absence";
 import type { AbsenceCost } from "@eebra/core/roster-cost";
@@ -273,7 +275,9 @@ export function RosterPage() {
   const overnightBefore = ready
     ? week.previousOvernight.filter((shift) => staffIds.has(shift.staffId) && isWorkedShift(shift))
     : [];
-  const coverShifts = [...overnightBefore, ...workedShifts];
+  // Someone with the day off won't be there, though their shift is still on the grid until a manager takes it off
+  const comingIn = withoutApprovedLeave(workedShifts, week.timeOff);
+  const coverShifts = [...withoutApprovedLeave(overnightBefore, week.timeOff), ...comingIn];
 
   // The wage estimate, worked out in the browser on every change. Nothing about money is stored.
   const templatePaidMinutes = useMemo(
@@ -285,7 +289,7 @@ export function RosterPage() {
     return costRosterWeek({
       store: chosenStore,
       weekStart,
-      people: team.staff,
+      people: peopleInWeek(team.staff, weekStart, week.shifts, addedOnOf(team.staff, storeTimeZone(chosenStore))),
       shifts: [...week.shifts, ...week.nearbyShifts],
       templatePaidMinutes,
     });
@@ -339,7 +343,7 @@ export function RosterPage() {
     // Outside the hours someone said they can work, for every store
     const availabilityWarnings = availabilityConflicts(week.shifts.filter(isWorkedShift), week.availability, team.staff, chosenStore?.awardCode ?? null);
     // A break that leaves nobody on, checked against the opening hours, for every store
-    const worked = [...week.shifts, ...week.previousOvernight].filter((shift) => names.has(shift.staffId) && isWorkedShift(shift));
+    const worked = withoutApprovedLeave([...week.shifts, ...week.previousOvernight].filter((shift) => names.has(shift.staffId) && isWorkedShift(shift)), week.timeOff);
     const breakWarnings = weekDates(weekStart).flatMap((date) => {
       const hours = chosenStore?.openingHours ? hoursForDay(chosenStore.openingHours, date) : null;
       const before = addDays(date, -1);
@@ -355,8 +359,8 @@ export function RosterPage() {
           severity: "check",
           text:
             mine.length === 1
-              ? `Nobody is working during their ${mine[0]!.kind} break, ${times[0]} to ${minuteClock(mine[0]!.toMinute)}`
-              : `Nobody is working during their breaks at ${times.slice(0, -1).join(", ")} and ${times[times.length - 1]}`,
+              ? `No one else is on to cover their ${mine[0]!.kind} break, ${times[0]} to ${minuteClock(mine[0]!.toMinute)}`
+              : `No one else is on to cover their breaks at ${times.slice(0, -1).join(", ")} and ${times[times.length - 1]}`,
           clause: "",
         };
       });
@@ -378,11 +382,17 @@ export function RosterPage() {
   function renderRuleMark(staffId: string, date: string) {
     const severity = ruleCellSeverity.get(cellKey(staffId, date));
     if (!severity) return null;
+    if (timeOffOn(week.timeOff, staffId, date)?.status === "approved") return <span className="rosterRuleMark rosterRuleMarkMust">Has this day off</span>;
     return (
       <span className={`rosterRuleMark${severity === "mustFix" ? " rosterRuleMarkMust" : ""}`}>
         {severity === "mustFix" ? "Breaks a rule" : "Check a rule"}
       </span>
     );
+  }
+
+  // Why a day costs more than the ones around it
+  function holidayWords(date: string): string {
+    return chosenStore ? storeHolidayNames(chosenStore, date).join(", ") : "";
   }
 
   function dayCents(date: string): number {
@@ -815,7 +825,7 @@ export function RosterPage() {
     const cost = shiftCostOf(shift);
     return (
       <span className="rosterCostLine">
-        <span className="rosterCostValue">{cost ? formatCents(cost.totalCents) : ""}</span>
+        <span className="rosterCostValue">{cost ? formatCents(cost.totalCents + cost.addedCents) : ""}</span>
         {renderChip(member, shift, cost, offersFor(member, shift), chipsAsButtons)}
       </span>
     );
@@ -839,6 +849,16 @@ export function RosterPage() {
     if (!entry || entry.status !== "costed") return rostered ? "Not costed" : "";
     return rostered || entry.totalCents > 0 ? formatCents(entry.totalCents) : "";
   }
+
+  // The part of someone's week no shift shows, so their shifts and this add up to it
+  function weekOnlyWords(member: StaffView): string | null {
+    const entry = personCostById.get(member.staffId);
+    if (!rosterCost || !storeCostable || entry?.status !== "costed" || entry.weekOnlyCents === 0) return null;
+    const guaranteed = entry.result.guaranteedHoursShortfall?.cents ?? 0;
+    const what = guaranteed === 0 ? "in weekly allowances" : guaranteed === entry.weekOnlyCents ? "for guaranteed hours" : "for guaranteed hours and weekly allowances";
+    return `Includes ${formatCents(entry.weekOnlyCents)} ${what}`;
+  }
+  const weekOnlyCents = (rosterCost?.people ?? []).reduce((sum, entry) => sum + (entry.status === "costed" ? entry.weekOnlyCents : 0), 0);
 
   function renderTickBox(member: StaffView, shift: RosterShiftView, offers: ShiftTickOffers, idPrefix: string, onClose?: () => void) {
     return (
@@ -1154,7 +1174,7 @@ export function RosterPage() {
       const previousDate = addDays(date, -1);
       const cover = checkDayCover(
         hours,
-        workedShifts.filter((shift) => shift.date === date),
+        comingIn.filter((shift) => shift.date === date),
         coverShifts.filter((shift) => shift.date === previousDate),
       );
       coverByDate.set(date, { cover, hours });
@@ -1474,6 +1494,7 @@ export function RosterPage() {
               lifecycle={week.lifecycle}
               shifts={week.shifts}
               staffNames={staffNames}
+              onLeave={workedShifts.filter((shift) => shift.date >= today && !comingIn.includes(shift))}
               noticeRuleFor={noticeRuleFor}
               typeLabelFor={(staffId) => {
                 const type = team.staff.find((member) => member.staffId === staffId)?.employmentType;
@@ -1658,6 +1679,7 @@ export function RosterPage() {
                           <span className="rosterHeadDay">{formatDay(date, { weekday: "short" })}</span>
                           <span className="rosterHeadDate">{formatDay(date, { day: "numeric", month: "short" })}</span>
                           {date === today && <span className="visuallyHidden">, today</span>}
+                          {holidayWords(date) && <span className="rosterHeadHoliday">{holidayWords(date)}</span>}
                           {isClosedDay(openingHours, date) && <span className="rosterHeadNote">Closed</span>}
                           <DayCoverStrip entry={coverByDate.get(date)} />
                         </th>
@@ -1691,6 +1713,7 @@ export function RosterPage() {
                           >
                             {personWeekCost(member)}
                           </span>
+                          {weekOnlyWords(member) && <span className="rosterRowWeekOnly">{weekOnlyWords(member)}</span>}
                         </th>
                         {days.map((date) => {
                           const closed = isClosedDay(openingHours, date);
@@ -1714,6 +1737,7 @@ export function RosterPage() {
                       <th scope="row">
                         Day total
                         <span className="rosterFootWeek">Week {formatDuration(sumMinutes(workedShifts))}</span>
+                        {storeCostable && weekOnlyCents > 0 && <span className="rosterFootWeek">Plus {formatCents(weekOnlyCents)} in weekly amounts</span>}
                       </th>
                       {days.map((date) => (
                         <td key={date}>
@@ -1756,13 +1780,14 @@ export function RosterPage() {
                   <h2>{formatDay(day, { weekday: "long", day: "numeric", month: "short" })}</h2>
                   <span>{formatDuration(sumMinutes(workedShifts.filter((shift) => shift.date === day)))}</span>
                 </div>
+                {holidayWords(day) && <p className="rosterDayHoliday">Public holiday: {holidayWords(day)}</p>}
                 {rosterCost && storeCostable && (
                   <p className="rosterDayCost">
                     {formatDay(day, { weekday: "long", day: "numeric", month: "long" })} costs{" "}
                     <strong>{formatCents(dayCents(day))}</strong>
                   </p>
                 )}
-                <DayTimeline date={day} entry={coverByDate.get(day)} staff={team.staff} workedShifts={workedShifts} coverShifts={coverShifts} />
+                <DayTimeline date={day} entry={coverByDate.get(day)} staff={team.staff} workedShifts={comingIn} coverShifts={coverShifts} />
                 {dayRuleWarnings.length > 0 && (
                   <div
                     className={`rosterNotes rosterNotesDay rosterRules${dayRuleWarnings.some((warning) => warning.severity === "mustFix") ? " rosterRulesMust" : ""}`}
@@ -1801,6 +1826,7 @@ export function RosterPage() {
                               {personWeekCost(member) === "Not costed" ? "Not costed" : `${personWeekCost(member)} this week`}
                             </span>
                           )}
+                          {weekOnlyWords(member) && <span className="rosterRowWeekOnly">{weekOnlyWords(member)}</span>}
                         </div>
                         <div className="rosterPick">
                           {renderSelect(

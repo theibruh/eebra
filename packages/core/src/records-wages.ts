@@ -71,16 +71,15 @@ export async function recordsWages(start: StoreRecordsStart, days: readonly Stor
     const entries = Array.from({ length: 9 }, (_unused, day) => clockByDay.get(addDays(weekStart, day - 1)) ?? []).flat();
     const here = new Set([...(sides.get(weekStart)?.shifts ?? []).map((shift) => shift.staffId), ...entries.filter((one) => one.record.date >= weekStart && one.record.date <= weekEnd).map((one) => one.record.staffId)]);
     if (here.size > 0) {
-      // With no start date saved, they began when they were added, so guaranteed hours never reach back before that
+      // With no start date saved, they began when they were added
       const beganOn = (person: RosterCostPerson) => person.startDate ?? addedOn.get(person.staffId) ?? null;
-      const began = (person: RosterCostPerson) => here.has(person.staffId) || (beganOn(person) ?? "") <= weekEnd;
       // Weekly amounts sit on the week's last day, which can be after the last day anything was saved
       const toTheEnd = start.lastDay !== null && period.to >= start.lastDay;
       const range = { from: weekStart > period.from ? weekStart : period.from, to: weekEnd < period.to || toTheEnd ? weekEnd : period.to };
       const weeks = costReportWeeks({
         store,
         // Someone deleted counts only in weeks they were rostered or clocked, not in the ones after they left
-        people: [...people.filter(began), ...formerPeople.filter((person) => here.has(person.staffId))],
+        people: [...people, ...formerPeople.filter((person) => here.has(person.staffId))],
         shifts: near.flatMap((side) => side.shifts),
         rosterTicks: near.flatMap((side) => [...side.shifts, ...side.notPublished]),
         rosterWeeks: near.map((side) => side.info),
@@ -89,6 +88,7 @@ export async function recordsWages(start: StoreRecordsStart, days: readonly Stor
         records: entries.map((one) => one.record),
         decisions: entries.flatMap((one) => one.decisions),
         nowMillis,
+        addedOn,
         weekStarts: [weekStart],
       });
       const unfinished = !weeks[0]!.finished;

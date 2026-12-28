@@ -173,8 +173,11 @@ export function TermsDialog({ version, onDone }: { version: string; onDone: () =
 
 export function NoticeDialog({ version, onDone }: { version: string; onDone: () => void }) {
   const { legal, failed, retry } = useWords(() => import("@eebra/core/legal/staff-notice").then((file) => file.STAFF_NOTICE));
+  // Closing before the words arrive would save nothing, and the pop-up would come back over whatever they do next
+  const loading = !legal && !failed;
   // Closes at once: they have read it. If saving fails it simply shows again on another visit.
   function done() {
+    if (loading) return;
     if (legal) markNoticeSeen(version).catch(() => undefined);
     onDone();
   }
@@ -185,7 +188,7 @@ export function NoticeDialog({ version, onDone }: { version: string; onDone: () 
       </div>
       <div className="firstVisitFoot">
         <div className="settingsButtons">
-          <button type="button" className="primaryButton" onClick={done}>
+          <button type="button" className="primaryButton" disabled={loading} onClick={done}>
             OK, got it
           </button>
           <a className="secondaryButton" href="/privacy" target="_blank" rel="noopener">

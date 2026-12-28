@@ -12,7 +12,7 @@ import {
   requestsOverlap,
 } from "./staff-requests.ts";
 import { DEFAULT_STORE_POLICIES } from "./store-policies.ts";
-import { timeOffCellWords, timeOffConflicts, timeOffOn, type TimeOffItem } from "./staff-requests.ts";
+import { isFarAhead, timeOffCellWords, timeOffConflicts, timeOffOn, withoutApprovedLeave, type TimeOffItem } from "./staff-requests.ts";
 
 const TODAY = "2026-12-20";
 const base = { kind: "annualLeave", startDate: "2027-01-10", endDate: "2027-01-14" };
@@ -208,4 +208,18 @@ test("a shift on approved time off must be fixed, one on waiting time off is onl
   assert.equal(waiting[0]?.severity, "check");
   assert.match(waiting[0]?.text ?? "", /not answered yet/);
   assert.deepEqual(timeOffConflicts(shifts, []), []);
+});
+
+test("only approved time off takes a shift out of cover, and only that person's own days", () => {
+  const shifts = ["2027-01-04", "2027-01-05"].flatMap((date) => ["P1", "P2"].map((staffId) => ({ staffId, date })));
+  assert.deepEqual(withoutApprovedLeave(shifts, [leave()]).map((shift) => `${shift.staffId} ${shift.date}`), ["P1 2027-01-04", "P2 2027-01-04", "P2 2027-01-05"]);
+  assert.equal(withoutApprovedLeave(shifts, [leave({ status: "pending" })]).length, 4);
+  assert.equal(withoutApprovedLeave(shifts, []).length, 4);
+});
+
+test("a missing day is asked for in plain words, and a far off year can be questioned", () => {
+  const reading = readRequestDraft({ ...base, startDate: "" }, TODAY);
+  assert.deepEqual(reading, { ok: false, message: "Pick the first day" });
+  assert.equal(isFarAhead("2030-01-10", TODAY), true);
+  assert.equal(isFarAhead("2027-12-20", TODAY), false);
 });

@@ -225,9 +225,9 @@ async function loadStore(store: StoreRecord, today: string, withSetup: boolean, 
       count: waitingRequests.length,
       shortNoticeCount: waitingRequests.filter((item) => item.shortNotice).length,
     },
-    // Time off and availability that roster shifts are checked against
+    // Time off and availability that roster shifts are checked against. From the night before the week, since that shift can run into its first morning
     timeOff: requestItems
-      .filter((item) => isActiveStatus(item.status) && item.endDate >= addDays(thisWeekStart, 0))
+      .filter((item) => isActiveStatus(item.status) && item.endDate >= addDays(thisWeekStart, -1))
       .map((item) => ({
         requestId: item.requestId,
         staffId: item.staffId,

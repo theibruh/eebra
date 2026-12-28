@@ -36,6 +36,7 @@ import {
   isStaleOpen,
   kioskSettingsOf,
   lateFinishMinutes,
+  laterShiftToday,
   matchRosteredShift,
   rosterCandidateFor,
   planClockAction,
@@ -60,6 +61,7 @@ import { newSealKeys, openSeal, pinMatches } from "../kiosk-secrets";
 import { queryAllPages } from "../query-pages";
 import { ID_PATTERN, readBody } from "../route-helpers";
 import { readStorePins } from "./kiosk-pins";
+import { isOnLeave, readApprovedLeave } from "./my-roster";
 import type { AwardCode } from "@eebra/core/awards/award-types";
 import { measureShift } from "@eebra/core/shift-math";
 import { breakLengths, finishInForce, inForce, lateMealBreakOf, mealBreakExtraFrom, questionsFor, shiftStartAt } from "@eebra/core/clock-corrections";
@@ -572,6 +574,11 @@ async function readOpenRecord(storeId: string, staffId: string): Promise<ClockRe
 // The person's roster shifts on the store days a clock in now could belong to (yesterday, today, tomorrow).
 // A published week holds them to its published copy (what they were told); see rosterCandidateFor.
 export async function readNearbyShifts(kiosk: Pick<KioskContext, "store" | "storeId">, staffId: string, zone: StoreTimeZone, now: number): Promise<RosteredCandidate[]> {
+  return (await readNearby(kiosk, staffId, zone, now)).candidates;
+}
+
+// toldDates: the days whose shift the person was shown, published or asked to cover
+async function readNearby(kiosk: Pick<KioskContext, "store" | "storeId">, staffId: string, zone: StoreTimeZone, now: number): Promise<{ candidates: RosteredCandidate[]; toldDates: Set<string> }> {
   const weekStartDay = kiosk.store.weekStartDay ?? 1;
   const partition = `STORE#${kiosk.storeId}`;
   const days = candidateDates(zone, now).map((date) => ({ date, weekStart: weekStartFor(date, weekStartDay) }));
@@ -588,6 +595,7 @@ export async function readNearbyShifts(kiosk: Pick<KioskContext, "store" | "stor
   }
   const bySK = new Map(found.map((item) => [item.SK as string, item]));
   const candidates: RosteredCandidate[] = [];
+  const toldDates = new Set<string>();
   for (const day of days) {
     const draft = (bySK.get(`ROSTER#${day.weekStart}#SHIFT#${day.date}#${staffId}`) as RosterShiftRecord | undefined) ?? null;
     const header = bySK.get(`ROSTER#${day.weekStart}`) as RosterRecord | undefined;
@@ -597,8 +605,9 @@ export async function readNearbyShifts(kiosk: Pick<KioskContext, "store" | "stor
       : null;
     const candidate = rosterCandidateFor(draft, published);
     if (candidate) candidates.push(candidate);
+    if (draft && (published || draft.coversStaffId)) toldDates.add(day.date);
   }
-  return candidates;
+  return { candidates, toldDates };
 }
 
 // What the kiosk shows about a record: never the device ids or anything about other people
@@ -639,11 +648,16 @@ kioskRouter.post("/status", async (req, res) => {
   if (!sendPinCheck(res, check) || !check.ok) return;
   const now = Date.now();
   const nowIso = new Date(now).toISOString();
-  const [{ open, staleClosed }, nearby] = await Promise.all([
+  const [{ open, staleClosed }, { candidates: nearby, toldDates }] = await Promise.all([
     readOpenState(kiosk.storeId, check.staffId, nowIso),
-    readNearbyShifts(kiosk, check.staffId, zone, now),
+    readNearby(kiosk, check.staffId, zone, now),
   ]);
   const matched = open ? open.rostered : matchRosteredShift(zone, now, nearby);
+  // Too early to clock in for, so the screen can say when it is and not that they have no shift. The same rule as the names
+  // on the wall: only a shift they were told about, and not on a day off.
+  const today = localMomentIn(zone, now).date;
+  let laterToday = open || matched || !toldDates.has(today) ? null : laterShiftToday(zone, now, nearby);
+  if (laterToday && isOnLeave(await readApprovedLeave(kiosk.storeId, check.staffId, today), today)) laterToday = null;
   res.set("Cache-Control", "no-store");
   res.json({
     staffId: check.staffId,
@@ -667,6 +681,7 @@ kioskRouter.post("/status", async (req, res) => {
           endAt: matched.endAt,
         }
       : null,
+    laterToday,
     missedClockOut: staleClosed ? missedClockOutWords(zone, staleClosed, nowIso) : null,
     serverTime: nowIso,
     timeZone: zone,

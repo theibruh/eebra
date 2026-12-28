@@ -5,6 +5,7 @@ import {
   addDaysTo,
   call,
   dynamo,
+  mondayOf,
   resetWorld,
   seedManager,
   seedOrg,
@@ -54,6 +55,10 @@ describe("staff requests", () => {
     today: TODAY,
     ...fields,
   });
+  const seedShift = (who: string, date: string, extra: Record<string, unknown> = {}) => {
+    const weekStart = mondayOf(date);
+    dynamo.put({ PK: `STORE#${storeId}`, SK: `ROSTER#${weekStart}#SHIFT#${date}#${who}`, orgId: org.orgId, storeId, weekStart, date, staffId: who, templateId: "T", templateName: "Open", startTime: "09:00", endTime: "17:00", unpaidBreakMinutes: 30, createdAt: "x", updatedAt: "x", ...extra });
+  };
   const submit = (fields: Record<string, unknown> = {}, who: Login = staff) => call("POST", "/my/requests", { token: who.token, body: body(fields) });
   const inbox = (query = "", who: Login = manager) => call("GET", `/stores/${storeId}/requests?today=${TODAY}${query}`, { token: who.token });
   const decide = (request: { startDate: string; requestId: string }, fields: Record<string, unknown>, who: Login = manager) =>
@@ -457,5 +462,36 @@ describe("staff requests", () => {
       assert.equal(intoOurs.status, 404);
       assert.equal(dynamo.get(`STORE#${storeId}`, `REQUEST#${made.body.startDate}#${made.body.requestId}`)!.status, "pending");
     });
+  });
+
+  it("tells a manager which of the days asked for the person still has a shift on", async () => {
+    // Two weeks, so the shifts sit in more than one roster week
+    const asked = await submit({ endDate: addDaysTo(FAR, 9) });
+    assert.equal(asked.status, 201, asked.text);
+    assert.equal(asked.body.rosteredOn, undefined, "the person asking is told nothing about the draft roster");
+    assert.deepEqual((await inbox()).body.requests[0].rosteredOn, []);
+    for (const day of [-1, 0, 8, 9, 10]) seedShift(staffId, addDaysTo(FAR, day));
+    seedShift(otherStaffId, addDaysTo(FAR, 1));
+    seedShift(staffId, addDaysTo(FAR, 2), { absence: { reason: "sick" } });
+    const expected = [0, 8, 9].map((day) => addDaysTo(FAR, day));
+    assert.deepEqual((await inbox()).body.requests[0].rosteredOn, expected);
+    // Still said once it is approved, until the shifts come off, and never for one that was turned down
+    assert.equal((await decide(asked.body, { action: "approve" })).status, 200);
+    assert.deepEqual((await inbox()).body.requests[0].rosteredOn, expected);
+    assert.equal((await decide(asked.body, { action: "cancel" })).status, 200);
+    assert.deepEqual((await inbox()).body.requests[0].rosteredOn, []);
+    // One a manager enters says so in its answer
+    const entered = await call("POST", `/stores/${storeId}/requests`, { token: manager.token, body: { staffId, kind: "annualLeave", startDate: FAR, endDate: FAR, today: TODAY } });
+    assert.equal(entered.status, 201, entered.text);
+    assert.deepEqual(entered.body.rosteredOn, [FAR]);
+  });
+
+  it("never counts days already past as still rostered", async () => {
+    const yesterday = addDaysTo(TODAY, -1);
+    seedShift(staffId, yesterday);
+    seedShift(staffId, TODAY);
+    const sick = await submit({ kind: "personalLeave", startDate: yesterday, endDate: TODAY });
+    assert.equal(sick.status, 201, sick.text);
+    assert.deepEqual((await inbox()).body.requests[0].rosteredOn, [TODAY]);
   });
 });

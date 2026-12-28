@@ -510,4 +510,31 @@ describe("kiosk clock in and out", () => {
     assert.equal(right.status, 423);
     assert.equal(timeRecords().length, 0);
   });
+
+  it("says when today's shift is while it is still too early to clock in for it", async () => {
+    const made = await makeKiosk();
+    await setPin(world.staffA1, "4821");
+    const status = () => kioskCall("POST", "/kiosk/status", made.key, { staffId: world.staffA1, pin: "4821" });
+    assert.equal((await status()).body.laterToday, null);
+    const later = seedShift(world.staffA1, 4 * 60, 8 * 60);
+    assert.equal((await status()).body.laterToday, null, "nobody has told them about a draft");
+    const weekStart = weekStartFor(later.date, 1);
+    const shift = dynamo.get(`STORE#${world.storeA1}`, `ROSTER#${weekStart}#SHIFT#${later.date}#${world.staffA1}`)!;
+    dynamo.put({ PK: `STORE#${world.storeA1}`, SK: `ROSTER#${weekStart}`, orgId: world.a.orgId, storeId: world.storeA1, weekStart, status: "published", published: { at: new Date().toISOString(), shifts: [shift] } });
+    const reply = await status();
+    assert.equal(reply.body.shift, null);
+    // Late at night, four hours on is tomorrow
+    const isToday = later.date === localMomentIn(ZONE, Date.now()).date;
+    assert.deepEqual(reply.body.laterToday, isToday ? { startTime: later.startTime, endTime: later.endTime } : null);
+    dynamo.put({
+      PK: `STORE#${world.storeA1}`,
+      SK: `REQUEST#${later.date}#01JZZZZZZZZZZZZZZZZZZZZZZZ`,
+      GSI1PK: `REQ#${world.storeA1}#${world.staffA1}`,
+      GSI1SK: later.date,
+      status: "approved",
+      startDate: later.date,
+      endDate: later.date,
+    });
+    assert.equal((await status()).body.laterToday, null, "they have the day off");
+  });
 });

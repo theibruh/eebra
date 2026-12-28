@@ -5,6 +5,7 @@ import { areaNameOf } from "@eebra/core/job-areas";
 import { storeTimeZone } from "@eebra/core/kiosk";
 import type { AuthenticatedContext, PublishedShift, PublishHistoryRecord, RosterRecord, RosterShiftRecord, StaffLink, StaffRecord, StoreRecord } from "@eebra/core/types";
 import { measureShift } from "@eebra/core/shift-math";
+import type { StaffRequestRecord } from "@eebra/core/staff-requests";
 import { isCalendarDate, isWithinWeek } from "@eebra/core/roster-week";
 import {
   agreeRefusal,
@@ -51,7 +52,7 @@ export async function readPlace(auth: AuthenticatedContext, link: StaffLink): Pr
 
 // The days a manager has recorded this person as not working (they called in sick, say), among shifts already
 // published to them. Only that fact is read: never the reason, the note or anything still in the draft.
-async function readAwayDays(storeId: string, staffId: string, shifts: readonly { weekStart: string; date: string }[]): Promise<Set<string>> {
+export async function readAwayDays(storeId: string, staffId: string, shifts: readonly { weekStart: string; date: string }[]): Promise<Set<string>> {
   const away = new Set<string>();
   for (let start = 0; start < shifts.length; start += 100) {
     let pending: Record<string, unknown>[] | undefined = shifts
@@ -114,6 +115,21 @@ function readHeader(storeId: string, weekStart: string) {
     .then((found) => found.Item as RosterRecord | undefined);
 }
 
+// The person's approved time off that ends today or later. Which days only, never the note or who approved it.
+export async function readApprovedLeave(storeId: string, staffId: string, from: string): Promise<{ startDate: string; endDate: string }[]> {
+  const requests = await queryAllPages<Pick<StaffRequestRecord, "status" | "startDate" | "endDate">>(myRosterDocClient, {
+    TableName: myRosterTableName,
+    IndexName: "gsi1",
+    KeyConditionExpression: "GSI1PK = :person",
+    ProjectionExpression: "#status, startDate, endDate",
+    ExpressionAttributeNames: { "#status": "status" },
+    ExpressionAttributeValues: { ":person": `REQ#${storeId}#${staffId}` },
+  });
+  return requests.filter((request) => request.status === "approved" && request.endDate >= from).map(({ startDate, endDate }) => ({ startDate, endDate }));
+}
+
+export const isOnLeave = (leave: readonly { startDate: string; endDate: string }[], date: string): boolean => leave.some((one) => one.startDate <= date && one.endDate >= date);
+
 // Staff reach only their own shifts here. Everything comes from the links on their own login; the browser
 // only says what today is on the device.
 export const myRosterRouter = Router();
@@ -169,7 +185,7 @@ export async function readMyStore(auth: AuthenticatedContext, link: StaffLink, t
   ]);
 
   const placeView = { storeId: store.storeId, storeName: store.name, staffId: person.staffId, fullName: person.fullName, timeZone: storeTimeZone(store), weekStartDay, weekStarts };
-  const weeks: { storeId: string; weekStart: string; status: string; publishedAt: string; firstPublishedAt: string; shifts: (ReturnType<typeof toMyShift> & { away?: true })[] }[] = [];
+  const weeks: { storeId: string; weekStart: string; status: string; publishedAt: string; firstPublishedAt: string; shifts: (ReturnType<typeof toMyShift> & { away?: true; dayOff?: true })[] }[] = [];
   const changes = [];
 
   const publishedNow = new Map<string, PublishedShift[]>();
@@ -188,16 +204,23 @@ export async function readMyStore(auth: AuthenticatedContext, link: StaffLink, t
     });
   }
 
-  const away = await readAwayDays(store.storeId, person.staffId, weeks.flatMap((week) => week.shifts.map((shift) => ({ weekStart: week.weekStart, date: shift.date }))));
-  for (const week of weeks) week.shifts = week.shifts.map((shift) => (away.has(shift.date) ? { ...shift, away: true } : shift));
+  const [away, leave] = await Promise.all([
+    readAwayDays(store.storeId, person.staffId, weeks.flatMap((week) => week.shifts.map((shift) => ({ weekStart: week.weekStart, date: shift.date })))),
+    readApprovedLeave(store.storeId, person.staffId, firstWeek),
+  ]);
+  // Approved time off counts as away too, and says so, since a manager may not have taken the shift off yet
+  for (const week of weeks) {
+    week.shifts = week.shifts.map((shift) => (isOnLeave(leave, shift.date) ? { ...shift, away: true, dayOff: true } : away.has(shift.date) ? { ...shift, away: true } : shift));
+  }
 
   const agreed = new Map<string, { agreedAt: string }>();
   for (const record of agreements) {
     if (record.staffId === person.staffId) agreed.set(`${record.publishAt}|${record.date}`, record);
   }
-  for (const item of myChangesFrom(person.staffId, history, publishedNow)) {
+  const mine = myChangesFrom(person.staffId, history, publishedNow);
+  for (const item of mine) {
     const agreement = agreed.get(`${item.publishAt}|${item.change.date}`);
-    const refusal = agreeRefusal(item.change, item.current, today);
+    const refusal = agreeRefusal(item.change, item.current, today, isOnLeave(leave, item.change.date));
     changes.push({
       storeId: store.storeId,
       weekStart: item.weekStart,
@@ -279,13 +302,18 @@ myRosterRouter.post("/agreements", async (req, res) => {
 
   const [header, laterHistory] = await Promise.all([readHeader(storeId, weekStart), readHistory(storeId, weekStart, weekStart)]);
   const current = isChangeStillCurrent(change, publishAt, laterHistory, header?.published?.shifts ?? null);
-  const refusal = agreeRefusal(change, current, todayReading.today);
+  const leave = change.kind === "removed" ? await readApprovedLeave(storeId, link.staffId, todayReading.today) : [];
+  const refusal = agreeRefusal(change, current, todayReading.today, isOnLeave(leave, date));
   if (refusal === "dayPassed") {
     res.status(409).json({ error: "That day has passed, so there is nothing to agree to" });
     return;
   }
   if (refusal === "noNeed") {
     res.status(409).json({ error: "Your hours stayed the same, so there is nothing to agree to" });
+    return;
+  }
+  if (refusal === "ownLeave") {
+    res.status(409).json({ error: "You have that day off, so there is nothing to agree to" });
     return;
   }
   if (refusal === "replaced") {

@@ -10,6 +10,7 @@ import {
   planAvailabilityNotice,
   readAvailabilityDays,
   readAvailabilityDraft,
+  sameAvailability,
   shiftInsideAvailability,
   type AvailabilityPattern,
   type WeekAvailability,
@@ -152,4 +153,13 @@ test("a new record is pending, keyed by person and start date", () => {
   assert.equal(record.PK, "STORE#S");
   assert.equal(record.SK, "AVAIL#P#2027-02-01#A");
   assert.equal(record.status, "pending");
+});
+
+test("a week is the same as another when every day is, and nothing on record is any time", () => {
+  const free = Object.fromEntries(["1", "2", "3", "4", "5", "6", "7"].map((key) => [key, ANY_TIME_WINDOW])) as WeekAvailability;
+  assert.equal(sameAvailability(free, null), true);
+  assert.equal(sameAvailability(office, { ...office }), true);
+  assert.equal(sameAvailability(office, null), false);
+  assert.equal(sameAvailability({ ...free, "3": null }, null), false);
+  assert.equal(sameAvailability(office, { ...office, "1": { from: "09:00", to: "17:30" } }), false);
 });

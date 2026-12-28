@@ -398,8 +398,10 @@ export interface AllowanceLine {
   id: string;
   label: string;
   cents: Cents;
-  // The shift this allowance is attached to; undefined for weekly allowances.
+  // The day this allowance is for; undefined for weekly allowances.
   date?: CalendarDate;
+  // The day its shift started, when that isn't the date above: the night money after midnight.
+  shiftDate?: CalendarDate;
 }
 
 export interface WeekFlag {
@@ -1167,7 +1169,7 @@ function computeFlatTimeLines(
       for (const [date, hours] of hoursByDate) {
         const units = Math.ceil(hours - 1e-9);
         if (units <= 0) continue;
-        lines.push({ id: allowance.id, label: allowance.label, cents: allowance.amountCents * units, date });
+        lines.push({ id: allowance.id, label: allowance.label, cents: allowance.amountCents * units, date, ...(date === r.shift.shiftDate ? {} : { shiftDate: r.shift.shiftDate }) });
       }
     }
   }

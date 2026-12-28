@@ -75,6 +75,15 @@ export function readAvailabilityDays(raw: unknown): DaysReading {
   return { ok: true, days };
 }
 
+// Whether two weeks say the same. Null is nothing on record, which means any time.
+export function sameAvailability(left: WeekAvailability | null, right: WeekAvailability | null): boolean {
+  const windowOf = (days: WeekAvailability | null, key: AvailabilityDayKey) => {
+    const window = days === null ? ANY_TIME_WINDOW : days[key];
+    return window === null ? "off" : `${window.from}|${window.to}`;
+  };
+  return WEEKDAY_KEYS_AVAILABILITY.every((key) => windowOf(left, key) === windowOf(right, key));
+}
+
 export interface AvailabilityDraft {
   days: WeekAvailability;
   effectiveFrom: string;
@@ -88,7 +97,7 @@ export function readAvailabilityDraft(body: Record<string, unknown>, today: stri
   if (!daysReading.ok) return daysReading;
   const { effectiveFrom, note } = body;
   if (typeof effectiveFrom !== "string" || !isCalendarDate(effectiveFrom)) {
-    return { ok: false, message: "The start date must be a date like 2027-02-01" };
+    return { ok: false, message: "Pick a start date" };
   }
   if (effectiveFrom < today) return { ok: false, message: "The start date can't be in the past" };
   if (daysBetween(today, effectiveFrom) > AVAILABILITY_HORIZON_DAYS) {

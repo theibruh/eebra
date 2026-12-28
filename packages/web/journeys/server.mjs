@@ -152,7 +152,9 @@ http
 const TYPES = { ".js": "text/javascript", ".css": "text/css", ".html": "text/html", ".svg": "image/svg+xml", ".png": "image/png", ".webmanifest": "application/manifest+json", ".json": "application/json", ".woff2": "font/woff2" };
 
 http
-  .createServer((request, response) => {
+  .createServer(async (request, response) => {
+    // As on a slow phone: the pop-up is up before its words are
+    if (request.url.includes("staff-notice")) await new Promise((done) => setTimeout(done, 1500));
     const wanted = join(siteFolder, normalize(new URL(request.url, "http://site").pathname));
     const found = wanted.startsWith(siteFolder) && existsSync(wanted) && statSync(wanted).isFile();
     // Any page address gives index.html, as the real website does

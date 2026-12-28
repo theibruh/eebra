@@ -11,6 +11,8 @@ export interface MyShiftView {
   date: string;
   // The manager has recorded them as not working it, such as a sick call
   away?: boolean;
+  // Away because their own time off was approved
+  dayOff?: boolean;
   templateName: string;
   startTime: string;
   endTime: string;
@@ -112,7 +114,7 @@ export interface MyClockedTime {
 export interface MyTimesWeek {
   weekStart: string;
   published: boolean;
-  shifts: { date: string; templateName: string; startTime: string; endTime: string; unpaidBreakMinutes: number; paidMinutes: number }[];
+  shifts: { date: string; templateName: string; startTime: string; endTime: string; unpaidBreakMinutes: number; paidMinutes: number; away: boolean }[];
   times: MyClockedTime[];
 }
 

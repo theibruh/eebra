@@ -443,3 +443,22 @@ test("a store with someone missing right now is never all clear", () => {
   const now = { timeZone: "Australia/Sydney" as const, at: "2026-12-15T22:10:00.000Z", in: [], late: [missing, { ...missing, staffId: "B", finished: true }] };
   assert.equal(collectAttention(store({ onNow: now }), TODAY).total, collectAttention(store(), TODAY).total + 1);
 });
+
+test("a shift on an approved day off doesn't cover the day, one still waiting for an answer does", () => {
+  const off = (status: "approved" | "pending") => ({ requestId: "R1", staffId: "A", kind: "annualLeave" as const, startDate: "2026-12-18", endDate: "2026-12-18", status, shortNotice: false });
+  const covers = (timeOff: AttentionStoreInput["timeOff"]) => collectAttention(store({ timeOff }), TODAY).thisWeek.filter((item) => item.kind === "cover");
+  assert.deepEqual(covers([off("approved")]).map((item) => item.kind === "cover" && [item.dates, item.level]), [[["2026-12-18"], "none"]]);
+  assert.deepEqual(covers([off("pending")]), []);
+});
+
+test("last week's final night on approved leave doesn't cover the first morning", () => {
+  const early: DayOpeningHours = { open: "00:00", close: "06:00", minStaff: 1 };
+  const monday = "2026-12-14";
+  const given = store({
+    openingHours: { "1": early, "2": null, "3": null, "4": null, "5": null, "6": null, "7": null },
+    shifts: [shift("A", "2026-12-13", "22:00", "06:00"), shift("A", "2026-12-20", "22:00", "06:00")],
+  });
+  assert.equal(collectAttention(given, monday).thisWeek.filter((item) => item.kind === "cover").length, 0);
+  const off = { requestId: "R1", staffId: "A", kind: "other" as const, startDate: "2026-12-13", endDate: "2026-12-13", status: "approved" as const, shortNotice: false };
+  assert.equal(collectAttention({ ...given, timeOff: [off] }, monday).thisWeek.filter((item) => item.kind === "cover").length, 1);
+});

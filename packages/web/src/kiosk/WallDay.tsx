@@ -77,8 +77,9 @@ function countdownsFor(status: KioskStatus, now: number): Countdown[] {
 function DaySoFar({ zone, status, now }: { zone: StoreTimeZone; status: KioskStatus; now: number }) {
   const { open, shift } = status;
   // The shift matched at clock in is the one being worked, whatever the roster says since
-  const words = open ? open.rostered : shift;
-  const plannedWords = words?.breaks && words.breaks.length > 0 ? breaksInWords({ ...words, unpaidBreakMinutes: 0 }) : "";
+  const words = open ? open.rostered : (shift ?? status.laterToday);
+  const planned = open ? open.rostered : shift;
+  const plannedWords = planned?.breaks && planned.breaks.length > 0 ? breaksInWords({ ...planned, unpaidBreakMinutes: 0 }) : "";
   const inAt = open ? Date.parse(open.inAt) : null;
   const from = Math.min(shift ? Date.parse(shift.startAt) : (inAt ?? now), inAt ?? Infinity);
   const to = Math.max(shift ? Date.parse(shift.endAt) : now, open ? now : 0);
@@ -293,7 +294,11 @@ export function WallDay({ kioskKey, zone, offset, pin, status: initialStatus, on
       {status.shift?.staffNote && <p className="wallNotice">Note from your manager: {status.shift.staffNote}</p>}
       <DaySoFar zone={zone} status={status} now={now} />
       {status.missedClockOut && <p className="wallNotice wallNotice-amber">{status.missedClockOut}</p>}
-      {!status.open && !status.shift && <p className="wallNotice">You're not on the roster right now. You can still start, and your manager will check it</p>}
+      {!status.open && !status.shift && (
+        <p className="wallNotice">
+          {status.laterToday ? `Your shift is at ${formatClockTime(status.laterToday.startTime)} today. If you start now, your manager will check it` : "You're not on the roster right now. You can still start, and your manager will check it"}
+        </p>
+      )}
       {longRest && <p className="wallNotice">This has been a long rest break. If it was your meal break, tell your manager</p>}
       {longMeal && (
         <p className="wallNotice wallNotice-amber">
@@ -308,7 +313,7 @@ export function WallDay({ kioskKey, zone, offset, pin, status: initialStatus, on
       {asking ? (
         <WallAsk
           title={endsBoth ? `You're still on your ${breakName}` : askWords(asking, breakName).title}
-          note={endsBoth ? "Ending your shift now ends the break at the same time" : askWords(asking, breakName).note}
+          note={`${asking === "clockOut" ? leavingEarlyWords(status, now) : ""}${endsBoth ? "Ending your shift now ends the break at the same time" : askWords(asking, breakName).note}`}
           yes={endsBoth ? "Yes, end break and shift" : askWords(asking, breakName).yes}
           saving={sending !== null}
           onYes={() => void act(asking)}
@@ -340,6 +345,13 @@ export function WallDay({ kioskKey, zone, offset, pin, status: initialStatus, on
       )}
     </>
   );
+}
+
+// Said before an early finish, since End shift sits beside the breaks: "You're rostered until 5:00pm. "
+const EARLY_FINISH_MINUTES = 5;
+function leavingEarlyWords(status: KioskStatus, now: number): string {
+  const { shift } = status;
+  return shift && Date.parse(shift.endAt) - now >= EARLY_FINISH_MINUTES * 60_000 ? `You're rostered until ${formatClockTime(shift.endTime)}. ` : "";
 }
 
 // What each button asks before it saves. breakName: the break they are ending, "meal break", or "break" when it has no kind.

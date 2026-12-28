@@ -63,6 +63,8 @@ export interface KioskStatus {
   allowedActions: KioskClockAction[];
   open: KioskClockSummary | null;
   shift: { date: string; startTime: string; endTime: string; templateName: string; unpaidBreakMinutes: number; breaks: PlannedBreak[] | null; staffNote: string | null; areaName?: string | null; startAt: string; endAt: string } | null;
+  // Today's shift while it is too early to clock in for it
+  laterToday?: { startTime: string; endTime: string } | null;
   missedClockOut: string | null;
   serverTime: string;
   timeZone: string;

@@ -84,6 +84,7 @@ export interface ClockTimesWeekView {
   rosterWeek: RosteredWeekInfo;
   // 3 weeks before to the week after, for the wage estimate
   shifts: RosteredShift[];
+  approvedLeave: { staffId: string; startDate: string; endDate: string }[];
   // Added since their week was published, not published yet
   notPublished: RosteredShift[];
   // The week's roster is locked. Clock times can still be corrected

@@ -104,8 +104,8 @@ function isDate(value: unknown): value is string {
 export function readRequestDraft(body: Record<string, unknown>, today: string): DraftReading {
   const { kind, startDate, endDate, note } = body;
   if (!isRequestKind(kind)) return { ok: false, message: "Pick what kind of request this is" };
-  if (!isDate(startDate)) return { ok: false, message: "The first day must be a date like 2027-01-04" };
-  if (!isDate(endDate)) return { ok: false, message: "The last day must be a date like 2027-01-08" };
+  if (!isDate(startDate)) return { ok: false, message: "Pick the first day" };
+  if (!isDate(endDate)) return { ok: false, message: "Pick the last day" };
   if (endDate < startDate) return { ok: false, message: "The last day can't be before the first day" };
   if (daysBetween(startDate, endDate) + 1 > REQUEST_SPAN_CEILING) {
     return { ok: false, message: `A request can cover at most ${REQUEST_SPAN_CEILING} days` };
@@ -130,6 +130,13 @@ export function readRequestDraft(body: Record<string, unknown>, today: string): 
     cleanNote = trimmed.length === 0 ? null : trimmed;
   }
   return { ok: true, draft: { kind, startDate, endDate, note: cleanNote } };
+}
+
+// A first day more than this far ahead is allowed, but is more likely the wrong year
+export const FAR_AHEAD_DAYS = 366;
+
+export function isFarAhead(startDate: string, today: string): boolean {
+  return daysBetween(today, startDate) > FAR_AHEAD_DAYS;
 }
 
 export interface NoticePlan {
@@ -314,6 +321,12 @@ export function timeOffOn(items: readonly TimeOffItem[], staffId: string, date: 
     waiting = item;
   }
   return waiting;
+}
+
+// The shifts someone is expected to turn up for: approved time off means they won't, even while the shift is still on the
+// roster. Used for cover, so a day is never called covered by a person who has the day off.
+export function withoutApprovedLeave<S extends { staffId: string; date: string }>(shifts: readonly S[], items: readonly TimeOffItem[]): S[] {
+  return shifts.filter((shift) => timeOffOn(items, shift.staffId, shift.date)?.status !== "approved");
 }
 
 // "Annual leave" for approved time off, "Asked: Annual leave" while it waits

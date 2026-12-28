@@ -56,6 +56,13 @@
   color: var(--success);
 }
 
+/* As tall as the button and the line it takes the place of, so nothing below moves */
+.myChangeAgreedNow {
+  display: flex;
+  align-items: center;
+  min-height: 75px;
+}
+
 .myAgreeButton {
   margin-top: 6px;
   width: 100%;

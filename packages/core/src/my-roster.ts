@@ -109,14 +109,16 @@ export function myChangesFrom(
 }
 
 // noNeed: only the break times or the note changed, which staff see but never have to agree to
-export type AgreeRefusal = "dayPassed" | "replaced" | "noNeed";
+// ownLeave: the shift came off a day they asked to have off and were given, so there is nothing to agree to
+export type AgreeRefusal = "dayPassed" | "replaced" | "noNeed" | "ownLeave";
 
 // Null when the person can agree to this change now. A day already past needs no agreement, and a change a
 // later publish replaced is no longer what they'll work.
-export function agreeRefusal(change: PublishedChange, current: boolean, today: string): AgreeRefusal | null {
+export function agreeRefusal(change: PublishedChange, current: boolean, today: string, onApprovedLeave: boolean): AgreeRefusal | null {
   if (change.date < today) return "dayPassed";
   if (!current) return "replaced";
   if (isSmallChange(change)) return "noNeed";
+  if (change.kind === "removed" && onApprovedLeave) return "ownLeave";
   return null;
 }
 

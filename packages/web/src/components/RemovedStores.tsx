@@ -126,7 +126,7 @@ export function RemovedStores({ reloadCount, onRestored, onDeleted }: RemovedSto
           }
           setDeleting({
             storeId: row.storeId,
-            words: total === 0 ? "Getting ready" : `${total} record${total === 1 ? "" : "s"} deleted so far`,
+            words: total === 0 ? "Getting ready, which takes up to a minute" : `${total} record${total === 1 ? "" : "s"} deleted so far`,
           });
           if (step.waitSeconds > 0) await pause(step.waitSeconds);
         } catch (caught) {
