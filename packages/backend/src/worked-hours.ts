@@ -1,5 +1,7 @@
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
+import type { AwardCode } from "@eebra/core/awards/award-types";
+import type { RosterCostPerson, RosterCostStore } from "@eebra/core/roster-cost";
 import { storeTimeZone } from "@eebra/core/kiosk";
 import { addDays } from "@eebra/core/roster-week";
 import { measureShift } from "@eebra/core/shift-math";
@@ -49,6 +51,23 @@ export function payDecisionsOf(entries: readonly ClockEntry[]) {
   return entries.flatMap((entry) => entry.decisions).map((decision) => ({ timeId: decision.timeId, kind: decision.kind, choice: decision.choice, finishAt: decision.finishAt }));
 }
 
+// A store and a person as the wage maths need them
+export function wageStoreOf(store: StoreRecord): RosterCostStore {
+  return { ...storeWageSettingsOf(store), weekStartDay: store.weekStartDay ?? 1, openingHours: store.openingHours ?? null };
+}
+
+export function wagePersonOf(person: StaffRecord, awardCode: AwardCode | null): RosterCostPerson {
+  return {
+    staffId: person.staffId,
+    dateOfBirth: person.dateOfBirth,
+    employmentType: person.employmentType ?? null,
+    classification: classificationForStore(person.classification, awardCode),
+    startDate: person.startDate ?? null,
+    standingShifts: normalizeStandingShifts(person.standingShifts),
+    ...staffWageExtrasOf(person as unknown as Parameters<typeof staffWageExtrasOf>[0]),
+  };
+}
+
 export interface WorkedHours {
   exported: PayrollExport;
   // Everyone on the Staff list
@@ -78,16 +97,8 @@ export async function readWorkedHours(store: StoreRecord, range: ReportRange): P
     listOf<ShiftTemplateRecord>("TEMPLATE#"),
   ]);
   const weeks = costReportWeeks({
-    store: { ...storeWageSettingsOf(store), weekStartDay, openingHours: store.openingHours ?? null },
-    people: staff.map((person) => ({
-      staffId: person.staffId,
-      dateOfBirth: person.dateOfBirth,
-      employmentType: person.employmentType ?? null,
-      classification: classificationForStore(person.classification, store.awardCode ?? null),
-      startDate: person.startDate ?? null,
-      standingShifts: normalizeStandingShifts(person.standingShifts),
-      ...staffWageExtrasOf(person as unknown as Parameters<typeof staffWageExtrasOf>[0]),
-    })),
+    store: wageStoreOf(store),
+    people: staff.map((person) => wagePersonOf(person, store.awardCode ?? null)),
     shifts: rostered.shifts,
     rosterTicks: [...rostered.shifts, ...rostered.notPublished],
     rosterWeeks: rostered.weeks,

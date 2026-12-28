@@ -248,6 +248,16 @@ describe("staff", () => {
       assert.equal(dynamo.get(`ORG#${org.orgId}`, "META")!.staffAccountCount, 0);
     });
 
+    it("refuses when their details changed between the read and the delete, so nothing old is kept", async () => {
+      dynamo.onCommand((command) => {
+        if (command === "TransactWriteCommand") dynamo.put({ ...dynamo.get(`STORE#${storeId}`, `STAFF#${staffId}`)!, updatedAt: "2031-01-01T00:00:00.000Z" });
+      });
+      const reply = await call("DELETE", `${base}/${staffId}`, { token });
+      assert.equal(reply.status, 409);
+      assert.match(reply.body.error, /just changed/);
+      assert.equal(dynamo.get(`STORE#${storeId}`, `FORMER#${staffId}`), undefined);
+    });
+
     it("refuses when a sign in was added between the read and the delete", async () => {
       dynamo.onCommand((command) => {
         // The delete (with the kiosk PIN) runs as one transaction

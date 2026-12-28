@@ -123,6 +123,24 @@ describe("the owner's download of a store's records", () => {
     assert.deepEqual((await start()).body.formerStaff, [{ staffId: ID("G"), fullName: "Kim New" }]);
   });
 
+  it("keeps what Fair Work asks for about someone deleted, for the owner only, and nothing else about them", async () => {
+    const saved = dynamo.get(`STORE#${storeId}`, `STAFF#${alex}`)!;
+    dynamo.put({ ...saved, dateOfBirth: "2008-03-04", startDate: "2025-02-01", positionTitle: "Barista", contactEmail: "private@example.com", contactPhone: "0400000000", certificates: [{ name: "First aid", expiresOn: null }], tradeQualified: true, standingShifts: { "1": ID("T"), "2": null, "3": ID("T"), "4": ID("X"), "5": null, "6": null, "7": null } });
+    put(`TEMPLATE#${ID("T")}`, { templateId: ID("T"), name: "Open", startTime: "09:00", endTime: "17:00", unpaidBreakMinutes: 30 });
+    assert.equal((await call("DELETE", `/stores/${storeId}/staff/${alex}`, { token: org.owner.token })).status, 204);
+    const reply = await start();
+    const [former] = reply.body.formerStaff;
+    assert.equal(reply.body.formerStaff.length, 1);
+    assert.deepEqual([former.staffId, former.fullName, former.details.dateOfBirth, former.details.startDate, former.details.level, former.details.positionTitle, former.details.employmentType, former.details.payDetails, former.details.removedByEmail], [alex, saved.fullName, "2008-03-04", "2025-02-01", "Retail employee level 1", "Barista", "casual", "Trade qualified", org.owner.email]);
+    assert.doesNotMatch(JSON.stringify([former, dynamo.get(`STORE#${storeId}`, `FORMER#${alex}`)]), /private@example|0400000000|First aid|pinHash/);
+    // Their usual week in words, so it still reads once the shift itself is gone
+    assert.equal(former.details.usualShifts, "Mon Open 9:00am to 5:00pm, Wed Open 9:00am to 5:00pm");
+    // Enough to go on estimating the weeks they worked
+    assert.deepEqual(reply.body.wages.formerPeople.map((one: { staffId: string; dateOfBirth: string }) => [one.staffId, one.dateOfBirth]), [[alex, "2008-03-04"]]);
+    assert.ok(!reply.body.wages.people.some((one: { staffId: string }) => one.staffId === alex));
+    assert.doesNotMatch((await call("GET", `/stores/${storeId}/staff`, { token: org.owner.token })).text, new RegExp(alex));
+  });
+
   it("says who locked a week, and leaves out items of another business", async () => {
     put(`ROSTER#${WEEK}`, { weekStart: WEEK, status: "locked", lockedAt: STAMP, lockedByEmail: "boss@example.com", published: { at: STAMP, byUserId: "SECRETUSER", byEmail: "boss@example.com", shifts: [] } });
     seedShift(WEEK, WEEK, { orgId: "someone-else" });

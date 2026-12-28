@@ -1,8 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { columnLetters, crc32, excelDay, writeXlsx, type XlsxCell, type XlsxColumnKind } from "./xlsx.ts";
+import { inflateRawSync } from "node:zlib";
+import { columnLetters, crc32, excelDay, writeSmallXlsx, writeXlsx, type XlsxCell, type XlsxColumnKind } from "./xlsx.ts";
 
-// Reads a stored zip back through its list at the end, checking each file's check number on the way
+// Reads a zip back through its list at the end, checking each file's check number on the way
 function unzip(bytes: Uint8Array): Map<string, string> {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const end = bytes.length - 22;
@@ -11,12 +12,15 @@ function unzip(bytes: Uint8Array): Map<string, string> {
   let at = view.getUint32(end + 16, true);
   for (let left = view.getUint16(end + 10, true); left > 0; left -= 1) {
     assert.equal(view.getUint32(at, true), 0x02014b50);
-    const size = view.getUint32(at + 24, true);
+    const size = view.getUint32(at + 20, true);
+    const method = view.getUint16(at + 10, true);
     const nameLength = view.getUint16(at + 28, true);
     const start = view.getUint32(at + 42, true);
     const name = new TextDecoder().decode(bytes.subarray(at + 46, at + 46 + nameLength));
     assert.equal(view.getUint32(start, true), 0x04034b50);
-    const data = bytes.subarray(start + 30 + nameLength, start + 30 + nameLength + size);
+    const kept = bytes.subarray(start + 30 + nameLength, start + 30 + nameLength + size);
+    const data = method === 8 ? new Uint8Array(inflateRawSync(kept)) : kept;
+    assert.equal(data.length, view.getUint32(at + 24, true));
     assert.equal(crc32(data), view.getUint32(at + 16, true));
     files.set(name, new TextDecoder("utf-8", { fatal: true }).decode(data));
     at += 46 + nameLength;
@@ -115,4 +119,42 @@ test("sheet names Excel would refuse are made safe", () => {
 test("the same report gives the same bytes", () => {
   const make = () => writeXlsx([{ name: "One", columns: [{ header: "H", kind: "text", width: 5 }], rows: [["a"]] }]);
   assert.deepEqual(make(), make());
+});
+
+test("a titled sheet is a table under its title, with its total outside it and links that work", () => {
+  const column = { header: "Name & co", kind: "text" as const, width: 9 };
+  const files = unzip(
+    writeXlsx([
+      { name: "Home", title: "Home", columns: [column], headings: [0], links: [{ row: 1, sheet: "Bo's list" }], rows: [["Contents"], ["Bo's list"]] },
+      { name: "Bo's list", title: "List", subtitle: "All", backTo: "Home", freeze: 1, columns: [column, { ...column, header: "Two" }], rows: [["a", "b"], ["c", "d"], ["Total", "2"]], boldLastRow: true },
+      { name: "None", title: "None", emptyWords: "Nothing yet", columns: [column], rows: [] },
+    ]),
+  );
+  assert.match(files.get("xl/worksheets/sheet1.xml")!, /<hyperlink ref="A5" location="'Bo''s list'!A1"\/>/);
+  const list = files.get("xl/worksheets/sheet2.xml")!;
+  assert.match(list, /location="'Home'!A1"/);
+  assert.match(list, /xSplit="1" ySplit="4" topLeftCell="B5"/);
+  assert.match(files.get("xl/tables/table2.xml")!, /ref="A4:B6".*name="Name &amp; co"/);
+  assert.match(files.get("xl/workbook.xml")!, /localSheetId="1">'Bo''s list'!\$4:\$4</);
+  assert.match(files.get("xl/worksheets/sheet3.xml")!, /Nothing yet/);
+  // Only the sheet with rows is a table
+  assert.deepEqual([...files.keys()].filter((name) => name.includes("tables")), ["xl/tables/table2.xml"]);
+});
+
+test("the compressed file holds exactly the same as the plain one, and is much smaller", async () => {
+  const sheets = [{ name: "Costs", columns: [{ header: "Person", kind: "text", width: 26 } as const], rows: Array.from({ length: 2000 }, (_unused, index) => [`Zoë ${index % 7}`]) }];
+  const small = await writeSmallXlsx(sheets);
+  assert.deepEqual(unzip(small), unzip(writeXlsx(sheets)));
+  assert.ok(small.length * 5 < writeXlsx(sheets).length);
+});
+
+test("a browser that can't compress still gets a whole file", async () => {
+  const kept = globalThis.CompressionStream;
+  try {
+    Object.assign(globalThis, { CompressionStream: undefined });
+    const sheets = [{ name: "One", columns: [{ header: "Head", kind: "text", width: 12 } as const], rows: [["Sam"]] }];
+    assert.deepEqual(await writeSmallXlsx(sheets), writeXlsx(sheets));
+  } finally {
+    Object.assign(globalThis, { CompressionStream: kept });
+  }
 });

@@ -34,8 +34,8 @@ async function run(fail: (span: RecordsPeriod, tries: number) => number | null, 
 }
 
 function assertWhole(days: StoreRecordsDays[]) {
-  assert.equal(days[0]!.from, addDays(PERIOD.from, -6));
-  assert.equal(days.at(-1)!.to, PERIOD.to);
+  assert.equal(days[0]!.from, addDays(PERIOD.from, -27));
+  assert.equal(days.at(-1)!.to, addDays(PERIOD.to, 7));
   days.slice(1).forEach((one, index) => assert.equal(one.from, addDays(days[index]!.to, 1), "each day once, in order"));
 }
 
@@ -48,7 +48,7 @@ test("every span is read once when nothing goes wrong", async () => {
 
 for (const status of [0, 429, 500, 502, 504]) {
   test(`a passing ${status} is waited out and the same span asked for again`, async () => {
-    const { days, asked, spans, waits } = await run((span, tries) => (span.from === "2026-06-25" && tries === 1 ? status : null));
+    const { days, asked, spans, waits } = await run((span, tries) => (span.from === "2026-06-04" && tries === 1 ? status : null));
     assertWhole(days);
     assert.equal(asked.length, spans.length + 1);
     assert.deepEqual(waits, [RECORDS_RETRY_MS]);
@@ -64,7 +64,7 @@ for (const status of [0, 502]) {
 }
 
 test("a week that still fails stops it with that failure", async () => {
-  const { failure, asked } = await run((span) => (span.from <= "2026-06-27" && span.to >= "2026-06-27" ? 0 : null));
+  const { failure, asked } = await run((span) => (span.from <= "2026-06-06" && span.to >= "2026-06-06" ? 0 : null));
   assert.equal(failure?.message, "status 0");
   assert.ok(asked.every((span) => lengthOf(span) >= 4));
   assert.ok(asked.length <= 8, `${asked.length} tries`);

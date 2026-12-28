@@ -133,7 +133,9 @@ export function StaffPerson(props: StaffPersonProps) {
 
       {confirmingDelete ? (
         <div className="storeRowActions staffPersonActions">
-          <span className="staffSignInConfirm">Delete {row.fullName}?</span>
+          <span className="staffSignInConfirm">
+            Delete {row.fullName}? Their phone, email, PIN and sign in here go from the Staff list. Their name, birthday, job details and past hours stay in the owner's Records, since employers must keep employee records for 7 years.
+          </span>
           <button type="button" className="dangerButtonFilled" disabled={deleting} onClick={() => props.onDelete(row)}>
             {deleting ? "Deleting" : "Yes, delete"}
           </button>

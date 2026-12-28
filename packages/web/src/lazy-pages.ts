@@ -32,6 +32,9 @@ const loadMyNoticesPage: Load = () => import("./pages/MyNoticesPage").then((file
 const loadMyRequestsPage: Load = () => import("./pages/MyRequestsPage").then((file) => ({ default: file.MyRequestsPage }));
 const loadMyAvailabilityPage: Load = () => import("./pages/MyAvailabilityPage").then((file) => ({ default: file.MyAvailabilityPage }));
 const loadHelpPage: Load = () => import("./pages/HelpPage").then((file) => ({ default: file.HelpPage }));
+const loadVisitorHelpPage: Load = () => import("./pages/VisitorHelpPage").then((file) => ({ default: file.VisitorHelpPage }));
+const loadPrivacyPage: Load = () => import("./pages/LegalPage").then((file) => ({ default: file.PrivacyPage }));
+const loadTermsPage: Load = () => import("./pages/LegalPage").then((file) => ({ default: file.TermsPage }));
 const loadSettingsPage: Load = () => import("./pages/SettingsPage").then((file) => ({ default: file.SettingsPage }));
 
 // A page's file couldn't be fetched, which is the connection or an update of Eebra, never a fault in the page
@@ -110,6 +113,9 @@ export const MyRequestsPage = page(loadMyRequestsPage);
 export const MyAvailabilityPage = page(loadMyAvailabilityPage);
 export const HelpPage = page(loadHelpPage);
 export const SettingsPage = page(loadSettingsPage);
+export const VisitorHelpPage = page(loadVisitorHelpPage);
+export const PrivacyPage = page(loadPrivacyPage);
+export const TermsPage = page(loadTermsPage);
 
 const LOADERS: Record<string, Load> = {
   "/kiosk": loadKioskPage,
@@ -140,6 +146,8 @@ const LOADERS: Record<string, Load> = {
   "/my/availability": loadMyAvailabilityPage,
   "/help": loadHelpPage,
   "/settings": loadSettingsPage,
+  "/privacy": loadPrivacyPage,
+  "/terms": loadTermsPage,
 };
 
 // A page that didn't load asks again when it is opened, so a failure here is nothing to report
@@ -154,7 +162,7 @@ export function loadFirstPage(pathname: string): void {
   if (load) quietly(load);
 }
 
-const OPEN_TO_ALL: ReadonlySet<string> = new Set(["/kiosk", "/login", "/signup", "/forgot-password", "/confirm"]);
+const OPEN_TO_ALL: ReadonlySet<string> = new Set(["/kiosk", "/login", "/signup", "/forgot-password", "/confirm", "/privacy", "/terms"]);
 
 // Only a guess for what to fetch first, from what the sign in library keeps in this browser. SessionKeeper decides.
 function signedInHere(): boolean {

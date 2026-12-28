@@ -32,6 +32,8 @@ interface MyobExportProps {
   drafts: RefObject<MyobDrafts>;
   formatCents: (cents: number) => string;
   onDownload: (text: string) => void;
+  // A closed account can't save names
+  readOnly: boolean;
 }
 
 interface MatchLoad {
@@ -56,7 +58,7 @@ function namesWords(names: string[]): string {
   return names.length < 2 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 }
 
-export function MyobExport({ storeId, exported, nameOf, isOnStaffList, drafts, formatCents, onDownload }: MyobExportProps) {
+export function MyobExport({ storeId, exported, nameOf, isOnStaffList, drafts, formatCents, onDownload, readOnly }: MyobExportProps) {
   const [load, setLoad] = useState<MatchLoad>(LOADING);
   const [attempt, setAttempt] = useState(0);
   const [open, setOpen] = useState(false);
@@ -214,10 +216,14 @@ export function MyobExport({ storeId, exported, nameOf, isOnStaffList, drafts, f
                 <button type="button" className="primaryButton" onClick={() => onDownload(file.text)}>
                   MYOB file
                 </button>
-                <button type="button" className="secondaryButton" ref={matchButton} onClick={openMatch}>
-                  Change names
-                </button>
+                {!readOnly && (
+                  <button type="button" className="secondaryButton" ref={matchButton} onClick={openMatch}>
+                    Change names
+                  </button>
+                )}
               </>
+            ) : readOnly ? (
+              <p className="reportsQuiet">Names have to be matched to MYOB first. Open your account again to do that, or use the Excel file.</p>
             ) : (
               <button type="button" className="secondaryButton" ref={matchButton} onClick={openMatch} disabled={nothingToSend}>
                 Match names to MYOB

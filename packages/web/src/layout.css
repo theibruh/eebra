@@ -113,8 +113,6 @@
 .secondaryButton { background: #ffffff; color: var(--teal); }
 .primaryButton:disabled { opacity: 0.6; cursor: default; }
 .footerNote { margin: 0; text-align: center; color: var(--text-secondary); }
-.copyrightLine { margin: 28px 0 0; text-align: center; font-size: 12px; color: var(--text-secondary); }
-.copyrightLine a { display: inline-block; padding: 14px 4px; margin: -14px 0; color: inherit; }
 /* A button that looks like a link, for actions such as "Back to sign in" */
 .linkButton {
   min-height: var(--touch-min);

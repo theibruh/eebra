@@ -449,9 +449,17 @@ export const HELP_GROUPS: HelpGroup[] = [
         also: "delete close restore",
       },
       {
+        id: "close-account",
+        question: "How do I close my Eebra account?",
+        answer: ["Open Settings, press Close account at the bottom, and follow the steps. Managers, staff and tablets stop straight away.", "For 90 days you can still sign in to download your records or open the account again. Then everything is deleted.", "Employers must make and keep employee records for 7 years (Fair Work Act 2009, section 535), so download a copy of each store first. Pay, leave balances and super come from your payroll provider."],
+        link: { to: "/settings", label: "Open Settings" },
+        roles: ["owner"],
+        also: "delete cancel leave stop reopen trial",
+      },
+      {
         id: "download-records",
         question: "How do I download all my records?",
-        answer: ["On the Records page, pick the store and a period, then press Download. You get one Excel file with a sheet each for staff, shifts, rosters, clock times and every change to them, time off, availability and publish history.", "It works for a removed store too, so you can keep a copy before deleting it for good.", "Wage costs aren't in it. Download those from Reports. Nor are kiosk PINs, which nobody can read back.", "The file holds birthdays, contact details and sick calls, so keep it somewhere safe."],
+        answer: ["On the Records page, pick the store and a period, then press Download. You get one Excel file with a tab each for staff, former staff, clock times and every change to them, estimated wages, rosters, time off, availability, publish history and shifts. The 7 year checklist tab shows what the law says to keep.", "It works for a removed store too, so you can keep a copy before deleting it for good.", "Wages in it are Eebra's estimate. What you really paid, leave balances and super come from your payroll provider, such as Xero or MYOB. Kiosk PINs aren't in it, since nobody can read them back.", "The file holds birthdays, contact details and sick calls, so keep it somewhere safe."],
         link: { to: "/records", label: "Open Records" },
         roles: ["owner"],
         also: "export backup excel accountant fair work audit copy data",
@@ -576,6 +584,13 @@ export const HELP_GROUPS: HelpGroup[] = [
         answer: ["Open Settings on another device and press Sign out everywhere.", "Then change your password."],
         link: { to: "/settings", label: "Open Settings" },
         also: "stolen security",
+      },
+      {
+        id: "my-details",
+        question: "What does Eebra keep about me?",
+        answer: ["The privacy policy says what is kept, who can see it and for how long.", "To fix something, ask your manager, or email support below."],
+        link: { to: "/privacy", label: "Read the privacy policy" },
+        also: "privacy data personal details delete terms",
       },
       {
         id: "tips",

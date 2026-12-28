@@ -224,7 +224,7 @@ export function ReportsPage() {
         </section>
       )}
 
-      {phase === "ready" && canManage && stores.length === 0 && <NoStoresYet isOwner={isOwner} ownerEmail={profile?.ownerEmail} why="Reports show what a store's staff cost." />}
+      {phase === "ready" && canManage && stores.length === 0 && <NoStoresYet isOwner={isOwner} ownerEmail={profile?.ownerEmail} why="Reports show what a store's staff cost." closed={profile?.closedAt ? "removedMaybe" : undefined} />}
 
       {phase === "ready" && canManage && stores.length > 0 && (
         <>
@@ -471,13 +471,14 @@ export function ReportsPage() {
                     drafts={myobDrafts}
                     formatCents={formatCents}
                     onDownload={(text) => saveFile(`eebra-myob-timesheets-${fileSafe(chosenStore!.name)}-${range.from}-to-${range.to}`, "txt", text)}
+                    readOnly={!!profile?.closedAt}
                   />
                 )}
                 <details className="howBlock">
                   <summary>Which file does my payroll software take?</summary>
                   <ul>
-                    <li>MYOB Business: the MYOB file above. It is laid out the way MYOB's help page asks for.</li>
-                    {profile?.xero ? (
+                    <li>MYOB Business: the MYOB file. It shows above once the week is over, and is laid out the way MYOB's help page asks for.</li>
+                    {profile?.xero && !profile.closedAt ? (
                       <li>
                         Xero: no file needed. <Link to="/xero">Send worked hours to Xero</Link>
                       </li>

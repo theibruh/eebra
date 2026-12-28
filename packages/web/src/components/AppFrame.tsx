@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { asksNothing } from "@eebra/core/clock-inbox";
+import { CopyrightLine } from "./CopyrightLine";
 import { Wordmark } from "./Wordmark";
 import { useSession } from "../session-keeper";
 import { fetchInbox, fetchMyNotices, lastInboxCount, lastNoticeCount, onInboxChange, onNoticesSeen, rememberInboxCount, type InboxPayload, type WhoAmIPayload } from "../api-client";
@@ -81,6 +82,13 @@ function businessGroup(isOwner: boolean): NavGroup {
   };
 }
 
+// All that is left to open once the owner closed the account (components/AccountGate.tsx)
+const CLOSED_ENTRIES: NavEntry[] = [
+  { label: "Account", to: "/", glyph: "person" },
+  { label: "Records", to: "/records", glyph: "calendar" },
+  { label: "Reports", to: "/reports", glyph: "clock" },
+];
+
 interface NavPlan {
   // Always one tap away: the desktop top bar's plain links
   bar: NavEntry[];
@@ -95,6 +103,7 @@ interface NavPlan {
 // and every other page assumes an owner or manager, since staff are sent away from those.
 function navPlanFor(profile: WhoAmIPayload | null, activeLabel: string): NavPlan {
   const staffPlan: NavPlan = { bar: STAFF_ENTRIES, groups: [], bottom: STAFF_ENTRIES, own: [] };
+  if (profile?.closedAt) return { bar: CLOSED_ENTRIES, groups: [], bottom: CLOSED_ENTRIES, own: [] };
   if (profile?.role === "staff") return staffPlan;
   // Availability exists on both sides, so the address says which one this is
   if (profile === null && window.location.pathname.startsWith("/my") && (activeLabel === NOTICES_LABEL || STAFF_ENTRIES.some((entry) => entry.label === activeLabel))) return staffPlan;
@@ -450,11 +459,12 @@ export function AppFrame({ activeLabel: pageLabel, title, subtitle, profile, ban
     }
   }
 
-  const showBell = profile !== null && (profile.role === "owner" || profile.role === "manager");
+  const closed = Boolean(profile?.closedAt);
+  const showBell = profile !== null && !closed && (profile.role === "owner" || profile.role === "manager");
   const inboxCount = useInboxCount(showBell);
   // A manager who also works shifts has one bell for both. The Inbox links to the news about themselves.
   const worksShifts = (profile?.staffPlaces?.length ?? 0) > 0;
-  const noticeCount = useNoticeCount(worksShifts);
+  const noticeCount = useNoticeCount(worksShifts && !closed);
   const bellCount = inboxCount === null && noticeCount === null ? null : (inboxCount ?? 0) + (noticeCount ?? 0);
   const plan = navPlanFor(profile, pageLabel);
   // An owner's or manager's own Time off and Availability pages open from My shifts, so that is what lights up, not the
@@ -508,7 +518,7 @@ export function AppFrame({ activeLabel: pageLabel, title, subtitle, profile, ban
             {panelOpen && (
               <div id="accountPanel" className="accountPanel">
                 {profile && <AccountIdentity profile={profile} />}
-                {[...plan.own, HELP_ENTRY, SETTINGS_ENTRY].map((entry) => (
+                {[...plan.own, HELP_ENTRY, ...(closed ? [] : [SETTINGS_ENTRY])].map((entry) => (
                   <Link key={entry.to} to={entry.to} className="accountPanelItem" onClick={() => setPanelOpen(false)}>
                     {entry.label}
                   </Link>
@@ -550,7 +560,7 @@ export function AppFrame({ activeLabel: pageLabel, title, subtitle, profile, ban
               ))}
               <div className="drawerGroup">
                 <DrawerLink entry={HELP_ENTRY} activeLabel={activeLabel} onClose={() => setDrawerOpen(false)} />
-                <DrawerLink entry={SETTINGS_ENTRY} activeLabel={activeLabel} onClose={() => setDrawerOpen(false)} />
+                {!closed && <DrawerLink entry={SETTINGS_ENTRY} activeLabel={activeLabel} onClose={() => setDrawerOpen(false)} />}
               </div>
             </nav>
             <div className="drawerFoot">
@@ -577,6 +587,7 @@ export function AppFrame({ activeLabel: pageLabel, title, subtitle, profile, ban
       </div>
       <main className="appMain">
         {children}
+        <CopyrightLine />
       </main>
 
       <nav className="bottomBar" aria-label="Quick">

@@ -20,6 +20,13 @@ export interface WhoAmIPayload {
   // Settings page: whether tips show, and the store the store pages open on (null for the first one)
   showTips?: boolean;
   homeStoreId?: string | null;
+  // The version of the terms this owner still has to agree to, and of the privacy notice anyone else hasn't seen
+  termsToAgree?: string | null;
+  noticeToSee?: string | null;
+  // The owner's only: when the free trial ends, and when they closed the account and it is deleted
+  trialEndsAt?: string | null;
+  closedAt?: string | null;
+  deletesAt?: string | null;
 }
 
 export interface StaffPlace {
@@ -76,4 +83,21 @@ export interface MySettings {
 // Changes the signed in person's own settings. The next page asks who they are again, so it sees the change.
 export function saveMySettings(change: { showTips?: boolean; homeStoreId?: string | null; restartTips?: true }): Promise<MySettings> {
   return callApi<MySettings>("/me/settings", "PATCH", change).finally(forgetWhoAmI);
+}
+
+export function agreeToTerms(version: string): Promise<void> {
+  return callApi<void>("/me/agreement", "POST", { version }).finally(forgetWhoAmI);
+}
+
+export function markNoticeSeen(version: string): Promise<void> {
+  return callApi<void>("/me/notice-seen", "POST", { version }).finally(forgetWhoAmI);
+}
+
+// Closes the whole business's account, or opens it again within 90 days (the owner)
+export function closeAccount(confirmEmail: string): Promise<{ closedAt: string; deletesAt: string }> {
+  return callApi<{ closedAt: string; deletesAt: string }>("/account/close", "POST", { confirmEmail, hasRecords: true }).finally(forgetWhoAmI);
+}
+
+export function reopenAccount(): Promise<unknown> {
+  return callApi<unknown>("/account/reopen", "POST", {}).finally(forgetWhoAmI);
 }

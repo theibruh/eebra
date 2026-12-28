@@ -1,5 +1,5 @@
 import { ConditionalCheckFailedException, DynamoDBClient } from "@aws-sdk/client-dynamodb";
-import { DynamoDBDocumentClient, GetCommand, PutCommand } from "@aws-sdk/lib-dynamodb";
+import { DeleteCommand, DynamoDBDocumentClient, GetCommand, PutCommand } from "@aws-sdk/lib-dynamodb";
 import { queryAllPages } from "./query-pages";
 
 // What was sent to a payroll product, one item for each person and pay period, whatever the product is. Nothing here knows
@@ -26,6 +26,8 @@ export interface SendRecord<Lines> {
   status: "waiting" | "sending" | "sent" | "failed" | "unsure";
   // Who it went to over there, and the hours, never an amount of money
   theirId: string;
+  // Anyone else over there it was once meant for, before the match was changed
+  pastIds?: string[];
   lines: Lines;
   hours: number;
   // The timesheet's id over there, once sent
@@ -86,6 +88,7 @@ export function newSendRecord<Lines>(place: { orgId: string; storeId: string; st
 // double tap, or two managers sending at once, ends up with one of them doing nothing.
 export async function saveSendRecord<Lines>(record: SendRecord<Lines>, change: SendChange<Lines>): Promise<SendRecord<Lines> | null> {
   const next: SendRecord<Lines> = { ...record, ...change, version: record.version + 1, at: new Date().toISOString() };
+  if (record.version > 0 && next.theirId !== record.theirId) next.pastIds = [...new Set([...(record.pastIds ?? []), record.theirId])];
   try {
     await sendDocClient.send(
       new PutCommand({
@@ -109,7 +112,8 @@ export const claimEnd = () => Date.now() + CLAIM_MS;
 
 // Two stores can be paid from the same business in that product, and someone can work in both. So before a timesheet goes to
 // a person there, who sends it is written down once for everybody: PK SENDTO#<product>#<accountId>, SK <theirId>#<from>.
-// It never needs clearing: it only counts while the sender's own item (above) says the timesheet went, is going, or may have.
+// It only counts while the sender's own item (above) says the timesheet went, is going, or may have, so nothing clears it
+// until the store itself is deleted (forgetSenders).
 interface SenderRecord {
   PK: string;
   SK: string;
@@ -168,4 +172,22 @@ export async function claimSender(product: string, accountId: string, theirId: s
     if (caught instanceof ConditionalCheckFailedException) return "busy";
     throw caught;
   }
+}
+
+// Part of deleting a store for good: these items sit outside the store's own partition, so they have to be found from the
+// store's send items before those go. One that another store has taken over since is left alone.
+export async function forgetSenders(storeId: string, items: Pick<SendRecord<unknown>, "SK" | "from" | "theirId" | "pastIds">[]): Promise<void> {
+  const keys = items.flatMap((item) => {
+    const [, product, accountId] = item.SK.split("#");
+    return [item.theirId, ...(item.pastIds ?? [])].map((theirId) => senderKey(item, product!, accountId!, theirId));
+  });
+  await Promise.all(
+    keys.map(async (Key) => {
+      try {
+        await sendDocClient.send(new DeleteCommand({ TableName: sendTableName, Key, ConditionExpression: "storeId = :store", ExpressionAttributeValues: { ":store": storeId } }));
+      } catch (caught) {
+        if (!(caught instanceof ConditionalCheckFailedException)) throw caught;
+      }
+    }),
+  );
 }

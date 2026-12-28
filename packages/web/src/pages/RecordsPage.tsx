@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { readRecordsSpans } from "@eebra/core/records-reading";
+import { RECORDS_RULE } from "@eebra/core/seven-year-records";
 import { PAY_RECORD_YEARS } from "@eebra/core/store-removal";
 import { recordsPeriodChoices, recordsSpans, storeRecordsXlsx, type StoreRecordsStart } from "@eebra/core/store-records";
 import { AppFrame } from "../components/AppFrame";
@@ -17,15 +18,19 @@ import "./records-page.css";
 // month at a time and puts the file together itself, so nothing is stored anywhere and a big store never times out.
 
 const SHEETS: readonly (readonly [string, string])[] = [
-  ["About", "The store and its settings, such as opening hours and notice rules"],
-  ["Staff", "Contact details, birthdays, level, pay details and standing shifts"],
-  ["Shifts", "The shifts you pick from on the roster"],
-  ["Roster", "Every rostered shift, with sick calls, cover and notes"],
+  ["Start here", "A list of everything in the file. Press a name to go to it"],
+  ["7 year checklist", "What Fair Work says to keep, what is here, and what to get from your payroll provider"],
+  ["Staff", "Contact details, birthdays, level, pay details and usual shifts"],
+  ["Former staff", "Birthday, level and start date of people deleted from the Staff list"],
   ["Clock times", "What was clocked, and the hours that count"],
   ["Clock time changes", "Every correction and answer, with who, when and why"],
+  ["Estimated wages", "Each person's hours and estimated wages, week by week"],
+  ["Estimated pay by day", "The estimate split by day and pay type, such as Saturday or overtime"],
+  ["Roster", "Every rostered shift, with sick calls, cover and notes"],
   ["Time off requests", "Each request and how it was answered"],
   ["Availability", "The hours people said they can work"],
   ["Publish history", "Each time a roster went out, what changed, who agreed and when a week was locked"],
+  ["Shifts and Store settings", "The shifts you pick from, and the store's own settings"],
 ];
 
 interface StoreOption {
@@ -119,12 +124,17 @@ export function RecordsPage() {
       // Read again, so the Staff sheet is as fresh as the rest and "Everything" ends where the records do now
       const start = await fetchStoreRecords(store.storeId);
       if (stopped()) return;
+      // Brings the award rates with it, so it is only fetched for a download, and first, before minutes of reading
+      const { recordsWages } = await import("@eebra/core/records-wages").catch(() => {
+        throw new Error("Part of Eebra didn't load. Check your internet, then reload this page and try again");
+      });
+      if (stopped()) return;
       const fresh = recordsPeriodChoices(start, localToday());
       const wanted = fresh.find((choice) => choice.id === periodId) ?? fresh[0] ?? null;
       const spans = wanted ? recordsSpans(wanted) : [];
       const days = await readRecordsSpans(spans, {
         read: ({ from, to }) => fetchStoreRecordsDays(store.storeId, from, to),
-        onSpan: (span, index) => setProgress(`Getting ${formatDay(span.to, { month: "long", year: "numeric" })}, ${index + 1} of ${spans.length}`),
+        onSpan: (span, index) => setProgress(`Getting ${formatDay(wanted && span.to > wanted.to ? wanted.to : span.to, { month: "long", year: "numeric" })}, ${index + 1} of ${spans.length}`),
         stopped,
         offline: () => !navigator.onLine,
       });
@@ -135,8 +145,19 @@ export function RecordsPage() {
       // Lets the words show before the browser gets busy
       await new Promise((resolve) => setTimeout(resolve, 30));
       if (stopped()) return;
-      const file = storeRecordsXlsx(start, days, wanted, earlier);
-      const span = wanted ? (wanted.id === "all" ? `everything-to-${localToday()}` : `${wanted.from}-to-${wanted.to}`) : localToday();
+      let shownAt = Date.now();
+      const wages = await recordsWages(start, days, wanted, async (done, of) => {
+        // Lets the page answer a press of Stop, and the words change, while years of weeks are worked out
+        if (Date.now() - shownAt < 100) return;
+        setProgress(`Estimating wages, week ${done} of ${of}`);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        shownAt = Date.now();
+        if (stopped()) throw new Error("Stopped");
+      });
+      if (stopped()) return;
+      const file = await storeRecordsXlsx(start, days, wanted, earlier, wages);
+      if (stopped()) return;
+      const span = wanted ? (wanted.id === "all" ? `everything-to-${wanted.to}` : `${wanted.from}-to-${wanted.to}`) : localToday();
       saveFile(`eebra-records-${fileSafe(start.store.name)}-${span}`, "xlsx", file.bytes);
       const { counts } = file;
       setNotice(
@@ -211,7 +232,7 @@ export function RecordsPage() {
         </section>
       )}
 
-      {ready && !store && !missing && <NoStoresYet isOwner={isOwner} ownerEmail={profile?.ownerEmail} why="This is where you download a store's records." />}
+      {ready && !store && !missing && <NoStoresYet isOwner={isOwner} ownerEmail={profile?.ownerEmail} why="This is where you download a store's records." closed={profile?.closedAt ? (removedProblem ? "notLoaded" : "none") : undefined} />}
 
       {ready && store && (
         <div className="recordsLayout">
@@ -322,7 +343,7 @@ export function RecordsPage() {
               ))}
             </dl>
             <p className="fieldHint">
-              Wage costs aren't in it. Download those from <Link to="/reports">Reports</Link>. Employers must keep time and wages records for {PAY_RECORD_YEARS} years.
+              Each one is a tab along the bottom of the file. Employers must make and keep employee records for {PAY_RECORD_YEARS} years ({RECORDS_RULE.act}). Wages here are Eebra's estimate. What you really paid, leave balances and super come from your payroll provider, so download those there too.
             </p>
             <p className="fieldHint">The file holds birthdays, contact details and sick calls, so keep it somewhere safe.</p>
           </section>

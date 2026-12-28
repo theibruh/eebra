@@ -12,11 +12,12 @@ import { REQUEST_SPAN_CEILING, type StaffRequestRecord } from "@eebra/core/staff
 import { normalizeStandingShifts } from "@eebra/core/standing-shifts";
 import { RECORDS_MAX_DAYS, type RecordsEarlierRequests, type RecordsRequest, type RecordsWeek, type StoreRecordsDays, type StoreRecordsStart } from "@eebra/core/store-records";
 import { storeSettingWords } from "@eebra/core/store-settings-words";
-import type { PublishHistoryRecord, RosterRecord, RosterShiftRecord, ShiftTemplateRecord, StaffRecord, StoreRecord } from "@eebra/core/types";
+import type { FormerStaffRecord, PublishHistoryRecord, RosterRecord, RosterShiftRecord, ShiftTemplateRecord, StaffRecord, StoreRecord } from "@eebra/core/types";
 import { readClockEntries } from "../clock-records";
 import { readStoreEvenRemoved } from "../live-stores";
 import { queryAllPages } from "../query-pages";
 import { ID_PATTERN, readParam } from "../route-helpers";
+import { wagePersonOf, wageStoreOf } from "../worked-hours";
 
 const recordsDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 const recordsTableName = process.env.EEBRA_TABLE_NAME!;
@@ -123,7 +124,7 @@ function requestView(one: StaffRequestRecord): RecordsRequest {
 }
 
 // Names the activity history has for people about to be named by id only. The latest one wins.
-async function readFormerStaff(store: StoreRecord, current: ReadonlySet<string>): Promise<StoreRecordsStart["formerStaff"]> {
+async function readFormerStaff(store: StoreRecord, former: readonly FormerStaffRecord[], current: ReadonlySet<string>): Promise<StoreRecordsStart["formerStaff"]> {
   const about = await queryAllPages<Pick<ActivityRecord, "orgId" | "aboutStaffId" | "aboutName">>(recordsDocClient, {
     TableName: recordsTableName,
     IndexName: "gsi1",
@@ -135,7 +136,15 @@ async function readFormerStaff(store: StoreRecord, current: ReadonlySet<string>)
   for (const { orgId, aboutStaffId, aboutName } of about) {
     if (orgId === store.orgId && aboutStaffId && aboutName && !current.has(aboutStaffId)) names.set(aboutStaffId, aboutName);
   }
-  return [...names].map(([staffId, fullName]) => ({ staffId, fullName }));
+  // Anyone deleted since Eebra began keeping what Fair Work asks for has their details too
+  const kept = new Map(former.map((one) => [one.staffId, one]));
+  for (const one of kept.values()) names.set(one.staffId, one.fullName);
+  return [...names].map(([staffId, fullName]) => {
+    const one = kept.get(staffId);
+    if (!one) return { staffId, fullName };
+    const { dateOfBirth, positionTitle, employmentType, startDate, level, usualShifts, payDetails, createdAt, removedAt, removedByEmail } = one;
+    return { staffId, fullName, details: { dateOfBirth, positionTitle, employmentType, startDate, level, usualShifts, payDetails, createdAt, removedAt, removedByEmail } };
+  });
 }
 
 recordsRouter.get("/", async (req, res) => {
@@ -150,7 +159,9 @@ recordsRouter.get("/", async (req, res) => {
     Promise.all(["TIME", "REQUEST"].map((prefix) => edgeDate(store, prefix, "last"))),
     edgeDate(store, "ROSTER", "last"),
   ]);
-  const formerStaff = await readFormerStaff(store, new Set(staff.map((member) => member.staffId)));
+  const current = new Set(staff.map((member) => member.staffId));
+  const former = (await readKind<FormerStaffRecord>(store, "FORMER")).filter((one) => !current.has(one.staffId));
+  const formerStaff = await readFormerStaff(store, former, current);
   const first = firsts.flat().sort();
   const last = [...lasts.flat(), ...lastWeek.map((weekStart) => addDays(weekStart, 6))].sort();
   const answer: StoreRecordsStart = {
@@ -188,6 +199,7 @@ recordsRouter.get("/", async (req, res) => {
     })),
     shiftTemplates: templates.map(({ templateId, name, startTime, endTime, unpaidBreakMinutes, breaks }) => ({ templateId, name, startTime, endTime, unpaidBreakMinutes, breaks })),
     availability: availability.map((one) => ({ staffId: one.staffId, effectiveFrom: one.effectiveFrom, days: one.days, ...decidedView(one) })),
+    wages: { store: wageStoreOf(store), people: staff.map((member) => wagePersonOf(member, awardCode)), formerPeople: former.flatMap((one) => (one.payInputs ? [one.payInputs] : [])) },
   };
   res.json(answer);
 });

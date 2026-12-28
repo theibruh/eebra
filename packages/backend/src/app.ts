@@ -3,6 +3,7 @@ import express from "express";
 import cors from "cors";
 import { healthRouter } from "./routes/health";
 import { meRouter } from "./routes/me";
+import { accountRouter } from "./routes/account";
 import { storesRouter } from "./routes/stores";
 import { removedStoresRouter } from "./routes/removed-stores";
 import { staffRouter } from "./routes/staff";
@@ -48,6 +49,8 @@ eebraApp.use(express.json());
 
 eebraApp.use("/health", healthRouter);
 eebraApp.use("/me", authGuard, meRouter);
+// Closing the whole business's account and opening it again. The sign in check lets these through while it is closed.
+eebraApp.use("/account", authGuard, accountRouter);
 eebraApp.use("/attention", authGuard, attentionRouter);
 eebraApp.use("/managers", authGuard, managersRouter);
 eebraApp.use("/activity", authGuard, activityRouter);

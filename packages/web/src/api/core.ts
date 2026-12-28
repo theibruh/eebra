@@ -8,11 +8,15 @@ export class ApiRejection extends Error {
   // What went wrong with Xero, when that is what the refusal is about
   readonly xero: string | null;
 
-  constructor(statusCode: number, message: string, nextShiftDate: string | null = null, xero: string | null = null) {
+  // The whole business's account is closed, so this is no fault of what was asked
+  readonly accountClosed: boolean;
+
+  constructor(statusCode: number, message: string, nextShiftDate: string | null = null, xero: string | null = null, accountClosed = false) {
     super(message);
     this.statusCode = statusCode;
     this.nextShiftDate = nextShiftDate;
     this.xero = xero;
+    this.accountClosed = accountClosed;
   }
 }
 
@@ -95,6 +99,7 @@ export async function callApi<ReplyShape>(
       messageForUser(reply.status, failureBody?.error),
       failureBody?.nextShiftDate ?? null,
       failureBody?.xero ?? null,
+      failureBody?.accountClosed === true,
     );
   }
 

@@ -399,7 +399,7 @@ export function RequestsPage() {
                         <div className="requestForm requestInlineForm">
                           <label className="fieldLabel" htmlFor={`reason-${request.requestId}`}>
                             {active === "approve"
-                              ? `This gave ${daysWord(request.daysGiven)} notice and the store needs ${daysWord(request.daysRequired)}. Why are you approving it? Kept on record.`
+                              ? `This gave ${daysWord(request.daysGiven)} notice and the store needs ${daysWord(request.daysRequired)}. Why are you approving it? Kept on record, and staff will see it.`
                               : active === "reject"
                                 ? "Reason (optional, staff will see it)"
                                 : "Note (optional)"}

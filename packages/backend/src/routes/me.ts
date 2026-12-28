@@ -1,11 +1,15 @@
 import { describeError } from "../safe-log";
-import { Router } from "express";
+import { Router, type Request, type Response } from "express";
 import { ConditionalCheckFailedException, DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { BatchGetCommand, DynamoDBDocumentClient, GetCommand, QueryCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import type { AuthenticatedContext, StaffLink } from "@eebra/core/types";
+import { deletesAt, trialEndsAt } from "@eebra/core/account-closing";
 import { isTipId } from "@eebra/core/first-time-help";
+import { NOTICE_VERSION, TERMS_VERSION, type SeenWording, type TermsAgreementRecord } from "@eebra/core/legal-versions";
 import { isRemovedStore } from "@eebra/core/store-removal";
+import { saveTogether } from "../activity-log";
 import { readLiveStore } from "../live-stores";
+import { refusedAt } from "../staff-logins";
 import { ID_PATTERN, readBody } from "../route-helpers";
 import { xeroSettings } from "../xero/settings";
 
@@ -154,8 +158,16 @@ meRouter.get("/", async (req, res) => {
     // First time tips they said "Got it" to, on any device. Those come back only as a short reminder.
     seenTips: authContext.seenTips,
     // Settings page: whether tips show at all, and the store pages open on. A store since taken away is ignored by the pages.
-    showTips: authContext.showTips,
+    // A closed account has nothing left to learn, and "Got it" couldn't be saved.
+    showTips: authContext.showTips && !authContext.accountClosedAt,
     homeStoreId: authContext.homeStoreId,
+    // The terms this owner still has to agree to, or the privacy notice anyone else hasn't seen. Null when there is none.
+    termsToAgree: authContext.role === "owner" && authContext.agreedTerms !== TERMS_VERSION ? TERMS_VERSION : null,
+    noticeToSee: authContext.role !== "owner" && authContext.seenNotice !== NOTICE_VERSION ? NOTICE_VERSION : null,
+    // The owner's business only: when its free trial ends, and when a closed account is deleted
+    trialEndsAt: authContext.role === "owner" && authContext.orgCreatedAt ? trialEndsAt(authContext.orgCreatedAt) : null,
+    closedAt: authContext.accountClosedAt,
+    deletesAt: authContext.accountClosedAt ? deletesAt(authContext.accountClosedAt) : null,
     // Whether this Eebra has its Xero keys, so nothing about Xero shows until it does
     xero: authContext.role !== "staff" && xeroSettings() !== null,
   });
@@ -267,4 +279,92 @@ meRouter.patch("/settings", async (req, res) => {
     homeStoreId: homeStoreId === undefined ? authContext.homeStoreId : homeStoreId,
     seenTips: restartTips ? [] : authContext.seenTips,
   });
+});
+
+// The wording on their screen must be the one in force, or they would agree to words they never saw
+function readWording(req: Request, res: Response, current: string): boolean {
+  const body = readBody(req, res, ["version"]);
+  if (!body) return false;
+  if (typeof body.version !== "string" || body.version === "") {
+    res.status(400).json({ error: "Say which version" });
+    return false;
+  }
+  if (body.version !== current) {
+    res.status(409).json({ error: "These words were just updated. Reload the page to read the new ones" });
+    return false;
+  }
+  return true;
+}
+
+// The owner agrees to the terms for their business. Who, which version and when is saved for good, beside a short note
+// on their login so /me knows. A second tap changes nothing: the first moment stands.
+meRouter.post("/agreement", async (req, res) => {
+  const authContext = req.auth!;
+  if (authContext.role !== "owner") {
+    res.status(403).json({ error: "Only the owner can agree to the terms for the business" });
+    return;
+  }
+  if (!readWording(req, res, TERMS_VERSION)) return;
+  if (authContext.agreedTerms === TERMS_VERSION) {
+    res.status(204).end();
+    return;
+  }
+  const at = new Date().toISOString();
+  const agreement: TermsAgreementRecord = {
+    PK: `ORG#${authContext.orgId}`,
+    SK: `AGREED#${TERMS_VERSION}#${authContext.userId}`,
+    orgId: authContext.orgId,
+    userId: authContext.userId,
+    email: authContext.email,
+    version: TERMS_VERSION,
+    agreedAt: at,
+  };
+  const note: SeenWording = { version: TERMS_VERSION, at };
+  try {
+    await saveTogether([
+      { Put: { TableName: meTableName, Item: agreement, ConditionExpression: "attribute_not_exists(PK)" } },
+      {
+        Update: {
+          TableName: meTableName,
+          Key: { PK: `ORG#${authContext.orgId}`, SK: `USER#${authContext.userId}` },
+          UpdateExpression: "SET agreedTerms = :note",
+          ConditionExpression: "attribute_exists(PK)",
+          ExpressionAttributeValues: { ":note": note },
+        },
+      },
+    ]);
+  } catch (err) {
+    if (refusedAt(err, 1)) {
+      res.status(403).json({ error: "This login was removed" });
+      return;
+    }
+    // Agreed in another tab a moment ago
+    if (!refusedAt(err, 0)) throw err;
+  }
+  res.status(204).end();
+});
+
+// Staff and managers were shown what Eebra keeps about them. Told, not asked: it isn't an agreement.
+meRouter.post("/notice-seen", async (req, res) => {
+  const authContext = req.auth!;
+  if (!readWording(req, res, NOTICE_VERSION)) return;
+  if (authContext.seenNotice !== NOTICE_VERSION) {
+    const note: SeenWording = { version: NOTICE_VERSION, at: new Date().toISOString() };
+    try {
+      await meDocClient.send(
+        new UpdateCommand({
+          TableName: meTableName,
+          Key: { PK: `ORG#${authContext.orgId}`, SK: `USER#${authContext.userId}` },
+          UpdateExpression: "SET seenNotice = :note",
+          ConditionExpression: "attribute_exists(PK)",
+          ExpressionAttributeValues: { ":note": note },
+        }),
+      );
+    } catch (err) {
+      if (!(err instanceof ConditionalCheckFailedException)) throw err;
+      res.status(403).json({ error: "This login was removed" });
+      return;
+    }
+  }
+  res.status(204).end();
 });

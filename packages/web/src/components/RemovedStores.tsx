@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
+import { RECORDS_RULE } from "@eebra/core/seven-year-records";
 import { CLOCK_RECORD_WAIT_DAYS, PAY_RECORD_YEARS, storeNameMatches } from "@eebra/core/store-removal";
 import {
   ApiRejection,
@@ -42,10 +43,11 @@ interface RemovedStoresProps {
   // Goes up by one after a store is removed, so the list loads again
   reloadCount: number;
   onRestored: (store: StoreView) => void;
+  onDeleted: () => void;
 }
 
 // Removed stores (owner only): restore one, or delete it for good
-export function RemovedStores({ reloadCount, onRestored }: RemovedStoresProps) {
+export function RemovedStores({ reloadCount, onRestored, onDeleted }: RemovedStoresProps) {
   const [rows, setRows] = useState<RemovedStoreView[]>([]);
   const [loadProblem, setLoadProblem] = useState("");
   const [retryCount, setRetryCount] = useState(0);
@@ -140,6 +142,7 @@ export function RemovedStores({ reloadCount, onRestored }: RemovedStoresProps) {
       setRows((current) => current.filter((kept) => kept.storeId !== row.storeId));
       setConfirmId(null);
       setNotice(`${row.name} was deleted for good.`);
+      onDeleted();
     } catch (caught) {
       setProblem(describeFailure(caught));
       // Shows whether the delete had started, so it can be carried on
@@ -224,9 +227,9 @@ export function RemovedStores({ reloadCount, onRestored }: RemovedStoresProps) {
                 </p>
                 {row.hasClockRecords && (
                   <p>
-                    Australian employers must keep time and wages records for {PAY_RECORD_YEARS} years. The Records file has
-                    everyone's hours but not their pay. For the wage reports, restore the store and download them from the
-                    Reports page. Removing it again starts a new {CLOCK_RECORD_WAIT_DAYS} day wait.
+                    Employers must make and keep employee records for {PAY_RECORD_YEARS} years ({RECORDS_RULE.act}). The Records
+                    file has everyone's hours and estimated wages. What you really paid, leave balances and super come from
+                    your payroll provider.
                   </p>
                 )}
                 <p>

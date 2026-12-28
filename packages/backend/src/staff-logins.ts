@@ -269,14 +269,18 @@ export async function resendInvite(login: Pick<UserRecord, "orgId" | "userId" | 
 // With expectedSub, only that very login is deleted. A half finished removal can be picked up days later, and by
 // then the same email may have been invited again as a new login, which must be left alone.
 export async function deleteCognitoLogin(email: string, expectedSub?: string): Promise<void> {
-  try {
-    if (expectedSub !== undefined) {
-      const found = await cognito.send(new AdminGetUserCommand({ UserPoolId: userPoolId, Username: email }));
-      if (found.UserAttributes?.find((attribute) => attribute.Name === "sub")?.Value !== expectedSub) return;
+  // Their own id second, for someone who changed their email with Amazon directly, so the one we saved no longer finds them
+  for (const name of expectedSub === undefined ? [email] : [email, expectedSub]) {
+    try {
+      if (expectedSub !== undefined) {
+        const found = await cognito.send(new AdminGetUserCommand({ UserPoolId: userPoolId, Username: name }));
+        if (found.UserAttributes?.find((attribute) => attribute.Name === "sub")?.Value !== expectedSub) continue;
+      }
+      await cognito.send(new AdminDeleteUserCommand({ UserPoolId: userPoolId, Username: name }));
+      return;
+    } catch (err) {
+      if (!(err instanceof UserNotFoundException)) throw err;
     }
-    await cognito.send(new AdminDeleteUserCommand({ UserPoolId: userPoolId, Username: email }));
-  } catch (err) {
-    if (!(err instanceof UserNotFoundException)) throw err;
   }
 }
 

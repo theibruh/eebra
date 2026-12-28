@@ -4,6 +4,7 @@ import { activityOf } from "@eebra/core/activity";
 import type { AuthenticatedContext, StaffRecord, StoreRecord, UserRecord } from "@eebra/core/types";
 import { activityPut, saveTogether } from "./activity-log";
 import { queryAllPages } from "./query-pages";
+import { forgetSenders, type SendRecord } from "./send-records";
 import { dropConnection } from "./xero/xero-connection";
 import { refusedAt, removeStaffAccess } from "./staff-logins";
 
@@ -97,7 +98,8 @@ async function emptyPartition(storeId: string, progress: DeleteStepResult, deadl
         TableName: deletionTableName,
         KeyConditionExpression: "PK = :storePartition",
         ExpressionAttributeValues: { ":storePartition": `STORE#${storeId}` },
-        ProjectionExpression: "PK, SK",
+        ProjectionExpression: "PK, SK, #from, theirId, pastIds",
+        ExpressionAttributeNames: { "#from": "from" },
         ConsistentRead: true,
         Limit: BATCH_WRITE_CEILING * BATCHES_AT_ONCE,
       }),
@@ -106,6 +108,7 @@ async function emptyPartition(storeId: string, progress: DeleteStepResult, deadl
     if (keys.length === 0) return page.LastEvaluatedKey === undefined;
     if (progress.removedCount >= ITEMS_PER_STEP || Date.now() >= deadline) return false;
 
+    await forgetSenders(storeId, (keys as SendRecord<unknown>[]).filter((item) => item.SK.startsWith("SEND#")));
     const batches: { PK: string; SK: string }[][] = [];
     for (let start = 0; start < keys.length; start += BATCH_WRITE_CEILING) batches.push(keys.slice(start, start + BATCH_WRITE_CEILING));
     // Every batch is waited for, so one being refused never hides what the others did

@@ -1,5 +1,6 @@
 export function fileSafe(text: string): string {
-  return text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "store";
+  // Café becomes cafe, not caf
+  return text.normalize("NFD").replace(/[\u0300-\u036f'\u2019]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "store";
 }
 
 type FileKind = "xlsx" | "csv" | "txt" | "ics";

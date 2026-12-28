@@ -85,7 +85,11 @@ export async function kioskGuard(req: Request, res: Response, next: NextFunction
     }
 
     // Also stops every kiosk of a store the moment it is removed
-    const store = await readLiveStore(device.orgId, device.storeId);
+    const [store, closed] = await Promise.all([readLiveStore(device.orgId, device.storeId), accountIsClosed(device.orgId)]);
+    if (closed) {
+      refuse(res, "Your workplace closed its Eebra account, so this kiosk no longer works");
+      return;
+    }
     if (!store) {
       refuse(res, "This kiosk's store was removed, so the kiosk no longer works");
       return;
@@ -103,6 +107,13 @@ export async function kioskGuard(req: Request, res: Response, next: NextFunction
 // Only call after kioskGuard has run
 export function readKiosk(res: Response): KioskContext {
   return res.locals.kiosk as KioskContext;
+}
+
+async function accountIsClosed(orgId: string): Promise<boolean> {
+  const found = await guardDocClient.send(
+    new GetCommand({ TableName: guardTableName, Key: { PK: `ORG#${orgId}`, SK: "META" }, ProjectionExpression: "closedAt", ConsistentRead: true }),
+  );
+  return typeof found.Item?.closedAt === "string";
 }
 
 async function noteLastSeen(device: KioskDeviceRecord): Promise<void> {

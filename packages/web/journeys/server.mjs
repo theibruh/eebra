@@ -22,6 +22,7 @@ globalThis.Date = class extends RealDate {
 
 const testFolder = new URL("../../backend/test/", import.meta.url);
 const backend = await import(new URL("harness.ts", testFolder).href);
+const { TERMS_VERSION, NOTICE_VERSION } = await import(new URL("../../core/src/legal-versions.ts", import.meta.url).href);
 backend.showErrorsForDebugging();
 await backend.startServer();
 
@@ -76,17 +77,27 @@ const controls = {
     await ask("PUT", `${weekPath}/shifts/${today}/${staffId}`, { templateId });
     const { key } = await ask("POST", `/stores/${storeId}/kiosks`, { label: "Front counter" });
     const ann = backend.seedStaffLogin(org, { storeId, staffId }, "ann");
+    const manager = backend.seedManager(org, [storeId], "manager");
+    // A second person who can sign in, on no roster yet
+    const second = await ask("POST", `/stores/${storeId}/staff`, { fullName: "Ben Okoro", dateOfBirth: "1992-06-07", employmentType: "casual", classification: { awardCode: "MA000119", levelId: "L2" } });
+    const ben = backend.seedStaffLogin(org, { storeId, staffId: second.staffId }, "ben");
+    // They have all been here before, so no first visit pop-up. "new business" goes through those for real.
+    await ask("POST", "/me/agreement", { version: TERMS_VERSION });
+    for (const { token } of [manager, ann, ben]) {
+      const reply = await backend.call("POST", "/me/notice-seen", { token, body: { version: NOTICE_VERSION } });
+      if (reply.status >= 300) throw new Error(`notice-seen: ${reply.status} ${reply.text}`);
+    }
     return {
       storeId,
       otherStoreId: other.storeId,
       staffId,
       key,
       sub: org.owner.sub,
-      managerSub: backend.seedManager(org, [storeId], "manager").sub,
+      ownerEmail: org.owner.email,
+      managerSub: manager.sub,
       staffSub: ann.sub,
       staffEmail: ann.email,
-      // A second person who can sign in, on no roster yet
-      benSub: backend.seedStaffLogin(org, { storeId, staffId: (await ask("POST", `/stores/${storeId}/staff`, { fullName: "Ben Okoro", dateOfBirth: "1992-06-07", employmentType: "casual", classification: { awardCode: "MA000119", levelId: "L2" } })).staffId }, "ben").sub,
+      benSub: ben.sub,
     };
   },
   // Last week's hours for Ann and Ben, and a business in the pretend Xero that knows them. lose: how many people in, an answer gets lost

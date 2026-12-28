@@ -769,6 +769,7 @@ export function StoresPage() {
       {loadPhase === "ready" && isOwner && !openRow && !(phoneLayout && formIsOpen) && (
         <RemovedStores
           reloadCount={removedReloads}
+          onDeleted={() => setRemovedNotice("")}
           onRestored={(store) => {
             setRemovedNotice("");
             setStoreRows((current) => sortByName([...current.filter((kept) => kept.storeId !== store.storeId), store]));

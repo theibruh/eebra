@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { fetchAuthSession, updatePassword } from "aws-amplify/auth";
 import { saveMySettings, type MySettings } from "../api-client";
 import { AppFrame } from "../components/AppFrame";
+import { AccountCard } from "../components/CloseAccount";
 import { MyPins } from "../components/MyPins";
 import { PasswordField } from "../components/PasswordField";
 import { forgetTips } from "../hooks/use-first-tip";
@@ -77,6 +78,7 @@ export function SettingsPage() {
               </Link>
             </SettingsRow>
           </section>
+          {profile.role === "owner" && <AccountCard profile={profile} />}
         </div>
       )}
     </AppFrame>

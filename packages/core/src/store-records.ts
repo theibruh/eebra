@@ -7,17 +7,20 @@ import { localMomentIn, type StoreTimeZone } from "./kiosk.ts";
 import { isAreaMove, isNoteOnly, publishHistorySummary, sameDetails, type PublishedChange } from "./roster-lifecycle.ts";
 import { addDays, WEEKDAY_NAMES } from "./roster-week.ts";
 import { formatClockTime, measureShift } from "./shift-math.ts";
+import type { RosterCostPerson, RosterCostStore } from "./roster-cost.ts";
+import type { RecordsWageWeek } from "./records-wages.ts";
 import { breakLines, breaksInWords, type PlannedBreak } from "./shift-breaks.ts";
 import type { SettingWords } from "./store-settings-words.ts";
 import { ABSENCE_REASON_LABELS, type ShiftAbsence } from "./shift-absence.ts";
 import { describeWindowTimes, type WeekAvailability } from "./staff-availability.ts";
 import { REQUEST_KIND_LABELS, type RequestKind, type RequestOverride, type RequestStatus } from "./staff-requests.ts";
-import { WEEKDAY_KEYS, type EmploymentType, type PublishedShift, type RosterStatus, type StandingShifts } from "./types.ts";
-import { writeXlsx, type XlsxCell, type XlsxColumn, type XlsxSheet } from "./xlsx.ts";
+import { WEEKDAY_KEYS, type EmploymentType, type FormerStaffRecord, type PublishedShift, type RosterStatus, type StandingShifts } from "./types.ts";
+import { CHECKLIST_WORDS, RECORDS_RULE, SEVEN_YEAR_CHECKLIST } from "./seven-year-records.ts";
+import { writeSmallXlsx, type XlsxCell, type XlsxColumn, type XlsxSheet } from "./xlsx.ts";
 
 // A store's records as one Excel file for its owner: for an accountant, a Fair Work inspector, or before a store is
 // deleted for good. The browser asks the API a few weeks at a time and this puts the answers together, so the API never
-// holds a whole store at once. Pure, so it is unit tested. Nothing here is money: wage costs are on Reports.
+// holds a whole store at once. Pure, so it is unit tested. The only money is Eebra's own estimate (records-wages.ts).
 
 // The most days one answer covers. A week at least, so a roster week is never split.
 export const RECORDS_MAX_DAYS = 31;
@@ -34,11 +37,16 @@ export interface StoreRecordsStart {
   // The rest of the store's settings, in words
   settings: SettingWords[];
   staff: RecordsPerson[];
-  // People no longer on the Staff list whose name the activity history still has
-  formerStaff: { staffId: string; fullName: string }[];
+  // People no longer on the Staff list. Anyone deleted before Eebra kept their details has only a name.
+  formerStaff: { staffId: string; fullName: string; details?: FormerStaffDetails }[];
   shiftTemplates: { templateId: string; name: string; startTime: string; endTime: string; unpaidBreakMinutes: number; breaks?: PlannedBreak[] }[];
   availability: RecordsAvailability[];
+  // What the wage estimates are worked out from: the store and its people as they are now, and what was kept of anyone
+  // deleted since Eebra began keeping it
+  wages?: { store: RosterCostStore; people: RosterCostPerson[]; formerPeople: RosterCostPerson[] };
 }
+
+export type FormerStaffDetails = Pick<FormerStaffRecord, "dateOfBirth" | "positionTitle" | "employmentType" | "startDate" | "level" | "usualShifts" | "payDetails" | "createdAt" | "removedAt" | "removedByEmail">;
 
 export interface RecordsPerson {
   staffId: string;
@@ -164,12 +172,14 @@ export interface RecordsPeriod {
   to: string;
 }
 
-// The spans to ask for, in order. They start 6 days early, for the roster week the first day falls in.
+// The spans to ask for, in order. They start 27 days early, for the roster week the first day falls in and the 3 weeks
+// before it that overtime can depend on, and end a week late for the same reason. Only the period itself is in the file.
 export function recordsSpans(period: RecordsPeriod, days: number = RECORDS_MAX_DAYS): RecordsPeriod[] {
   const spans: RecordsPeriod[] = [];
-  for (let from = addDays(period.from, -6); from <= period.to; from = addDays(from, days)) {
+  const end = addDays(period.to, 7);
+  for (let from = addDays(period.from, -27); from <= end; from = addDays(from, days)) {
     const last = addDays(from, days - 1);
-    spans.push({ from, to: last < period.to ? last : period.to });
+    spans.push({ from, to: last < end ? last : end });
   }
   return spans;
 }
@@ -218,6 +228,7 @@ const note = (header: string, width: number): XlsxColumn => ({ header, kind: "no
 const date = (header: string): XlsxColumn => ({ header, kind: "date", width: 17 });
 const hours = (header: string, width = 12): XlsxColumn => ({ header, kind: "hours", width });
 
+const sentence = (words: string) => words.charAt(0).toUpperCase() + words.slice(1);
 const inHours = (minutes: number) => Math.round((minutes / 60) * 100) / 100;
 
 function clean(words: readonly (string | false | null | undefined)[]): string {
@@ -229,12 +240,12 @@ export interface StoreRecordsSheets {
   counts: { staff: number; shifts: number; clockTimes: number; requests: number; publishes: number };
 }
 
-export function storeRecordsXlsx(start: StoreRecordsStart, days: readonly StoreRecordsDays[], period: RecordsPeriodChoice | null, earlier: readonly RecordsRequest[] = []): { bytes: Uint8Array<ArrayBuffer>; counts: StoreRecordsSheets["counts"] } {
-  const { sheets, counts } = storeRecordsSheets(start, days, period, earlier);
-  return { bytes: writeXlsx(sheets), counts };
+export async function storeRecordsXlsx(start: StoreRecordsStart, days: readonly StoreRecordsDays[], period: RecordsPeriodChoice | null, earlier: readonly RecordsRequest[] = [], wages: readonly RecordsWageWeek[] | null = null): Promise<{ bytes: Uint8Array<ArrayBuffer>; counts: StoreRecordsSheets["counts"] }> {
+  const { sheets, counts } = storeRecordsSheets(start, days, period, earlier, wages);
+  return { bytes: await writeSmallXlsx(sheets), counts };
 }
 
-export function storeRecordsSheets(start: StoreRecordsStart, days: readonly StoreRecordsDays[], period: RecordsPeriodChoice | null, earlier: readonly RecordsRequest[] = []): StoreRecordsSheets {
+export function storeRecordsSheets(start: StoreRecordsStart, days: readonly StoreRecordsDays[], period: RecordsPeriodChoice | null, earlier: readonly RecordsRequest[] = [], wages: readonly RecordsWageWeek[] | null = null): StoreRecordsSheets {
   // A store with no state has no clock times. Only when something was saved is left, shown in Sydney time.
   const zone = start.timeZone ?? "Australia/Sydney";
   const moment = (iso: string, at: StoreTimeZone = zone) => {
@@ -271,17 +282,18 @@ export function storeRecordsSheets(start: StoreRecordsStart, days: readonly Stor
   };
   const staff = [...start.staff].sort((left, right) => left.fullName.localeCompare(right.fullName) || left.createdAt.localeCompare(right.createdAt));
   for (const person of staff) give(person.staffId, person.fullName);
-  for (const one of clock) give(one.record.staffId, one.record.fullName, ", no longer on the Staff list");
-  for (const one of publishes) for (const [staffId, name] of Object.entries(one.names)) give(staffId, name, ", no longer on the Staff list");
-  for (const one of start.formerStaff) give(one.staffId, one.fullName, ", no longer on the Staff list");
+  for (const one of clock) give(one.record.staffId, one.record.fullName, " (former)");
+  for (const one of publishes) for (const [staffId, name] of Object.entries(one.names)) give(staffId, name, " (former)");
+  for (const one of start.formerStaff) give(one.staffId, one.fullName, " (former)");
   let unnamed = 0;
   const nameOf = (staffId: string): string => {
-    if (!names.has(staffId)) names.set(staffId, `Someone deleted from the Staff list (${(unnamed += 1)})`);
+    if (!names.has(staffId)) names.set(staffId, `Deleted person (${(unnamed += 1)})`);
     return names.get(staffId)!;
   };
 
   const templates = new Map(start.shiftTemplates.map((one) => [one.templateId, one]));
-  const timesOf = (shift: Pick<PublishedShift, "startTime" | "endTime">) => `${formatClockTime(shift.startTime)} to ${formatClockTime(shift.endTime)}`;
+  const finishOf = (shift: Pick<PublishedShift, "startTime" | "endTime">) => `${formatClockTime(shift.endTime)}${measureShift(shift.startTime, shift.endTime, 0).crossesMidnight ? " (next day)" : ""}`;
+  const timesOf = (shift: Pick<PublishedShift, "startTime" | "endTime">) => `${formatClockTime(shift.startTime)} to ${finishOf(shift)}`;
   const shiftWords = (shift: PublishedShift | undefined) => (shift ? `${shift.templateName}, ${timesOf(shift)}, ${shift.breaks ? breaksInWords(shift) : `${shift.unpaidBreakMinutes} min unpaid break`}` : null);
   const paidHours = (shift: Pick<PublishedShift, "startTime" | "endTime" | "unpaidBreakMinutes">) => inHours(measureShift(shift.startTime, shift.endTime, shift.unpaidBreakMinutes).paidMinutes);
 
@@ -313,20 +325,35 @@ export function storeRecordsSheets(start: StoreRecordsStart, days: readonly Stor
     ];
   });
 
+  const formerRows = start.formerStaff
+    .flatMap(({ staffId, details }) => (details ? [{ name: nameOf(staffId), details }] : []))
+    .sort((left, right) => left.name.localeCompare(right.name))
+    .map(({ name, details }): XlsxCell[] => [
+      name,
+      details.dateOfBirth,
+      details.employmentType ? EMPLOYMENT_WORDS[details.employmentType] : null,
+      details.level,
+      details.positionTitle,
+      details.startDate,
+      details.usualShifts ?? null,
+      details.payDetails || null,
+      localMomentIn(zone, Date.parse(details.createdAt)).date,
+      localMomentIn(zone, Date.parse(details.removedAt)).date,
+      details.removedByEmail,
+    ]);
+
   const rosterRows = weeks.flatMap((week) => {
     const draftByCell = new Map(week.draft.map((shift) => [`${shift.date}|${shift.staffId}`, shift]));
     const published = week.status !== "draft" ? week.published : null;
     const row = (shift: PublishedShift, now: RecordsDraftShift | undefined, status: string, change: string | false): XlsxCell[] => [
-      week.weekStart,
       shift.date,
       nameOf(shift.staffId),
       shift.templateName,
       formatClockTime(shift.startTime),
-      formatClockTime(shift.endTime),
+      finishOf(shift),
+      paidHours(shift),
       shift.unpaidBreakMinutes,
       breakLines(shift).join("; ") || null,
-      paidHours(shift),
-      status,
       now?.absence ? ABSENCE_REASON_LABELS[now.absence.reason] : null,
       clean([
         change,
@@ -340,6 +367,8 @@ export function storeRecordsSheets(start: StoreRecordsStart, days: readonly Stor
         now?.noSchoolToday && "No school that day",
         now?.dayOffMoved && "Agreed to move their day off",
       ]) || null,
+      status,
+      week.weekStart,
     ];
     const byDay = (left: PublishedShift, right: PublishedShift) => left.date.localeCompare(right.date) || left.startTime.localeCompare(right.startTime) || nameOf(left.staffId).localeCompare(nameOf(right.staffId));
     const status = week.status === "locked" ? "Published, week locked" : "Published";
@@ -365,16 +394,16 @@ export function storeRecordsSheets(start: StoreRecordsStart, days: readonly Stor
     return [
       record.date,
       nameOf(record.staffId),
-      record.rostered ? record.rostered.templateName : "No shift rostered",
-      record.rostered ? timesOf(record.rostered) : null,
       time(record.inAt),
       time(record.outAt),
-      record.breaks.map((piece) => `${breakWords(piece.kind)} ${time(piece.startAt)}${piece.endAt ? ` to ${time(piece.endAt)}` : ", not ended"}`).join(", ") || null,
-      countedWords(pay),
+      record.breaks.map((piece) => `${sentence(breakWords(piece.kind))} ${time(piece.startAt)}${piece.endAt ? ` to ${time(piece.endAt)}` : ", not ended"}`).join(", ") || null,
+      pay.status === "paid" ? inHours(pay.paidMinutes) : null,
       time(pay.paidStartAt),
       time(pay.paidEndAt),
       pay.status === "paid" ? pay.unpaidBreakMinutes : null,
-      pay.status === "paid" ? inHours(pay.paidMinutes) : null,
+      countedWords(pay),
+      record.rostered ? record.rostered.templateName : "No shift rostered",
+      record.rostered ? timesOf(record.rostered) : null,
       one.addedBy ? "Added by a manager" : one.corrections.length > 0 ? "Corrected by a manager" : "Clocked on the kiosk",
     ];
   });
@@ -462,101 +491,271 @@ export function storeRecordsSheets(start: StoreRecordsStart, days: readonly Stor
     .sort((left, right) => nameOf(left.staffId).localeCompare(nameOf(right.staffId)) || left.effectiveFrom.localeCompare(right.effectiveFrom))
     .map((one): XlsxCell[] => [nameOf(one.staffId), one.effectiveFrom, ...WEEKDAY_KEYS.map((key) => describeWindowTimes(one.days[key])), ...answerCells(one)]);
 
-  const about: XlsxCell[][] = [
+  // Eebra's own estimates, a week at a time. Nothing here is what anyone was really paid.
+  const money = (cents: number) => Math.round(cents) / 100;
+  const twoPlaces = (value: number) => Math.round(value * 100) / 100;
+  const byName = <Row extends { staffId: string }>(rows: readonly Row[]) => [...rows].sort((left, right) => nameOf(left.staffId).localeCompare(nameOf(right.staffId)));
+  const wageRows = (wages ?? []).flatMap((week) =>
+    byName(week.people).map((one): XlsxCell[] => [
+      week.weekStart,
+      nameOf(one.staffId),
+      twoPlaces(one.rostered.hours),
+      one.costed ? money(one.rostered.cents) : null,
+      one.clocked ? twoPlaces(one.clocked.hours) : null,
+      one.clocked && one.costed ? money(one.clocked.cents) : null,
+      one.clocked && one.costed ? money(one.clocked.superCents) : null,
+      clean([!one.costed && `Not estimated: ${one.reason ?? "something is missing"}`, week.unfinished && "Week not finished, so clocked hours aren't added up yet", week.notes[one.staffId]]) || null,
+    ]),
+  );
+  const sum = (column: number) => twoPlaces(wageRows.reduce((total, row) => total + (typeof row[column] === "number" ? row[column] : 0), 0));
+  const payRows = (wages ?? []).flatMap((week) =>
+    byName(week.rows)
+      .sort((left, right) => left.date.localeCompare(right.date))
+      .map((one): XlsxCell[] => {
+        const cents = one.estimateCents ?? one.amountCents;
+        return [one.date, nameOf(one.staffId), one.payType, one.hours === null ? null : twoPlaces(one.hours), one.percent, one.baseHourlyCents === null ? null : money(one.baseHourlyCents), cents === null ? null : money(cents), one.note || null];
+      }),
+  );
+  const noWages = start.timeZone && start.store.award ? "No weeks to estimate in this period" : "Set this store's award and state on the Stores page to see estimates";
+
+  const settingRows: XlsxCell[][] = [
     ["Store", start.store.name],
     ["Address", start.store.address],
     ["Award", start.store.award ?? "Not set"],
     ["State", start.store.state ?? "Not set"],
     ...start.settings.map((one): XlsxCell[] => [one.label, one.value]),
     ["Added to Eebra", moment(start.store.createdAt)],
-    ["Downloaded", moment(start.serverTime)],
-    ["Period", period ? `${dayWords(period.from)} ${period.from.slice(0, 4)} to ${dayWords(period.to)} ${period.to.slice(0, 4)}` : "No rosters, clock times or requests yet"],
-    ["What the period covers", "Roster, Clock times, Clock time changes, Time off requests (any that touch it) and Publish history. The settings above, Staff, Shifts and Availability are as they are now, whatever the period."],
-    ["Times", start.timeZone ? "In the store's own time" : "This store has no state set, so when things were saved is in Sydney time"],
-    ["Keep it safe", "This file holds birthdays, contact details and sick calls. Share it only with people who need it."],
-    ["Not in this file", "Wage costs, which are on the Reports page. Kiosk PINs, which nobody can read back. Who changed settings, which is on the Activity page. People deleted from the Staff list aren't on the Staff sheet, but their shifts and clock times are here."],
   ];
 
+  const periodWords = period ? `${dayWords(period.from)} ${period.from.slice(0, 4)} to ${dayWords(period.to)} ${period.to.slice(0, 4)}` : "No rosters, clock times or requests yet";
+  const now = "As it is now, whatever the period";
+  const HOME = "Start here";
+  const PEOPLE = "FF0D6B6B";
+  const TIME = "FFE08A1E";
+  const MONEY = "FF2D7A4A";
+  const OTHER = "FF8A8574";
+  const many = (count: number, one: string, more: string) => `${count.toLocaleString("en-AU")} ${count === 1 ? one : more}`;
+  const parts: { sheet: XlsxSheet; what: string; count: string }[] = [
+    {
+      what: "What the law says to keep for 7 years, what is here, and what to get from your payroll provider",
+      count: "",
+      sheet: {
+        name: "7 year checklist",
+        tab: PEOPLE,
+        subtitle: CHECKLIST_WORDS,
+        columns: [text("Record", 30), text("Regulation", 12), text("In this file", 15), note("Where to look", 48), note("Not in this file", 56), note("Who has it", 28)],
+        rows: SEVEN_YEAR_CHECKLIST,
+      },
+    },
+    {
+      what: "Everyone on the Staff list: birthday, contact details, level, pay details and usual shifts",
+      count: many(staffRows.length, "person", "people"),
+      sheet: {
+        name: "Staff",
+        tab: PEOPLE,
+        subtitle: now,
+        emptyWords: "Nobody is on the Staff list",
+        freeze: 1,
+        columns: [
+          text("Name", 28),
+          date("Date of birth"),
+          text("Type", 12),
+          note("Level", 40),
+          text("Position", 20),
+          ...(usesAreas ? [text("Areas", 20)] : []),
+          ...(usesCertificates ? [text("Certificates", 30)] : []),
+          date("Started"),
+          text("Contact email", 30),
+          text("Phone", 16),
+          note("Standing shifts", 34),
+          hours("Standing hours a week", 14),
+          hours("Most hours a week", 14),
+          note("Pay details", 44),
+          text("Can sign in", 12),
+          date("Added to Eebra"),
+        ],
+        rows: staffRows,
+      },
+    },
+    {
+      what: "People deleted from the Staff list, with the details that were kept",
+      count: many(formerRows.length, "person", "people"),
+      sheet: {
+        name: "Former staff",
+        tab: PEOPLE,
+        subtitle: "People deleted from the Staff list. Phone and email aren't kept",
+        emptyWords: "Nobody has been deleted from the Staff list",
+        freeze: 1,
+        columns: [text("Name", 28), date("Date of birth"), text("Type", 12), note("Level", 40), text("Position", 20), date("Started"), note("Usual shifts", 40), note("Pay details", 44), date("Added to Eebra"), date("Deleted"), text("Deleted by", 30)],
+        rows: formerRows,
+      },
+    },
+    {
+      what: "What each person clocked, and the hours that count",
+      count: many(clockRows.length, "clock time", "clock times"),
+      sheet: {
+        name: "Clock times",
+        tab: TIME,
+        subtitle: periodWords,
+        emptyWords: "No clock times in this period",
+        freeze: 2,
+        columns: [
+          date("Date"),
+          text("Name", 28),
+          text("Clock in", 14),
+          text("Clock out", 14),
+          note("Breaks", 40),
+          hours("Counted hours"),
+          text("Counted from", 14),
+          text("Counted to", 14),
+          { header: "Unpaid break, minutes", kind: "text", width: 14 },
+          note("Status", 44),
+          text("Rostered shift", 20),
+          text("Rostered times", 30),
+          text("Where the times came from", 26),
+        ],
+        rows: clockRows,
+      },
+    },
+    {
+      what: "Every correction and answer, with who, when and why",
+      count: many(changeRows.length, "line", "lines"),
+      sheet: {
+        name: "Clock time changes",
+        tab: TIME,
+        subtitle: periodWords,
+        emptyWords: "No clock times were changed in this period",
+        freeze: 2,
+        columns: [date("Date"), text("Name", 28), text("When", 27), text("Who", 30), note("What happened", 70), note("Reason", 40)],
+        rows: changeRows,
+      },
+    },
+    {
+      what: "Each person's hours and estimated wages, week by week",
+      count: many(wageRows.length, "line", "lines"),
+      sheet: {
+        name: "Estimated wages",
+        tab: MONEY,
+        subtitle: "Eebra's estimate, not what was paid. Uses each person's level and details as they are now, and the award's rates for that week",
+        emptyWords: noWages,
+        freeze: 2,
+        columns: [date("Week starting"), text("Name", 28), hours("Rostered hours", 14), { header: "Estimate, as rostered", kind: "money", width: 16 }, hours("Clocked hours", 14), { header: "Estimate, as clocked", kind: "money", width: 16 }, { header: "Estimated super, as clocked", kind: "money", width: 18 }, note("Note", 50)],
+        rows: wageRows.length > 0 ? [...wageRows, [null, "Total of the lines above", sum(2), sum(3), sum(4), sum(5), sum(6), null]] : [],
+        boldLastRow: wageRows.length > 0,
+      },
+    },
+    {
+      what: "The clocked estimate split by day and pay type, such as Saturday or overtime",
+      count: many(payRows.length, "line", "lines"),
+      sheet: {
+        name: "Estimated pay by day",
+        tab: MONEY,
+        subtitle: "Eebra's estimate, not what was paid. Finished weeks with clock times only. A line starting with Check has no amount, so it can add up to less than Estimated wages",
+        emptyWords: start.timeZone && start.store.award ? "No finished weeks with clock times in this period" : noWages,
+        freeze: 2,
+        columns: [date("Date"), text("Name", 28), note("Pay type", 34), hours("Hours", 10), { header: "Percent of base rate", kind: "percent", width: 13 }, { header: "Base rate an hour", kind: "money", width: 13 }, { header: "Estimate", kind: "money", width: 13 }, note("Note", 60)],
+        rows: payRows,
+      },
+    },
+    {
+      what: "Every rostered shift, with sick days, cover and notes",
+      count: many(rosterRows.length, "shift", "shifts"),
+      sheet: {
+        name: "Roster",
+        tab: TIME,
+        subtitle: periodWords,
+        emptyWords: "Nothing was rostered in this period",
+        freeze: 2,
+        columns: [
+          date("Date"),
+          text("Name", 28),
+          text("Shift", 20),
+          text("Starts", 12),
+          text("Finishes", 19),
+          hours("Rostered hours"),
+          { header: "Unpaid break, minutes", kind: "text", width: 14 },
+          note("Planned breaks", 40),
+          text("Away", 20),
+          note("Notes", 56),
+          text("Roster", 28),
+          date("Week starting"),
+        ],
+        rows: rosterRows,
+      },
+    },
+    {
+      what: "Leave and other days people asked for, and how each was answered",
+      count: many(requests.length, "request", "requests"),
+      sheet: {
+        name: "Time off requests",
+        tab: PEOPLE,
+        subtitle: period ? `Any that touch ${periodWords}` : periodWords,
+        emptyWords: "Nobody asked for time off in this period",
+        freeze: 1,
+        columns: [text("Name", 28), text("Kind", 20), date("First day"), date("Last day"), ...answerColumns],
+        rows: requests.map((one) => [nameOf(one.staffId), REQUEST_KIND_LABELS[one.kind], one.startDate, one.endDate, ...answerCells(one)]),
+      },
+    },
+    {
+      what: "The hours people said they can work",
+      count: many(availabilityRows.length, "entry", "entries"),
+      sheet: { name: "Availability", tab: PEOPLE, subtitle: now, emptyWords: "Nobody has set their availability", freeze: 1, columns: [text("Name", 28), date("From"), ...WEEKDAY_NAMES.map((day) => text(day, 18)), ...answerColumns], rows: availabilityRows },
+    },
+    {
+      what: "Each time a roster went out, what changed and who agreed",
+      count: many(publishRows.length, "line", "lines"),
+      sheet: {
+        name: "Publish history",
+        tab: OTHER,
+        subtitle: periodWords,
+        emptyWords: "No roster was published in this period",
+        columns: [date("Week starting"), text("Published on", 27), text("Published by", 30), text("What", 34), text("Name", 28), date("Shift date"), note("Before", 40), note("After", 40), text("Agreed by", 44)],
+        rows: publishRows,
+      },
+    },
+    {
+      what: "The shifts you pick from on the roster",
+      count: many(start.shiftTemplates.length, "shift", "shifts"),
+      sheet: {
+        name: "Shifts",
+        tab: OTHER,
+        subtitle: now,
+        emptyWords: "This store has no shifts yet",
+        columns: [text("Shift", 24), text("Starts", 12), text("Finishes", 19), { header: "Unpaid break, minutes", kind: "text", width: 14 }, note("Planned breaks", 50), hours("Paid hours")],
+        rows: [...start.shiftTemplates]
+          .sort((left, right) => left.startTime.localeCompare(right.startTime) || left.name.localeCompare(right.name))
+          .map((one) => [one.name, formatClockTime(one.startTime), finishOf(one), one.unpaidBreakMinutes, breakLines(one).join("; ") || null, paidHours(one)]),
+      },
+    },
+    { what: "Award, opening hours, notice rules and clock in settings", count: "", sheet: { name: "Store settings", tab: OTHER, subtitle: now, columns: [text("Setting", 34), note("Now", 90)], rows: settingRows } },
+  ];
+
+  const front: { cells: XlsxCell[]; heading?: true; link?: string }[] = [
+    { cells: ["What's in this file"], heading: true },
+    ...parts.map(({ sheet, what, count }) => ({ cells: [sheet.name, what, count], link: sheet.name })),
+    { cells: ["Keep for 7 years"], heading: true },
+    { cells: ["The rule", `"${RECORDS_RULE.quote}". ${RECORDS_RULE.act}`] },
+    { cells: ["What to keep", `${RECORDS_RULE.regulations}. The 7 year checklist goes through each one`] },
+    { cells: ["Your payroll provider", "Has what Eebra doesn't: what you really paid, leave balances and super. Download those from there too"] },
+    { cells: ["Good to know"], heading: true },
+    { cells: ["Wages are estimates", "Worked out by Eebra from the award. Not what anyone was paid, and not a payslip. Keep your payroll provider's records too"] },
+    { cells: ["Times", start.timeZone ? "In the store's own time" : "This store has no state set, so when things were saved is in Sydney time"] },
+    { cells: ["Not in this file", "Clock in PINs, which nobody can read back, and who changed settings, which is on the Activity page"] },
+    { cells: ["Keep it safe", "This file has birthdays, contact details and sick days. Share it only with people who need it"] },
+  ];
+  const rowsWhere = (test: (one: (typeof front)[number]) => boolean) => front.flatMap((one, index) => (test(one) ? [index] : []));
   const sheets: XlsxSheet[] = [
-    { name: "About", columns: [text("", 24), note("", 90)], rows: about },
     {
-      name: "Staff",
-      columns: [
-        text("Name", 26),
-        date("Date of birth"),
-        text("Type", 12),
-        text("Level", 32),
-        text("Position", 20),
-        ...(usesAreas ? [text("Areas", 20)] : []),
-        ...(usesCertificates ? [text("Certificates", 30)] : []),
-        date("Started"),
-        text("Contact email", 30),
-        text("Phone", 16),
-        note("Standing shifts", 34),
-        hours("Standing hours a week", 14),
-        hours("Most hours a week", 14),
-        note("Pay details", 44),
-        text("Can sign in", 12),
-        date("Added to Eebra"),
-      ],
-      rows: staffRows,
+      name: HOME,
+      tab: PEOPLE,
+      title: `${start.store.name} records`,
+      subtitle: `${periodWords}. Downloaded ${moment(start.serverTime)}. Press a name below to go to it, or use the tabs along the bottom`,
+      columns: [text("", 26), note("", 92), text("", 20)],
+      headings: rowsWhere((one) => one.heading === true),
+      links: front.flatMap((one, row) => (one.link ? [{ row, sheet: one.link }] : [])),
+      rows: front.map((one) => one.cells),
     },
-    {
-      name: "Shifts",
-      columns: [text("Shift", 24), text("Starts", 12), text("Finishes", 12), { header: "Unpaid break, minutes", kind: "text", width: 14 }, text("Planned breaks", 40), hours("Paid hours")],
-      rows: [...start.shiftTemplates]
-        .sort((left, right) => left.startTime.localeCompare(right.startTime) || left.name.localeCompare(right.name))
-        .map((one) => [one.name, formatClockTime(one.startTime), formatClockTime(one.endTime), one.unpaidBreakMinutes, breakLines(one).join("; ") || null, paidHours(one)]),
-    },
-    {
-      name: "Roster",
-      columns: [
-        date("Week starting"),
-        date("Date"),
-        text("Name", 26),
-        text("Shift", 20),
-        text("Starts", 12),
-        text("Finishes", 12),
-        { header: "Unpaid break, minutes", kind: "text", width: 14 },
-        text("Planned breaks", 40),
-        hours("Rostered hours"),
-        text("Roster", 28),
-        text("Away", 20),
-        note("Notes", 56),
-      ],
-      rows: rosterRows,
-    },
-    {
-      name: "Clock times",
-      columns: [
-        date("Date"),
-        text("Name", 26),
-        text("Rostered shift", 20),
-        text("Rostered times", 22),
-        text("Clock in", 14),
-        text("Clock out", 14),
-        note("Breaks", 40),
-        note("Status", 44),
-        text("Counted from", 14),
-        text("Counted to", 14),
-        { header: "Unpaid break, minutes", kind: "text", width: 14 },
-        hours("Counted hours"),
-        text("Where the times came from", 26),
-      ],
-      rows: clockRows,
-    },
-    { name: "Clock time changes", columns: [date("Date"), text("Name", 26), text("When", 27), text("Who", 30), note("What happened", 70), note("Reason", 40)], rows: changeRows },
-    {
-      name: "Time off requests",
-      columns: [text("Name", 26), text("Kind", 20), date("First day"), date("Last day"), ...answerColumns],
-      rows: requests.map((one) => [nameOf(one.staffId), REQUEST_KIND_LABELS[one.kind], one.startDate, one.endDate, ...answerCells(one)]),
-    },
-    { name: "Availability", columns: [text("Name", 26), date("From"), ...WEEKDAY_NAMES.map((day) => text(day, 18)), ...answerColumns], rows: availabilityRows },
-    {
-      name: "Publish history",
-      columns: [date("Week starting"), text("Published on", 27), text("Published by", 30), text("What", 34), text("Name", 26), date("Shift date"), note("Before", 40), note("After", 40), text("Agreed by", 44)],
-      rows: publishRows,
-    },
+    ...parts.map(({ sheet }) => ({ ...sheet, title: sheet.name, backTo: HOME })),
   ];
   return {
     sheets,

@@ -344,7 +344,7 @@ export function AvailabilityPage() {
                         <div className="requestForm requestInlineForm">
                           <label className="fieldLabel" htmlFor={`reason-${change.availabilityId}`}>
                             {active === "approve"
-                              ? `This gave ${daysWord(change.daysGiven)} notice and the store needs ${daysWord(change.daysRequired)}. Why are you approving it? Kept on record.`
+                              ? `This gave ${daysWord(change.daysGiven)} notice and the store needs ${daysWord(change.daysRequired)}. Why are you approving it? Kept on record, and staff will see it.`
                               : "Reason (optional, staff will see it)"}
                           </label>
                           <textarea
