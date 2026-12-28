@@ -45,6 +45,12 @@
   font-size: 16px;
 }
 
+.rosterDayHoliday {
+  margin-top: 8px;
+  font-weight: 600;
+  color: #7a3e00;
+}
+
 /* Phone day timeline, from opening to closing time */
 .rosterTimeline {
   margin-top: 12px;

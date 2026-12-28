@@ -1,4 +1,4 @@
-import { breakWords, type BreakKind } from "@eebra/core/clock-times";
+import { breakWords, shiftMoments, type BreakKind } from "@eebra/core/clock-times";
 import { useEffect, useState } from "react";
 import { clockTimesWords, timeWords } from "@eebra/core/clock-inbox";
 import { addDays } from "@eebra/core/roster-week";
@@ -44,11 +44,24 @@ function paidWords(time: MyClockedTime): string {
   return `${formatDuration(pay.paidMinutes)}${from}${to}${waiting}`;
 }
 
+type MyShift = MyTimesWeek["shifts"][number];
+
+// By the store's own clock. A store with no state has none, so then a whole day at a time.
+function hasBegun(zone: MyTimesPlace["timeZone"], shift: MyShift, today: string): boolean {
+  return zone ? shiftMoments(zone, shift).startAt <= Date.now() : shift.date < today;
+}
+
+function noClockWords(zone: MyTimesPlace["timeZone"], shift: MyShift | undefined, today: string): string {
+  if (shift?.away) return "Away";
+  if (!shift) return "No clock in";
+  return hasBegun(zone, shift, today) ? "No clock in" : "Not yet";
+}
+
 function WeekHours({ place, week, title, today }: { place: MyTimesPlace; week: MyTimesWeek; title: string; today: string }) {
   const zone = place.timeZone;
   const dates = new Set<string>([...week.times.map((time) => time.date), ...week.shifts.filter((shift) => shift.date <= today).map((shift) => shift.date)]);
   const sorted = [...dates].sort();
-  const rosteredMinutes = week.shifts.filter((shift) => shift.date <= today).reduce((sum, shift) => sum + shift.paidMinutes, 0);
+  const rosteredMinutes = week.shifts.filter((shift) => !shift.away && hasBegun(zone, shift, today)).reduce((sum, shift) => sum + shift.paidMinutes, 0);
   const paidMinutes = week.times.reduce((sum, time) => sum + (time.pay.status === "paid" ? time.pay.paidMinutes : 0), 0);
   return (
     <div className="myHoursWeek">
@@ -75,7 +88,7 @@ function WeekHours({ place, week, title, today }: { place: MyTimesPlace; week: M
                   {times.length === 0 && (
                     <div className="myHoursRow">
                       <span className="myHoursLabel">Clocked</span>
-                      <span>No clock in</span>
+                      <span>{noClockWords(zone, shift, today)}</span>
                     </div>
                   )}
                   {!zone && times.length > 0 && (
@@ -151,7 +164,7 @@ export function MyClockedHours() {
       )}
       {state.phase === "ready" && (
         <>
-          <p className="myHoursQuiet">The times you clocked on the store's kiosk, against your published shifts. Paid hours follow your manager's checks. If a time looks wrong, tell your manager.</p>
+          <p className="myHoursQuiet">The times you clocked on the store's kiosk, against your published shifts. Paid hours follow your manager's checks, and part minutes are rounded your way, so they can be a minute or two over the times shown. If a time looks wrong, tell your manager.</p>
           {state.places.map((place) => (
             <div key={`${place.storeId}|${place.staffId}`} className="myHoursPlace">
               {manyStores && <h3 className="myHoursStore">{place.storeName}</h3>}

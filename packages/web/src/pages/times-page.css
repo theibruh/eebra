@@ -112,3 +112,5 @@ a.timesLineMain .timesLineEnd { color: var(--teal); font-weight: 500; }
   .timesLineMain > .timesLineEndWords { grid-column: 1 / -1; grid-row: auto; justify-self: start; }
   .timesLineMain > .timesFlags { grid-column: 1 / -1; }
 }
+
+.timesRoundingNote { margin: var(--gap-sm) 0 0; color: var(--text-secondary); }

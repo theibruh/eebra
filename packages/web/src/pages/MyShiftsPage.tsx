@@ -82,6 +82,11 @@ function hasStarted(shift: MyShiftView, today: string): boolean {
   return shift.date < today || (shift.date === today && shift.startTime <= clock);
 }
 
+function awayWords(shift: MyShiftView, today: string): string {
+  if (shift.dayOff) return shift.date < today ? "You had this day off" : "You have this day off, so you're not expected in";
+  return shift.date < today ? "You were marked as not working" : "You're marked as not working this shift. If that's wrong, tell your manager";
+}
+
 function ShiftCard({ shift, today, storeId, offering }: { shift: MyShiftView; today: string; storeId: string; offering: Offering | null }) {
   const tone = shift.period === "AM" ? "myShiftAm" : "myShiftPm";
   return (
@@ -97,7 +102,7 @@ function ShiftCard({ shift, today, storeId, offering }: { shift: MyShiftView; to
       {offering && !shift.away && !hasStarted(shift, today) && (
         <OfferOwnShift storeId={storeId} date={shift.date} offer={offering.offers.mine.find((mine) => mine.storeId === storeId && mine.date === shift.date)} onChanged={offering.onChanged} />
       )}
-      {shift.away && <p className="myShiftAwayWords">{shift.date < today ? "You were marked as not working" : "You're marked as not working this shift. If that's wrong, tell your manager"}</p>}
+      {shift.away && <p className="myShiftAwayWords">{awayWords(shift, today)}</p>}
     </li>
   );
 }
@@ -195,6 +200,7 @@ function ChangeItem({
   storeName,
   saving,
   busy,
+  justAgreed,
   onAgree,
 }: {
   change: MyRosterChange;
@@ -204,6 +210,8 @@ function ChangeItem({
   saving: boolean;
   // Any change is being saved, so no second tap goes out meanwhile
   busy: boolean;
+  // Agreed on this visit: keeps the room the button took
+  justAgreed: boolean;
   onAgree: () => void;
 }) {
   const words = shiftChangeWords(change);
@@ -217,11 +225,12 @@ function ChangeItem({
       <p className="myChangeWas">
         {words.was ? `${words.was} · ` : ""}changed {stampLabel(change.publishAt)}
       </p>
-      {change.agreedAt !== null && <p className="myChangeAgreed">You agreed on {stampLabel(change.agreedAt)}</p>}
+      {change.agreedAt !== null && <p className={`myChangeAgreed${justAgreed ? " myChangeAgreedNow" : ""}`} role={justAgreed ? "status" : undefined}>You agreed on {stampLabel(change.agreedAt)}</p>}
       {change.agreedAt === null && change.cannotAgree === "replaced" && (
         <p className="myChangeQuiet">Changed again later, see the newer change</p>
       )}
       {change.agreedAt === null && change.cannotAgree === "dayPassed" && <p className="myChangeQuiet">This day has passed</p>}
+      {change.agreedAt === null && change.cannotAgree === "ownLeave" && <p className="myChangeQuiet">You have this day off, so there's nothing to agree to</p>}
       {isWaiting(change) && (
         <>
           <button type="button" className="primaryButton myAgreeButton" disabled={busy} onClick={onAgree}>
@@ -250,6 +259,8 @@ export function MyShiftsPage() {
   // The change being saved, so a second tap can't send it twice
   const [agreeing, setAgreeing] = useState<string | null>(null);
   const [agreeProblem, setAgreeProblem] = useState("");
+  // Agreed to on this visit. They keep their place in the list, so the next one never slides under a second tap.
+  const [agreedNow, setAgreedNow] = useState<ReadonlySet<string>>(new Set());
 
   useEffect(() => {
     let abandoned = false;
@@ -296,6 +307,7 @@ export function MyShiftsPage() {
     setAgreeProblem("");
     try {
       const saved = await agreeToChange(change, localToday());
+      setAgreedNow((current) => new Set(current).add(key));
       setRoster((current) =>
         current === null
           ? null
@@ -324,7 +336,8 @@ export function MyShiftsPage() {
   const today = roster?.today ?? localToday();
   const changes = roster?.changes ?? [];
   const waiting = changes.filter(isWaiting);
-  const earlier = changes.filter((change) => !isWaiting(change));
+  const listed = changes.filter((change) => isWaiting(change) || agreedNow.has(changeKey(change)));
+  const earlier = changes.filter((change) => !listed.includes(change));
   const storeNames = new Map(places.map((place) => [place.storeId, place.storeName]));
   const manyStores = places.length > 1;
   const tip = usePageTip(loadPhase === "ready" ? profile : null, [
@@ -395,15 +408,16 @@ export function MyShiftsPage() {
             <section className="readCard myChanges">
               <h2 className="cardTitle">Changes to your shifts</h2>
               {waiting.length === 0 && <p className="myChangeQuiet">Nothing waiting for you to agree to.</p>}
-              {waiting.length > 0 && (
+              {listed.length > 0 && (
                 <ul className="myChangeList">
-                  {waiting.map((change) => (
+                  {listed.map((change) => (
                     <ChangeItem
                       key={changeKey(change)}
                       change={change}
                       storeName={manyStores ? (storeNames.get(change.storeId) ?? null) : null}
                       saving={agreeing === changeKey(change)}
                       busy={agreeing !== null}
+                      justAgreed={agreedNow.has(changeKey(change))}
                       onAgree={() => void agree(change)}
                     />
                   ))}
@@ -433,6 +447,7 @@ export function MyShiftsPage() {
                           storeName={manyStores ? (storeNames.get(change.storeId) ?? null) : null}
                           saving={false}
                           busy={false}
+                          justAgreed={false}
                           onAgree={() => undefined}
                         />
                       ))}

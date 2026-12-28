@@ -16,7 +16,7 @@ import {
   type PayDecision,
 } from "@eebra/core/clock-pay";
 import { localMomentIn } from "@eebra/core/kiosk";
-import { costRosterWeek } from "@eebra/core/roster-cost";
+import { addedOnOf, costRosterWeek, peopleInWeek } from "@eebra/core/roster-cost";
 import { addDays, isCalendarDate, isWithinWeek, weekDates, weekStartFor } from "@eebra/core/roster-week";
 import { ABSENCE_REASON_LABELS, isWorkedShift } from "@eebra/core/shift-absence";
 import { rosterUsedWords, type RosteredShift } from "@eebra/core/rostered-side";
@@ -154,7 +154,8 @@ export function TimesPage() {
     if (!ready || !chosenStore || !zone || !load.times) return null;
     const templatePaidMinutes = new Map(load.templates.map((template) => [template.templateId, template.paidMinutes]));
     const { shifts, notPublished } = load.times;
-    const base = { store: chosenStore, weekStart, people: load.staff, shifts, templatePaidMinutes };
+    const people = peopleInWeek(load.staff, weekStart, [...shifts, ...load.times.records], addedOnOf(load.staff, zone));
+    const base = { store: chosenStore, weekStart, people, shifts, templatePaidMinutes };
     const nowMillis = Date.parse(load.times.serverTime);
     const rostered = costRosterWeek(base);
     const clockedInput = {
@@ -197,9 +198,11 @@ export function TimesPage() {
   const questionCount = toAnswer.reduce((sum, record) => sum + waitingKindsOf(record).length, 0);
   // Only the ones someone here can add times for: not a person since removed, nor one with a clock in that day
   // (marked as not worked, or from before the shift was added)
+  const hasDayOff = (staffId: string, date: string) => (load.times?.approvedLeave ?? []).some((one) => one.staffId === staffId && one.startDate <= date && one.endDate >= date);
   const missingToAdd = missing.filter(
     (gap) =>
       nameOf.has(gap.staffId) &&
+      !hasDayOff(gap.staffId, gap.date) &&
       !ownerDecidesFor(profile, selectedStoreId, gap.staffId) &&
       !records.some((record) => record.staffId === gap.staffId && record.date === gap.date),
   ).length;
@@ -675,6 +678,8 @@ export function TimesPage() {
             const noClockIn = missing.some((gap) => gap.staffId === entry.staffId && gap.date === date);
             const shift = dayShifts.find((candidate) => candidate.staffId === entry.staffId);
             const away = shift !== undefined && !isWorkedShift(shift);
+            // They may have come in anyway, so times can still be added
+            const dayOff = !away && hasDayOff(entry.staffId, date);
             const canAdd = noClockIn && !entry.removed && !ownerDecidesFor(profile, selectedStoreId, entry.staffId);
             const formKey = `${date}|${entry.staffId}`;
             const adding = canAdd && open?.kind === "add" && open.key === formKey;
@@ -690,8 +695,8 @@ export function TimesPage() {
                     {rosteredText}
                   </span>
                   <span className="timesCell">
-                    {!away && <span className="timesCellLabel">Clocked </span>}
-                    {noClockIn ? <span className="timesFlag timesFlag-red">No clock in</span> : away ? "" : "Not yet"}
+                    {!away && !dayOff && <span className="timesCellLabel">Clocked </span>}
+                    {dayOff ? "Approved day off" : noClockIn ? <span className="timesFlag timesFlag-red">No clock in</span> : away ? "" : "Not yet"}
                   </span>
                   {canAdd && !adding && (
                     <button type="button" className="linkButton timesLink timesLineEnd" onClick={() => openForm({ kind: "add", key: formKey })}>
@@ -855,13 +860,13 @@ export function TimesPage() {
               {!storeCostable && <p className="bannerNotice">Set this store's award and state on the Stores page to see wage estimates.</p>}
               {renderToAnswer()}
               {days.map((date) => renderDay(date))}
+              <p className="timesRoundingNote">Paid can be a minute or two over the times shown. Part minutes are rounded in the person's favour.</p>
               <details className="howBlock">
                 <summary>How these are worked out</summary>
                 <ul>
                   {rosterWords !== "" && <li>{rosterWords}</li>}
                   {load.times?.rosterLocked && <li>This week's roster is locked. Clock times can still be corrected, and every change is kept in History.</li>}
                   <li>People are paid from the real clock times unless you chose otherwise. Meal breaks are unpaid and rest breaks are paid.</li>
-                  <li>Part minutes go in the person's favour, so a finish shown as 5:31pm can be paid up to 5:32pm.</li>
                   <li>A clock in with no shift costs nothing until you approve it, and a missing clock out costs nothing until you set the finish.</li>
                   {storeCostable && estimates?.clocked.usesRosterForLaterDays && <li>Today and later days use the roster until people clock in.</li>}
                 </ul>

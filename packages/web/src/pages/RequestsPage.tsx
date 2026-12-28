@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { AppFrame } from "../components/AppFrame";
 import { NoStoresYet } from "../components/NoStoresYet";
 import { OwnerContact } from "../components/OwnerContact";
@@ -15,9 +15,9 @@ import {
   type StaffView,
 } from "../api-client";
 import { REQUEST_KINDS, REQUEST_KIND_LABELS, planNotice, readRequestDraft, type RequestKind } from "@eebra/core/staff-requests";
-import { addDays } from "@eebra/core/roster-week";
+import { addDays, weekStartFor } from "@eebra/core/roster-week";
 import { OWNER_DECIDES_WORDS } from "@eebra/core/manager-access";
-import { localToday } from "../dates";
+import { dayLabel, localToday } from "../dates";
 import { ownerDecidesFor } from "../own-items";
 import "./stores-page.css";
 import "../components/request-parts.css";
@@ -34,6 +34,17 @@ function describeFailure(caught: unknown): string {
 
 function daysWord(days: number): string {
   return days === 1 ? "1 day" : `${days} days`;
+}
+
+// "On the roster Fri 1 Jan and Sat 2 Jan. Approving doesn't take the shifts off, so find cover."
+function rosteredWords(request: RequestView): string {
+  const days = (request.rosteredOn ?? []).map(dayLabel);
+  const shown = days.length > 4 ? [...days.slice(0, 3), `${days.length - 3} more days`] : days;
+  const list = shown.length === 1 ? shown[0]! : `${shown.slice(0, -1).join(", ")} and ${shown[shown.length - 1]!}`;
+  const shifts = days.length === 1 ? "shift" : "shifts";
+  return request.status === "pending"
+    ? `On the roster ${list}. Approving won't take the ${shifts} off, so you'll need to find cover.`
+    : `Still on the roster ${list}. Take the ${shifts} off or find cover.`;
 }
 
 // The owner's and managers' inbox for time off: answer what staff asked, and enter a request for someone
@@ -106,7 +117,7 @@ export function RequestsPage() {
   const shown = requests.filter((request) => (filter === "waiting" ? request.status === "pending" : filter === "approved" ? request.status === "approved" : true));
 
   function replaceRequest(changed: RequestView) {
-    setRequests((current) => current.map((item) => (item.requestId === changed.requestId ? { ...changed, staffName: item.staffName } : item)));
+    setRequests((current) => current.map((item) => (item.requestId === changed.requestId ? { ...changed, staffName: item.staffName, rosteredOn: item.rosteredOn } : item)));
   }
 
   async function runAction(request: RequestView, action: "approve" | "reject" | "cancel", reason: string | null) {
@@ -377,6 +388,12 @@ export function RequestsPage() {
                   return (
                     <li key={request.requestId} className="requestCard">
                       <RequestDetails request={request} heading={request.staffName} />
+                      {open && (request.rosteredOn ?? []).length > 0 && (
+                        <p className="requestHint requestHintWarn">
+                          {rosteredWords(request)}{" "}
+                          <Link to={`/roster?store=${encodeURIComponent(request.storeId)}&week=${weekStartFor(request.rosteredOn![0]!, store.weekStartDay)}`}>Open that roster</Link>
+                        </p>
+                      )}
                       {open && isOwnersCall(request.staffId) && <p className="requestHint">{OWNER_DECIDES_WORDS}</p>}
                       {request.status === "pending" && active === null && !isOwnersCall(request.staffId) && (
                         <div className="requestActions">

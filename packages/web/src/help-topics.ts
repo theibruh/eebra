@@ -245,7 +245,7 @@ export const HELP_GROUPS: HelpGroup[] = [
       {
         id: "approve",
         question: "Where do I approve time off?",
-        answer: ["On the Requests page. The Dashboard also says when one is waiting.", "One sent with less notice than your store asks for needs a reason before you can approve it.", "Approved time off shows on the roster, and Fill and Suggest skip it."],
+        answer: ["On the Requests page. The Dashboard also says when one is waiting.", "One sent with less notice than your store asks for needs a reason before you can approve it.", "Approved time off shows on the roster, and Fill and Suggest skip it.", "If they already have a shift that day, the request says so. Approving doesn't remove the shift, so take it off the roster or find someone else."],
         link: { to: "/requests", label: "Open Requests" },
         also: "leave holiday annual vacation",
       },
@@ -487,9 +487,23 @@ export const HELP_GROUPS: HelpGroup[] = [
       {
         id: "my-hours",
         question: "The hours I worked look wrong",
-        answer: ["My shifts shows the times you clocked, and says when a manager changed them.", "Only a manager can fix them, so tell yours what the times should be."],
+        answer: ["My shifts shows the times you clocked, and says when a manager changed them.", "Paid can be a minute or two over the times shown, because part minutes are rounded your way.", "Only a manager can fix them, so tell yours what the times should be."],
         link: { to: "/my", label: "Open My shifts" },
         also: "pay clock",
+      },
+      {
+        id: "my-calendar",
+        question: "Can my shifts go in my phone's calendar?",
+        answer: ["On My shifts, press Add my shifts to my calendar, then open the file. It has every published shift still to come.", "The calendar doesn't change by itself. If your roster changes, press it again and delete any shift you no longer have. My shifts always has the latest."],
+        link: { to: "/my", label: "Open My shifts" },
+        also: "ical google apple outlook sync",
+      },
+      {
+        id: "my-bell",
+        question: "How do I hear about news?",
+        answer: ["The bell at the top shows a number when something new is about you: leave answered or cancelled, your roster out, a shift changed, a shift offered to you or your clock times changed.", "Tap it to read them. It keeps the last 30 days.", "Your phone doesn't buzz. You see the number when you open Eebra."],
+        link: { to: "/my/notices", label: "Open Notifications" },
+        also: "notification alert approved message",
       },
     ],
   },
@@ -538,24 +552,10 @@ export const HELP_GROUPS: HelpGroup[] = [
     roles: ["staff"],
     topics: [
       {
-        id: "my-calendar",
-        question: "Can my shifts go in my phone's calendar?",
-        answer: ["On My shifts, press Add my shifts to my calendar, then open the file. It has every published shift still to come.", "The calendar doesn't change by itself. If your roster changes, press it again and delete any shift you no longer have. My shifts always has the latest."],
-        link: { to: "/my", label: "Open My shifts" },
-        also: "ical google apple outlook sync",
-      },
-      {
         id: "my-clock-in",
         question: "How do I clock in?",
         answer: ["On the tablet at work, tap your name and type your PIN.", "Tap Start shift, and End shift when you finish. The tablet asks if you're sure, so press Yes.", "Tap Meal break or Rest break when it starts, and End break when you're back.", "If your manager planned your breaks, the tablet shows when they are.", "No internet? The tablet still keeps your time and sends it later. Tap once and press Yes, that's enough."],
         also: "kiosk start finish break confirm sure",
-      },
-      {
-        id: "my-bell",
-        question: "How do I hear about news?",
-        answer: ["The bell at the top shows a number when something new is about you: leave answered or cancelled, your roster out, a shift changed, a shift offered to you or your clock times changed.", "Tap it to read them. It keeps the last 30 days.", "Your phone doesn't buzz. You see the number when you open Eebra."],
-        link: { to: "/my/notices", label: "Open Notifications" },
-        also: "notification alert approved message",
       },
       {
         id: "my-pin",

@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { AppFrame } from "../components/AppFrame";
 import { RequestDetails } from "../components/RequestParts";
 import {
+  ApiRejection,
   cancelMyRequest,
   fetchMyRequests,
   fetchWhoAmI,
@@ -10,9 +11,9 @@ import {
   type RequestView,
   type WhoAmIPayload,
 } from "../api-client";
-import { REQUEST_KINDS, REQUEST_KIND_LABELS, planNotice, planStaffCancel, readRequestDraft, type RequestKind } from "@eebra/core/staff-requests";
+import { REQUEST_KINDS, REQUEST_KIND_LABELS, isActiveStatus, isFarAhead, planNotice, planStaffCancel, readRequestDraft, type RequestKind } from "@eebra/core/staff-requests";
 import { addDays } from "@eebra/core/roster-week";
-import { localToday } from "../dates";
+import { dayLabel, localToday } from "../dates";
 import "./stores-page.css";
 import "../components/request-parts.css";
 
@@ -80,7 +81,9 @@ export function MyRequestsPage() {
   if (place && startDate) {
     const reading = readRequestDraft({ kind, startDate, endDate: endDate || startDate, note: null }, today);
     if (reading.ok) {
-      if (kind === "personalLeave") {
+      if (isFarAhead(startDate, today)) {
+        noticeHint = { text: `${dayLabel(startDate)} is more than a year away. Check the year before you send it.`, warn: true };
+      } else if (kind === "personalLeave") {
         noticeHint = { text: "Sick and carer's leave doesn't need notice. Tell your manager as soon as you can.", warn: false };
       } else {
         const plan = planNotice(reading.draft, today, place.policies);
@@ -122,6 +125,18 @@ export function MyRequestsPage() {
       setSentNote(made.shortNotice ? "Request sent. It was short notice, so a manager has to approve it with a reason." : "Request sent. Your manager will answer it.");
     } catch (caught) {
       setFormProblem(describeFailure(caught));
+      // Often their own request, sent a moment ago on a connection that dropped before the answer. Show the list as it is now.
+      if (caught instanceof ApiRejection && caught.statusCode === 409) {
+        const fresh = await fetchMyRequests().catch(() => null);
+        if (fresh) {
+          setRequests(fresh.requests);
+          const { draft } = reading;
+          const same = fresh.requests.some(
+            (item) => item.storeId === place.storeId && isActiveStatus(item.status) && item.kind === draft.kind && item.startDate === draft.startDate && item.endDate === draft.endDate,
+          );
+          if (same) setFormProblem("This one is already in. It's in your list below.");
+        }
+      }
     } finally {
       setSending(false);
     }

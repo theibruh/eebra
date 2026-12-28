@@ -377,11 +377,6 @@ export function ShiftTemplatesPage() {
               {formIsOpen && (
                 <form className="shiftFormCard" onSubmit={(event) => void handleSubmit(event)} noValidate>
                   <h2 className="cardTitle">{formTarget.kind === "editing" ? "Edit shift" : "Add a shift"}</h2>
-                  {formProblem && (
-                    <p className="bannerProblem" role="alert">
-                      {formProblem}
-                    </p>
-                  )}
                   <div className="shiftFormGrid">
                     <FormField
                       fieldId="shiftName"
@@ -439,6 +434,12 @@ export function ShiftTemplatesPage() {
                       Cancel
                     </button>
                   </div>
+                  {/* Under the buttons, so nothing moves and a second click can't land on something else */}
+                  {formProblem && (
+                    <p className="bannerProblem" role="alert">
+                      {formProblem}
+                    </p>
+                  )}
                   {editingId !== null && phoneLayout && (
                     <div className="shiftFormDelete">
                       <div className="storeRowActions">{renderDelete(editingId)}</div>

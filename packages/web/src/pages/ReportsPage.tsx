@@ -2,6 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { localMomentIn } from "@eebra/core/kiosk";
 import { addDays, weekStartFor } from "@eebra/core/roster-week";
+import { addedOnOf } from "@eebra/core/roster-cost";
 import {
   costCsv,
   costReportWeeks,
@@ -145,6 +146,7 @@ export function ReportsPage() {
       records: report.records,
       decisions: report.decisions,
       nowMillis: Date.parse(report.serverTime),
+      addedOn: addedOnOf(load.staff, report.timeZone),
       weekStarts: report.weekStarts,
     });
     return { weeks, period: summarisePeriod(weeks, range), exported: payrollExport(weeks, range) };
@@ -313,6 +315,8 @@ export function ReportsPage() {
                 </div>
               )}
 
+              {clockedShown && period.clockedUsesRoster && <p className="reportsQuiet">Clocked includes shifts still to come, counted as rostered until people clock in.</p>}
+
               {people.length === 0 ? (
                 <section className="readCard">
                   <h2 className="cardTitle">No hours to show</h2>
@@ -426,11 +430,11 @@ export function ReportsPage() {
                 <ul>
                   <li>This is an estimated wage cost, not payroll. {period.rosterUsed}</li>
                   <li>{clockedShown ? "Clocked is what people really worked, after your answers." : "There are no clock times in this period yet."}</li>
-                  {period.clockedUsesRoster && <li>Days not clocked yet use the roster in the clocked estimate.</li>}
                   {mode === "month" && <li>A week that runs into the next month is costed as a whole week, then cut to this month's days.</li>}
                   {period.clocked && period.clocked.mealBreakCents > 0 && (
                     <li>Clocked cost includes {formatCents(period.clocked.mealBreakCents)} extra for meal breaks that were missed or came late.</li>
                   )}
+                  {clockedShown && <li>Part minutes are rounded in the person's favour, so clocked hours can be a minute or two over the clock times.</li>}
                   <li>Hours are hours worked. Pay for minimum shift top ups is in the cost and in the worked hours file.</li>
                 </ul>
               </details>

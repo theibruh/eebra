@@ -39,6 +39,8 @@ interface RosterStatusBarProps {
   // Every shift in the week as the page holds it, the same set the server publishes
   shifts: RosterShiftView[];
   staffNames: Map<string, string>;
+  // Shifts still to come on a day their person has approved time off
+  onLeave: { staffId: string; date: string }[];
   // The award's notice rule for a person, from the store's award and their employment type
   noticeRuleFor: (staffId: string) => ChangeNoticeRule | null;
   // "full time", "part time" or "casual", or null when not set, so the notice box can say why someone is listed
@@ -279,6 +281,7 @@ export function RosterStatusBar({
   lifecycle,
   shifts,
   staffNames,
+  onLeave,
   noticeRuleFor,
   typeLabelFor,
   canUnlock,
@@ -491,6 +494,21 @@ export function RosterStatusBar({
               <p>Publish {plural(check.changes.length, "change", "changes")}? Staff will see the new version.</p>
               <ChangeList changes={check.changes} staffNames={staffNames} />
             </>
+          )}
+
+          {onLeave.length > 0 && (
+            <div className="rosterStatusNotice" role="status">
+              <p className="rosterStatusNoticeTitle">
+                {onLeave.length === 1 ? "1 shift is" : `${onLeave.length} shifts are`} on a day off you already approved. Take {onLeave.length === 1 ? "it" : "them"} off or find someone else first.
+              </p>
+              <ul className="rosterStatusLeaveList">
+                {onLeave.map((shift) => (
+                  <li key={`${shift.date}|${shift.staffId}`}>
+                    {staffNames.get(shift.staffId)}, {formatShortDay(shift.date)}
+                  </li>
+                ))}
+              </ul>
+            </div>
           )}
 
           {check.needsNotice.length > 0 && (

@@ -86,7 +86,7 @@ export function ShiftTickBox({ member, ownerDecides, shift, offers, idPrefix, co
       {ownerDecides && <p className="rosterAbsenceHint">{OWNER_DECIDES_WORDS}</p>}
       {cost && (
         <p className="rosterTickResult">
-          Shift cost {formatCents(cost.totalCents)},{" "}
+          Shift cost {formatCents(cost.totalCents + cost.addedCents)},{" "}
           {cost.overtimeHours > 0 ? `${formatEngineHours(cost.overtimeHours)} of overtime` : "no overtime"}
         </p>
       )}

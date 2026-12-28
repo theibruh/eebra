@@ -196,3 +196,8 @@
   color: var(--success);
   font-weight: 600;
 }
+
+.rosterStatusLeaveList {
+  margin: 0;
+  padding-left: 20px;
+}

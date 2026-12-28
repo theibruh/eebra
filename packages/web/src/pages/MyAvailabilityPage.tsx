@@ -17,7 +17,7 @@ import {
   type MyRequestPlace,
   type WhoAmIPayload,
 } from "../api-client";
-import { availabilityFor, planAvailabilityNotice, readAvailabilityDraft } from "@eebra/core/staff-availability";
+import { AVAILABILITY_HORIZON_DAYS, availabilityFor, planAvailabilityNotice, readAvailabilityDraft, sameAvailability } from "@eebra/core/staff-availability";
 import { planStaffCancel } from "@eebra/core/staff-requests";
 import { addDays } from "@eebra/core/roster-week";
 import { dayLabel, localToday } from "../dates";
@@ -108,7 +108,9 @@ export function MyAvailabilityPage() {
   }
 
   let noticeHint: { text: string; warn: boolean } | null = null;
-  if (place && effectiveFrom && effectiveFrom >= today) {
+  if (place && effectiveFrom > addDays(today, AVAILABILITY_HORIZON_DAYS)) {
+    noticeHint = { text: "That's more than a year away. Pick a start date within a year.", warn: true };
+  } else if (place && effectiveFrom && effectiveFrom >= today) {
     const plan = planAvailabilityNotice(effectiveFrom, today, place.policies);
     noticeHint = plan.shortNotice
       ? {
@@ -133,6 +135,10 @@ export function MyAvailabilityPage() {
     const reading = readAvailabilityDraft({ days: week.days, effectiveFrom, note }, today);
     if (!reading.ok) {
       setFormProblem(reading.message);
+      return;
+    }
+    if (sameAvailability(reading.draft.days, patternInForce(placeChanges, place.staffId, reading.draft.effectiveFrom))) {
+      setFormProblem("That's what your manager already has for you. Change a day first.");
       return;
     }
     setSending(true);

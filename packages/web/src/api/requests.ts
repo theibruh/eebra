@@ -26,6 +26,8 @@ export interface RequestView {
   cancelledAt: string | null;
   cancelledByEmail: string | null;
   updatedAt: string;
+  // The manager's list only: days still to come that the person has a shift on
+  rosteredOn?: string[];
 }
 
 export interface MyRequestPlace {
