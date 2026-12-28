@@ -13,6 +13,8 @@ export default $config({
   },
   async run() {
     const eebraTable = new sst.aws.Dynamo("EebraTable", {
+      // AWS refuses to delete the table until this is turned off
+      deletionProtection: true,
       fields: {
         PK: "string",
         SK: "string",
