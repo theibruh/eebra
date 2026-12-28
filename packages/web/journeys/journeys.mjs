@@ -34,6 +34,7 @@ const punch = async (tablet, at, time, action) => {
   await tablet.go("/kiosk");
   await typePin(tablet, "Ann");
   await tablet.click(action);
+  await tablet.click("~Yes");
   await tablet.sees("Done");
   await tablet.click("Done");
 };
@@ -117,7 +118,13 @@ export const journeys = {
     await owner.sees("Ann Nguyen", "Family wedding");
     await owner.click("Approve");
     await owner.sees("Nothing waiting");
-    await ann.go("/my/requests");
+    await ann.go("/my");
+    await ann.click("Notifications, 2 to look at");
+    await ann.sees("Your annual leave was approved", "Your roster is out for");
+    await ann.fits();
+    await ann.go("/my");
+    await ann.click("Notifications");
+    await ann.click("~Your annual leave was approved");
     await ann.sees("Approved");
 
     step("turning a tablet into the kiosk");
@@ -133,6 +140,10 @@ export const journeys = {
     await tablet.go("/kiosk");
     await typePin(tablet, "Ann");
     await tablet.click("~Start shift");
+    await tablet.sees("Yes, start shift");
+    await tablet.click("No, go back");
+    await tablet.click("~Start shift");
+    await tablet.click("~Yes");
     await tablet.sees("Done");
     await tablet.click("Done");
     await punch(tablet, at, "12:30", "~Meal break");
@@ -181,7 +192,17 @@ export const journeys = {
     const tablet = await open("tablet", TABLET);
     await tablet.go("/kiosk");
     await tablet.run(`localStorage.setItem("eebra.kioskKey", ${JSON.stringify(key)})`);
+    await tablet.go("/kiosk");
+    await tablet.sees("6m late");
+    await tablet.click("~Late");
+    await tablet.sees("Ann N");
     await punch(tablet, at, "09:08", "~Start shift");
+    await tablet.go("/kiosk");
+    await tablet.sees("left");
+    await tablet.seesNot("late");
+    await tablet.click("~On shift");
+    await tablet.sees("Ann N");
+    await tablet.fits();
     await owner.go("/");
     await owner.sees("since 9:08am");
     await owner.seesNot("hasn't clocked in");
@@ -232,6 +253,7 @@ export const journeys = {
     await tablet.sees("Start shift");
     await server("/__trouble", { kind: "lost" });
     await tablet.click("~Start shift");
+    await tablet.doubleClick("~Yes");
     await tablet.sees("Waiting to send, Ann N");
     await server("/__trouble", { kind: "none" });
     await tablet.click("Done");
@@ -308,12 +330,15 @@ export const journeys = {
     await tablet.sees("No connection right now");
     await tablet.fits();
     await tablet.doubleClick("~Start shift");
+    await tablet.sees("Yes, start shift");
+    await tablet.doubleClick("~Yes");
     await tablet.sees("Waiting to send, Ann N", "8:58am");
     await tablet.go("/kiosk");
     await tablet.sees("No connection", "1 tap is waiting to send");
     await typePin(tablet, "Ann");
     await tablet.sees("already kept");
     await tablet.click("~Meal break");
+    await tablet.click("~Yes");
     await tablet.sees("Waiting to send, Ann N");
     if (await tablet.run(`JSON.stringify(localStorage).includes("${PIN}")`)) throw new Error("The PIN can be read on the tablet");
 

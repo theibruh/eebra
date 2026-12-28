@@ -4,6 +4,7 @@ import { TAP_NAMES } from "@eebra/core/held-taps";
 import type { StoreTimeZone } from "@eebra/core/kiosk";
 import type { KeptTap } from "./held-queue";
 import { SlotIcon, storeTime, type SlotName } from "./WallPanel";
+import { WallAsk, askWords } from "./WallDay";
 import { BackArrow } from "./WallPin";
 
 const CHOICES: { action: ClockAction; slot: SlotName; note: string }[] = [
@@ -30,6 +31,8 @@ interface WallKeepProps {
 export function WallKeep({ displayName, offline, waiting, onCancel, onKeep }: WallKeepProps) {
   const [problem, setProblem] = useState("");
   const [keeping, setKeeping] = useState(false);
+  // Asks once, the same as with a connection
+  const [asking, setAsking] = useState<ClockAction | null>(null);
   const inFlight = useRef(false);
 
   async function keep(action: ClockAction) {
@@ -39,6 +42,7 @@ export function WallKeep({ displayName, offline, waiting, onCancel, onKeep }: Wa
     if (await onKeep(action)) return;
     inFlight.current = false;
     setKeeping(false);
+    setAsking(null);
     setProblem("This tablet couldn't keep that. Write your time down and tell your manager");
   }
 
@@ -60,17 +64,21 @@ export function WallKeep({ displayName, offline, waiting, onCancel, onKeep }: Wa
           {problem}
         </p>
       )}
-      <div className="wallSlots wallSlots-keep">
-        {CHOICES.map(({ action, slot, note }) => (
-            <button key={action} type="button" className={`wallSlot wallSlot-${slot}${action === "breakEnd" ? " wallSlot-back" : ""}`} disabled={keeping} onClick={() => void keep(action)}>
-              <SlotIcon name={slot} />
-              <span className="wallSlotWords">
-                <span className="wallSlotName">{TAP_NAMES[action]}</span>
-                <span className="wallSlotNote">{note}</span>
-              </span>
-            </button>
-        ))}
-      </div>
+      {asking ? (
+        <WallAsk {...askWords(asking)} saving={keeping} onYes={() => void keep(asking)} onNo={() => setAsking(null)} />
+      ) : (
+        <div className="wallSlots wallSlots-keep">
+          {CHOICES.map(({ action, slot, note }) => (
+              <button key={action} type="button" className={`wallSlot wallSlot-${slot}${action === "breakEnd" ? " wallSlot-back" : ""}`} disabled={keeping} onClick={() => setAsking(action)}>
+                <SlotIcon name={slot} />
+                <span className="wallSlotWords">
+                  <span className="wallSlotName">{TAP_NAMES[action]}</span>
+                  <span className="wallSlotNote">{note}</span>
+                </span>
+              </button>
+          ))}
+        </div>
+      )}
     </>
   );
 }

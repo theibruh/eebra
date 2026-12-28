@@ -1,3 +1,4 @@
+import { addDays } from "@eebra/core/roster-week";
 import { formatClockTime } from "@eebra/core/shift-math";
 
 // Date and time words shared by the pages. Calendar dates are YYYY-MM-DD strings, never time zone shifted.
@@ -40,4 +41,15 @@ export function stampLabel(isoStamp: string): string {
   const at = new Date(isoStamp);
   if (Number.isNaN(at.getTime())) return "";
   return `${new Intl.DateTimeFormat("en-AU", { day: "numeric", month: "short" }).format(at)}, ${stampTime(isoStamp)}`;
+}
+
+// "21 to 27 Dec", or "28 Dec to 3 Jan" across a month
+export function weekRange(weekStart: string): string {
+  return dayRange(weekStart, addDays(weekStart, 6));
+}
+
+export function dayRange(from: string, last: string): string {
+  const sameMonth = from.slice(0, 7) === last.slice(0, 7);
+  const first = formatDay(from, sameMonth ? { day: "numeric" } : { day: "numeric", month: "short" });
+  return `${first} to ${formatDay(last, { day: "numeric", month: "short" })}`;
 }

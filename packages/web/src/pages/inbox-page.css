@@ -66,3 +66,6 @@
 
 .inboxTogether { max-width: 720px; }
 .inboxTogether .fieldHint a { color: var(--teal); font-weight: 500; }
+
+.inboxAboutYou { margin: 0 0 8px; }
+.inboxAboutYou a { display: inline-flex; align-items: center; min-height: var(--touch-min); color: var(--teal); font-weight: 500; }

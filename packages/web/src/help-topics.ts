@@ -270,6 +270,13 @@ export const HELP_GROUPS: HelpGroup[] = [
         also: "ipad android punch wall",
       },
       {
+        id: "kiosk-names",
+        question: "What do the times under each name mean?",
+        answer: ["They come from the published roster and what people tapped: how late someone is, how long until they finish, and when their breaks are.", "They turn red when a break or finish is only minutes away.", "People at work, late or about to start come first. The buttons above the names show only who is on shift, late or on a break.", "Anyone who can see the tablet can see these times, so think about where it stands."],
+        link: { to: "/kiosks", label: "Open Kiosk" },
+        also: "late minutes left tabs sort order filter tablet wall",
+      },
+      {
         id: "kiosk-time",
         question: "Why is the kiosk an hour out?",
         answer: ["The kiosk uses the time of the state your store is set to, not the tablet's clock. Queensland has no daylight saving, so it is an hour behind Sydney in summer.", "Check the store's state on the Stores page. Once people have clocked in there, the state can't move to another time zone."],
@@ -532,8 +539,15 @@ export const HELP_GROUPS: HelpGroup[] = [
       {
         id: "my-clock-in",
         question: "How do I clock in?",
-        answer: ["On the tablet at work, tap your name and type your PIN.", "Tap Start shift, and End shift when you finish.", "Tap Meal break or Rest break when it starts, and tap it again when you're back.", "If your manager planned your breaks, the tablet shows when they are.", "No internet? The tablet still keeps your time and sends it later. Tap once, that's enough."],
-        also: "kiosk start finish break",
+        answer: ["On the tablet at work, tap your name and type your PIN.", "Tap Start shift, and End shift when you finish. The tablet asks if you're sure, so press Yes.", "Tap Meal break or Rest break when it starts, and End break when you're back.", "If your manager planned your breaks, the tablet shows when they are.", "No internet? The tablet still keeps your time and sends it later. Tap once and press Yes, that's enough."],
+        also: "kiosk start finish break confirm sure",
+      },
+      {
+        id: "my-bell",
+        question: "How do I hear about news?",
+        answer: ["The bell at the top shows a number when something new is about you: leave answered or cancelled, your roster out, a shift changed, a shift offered to you or your clock times changed.", "Tap it to read them. It keeps the last 30 days.", "Your phone doesn't buzz. You see the number when you open Eebra."],
+        link: { to: "/my/notices", label: "Open Notifications" },
+        also: "notification alert approved message",
       },
       {
         id: "my-pin",

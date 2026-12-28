@@ -28,6 +28,7 @@ const loadXeroReturnPage: Load = () => import("./pages/XeroReturnPage").then((fi
 const loadManagersPage: Load = () => import("./pages/ManagersPage").then((file) => ({ default: file.ManagersPage }));
 const loadMyShiftsPage: Load = () => import("./pages/MyShiftsPage").then((file) => ({ default: file.MyShiftsPage }));
 const loadOpenShiftsPage: Load = () => import("./pages/OpenShiftsPage").then((file) => ({ default: file.OpenShiftsPage }));
+const loadMyNoticesPage: Load = () => import("./pages/MyNoticesPage").then((file) => ({ default: file.MyNoticesPage }));
 const loadMyRequestsPage: Load = () => import("./pages/MyRequestsPage").then((file) => ({ default: file.MyRequestsPage }));
 const loadMyAvailabilityPage: Load = () => import("./pages/MyAvailabilityPage").then((file) => ({ default: file.MyAvailabilityPage }));
 const loadHelpPage: Load = () => import("./pages/HelpPage").then((file) => ({ default: file.HelpPage }));
@@ -104,6 +105,7 @@ export const XeroReturnPage = page(loadXeroReturnPage);
 export const ManagersPage = page(loadManagersPage);
 export const MyShiftsPage = page(loadMyShiftsPage);
 export const OpenShiftsPage = page(loadOpenShiftsPage);
+export const MyNoticesPage = page(loadMyNoticesPage);
 export const MyRequestsPage = page(loadMyRequestsPage);
 export const MyAvailabilityPage = page(loadMyAvailabilityPage);
 export const HelpPage = page(loadHelpPage);
@@ -133,6 +135,7 @@ const LOADERS: Record<string, Load> = {
   "/managers": loadManagersPage,
   "/my": loadMyShiftsPage,
   "/open-shifts": loadOpenShiftsPage,
+  "/my/notices": loadMyNoticesPage,
   "/my/requests": loadMyRequestsPage,
   "/my/availability": loadMyAvailabilityPage,
   "/help": loadHelpPage,
@@ -183,5 +186,5 @@ export function loadTeamPages(): void {
 
 // The same for someone's own pages, all small and none with award data
 export function loadOwnPages(): void {
-  loadAhead([loadMyShiftsPage, loadMyRequestsPage, loadMyAvailabilityPage, loadHelpPage, loadSettingsPage]);
+  loadAhead([loadMyShiftsPage, loadMyNoticesPage, loadMyRequestsPage, loadMyAvailabilityPage, loadHelpPage, loadSettingsPage]);
 }

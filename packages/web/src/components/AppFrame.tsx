@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { asksNothing } from "@eebra/core/clock-inbox";
 import { Wordmark } from "./Wordmark";
 import { useSession } from "../session-keeper";
-import { fetchInbox, lastInboxCount, onInboxChange, rememberInboxCount, type InboxPayload, type WhoAmIPayload } from "../api-client";
+import { fetchInbox, fetchMyNotices, lastInboxCount, lastNoticeCount, onInboxChange, onNoticesSeen, rememberInboxCount, type InboxPayload, type WhoAmIPayload } from "../api-client";
 
 interface AppFrameProps {
   activeLabel: string;
@@ -42,6 +42,9 @@ const TIME_OFF_ENTRY: NavEntry = { label: "Time off", to: "/my/requests", glyph:
 // The weekly hours someone can work. Same reach as Time off.
 const AVAILABILITY_ENTRY: NavEntry = { label: "Availability", to: "/my/availability", glyph: "dayTicked" };
 const STAFF_ENTRIES = [MY_SHIFTS_ENTRY, TIME_OFF_ENTRY, AVAILABILITY_ENTRY];
+
+// The page behind the staff bell. The bell is its only way in, so it is in no menu.
+const NOTICES_LABEL = "Notifications";
 
 const TEAM_GROUP: NavGroup = {
   label: "Team",
@@ -94,7 +97,7 @@ function navPlanFor(profile: WhoAmIPayload | null, activeLabel: string): NavPlan
   const staffPlan: NavPlan = { bar: STAFF_ENTRIES, groups: [], bottom: STAFF_ENTRIES, own: [] };
   if (profile?.role === "staff") return staffPlan;
   // Availability exists on both sides, so the address says which one this is
-  if (profile === null && window.location.pathname.startsWith("/my") && STAFF_ENTRIES.some((entry) => entry.label === activeLabel)) return staffPlan;
+  if (profile === null && window.location.pathname.startsWith("/my") && (activeLabel === NOTICES_LABEL || STAFF_ENTRIES.some((entry) => entry.label === activeLabel))) return staffPlan;
   // Every owner and manager gets My shifts (the page explains itself to someone with none). Only someone who works
   // shifts needs it in the top bar.
   const worksShifts = (profile?.staffPlaces?.length ?? 0) > 0;
@@ -217,14 +220,47 @@ function useInboxCount(enabled: boolean): number | null {
   return enabled ? count : null;
 }
 
-function InboxBell({ count, active }: { count: number | null; active: boolean }) {
+// News about the person themselves, for anyone who works shifts
+function useNoticeCount(enabled: boolean): number | null {
+  const [count, setCount] = useState<number | null>(lastNoticeCount());
+  useEffect(() => {
+    if (!enabled) return;
+    let abandoned = false;
+    function ask() {
+      fetchMyNotices()
+        .then(() => {
+          // The newest answer, which may not be this one
+          if (!abandoned) setCount(lastNoticeCount());
+        })
+        .catch(() => {
+          // The bell keeps its last number
+        });
+    }
+    function handleVisible() {
+      if (document.visibilityState === "visible") ask();
+    }
+    ask();
+    const stopListening = onNoticesSeen(() => setCount(lastNoticeCount()));
+    window.addEventListener("focus", handleVisible);
+    document.addEventListener("visibilitychange", handleVisible);
+    return () => {
+      abandoned = true;
+      stopListening();
+      window.removeEventListener("focus", handleVisible);
+      document.removeEventListener("visibilitychange", handleVisible);
+    };
+  }, [enabled]);
+  return enabled ? count : null;
+}
+
+function HeaderBell({ to, label, count, active }: { to: string; label: string; count: number | null; active: boolean }) {
   const shown = count !== null && count > 0 ? (count > 99 ? "99+" : String(count)) : null;
   return (
     <Link
-      to="/inbox"
+      to={to}
       className={`inboxBell${active ? " inboxBellActive" : ""}`}
-      aria-label={shown ? `Inbox, ${count} to look at` : "Inbox"}
-      title="Inbox"
+      aria-label={shown ? `${label}, ${count} to look at` : label}
+      title={label}
       aria-current={active ? "page" : undefined}
     >
       <NavGlyph name="bell" />
@@ -416,6 +452,10 @@ export function AppFrame({ activeLabel: pageLabel, title, subtitle, profile, ban
 
   const showBell = profile !== null && (profile.role === "owner" || profile.role === "manager");
   const inboxCount = useInboxCount(showBell);
+  // A manager who also works shifts has one bell for both. The Inbox links to the news about themselves.
+  const worksShifts = (profile?.staffPlaces?.length ?? 0) > 0;
+  const noticeCount = useNoticeCount(worksShifts);
+  const bellCount = inboxCount === null && noticeCount === null ? null : (inboxCount ?? 0) + (noticeCount ?? 0);
   const plan = navPlanFor(profile, pageLabel);
   // An owner's or manager's own Time off and Availability pages open from My shifts, so that is what lights up, not the
   // Availability page for the whole team
@@ -448,7 +488,8 @@ export function AppFrame({ activeLabel: pageLabel, title, subtitle, profile, ban
             <NavMenu key={group.label} group={group} activeLabel={activeLabel} />
           ))}
         </nav>
-        {showBell && <InboxBell count={inboxCount} active={activeLabel === "Inbox"} />}
+        {showBell && <HeaderBell to="/inbox" label="Inbox" count={bellCount} active={activeLabel === "Inbox"} />}
+        {profile?.role === "staff" && <HeaderBell to="/my/notices" label="Notifications" count={noticeCount} active={activeLabel === NOTICES_LABEL} />}
         <div className="appNavTail">
           <div className="accountArea" ref={accountAreaRef}>
             <button

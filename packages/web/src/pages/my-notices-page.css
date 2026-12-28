@@ -1,0 +1,5 @@
+/* A person's own notifications. The cards are the request cards, and all of a card opens what it is about. */
+.noticeCard { color: inherit; text-decoration: none; }
+.noticeCard:hover { border-color: var(--teal); }
+.noticeCard:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
+.noticeAction { margin-top: 4px; color: var(--teal); font-weight: 500; }

@@ -1,3 +1,4 @@
+import type { WallDay } from "@eebra/core/wall-day";
 // What the shared tablet asks, with its own key and a PIN, never a person's sign in
 import type { PlannedBreak } from "@eebra/core/shift-breaks";
 import type { BreakKind, ClockAction } from "@eebra/core/clock-times";
@@ -15,7 +16,8 @@ export interface KioskMe {
   label: string;
   // Locks a PIN while there is no connection. Missing from an older API.
   sealKey?: string | null;
-  staff: { staffId: string; displayName: string }[];
+  // day: their shift, time worked and breaks today. Missing when Eebra couldn't read them.
+  staff: { staffId: string; displayName: string; day?: WallDay }[];
 }
 
 // The kiosk has no Cognito sign in, only its own key

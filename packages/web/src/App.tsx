@@ -19,6 +19,7 @@ import {
   LoginPage,
   ManagersPage,
   MyAvailabilityPage,
+  MyNoticesPage,
   MyRequestsPage,
   MyShiftsPage,
   OpenShiftsPage,
@@ -114,6 +115,7 @@ export function App() {
       <Route path="/records" element={<MembersOnly><TeamOnly><RecordsPage /></TeamOnly></MembersOnly>} />
       <Route path="/managers" element={<MembersOnly><TeamOnly><ManagersPage /></TeamOnly></MembersOnly>} />
       <Route path="/my" element={<MembersOnly><OwnPages><MyShiftsPage /></OwnPages></MembersOnly>} />
+      <Route path="/my/notices" element={<MembersOnly><OwnPages><MyNoticesPage /></OwnPages></MembersOnly>} />
       <Route path="/my/requests" element={<MembersOnly><OwnPages><MyRequestsPage /></OwnPages></MembersOnly>} />
       <Route path="/my/availability" element={<MembersOnly><OwnPages><MyAvailabilityPage /></OwnPages></MembersOnly>} />
       <Route path="/help" element={<MembersOnly><HelpPage /></MembersOnly>} />

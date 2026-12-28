@@ -1,4 +1,4 @@
-import { Component, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Component, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { signOut } from "aws-amplify/auth";
 import type { ClockAction } from "@eebra/core/clock-times";
@@ -66,7 +66,11 @@ function Wall() {
   const [kept, setKept] = useState<KeptTap[]>(() => (deviceId ? readKept(deviceId) : []));
   const showKept = useCallback(() => setKept(deviceId ? readKept(deviceId) : []), [deviceId]);
   const waitingCount = kept.filter((tap) => !tap.stuck).length;
+  // People whose kept tap has gone, until Eebra says how their day looks now
+  const [justSent, setJustSent] = useState<readonly string[]>([]);
+  const waitingStaff = useMemo(() => new Set([...kept.map((tap) => tap.staffId), ...justSent]), [kept, justSent]);
   const ready = load.phase === "ready";
+  const sendingKept = useRef(false);
   useKioskHeadTags();
   useKioskShell();
   useStayOnKiosk(ready);
@@ -94,6 +98,7 @@ function Wall() {
         const offset = me.serverTime ? Date.parse(me.serverTime) - Date.now() : 0;
         setClockOffset(offset);
         saveWall(deviceId, { me, offset });
+        if (!sendingKept.current) setJustSent([]);
         setOffline(false);
         setLoad({ phase: "ready", me, key });
       })
@@ -135,15 +140,19 @@ function Wall() {
   const padBusy = useRef(false);
   padBusy.current = someoneAtPad;
   // What is kept goes as soon as Eebra answers again, one at a time, and what has to wait is tried again
-  const sendingKept = useRef(false);
   const [sendAgain, setSendAgain] = useState(0);
   useEffect(() => {
     const key = readKioskKey();
     if (!ready || offline || waitingCount === 0 || someoneAtPad || !key || sendingKept.current) return;
     let timer = 0;
+    const before = readKept(deviceId);
     sendingKept.current = true;
-    void sendKept(deviceId, (tap) => sendHeldTap(key, tap), showKept, () => !padBusy.current).then((outcome) => {
+    void sendKept(deviceId, (tap) => sendHeldTap(key, tap), () => {
+      setJustSent(before.map((tap) => tap.staffId));
+      showKept();
+    }, () => !padBusy.current).then((outcome) => {
       sendingKept.current = false;
+      if (outcome !== "refused" && readKept(deviceId).length < before.length) setAttempt((n) => n + 1);
       if (outcome === "offline") setOffline(true);
       else if (outcome === "refused") setLoad({ phase: "refused" });
       else timer = window.setTimeout(() => setSendAgain((n) => n + 1), outcome === "later" ? RETRY_MS : 0);
@@ -303,7 +312,7 @@ function Wall() {
     }
     switch (screen.kind) {
       case "names":
-        return <WallNames staff={me.staff} offline={offline} keeps={keeps} waiting={waitingCount} onPick={({ staffId, displayName }) => setScreen({ kind: "pin", staffId, displayName })} />;
+        return <WallNames staff={me.staff} zone={zone} offset={clockOffset} readAt={me.serverTime ? Date.parse(me.serverTime) : 0} waitingStaff={waitingStaff} offline={offline} keeps={keeps} waiting={waitingCount} onPick={({ staffId, displayName }) => setScreen({ kind: "pin", staffId, displayName })} />;
       case "pin":
         return (
           <WallPin
@@ -334,8 +343,16 @@ function Wall() {
             onCancel={backToNames}
             onRefused={onRefused}
             onNoConnection={noConnection}
-            onDone={(done) => setScreen({ kind: "done", done })}
-            onInfo={(message) => setScreen({ kind: "info", displayName: screen.status.displayName, message })}
+            onDone={(done) => {
+              setScreen({ kind: "done", done });
+              // So the names are right again by the time this screen closes
+              setAttempt((n) => n + 1);
+            }}
+            onInfo={(message) => {
+              setScreen({ kind: "info", displayName: screen.status.displayName, message });
+              setAttempt((n) => n + 1);
+            }}
+            onSavedLate={() => setAttempt((n) => n + 1)}
             onPinAgain={(problem) => setScreen({ kind: "pin", staffId: screen.status.staffId, displayName: screen.status.displayName, problem })}
             onKeep={keeps ? (action, atMillis, show) => keep(screen.status, action, screen.pin, atMillis, show) : undefined}
           />

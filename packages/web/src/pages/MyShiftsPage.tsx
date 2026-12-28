@@ -1,9 +1,7 @@
-import { isAreaMove, isNoteOnly } from "@eebra/core/roster-lifecycle";
-import { sameArea } from "@eebra/core/job-areas";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { formatClockTime, formatDuration } from "@eebra/core/shift-math";
-import { breakLines, breaksInWords } from "@eebra/core/shift-breaks";
+import { formatDuration } from "@eebra/core/shift-math";
+import { breakLines } from "@eebra/core/shift-breaks";
 import { calendarFile } from "@eebra/core/calendar-file";
 import { addDays } from "@eebra/core/roster-week";
 import { MY_ROSTER_WEEKS_BACK } from "@eebra/core/my-roster";
@@ -27,7 +25,8 @@ import {
   type MyShiftView,
   type WhoAmIPayload,
 } from "../api-client";
-import { dayLabel, formatDay, localToday, stampLabel } from "../dates";
+import { dayLabel, dayRange, formatDay, localToday, stampLabel, weekRange } from "../dates";
+import { shiftChangeWords, shiftTimes } from "../shift-change-words";
 import { saveFile } from "../save-file";
 import "./stores-page.css";
 import "./my-shifts-page.css";
@@ -42,25 +41,9 @@ function changeKey(change: MyRosterChange): string {
   return `${change.storeId}|${change.publishAt}|${change.date}`;
 }
 
-// "7:00am to 3:00pm", or "10:00pm to 6:00am next day"
-function shiftTimes(shift: MyShiftView): string {
-  return `${formatClockTime(shift.startTime)} to ${formatClockTime(shift.endTime)}${shift.crossesMidnight ? " next day" : ""}`;
-}
-
 function shiftDetail(shift: MyShiftView): string {
   // The hours never split over two lines on a small phone
   return `${shiftTimes(shift)} · ${formatDuration(shift.paidMinutes).replace(" ", "\u00a0")}`;
-}
-
-// "21 to 27 Dec", or "28 Dec to 3 Jan" across a month
-function weekRange(weekStart: string): string {
-  return dayRange(weekStart, addDays(weekStart, 6));
-}
-
-function dayRange(from: string, last: string): string {
-  const sameMonth = from.slice(0, 7) === last.slice(0, 7);
-  const first = formatDay(from, sameMonth ? { day: "numeric" } : { day: "numeric", month: "short" });
-  return `${first} to ${formatDay(last, { day: "numeric", month: "short" })}`;
 }
 
 // The weeks ahead, with later ones nobody has published yet joined into one line. This week and the next always have
@@ -81,37 +64,6 @@ function weekHeading(weekStart: string, currentWeek: string): string {
   if (weekStart === addDays(currentWeek, 7)) return "Next week";
   if (weekStart === addDays(currentWeek, -7)) return "Last week";
   return `Week of ${formatDay(weekStart, { day: "numeric", month: "short" })}`;
-}
-
-// What changed, in a line: "Now 12:00pm to 8:00pm" with the old times under it
-function changeWords(change: MyRosterChange): { now: string; was: string | null } {
-  const { before, after } = change;
-  const words = withArea(change, shiftChangeWords(change));
-  if (!after || (before && isNoteOnly(before, after)) || (before?.staffNote ?? null) === (after.staffNote ?? null)) return words;
-  return { ...words, now: `${words.now}. ${after.staffNote ? `Note: ${after.staffNote}` : "Note taken off"}` };
-}
-
-// The area is named when it changed along with something else, and for a new shift that has one
-function withArea({ before, after }: MyRosterChange, words: { now: string; was: string | null }): { now: string; was: string | null } {
-  if (!after || (before && isAreaMove(before, after)) || sameArea(before ?? {}, after)) return words;
-  return { ...words, now: `${words.now}, ${after.area ? `in ${after.area.name}` : "no set area"}` };
-}
-
-function shiftChangeWords(change: MyRosterChange): { now: string; was: string | null } {
-  if (change.kind === "added") return { now: `New shift ${shiftTimes(change.after!)}`, was: null };
-  if (change.kind === "removed") return { now: "Shift removed", was: `Was ${shiftTimes(change.before!)}` };
-  const before = change.before!;
-  const after = change.after!;
-  if (shiftTimes(before) === shiftTimes(after)) {
-    if (before.unpaidBreakMinutes !== after.unpaidBreakMinutes) {
-      return { now: `Break now ${after.unpaidBreakMinutes} minutes`, was: `Was ${before.unpaidBreakMinutes} minutes` };
-    }
-    if (isAreaMove(before, after)) return { now: after.area ? `Now in ${after.area.name}` : "No set area now", was: before.area ? `Was in ${before.area.name}` : null };
-    if (isNoteOnly(before, after)) return { now: after.staffNote ? `Note: ${after.staffNote}` : "Note taken off", was: before.staffNote ? `Was: ${before.staffNote}` : null };
-    if (before.templateName === after.templateName) return { now: `Breaks now ${breaksInWords(after)}`, was: `Were ${breaksInWords(before)}` };
-    return { now: `Now ${after.templateName}`, was: `Was ${before.templateName}` };
-  }
-  return { now: `Now ${shiftTimes(after)}`, was: `Was ${shiftTimes(before)}` };
 }
 
 function isWaiting(change: MyRosterChange): boolean {
@@ -254,7 +206,7 @@ function ChangeItem({
   busy: boolean;
   onAgree: () => void;
 }) {
-  const words = changeWords(change);
+  const words = shiftChangeWords(change);
   return (
     <li className="myChange">
       <p className="myChangeDay">

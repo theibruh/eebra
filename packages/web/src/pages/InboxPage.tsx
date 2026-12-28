@@ -6,6 +6,7 @@ import { InboxApproveAll, unrosteredGroups } from "../components/InboxApproveAll
 import { FirstTimeTip } from "../components/FirstTimeTip";
 import { usePageTip } from "../hooks/use-first-tip";
 import { useOwnerStores } from "../hooks/use-owner-stores";
+import { AboutYouLink } from "../components/AboutYouLink";
 import {
   announceInboxChange,
   fetchInbox,
@@ -166,6 +167,7 @@ export function InboxPage() {
 
   return (
     <AppFrame activeLabel="Inbox" title="Inbox" subtitle={subtitle} profile={profile}>
+      {(profile?.staffPlaces?.length ?? 0) > 0 && <AboutYouLink />}
       {phase === "loading" && <p>Loading your inbox</p>}
       {phase === "failed" && (
         <section className="readCard problemCard" role="alert">

@@ -1,7 +1,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { fetchAuthSession, signOut } from "aws-amplify/auth";
-import { forgetInbox, forgetWhoAmI } from "./api-client";
+import { forgetInbox, forgetMyNotices, forgetWhoAmI } from "./api-client";
 import { forgetStoresInHand } from "./store-in-hand";
 
 type SessionPhase = "checking" | "signedOut" | "signedIn";
@@ -25,11 +25,13 @@ export function SessionKeeper({ children }: { children: ReactNode }) {
       if (!signedIn) {
         forgetWhoAmI();
         forgetInbox();
+        forgetMyNotices();
       }
       setPhase(signedIn ? "signedIn" : "signedOut");
     } catch {
       forgetWhoAmI();
       forgetInbox();
+      forgetMyNotices();
       setPhase("signedOut");
     }
   }, []);
@@ -39,6 +41,7 @@ export function SessionKeeper({ children }: { children: ReactNode }) {
     forgetWhoAmI();
     // The next person on this browser never sees the last one's inbox count
     forgetInbox();
+    forgetMyNotices();
     forgetStoresInHand();
     setPhase("signedOut");
   }, []);
