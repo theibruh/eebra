@@ -5,11 +5,13 @@ import type { SavedStorePolicies } from "./store-policies.ts";
 import type { WageTarget } from "./wage-target.ts";
 import type { SavedKioskSettings } from "./clock-times.ts";
 import type { EebraAccessTier } from "./constants.ts";
+import type { SeenWording } from "./legal-versions.ts";
 import type { AwardCode } from "./awards/award-types.ts";
 import type { Jurisdiction } from "./awards/public-holidays.ts";
 import type { HolidayRegionId, HospitalityBusiness, StoreSpanException } from "./store-wage-settings.ts";
 import type { StaffClassification, StaffWageExtras } from "./staff-wage-settings.ts";
 import type { PublishHistoryEntry } from "./roster-lifecycle.ts";
+import type { RosterCostPerson } from "./roster-cost.ts";
 import type { ShiftAbsence } from "./shift-absence.ts";
 
 export interface OrgRecord {
@@ -24,6 +26,11 @@ export interface OrgRecord {
   ownerEmail?: string;
   // How many staff logins the org has, checked against STAFF_ACCOUNT_CEILING. Missing reads as 0.
   staffAccountCount?: number;
+  // Set while the account is closed, with the index keys the daily delete finds it by (account-closing.ts)
+  closedAt?: string;
+  closedByEmail?: string;
+  // The 90 days are over and the delete has begun, so there is no way back
+  purgingSince?: string;
 }
 
 // One of a person's Staff list entries that their login is linked to. A person who works at two
@@ -69,6 +76,9 @@ export interface UserRecord {
   homeStoreId?: string | null;
   // How far they have read their own bell. Missing means never opened.
   noticesSeenAt?: string;
+  // The terms this owner last agreed to, and the privacy notice anyone else last saw. Missing means never.
+  agreedTerms?: SeenWording;
+  seenNotice?: SeenWording;
   createdAt: string;
 }
 
@@ -88,6 +98,13 @@ export interface AuthenticatedContext {
   seenTips: string[];
   showTips: boolean;
   homeStoreId: string | null;
+  // The wording they last agreed to (owners) or were shown (everyone else). Null for never.
+  agreedTerms: string | null;
+  seenNotice: string | null;
+  // When the business signed up, which starts its free trial. Null on a business with no record of it.
+  orgCreatedAt: string | null;
+  // Set while the business's account is closed. Only its owner gets this far then, and only to read.
+  accountClosedAt: string | null;
 }
 
 // Stored as PK ORG#<orgId>, SK STORE#<storeId>
@@ -193,6 +210,32 @@ export interface StaffRecord extends Partial<StaffWageExtras> {
   userId?: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+// What stays of someone deleted from the Staff list, because Fair Work wants employers to keep it for 7 years: who they
+// were, their age, level and how they were employed. Never their phone, email, PIN or certificates. In words, as they
+// read on the day, so a later award change never alters them. Only the owner's Records download shows it.
+// Stored as PK STORE#<storeId>, SK FORMER#<staffId>
+export interface FormerStaffRecord {
+  PK: string;
+  SK: string;
+  orgId: string;
+  storeId: string;
+  staffId: string;
+  fullName: string;
+  dateOfBirth: string;
+  positionTitle: string | null;
+  employmentType: EmploymentType | null;
+  startDate: string | null;
+  level: string | null;
+  payDetails: string;
+  // In words with their times, since the shifts themselves may be deleted later. Null for none.
+  usualShifts?: string | null;
+  // What the wage estimate needs, so their past weeks can still be estimated in the store's records
+  payInputs?: RosterCostPerson;
+  createdAt: string;
+  removedAt: string;
+  removedByEmail: string;
 }
 
 // Stored as PK STORE#<storeId>, SK TEMPLATE#<templateId>

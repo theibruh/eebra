@@ -695,6 +695,12 @@ export const activityOf = {
   storeDeleted(name: string): ActivityEvent {
     return { kind: "store", action: "store.delete", what: `deleted the store ${name} for good` };
   },
+  accountClosed(): ActivityEvent {
+    return { kind: "store", action: "account.close", what: "closed the Eebra account" };
+  },
+  accountReopened(): ActivityEvent {
+    return { kind: "store", action: "account.reopen", what: "opened the Eebra account again" };
+  },
 
   // ---- managers, seen by the owner only
   managerInvited(manager: { userId: string; email: string }, storeNames: readonly string[], promoted: boolean): ActivityEvent {

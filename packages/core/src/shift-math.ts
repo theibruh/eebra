@@ -54,7 +54,8 @@ export function formatClockTime(clockTime: string): string {
   const total = minuteOfDay(clockTime);
   const hour24 = Math.floor(total / 60);
   const minutePart = total % 60;
-  const suffix = hour24 < 12 ? "am" : "pm";
+  // 24:00 is midnight
+  const suffix = hour24 % 24 < 12 ? "am" : "pm";
   const hour12 = hour24 % 12 === 0 ? 12 : hour24 % 12;
   return `${hour12}:${String(minutePart).padStart(2, "0")}${suffix}`;
 }
