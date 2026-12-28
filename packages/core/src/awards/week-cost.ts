@@ -97,7 +97,8 @@
 //
 // Guaranteed hours: a full timer is paid 38 ordinary hours a week and a part
 // timer their agreed hours, whether rostered or not (Retail 9 and 10.5, Fast
-// Food 9 and 10.3). Hours not rostered come back as a separate line, at the
+// Food 9 and 10.3). Agreed hours a part timer worked count even when they were
+// paid as overtime (a 6th day, say); a full timer's overtime does not. Hours not rostered come back as a separate line, at the
 // base rate with super, outside the shift totals. Leave and public holidays
 // will later explain part of that gap with their own lines. Skipped when a
 // roster cycle averages the hours, since one week can't tell.
@@ -365,6 +366,10 @@ export interface WeekShiftCost {
   // Hours of a planned unpaid break that were worked and paid as overtime,
   // already inside overtimeHours. Whichever rule made them overtime.
   workedBreakOvertimeHours: number;
+  // Part timers: agreed or guaranteed hours paid as overtime, already inside
+  // overtimeHours, and only as many as the week's other hours leave missing.
+  // They are not owed again, and a sick day still pays them.
+  agreedOvertimeHours: number;
   // Late or missed meal break extra, in totalCents but not in ordinaryCents or
   // overtimeCents. Null when none is owed or breaks are not known.
   mealBreakPenalty: MealBreakPenalty | null;
@@ -1748,6 +1753,7 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
       minimumEngagementHours: 0,
       higherDutiesCents: 0,
       workedBreakOvertimeHours,
+      agreedOvertimeHours: 0,
       mealBreakPenalty: null,
     });
   }
@@ -2473,6 +2479,51 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
   const superBaseCents = ordinaryCentsTotal - recallTopUpOrdinaryCents + superAllowanceCents + mealBreakOrdinaryCents;
   const superCents = roundCents(superBaseCents * SUPER_PERCENT / 100);
 
+  // Hours besides ordinary ones that fill a guarantee. Topped up minimum
+  // engagement hours are paid ordinary time, so they do. So do a part timer's
+  // agreed or guaranteed hours that were worked and paid as overtime (a 6th
+  // day, say), so the same hour is never paid a second time. A full timer is
+  // owed 38 ordinary hours, so their overtime never does.
+  let topUpHoursCounted = results.reduce((sum, r) => sum + r.minimumEngagementHours, 0);
+  if (input.employmentType === "partTime" && input.contractedWeeklyHours != null) {
+    // Retail and Fast Food agree hours day by day, so a day never fills more
+    // than its own agreed hours, however many shifts it has. What is left of
+    // each day after its ordinary hours:
+    const dayLeft = new Map<CalendarDate, number>();
+    if (agreedShiftCapApplies) {
+      for (const { shift } of results) {
+        if (shift.agreedShiftHours != null) dayLeft.set(shift.shiftDate, Math.max(dayLeft.get(shift.shiftDate) ?? 0, shift.agreedShiftHours));
+      }
+      for (const { shift, ordinaryHours } of results) {
+        const left = dayLeft.get(shift.shiftDate);
+        if (left !== undefined) dayLeft.set(shift.shiftDate, Math.max(0, left - ordinaryHours));
+      }
+    }
+    // Restaurant and Hospitality guarantee hours of work a week, on any day
+    // but a rostered day off
+    const take = (r: WeekShiftCost, wanted: number): number => {
+      if (rdoApplies(r.shift)) return 0;
+      const left = dayLeft.get(r.shift.shiftDate) ?? Infinity;
+      const taken = Math.min(wanted, left);
+      if (left !== Infinity) dayLeft.set(r.shift.shiftDate, left - taken);
+      return taken;
+    };
+    topUpHoursCounted = results.reduce((sum, r) => sum + take(r, r.minimumEngagementHours), 0);
+    let missing = Math.min(input.contractedWeeklyHours, fullTimeWeekly)
+      - results.reduce((sum, r) => sum + r.ordinaryHours, 0) - topUpHoursCounted;
+    for (const [i, r] of results.entries()) {
+      if (missing <= 1e-9) break;
+      // Without a day's agreed hours, nobody knows which overtime was agreed
+      if (agreedShiftCapApplies && r.shift.agreedShiftHours == null) continue;
+      // Extra time nobody rostered (before, after or in a break) never counts
+      const outsideRoster = windowsHours(outsideRosterWindows(r.shift), input.jurisdiction);
+      const rostered = Math.max(0, r.overtimeHours - outsideRoster - r.workedBreakOvertimeHours);
+      const agreedOvertimeHours = take(r, Math.min(rostered, missing));
+      results[i] = { ...r, agreedOvertimeHours };
+      missing -= agreedOvertimeHours;
+    }
+  }
+
   let guaranteedHoursShortfall: WeekCostResult["guaranteedHoursShortfall"] = null;
   // Skipped only when the cycle really averages this person's hours (Retail
   // part time, for one, has no averaging, so a cycle passed for them changes nothing)
@@ -2482,8 +2533,7 @@ export function costWeek(input: WeekCostInput): WeekCostResult {
       ? Math.min(input.contractedWeeklyHours, fullTimeWeekly)
       : null;
   if (guaranteedHours != null) {
-    // Topped up minimum engagement hours are paid ordinary time, so they count
-    const covered = results.reduce((sum, r) => sum + r.ordinaryHours + r.minimumEngagementHours, 0);
+    const covered = topUpHoursCounted + results.reduce((sum, r) => sum + r.ordinaryHours + r.agreedOvertimeHours, 0);
     const hours = Math.max(0, guaranteedHours - covered);
     if (hours > 1e-9) {
       const base = resolveBaseRate({
