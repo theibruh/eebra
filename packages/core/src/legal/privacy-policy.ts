@@ -4,14 +4,6 @@ export const PRIVACY_POLICY = `# Privacy policy
 
 Last updated [date]
 
-## The short version
-
-- Eebra keeps what a business needs to roster people, record their hours and estimate their wages.
-- We don't sell anyone's details, show ads, track your location or use your details to train AI.
-- If you work somewhere that uses Eebra, your workplace decides what goes in about you. You can still come to us with a question or a complaint.
-- Our database is in Sydney.
-- Email us at eebrasupport@gmail.com to see, fix or ask about your details. It's free.
-
 ## Who we are
 
 Eebra is a rostering and time recording website for Australian shops, cafes, restaurants, pubs and hotels. It is run by [full legal name or company], ABN [number], of [business address, a PO box is fine] ("Eebra", "we", "us").
@@ -80,7 +72,9 @@ We use your date of birth for junior pay rates and for work rules that depend on
 - To help when you contact us
 - To meet the law
 
-We don't use it for anything else unless you agree, or the law requires or allows it. If we ever want to send marketing, it will be to owners who said yes, and every email will have a way to stop it.
+**We never** sell your details, show you ads, track where you are or use your details to train AI.
+
+We don't use your details for anything else unless you agree, or the law requires or allows it. If we ever want to send marketing, it will be to owners who said yes, and every email will have a way to stop it.
 
 ## What the computer works out
 

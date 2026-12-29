@@ -15,7 +15,7 @@ import { TERMS } from "./terms.ts";
 // which asks them all again, and remember the terms promise 30 days' notice. If it is only a typo, keep the version.
 // Either way check the new words against the law and the code, then put the new fingerprint here.
 const CHECKED = {
-  policy: "1484b147d3c9fb0d",
+  policy: "4f445e258bed885e",
   terms: { version: "draft-2026-12-29b", fingerprint: "492f31c7efce8a9a" },
   notice: { version: "draft-2026-12-29", fingerprint: "05d780b11d9cf67a" },
 };
