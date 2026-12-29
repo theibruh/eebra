@@ -887,7 +887,7 @@ BROWSER                                    AWS                                  
 - **Nothing closes without a warning.** `closesAt` counts 14 days from when the email really went out, and a late email moves the trial's end to the day it names, so with no mailer (`billing/mailer.ts`, until Amazon's email service is on) no trial or failed payment closes an account. A plan the owner stopped closes when its time runs out.
 - **Closing the account** stops the payments first. Stripe is asked what is really running, not our own record, and if it doesn't answer the account stays open. A plan that turns up later on a closed account is stopped too (`refreshBilling`). Stripe writes a renewal's bill about an hour before charging it, so stopping in that hour drops the bill. **Deleting a business** deletes the Stripe customer first, and its trial notes lose the business's id and go two years later.
 - **One trial for each business:** the ABN, email and Stripe's card fingerprint are scrambled with HMAC and `TRIAL_NOTE_KEY`. Changing that key forgets every past trial.
-- **Web:** `AccountGate` sends an owner with no card to `/billing` (Records, Reports, Help and Settings stay open). `BillingReminder` is the line on the Dashboard and the price of one more store.
+- **Web:** `AccountGate` sends an owner with no card to `/billing` (Records, Reports, Help and Settings stay open). `BillingReminder` is the line on the Dashboard and the price of one more store. Billing is in the Business menu and the account menu, and the screen after the card has a button to the plans.
 
 ## Help (25 Dec 2026)
 
