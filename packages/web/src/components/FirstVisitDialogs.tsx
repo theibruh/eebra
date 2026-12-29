@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
+import { dollars, STORE_PRICE_CENTS, TRIAL_MONTHS } from "@eebra/core/billing";
 import { readLegal, type LegalDocument } from "@eebra/core/legal/reading";
 import { agreeToTerms, markNoticeSeen } from "../api-client";
 import { useSession } from "../session-keeper";
@@ -88,6 +89,7 @@ function LoadingOrRetry({ failed, retry }: { failed: boolean; retry: () => void 
 }
 
 const MAIN_POINTS = [
+  `The first ${TRIAL_MONTHS} months are free. After that it's ${dollars(STORE_PRICE_CENTS.monthly)} a month per store, or ${dollars(STORE_PRICE_CENTS.yearly)} a year, and only if you choose a plan.`,
   "Wages are estimates, worked out from Australian award rates and rules. Check them before you pay anyone.",
   "Fair Work law says employers must keep time and wage records for 7 years. Eebra keeps them while your account is open.",
   "Tell your staff you use Eebra, and only add details you're allowed to.",

@@ -17,7 +17,7 @@ interface AppFrameProps {
   children: ReactNode;
 }
 
-type GlyphName = "menu" | "dashboard" | "calendar" | "clock" | "bell" | "person" | "dayOff" | "dayTicked";
+type GlyphName = "menu" | "dashboard" | "calendar" | "clock" | "bell" | "person" | "dayOff" | "dayTicked" | "card";
 
 interface NavEntry {
   label: string;
@@ -67,7 +67,9 @@ const XERO_ENTRY: NavEntry = { label: "Xero", to: "/xero", hint: "Send worked ho
 const MANAGERS_ENTRY: NavEntry = { label: "Managers", to: "/managers", hint: "Who runs which store" };
 const RECORDS_ENTRY: NavEntry = { label: "Records", to: "/records", hint: "Download a store's records as Excel" };
 
-function businessGroup(isOwner: boolean): NavGroup {
+const BILLING_ENTRY: NavEntry = { label: "Billing", to: "/billing", glyph: "card", hint: "Your trial, plan, card and receipts" };
+
+function businessGroup(isOwner: boolean, billing: boolean): NavGroup {
   return {
     label: "Business",
     entries: [
@@ -78,6 +80,8 @@ function businessGroup(isOwner: boolean): NavGroup {
       ...(isOwner ? [MANAGERS_ENTRY] : []),
       { label: "Activity", to: "/activity", hint: "Who changed what, and when" },
       ...(isOwner ? [RECORDS_ENTRY] : []),
+      // Once billing is switched on, for the owner
+      ...(billing ? [BILLING_ENTRY] : []),
     ],
   };
 }
@@ -88,6 +92,9 @@ const CLOSED_ENTRIES: NavEntry[] = [
   { label: "Records", to: "/records", glyph: "calendar" },
   { label: "Reports", to: "/reports", glyph: "clock" },
 ];
+
+// Before the trial has started, so nothing leads to a page that would only come back here
+const STARTING_ENTRIES: NavEntry[] = [BILLING_ENTRY, { ...RECORDS_ENTRY, glyph: "calendar" }];
 
 interface NavPlan {
   // Always one tap away: the desktop top bar's plain links
@@ -103,7 +110,11 @@ interface NavPlan {
 // and every other page assumes an owner or manager, since staff are sent away from those.
 function navPlanFor(profile: WhoAmIPayload | null, activeLabel: string): NavPlan {
   const staffPlan: NavPlan = { bar: STAFF_ENTRIES, groups: [], bottom: STAFF_ENTRIES, own: [] };
-  if (profile?.closedAt) return { bar: CLOSED_ENTRIES, groups: [], bottom: CLOSED_ENTRIES, own: [] };
+  if (profile?.closedAt) {
+    const left = profile.billing ? [...CLOSED_ENTRIES, BILLING_ENTRY] : CLOSED_ENTRIES;
+    return { bar: left, groups: [], bottom: left, own: [] };
+  }
+  if (profile?.billing?.state === "needsCard" || profile?.billing?.state === "trialUsed") return { bar: STARTING_ENTRIES, groups: [], bottom: STARTING_ENTRIES, own: [] };
   if (profile?.role === "staff") return staffPlan;
   // Availability exists on both sides, so the address says which one this is
   if (profile === null && window.location.pathname.startsWith("/my") && (activeLabel === NOTICES_LABEL || STAFF_ENTRIES.some((entry) => entry.label === activeLabel))) return staffPlan;
@@ -112,7 +123,7 @@ function navPlanFor(profile: WhoAmIPayload | null, activeLabel: string): NavPlan
   const worksShifts = (profile?.staffPlaces?.length ?? 0) > 0;
   return {
     bar: [DASHBOARD_ENTRY, ROSTER_ENTRY, ...(worksShifts ? [MY_SHIFTS_ENTRY] : [])],
-    groups: [TEAM_GROUP, profile?.xero ? { ...HOURS_GROUP, entries: [...HOURS_GROUP.entries, XERO_ENTRY] } : HOURS_GROUP, businessGroup(profile?.role === "owner")],
+    groups: [TEAM_GROUP, profile?.xero ? { ...HOURS_GROUP, entries: [...HOURS_GROUP.entries, XERO_ENTRY] } : HOURS_GROUP, businessGroup(profile?.role === "owner", !!profile?.billing)],
     bottom: [DASHBOARD_ENTRY, ROSTER_ENTRY, SHIFTS_ENTRY, ...(profile ? [MY_SHIFTS_ENTRY] : [])],
     own: profile && !worksShifts ? [MY_SHIFTS_ENTRY] : [],
   };
@@ -152,6 +163,12 @@ const GLYPH_SHAPES: Record<GlyphName, ReactNode> = {
     <>
       <circle cx="12" cy="8" r="4.5" />
       <path d="M4 21a8 8 0 0 1 16 0" />
+    </>
+  ),
+  card: (
+    <>
+      <rect width="20" height="14" x="2" y="5" rx="2" />
+      <path d="M2 10h20" />
     </>
   ),
   dayOff: (

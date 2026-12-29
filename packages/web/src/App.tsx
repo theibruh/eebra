@@ -10,6 +10,7 @@ import { PageLoader } from "./components/PageLoader";
 import {
   ActivityPage,
   AvailabilityPage,
+  BillingPage,
   ConfirmPage,
   DashboardPage,
   ForgotPasswordPage,
@@ -128,6 +129,7 @@ export function App() {
       <Route path="/xero" element={<MembersOnly><TeamOnly><XeroPage /></TeamOnly></MembersOnly>} />
       <Route path="/xero/return" element={<MembersOnly><TeamOnly><XeroReturnPage /></TeamOnly></MembersOnly>} />
       <Route path="/records" element={<MembersOnly><TeamOnly><RecordsPage /></TeamOnly></MembersOnly>} />
+      <Route path="/billing" element={<MembersOnly><TeamOnly><BillingPage /></TeamOnly></MembersOnly>} />
       <Route path="/managers" element={<MembersOnly><TeamOnly><ManagersPage /></TeamOnly></MembersOnly>} />
       <Route path="/my" element={<MembersOnly><OwnPages><MyShiftsPage /></OwnPages></MembersOnly>} />
       <Route path="/my/notices" element={<MembersOnly><OwnPages><MyNoticesPage /></OwnPages></MembersOnly>} />

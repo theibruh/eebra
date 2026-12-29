@@ -42,12 +42,14 @@ function worthRetrying(caught: unknown): boolean {
 interface RemovedStoresProps {
   // Goes up by one after a store is removed, so the list loads again
   reloadCount: number;
+  // What restoring one does to the bill
+  priceWords: string | null;
   onRestored: (store: StoreView) => void;
   onDeleted: () => void;
 }
 
 // Removed stores (owner only): restore one, or delete it for good
-export function RemovedStores({ reloadCount, onRestored, onDeleted }: RemovedStoresProps) {
+export function RemovedStores({ reloadCount, priceWords, onRestored, onDeleted }: RemovedStoresProps) {
   const [rows, setRows] = useState<RemovedStoreView[]>([]);
   const [loadProblem, setLoadProblem] = useState("");
   const [retryCount, setRetryCount] = useState(0);
@@ -166,7 +168,7 @@ export function RemovedStores({ reloadCount, onRestored, onDeleted }: RemovedSto
   return (
     <section className="readCard removedStores">
       <h2 className="cardTitle">Removed stores</h2>
-      <p className="fieldHint">Hidden from every page, but nothing is deleted. Restore one to bring everything back.</p>
+      <p className="fieldHint">Hidden from every page, but nothing is deleted. Restore one to bring everything back.{priceWords && ` ${priceWords}`}</p>
 
       {loadProblem && (
         <div className="removedStoreActions">

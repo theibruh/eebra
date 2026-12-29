@@ -25,6 +25,7 @@ const loadReportsPage: Load = () => import("./pages/ReportsPage").then((file) =>
 const loadRecordsPage: Load = () => import("./pages/RecordsPage").then((file) => ({ default: file.RecordsPage }));
 const loadXeroPage: Load = () => import("./pages/XeroPage").then((file) => ({ default: file.XeroPage }));
 const loadXeroReturnPage: Load = () => import("./pages/XeroReturnPage").then((file) => ({ default: file.XeroReturnPage }));
+const loadBillingPage: Load = () => import("./pages/BillingPage").then((file) => ({ default: file.BillingPage }));
 const loadManagersPage: Load = () => import("./pages/ManagersPage").then((file) => ({ default: file.ManagersPage }));
 const loadMyShiftsPage: Load = () => import("./pages/MyShiftsPage").then((file) => ({ default: file.MyShiftsPage }));
 const loadOpenShiftsPage: Load = () => import("./pages/OpenShiftsPage").then((file) => ({ default: file.OpenShiftsPage }));
@@ -105,6 +106,7 @@ export const ReportsPage = page(loadReportsPage);
 export const RecordsPage = page(loadRecordsPage);
 export const XeroPage = page(loadXeroPage);
 export const XeroReturnPage = page(loadXeroReturnPage);
+export const BillingPage = page(loadBillingPage);
 export const ManagersPage = page(loadManagersPage);
 export const MyShiftsPage = page(loadMyShiftsPage);
 export const OpenShiftsPage = page(loadOpenShiftsPage);
@@ -138,6 +140,7 @@ const LOADERS: Record<string, Load> = {
   "/records": loadRecordsPage,
   "/xero": loadXeroPage,
   "/xero/return": loadXeroReturnPage,
+  "/billing": loadBillingPage,
   "/managers": loadManagersPage,
   "/my": loadMyShiftsPage,
   "/open-shifts": loadOpenShiftsPage,

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { AppFrame } from "../components/AppFrame";
+import { anotherStoreWords } from "../components/BillingReminder";
 import { FirstTimeTip } from "../components/FirstTimeTip";
 import { usePageTip } from "../hooks/use-first-tip";
 import { RemovedStores } from "../components/RemovedStores";
@@ -397,6 +398,7 @@ export function StoresPage() {
   useBackToRow(openStoreId, (leftId) => {
     if (formTarget.kind === "editing" && formTarget.storeId === leftId) closeForm();
   });
+  const storePrice = anotherStoreWords(profile?.billing, storeRows.length);
   const tip = usePageTip(loadPhase === "ready" && (isOwner || isManager) ? profile : null, [
     { id: "storesOpeningHours", when: isOwner && !formIsOpen && storeRows.some((row) => row.openingHours === null) },
     { id: "storesKiosk", when: !formIsOpen && storeRows.length > 0 },
@@ -443,6 +445,7 @@ export function StoresPage() {
         <span className="removeStoreConfirmText">
           Remove this store? It disappears from every page and its kiosks switch off, so anyone clocked
           in there now can't clock out. Nothing is deleted and you can restore it.
+          {storePrice && profile?.billing?.state !== "stopping" && storeRows.length > 1 && " Your plan covers one store less, and the days left come off your next bill."}
         </span>
         <button
           type="button"
@@ -611,6 +614,7 @@ export function StoresPage() {
                   <KioskSettingsFields draft={kioskDraft} disabled={saving} onChange={setKioskDraft} />
                 </div>
               </details>
+              {formTarget.kind === "adding" && storePrice && <p className="bannerNotice storePriceNote">{storePrice}</p>}
               <div className="storeFormActions">
                 <button type="submit" className="primaryButton" disabled={saving}>
                   {saving ? "Saving" : formTarget.kind === "editing" ? "Save changes" : "Add store"}
@@ -769,6 +773,7 @@ export function StoresPage() {
       {loadPhase === "ready" && isOwner && !openRow && !(phoneLayout && formIsOpen) && (
         <RemovedStores
           reloadCount={removedReloads}
+          priceWords={storePrice}
           onDeleted={() => setRemovedNotice("")}
           onRestored={(store) => {
             setRemovedNotice("");

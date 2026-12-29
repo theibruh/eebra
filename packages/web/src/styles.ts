@@ -38,3 +38,4 @@ import "./pages/kiosks-page.css";
 import "./pages/help-page.css";
 import "./pages/settings-page.css";
 import "./legal.css";
+import "./pages/billing-page.css";

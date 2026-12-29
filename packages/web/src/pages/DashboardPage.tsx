@@ -7,6 +7,7 @@ import type { OnNow } from "@eebra/core/on-now";
 import { dayListWords, describeGap } from "@eebra/core/cover-words";
 import { collectAttention, groupAttention, ruleGroupWords, storesWithoutKiosk, type AttentionItem, type AttentionStoreInput, type StoreAttention } from "@eebra/core/attention";
 import { AppFrame } from "../components/AppFrame";
+import { BillingReminder } from "../components/BillingReminder";
 import { NoStoresYet } from "../components/NoStoresYet";
 import { CallLink } from "../components/CallLink";
 import { OwnerContact } from "../components/OwnerContact";
@@ -513,6 +514,7 @@ export function DashboardPage() {
 
   return (
     <AppFrame activeLabel="Dashboard" title={brandNew ? "Welcome to Eebra" : "Needs attention"} subtitle={subtitle} profile={profile}>
+      {profile?.billing && <BillingReminder billing={profile.billing} />}
       {loadPhase === "loading" && <p>Loading your stores</p>}
 
       {loadPhase === "failed" && (

@@ -1,4 +1,5 @@
 // Who is signed in, and their own settings
+import type { BillingView } from "@eebra/core/billing";
 import { callApi, onRefusal } from "./core";
 
 export interface WhoAmIPayload {
@@ -25,6 +26,8 @@ export interface WhoAmIPayload {
   noticeToSee?: string | null;
   // The owner's only: when the free trial ends, and when they closed the account and it is deleted
   trialEndsAt?: string | null;
+  // Their trial or plan, null until billing is switched on
+  billing?: Pick<BillingView, "state" | "plan" | "trialEndsAt" | "payBy" | "ended"> | null;
   closedAt?: string | null;
   deletesAt?: string | null;
 }

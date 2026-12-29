@@ -20,4 +20,5 @@ export * from "./api/clock-times";
 export * from "./api/reports";
 export * from "./api/payroll";
 export * from "./api/xero";
+export * from "./api/billing";
 export { ApiRejection } from "./api/core";
