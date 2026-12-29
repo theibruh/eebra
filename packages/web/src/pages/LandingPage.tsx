@@ -12,6 +12,9 @@ import phoneReport from "../pictures/m-report.webp";
 import phoneRoster from "../pictures/m-roster.webp";
 import phoneSunday from "../pictures/m-sunday.webp";
 import myShifts from "../pictures/my.webp";
+import offerSam from "../pictures/offer-1.webp";
+import offerPriya from "../pictures/offer-2.webp";
+import offerChoose from "../pictures/offer-3.webp";
 import report from "../pictures/report.webp";
 import roster from "../pictures/roster.webp";
 // Loaded with this page only, unlike the app's styles: every rule in it starts at .landing, so the order can't matter
@@ -223,8 +226,39 @@ export function LandingPage() {
             </div>
             <div className="stack">
               <h2>Publish once. Nobody asks when they're on.</h2>
-              <p>Your team see their own shifts on their phone. They can ask for time off, say when they can work, and offer a shift to someone else.</p>
+              <p>Your team see their own shifts on their phone. They can ask for time off and say when they can work.</p>
               <p>There's nothing to install.</p>
+            </div>
+          </div>
+        </section>
+
+        <section className="band cream" id="cover">
+          <div className="w cover">
+            <div className="stack">
+              <h2>Someone can't make it? You pick who covers.</h2>
+              <p>See what each person would cost before you choose. Nothing changes on the roster until you say yes.</p>
+              <ol className="steps">
+                <li>
+                  <b>Sam can't work Sunday</b> Sam offers the shift to the team
+                </li>
+                <li>
+                  <b>Priya and Ann ask for it</b> Only people who are free that day see it
+                </li>
+                <li>
+                  <b>You choose</b> Ann would be on overtime, so Ann costs more
+                </li>
+              </ol>
+            </div>
+            <div className="stage">
+              <div className="card">
+                <img src={offerSam} width={760} height={276} loading="lazy" alt="Sam's Sunday shift, 7am to 3pm, with a link that says Can't work it? Offer it" />
+              </div>
+              <div className="card">
+                <img src={offerPriya} width={760} height={691} loading="lazy" alt="Priya's phone, showing Sam's Sunday shift and a button that says Ask for this shift" />
+              </div>
+              <div className="card">
+                <img src={offerChoose} width={760} height={1176} loading="lazy" alt="Priya adds $62.46 to the week's wages and Ann adds $94.78, each with a button that says Give them the shift" />
+              </div>
             </div>
           </div>
         </section>
