@@ -55,6 +55,12 @@ export const journeys = {
     await visitor.sees("3 things to fix");
     await visitor.click("Close");
     await visitor.seesNot("3 things to fix");
+    // Back on a phone shuts it too, and stays on the page
+    await visitor.click("~Open the real roster");
+    await visitor.sees("3 things to fix");
+    await visitor.run("history.back()");
+    await visitor.seesNot("3 things to fix");
+    await visitor.sees("Know what the week costs before you publish it");
 
     step("going on to sign up, and back by the logo");
     await visitor.click("Start 5 months free", { css: ".plan" });

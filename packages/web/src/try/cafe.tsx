@@ -34,6 +34,12 @@ document.addEventListener(
   (event) => {
     const pressed = event.target instanceof Element ? event.target.closest("a, button") : null;
     if (!pressed) return;
+    // The way out on the card shown when a page breaks leads to the real website, so here it starts the cafe again
+    if (pressed.matches('.pageStopped a[href="/"]')) {
+      event.preventDefault();
+      window.location.reload();
+      return;
+    }
     const aboutSignIn = SIGN_IN_BUTTONS.includes(pressed.textContent?.trim() ?? "");
     if (!aboutSignIn && !NOT_HERE.test(pressed.getAttribute("href") ?? "")) return;
     event.preventDefault();

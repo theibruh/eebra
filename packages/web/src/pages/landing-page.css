@@ -1,11 +1,12 @@
 /* The landing page. Its own look and its own widths, agreed as a design on 29 Dec 2026, so it has breakpoints the app's
    pages don't. Everything is inside .landing, so none of it can reach the app. */
 
-/* The app only names two weights of Inter. The file holds every weight, and this page uses a heavier one. */
+/* The app only names two weights of Inter. The file holds every weight, and this page uses heavier ones, under a name of
+   its own so the app's lettering never changes. */
 @font-face {
-  font-family: "Inter";
+  font-family: "Inter Landing";
   font-style: normal;
-  font-weight: 600 700;
+  font-weight: 400 700;
   font-display: swap;
   src: url("../fonts/inter-latin.woff2") format("woff2");
 }
@@ -18,6 +19,7 @@ html:has(.landing) { scroll-behavior: smooth; scroll-padding-top: 20px; }
   --gold: #f4d3a0;
   --soft: #5d594b;
   --line: #e6dcc6;
+  --font-ui: "Inter Landing", Inter, system-ui, sans-serif;
   font: 17px/1.55 var(--font-ui);
   background: #ffffff;
   overflow-x: clip;

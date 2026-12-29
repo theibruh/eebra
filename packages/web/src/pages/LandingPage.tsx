@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type MouseEvent } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { CLOSED_ACCOUNT_DAYS } from "@eebra/core/account-closing";
 import { dollars, STORE_PRICE_CENTS, TRIAL_EMAIL_DAYS, TRIAL_MONTHS } from "@eebra/core/billing";
 import { SUPPORT_EMAIL } from "@eebra/core/constants";
@@ -32,8 +32,23 @@ function Logo() {
 }
 
 export function LandingPage() {
-  const [trying, setTrying] = useState(false);
-  const openTry = () => setTrying(true);
+  const { hash, key } = useLocation();
+  const navigate = useNavigate();
+  // The working roster has an address of its own (/#try), so Back on a phone shuts it and never leaves the page
+  const trying = hash === "#try";
+  const shutting = useRef(false);
+  const openTry = () => void navigate({ hash: "try" });
+  // Shutting goes back to where it was opened from. A second tap, or the roster's own closing, must not go back twice.
+  function shutTry() {
+    if (!trying || shutting.current) return;
+    shutting.current = true;
+    // "default" is a page nobody came to from here, as from a link to /#try
+    if (key === "default") void navigate("/", { replace: true });
+    else void navigate(-1);
+  }
+  useEffect(() => {
+    if (trying) shutting.current = false;
+  }, [trying]);
 
   // An address with a section in it, such as /#price. The browser looked for it before this page was drawn.
   useEffect(() => {
@@ -326,7 +341,7 @@ export function LandingPage() {
         </div>
       </footer>
 
-      <TryRoster open={trying} onShut={() => setTrying(false)} />
+      <TryRoster open={trying} onShut={shutTry} />
     </div>
   );
 }
@@ -354,6 +369,7 @@ function leftWords({ fixed, published }: TryNews): string {
 }
 
 function TryRoster({ open, onShut }: { open: boolean; onShut: () => void }) {
+  const navigate = useNavigate();
   const box = useRef<HTMLDialogElement>(null);
   const frame = useRef<HTMLIFrameElement>(null);
   // Nothing of it is fetched until someone opens it. Each new round is a new frame, so it starts fresh.
@@ -399,7 +415,7 @@ function TryRoster({ open, onShut }: { open: boolean; onShut: () => void }) {
   // The page behind can't scroll while this is open, so it is shut first and then taken to the price
   function toPrice(event: MouseEvent) {
     event.preventDefault();
-    onShut();
+    void navigate({ hash: "price" }, { replace: true });
     window.setTimeout(() => document.getElementById("price")?.scrollIntoView(), 0);
   }
 
@@ -407,7 +423,8 @@ function TryRoster({ open, onShut }: { open: boolean; onShut: () => void }) {
     <dialog ref={box} className={won ? "won" : undefined} aria-label="Try the Eebra roster" onClose={onShut}>
       <div className="bar deep">
         <details className="fix" open={listOpen} onToggle={(event) => setListOpen(event.currentTarget.open)}>
-          <summary>
+          {/* Always open along a wide bar, for a keyboard too */}
+          <summary onClick={(event) => window.matchMedia(WIDE).matches && event.preventDefault()}>
             <span role="status">{leftWords(news)}</span>
           </summary>
           <ol>
