@@ -1,6 +1,6 @@
 // The emails about a trial or a payment. Only the owner gets them.
 import { CLOSED_ACCOUNT_DAYS } from "./account-closing.ts";
-import { closesAt, PAYMENT_GRACE_DAYS, pricePhrase, STORE_PRICE_CENTS, dollars, type BillingRecord, type TrialEmail } from "./billing.ts";
+import { closesAt, PAYMENT_GRACE_DAYS, pricePhrase, PRICE_WORDS, type BillingRecord, type TrialEmail } from "./billing.ts";
 import { SUPPORT_EMAIL } from "./constants.ts";
 
 export interface EmailWords {
@@ -27,8 +27,6 @@ function build(subject: string, paragraphs: string[], button: string, link: stri
   };
 }
 
-const PRICE = `${dollars(STORE_PRICE_CENTS.monthly)} a month per store, or ${dollars(STORE_PRICE_CENTS.yearly)} a year`;
-
 export function billingEmail(kind: TrialEmail, billing: BillingRecord, website: string, now: number): EmailWords {
   const link = `${website.replace(/\/+$/, "")}/billing`;
   if (kind === "paymentFailed") {
@@ -44,6 +42,6 @@ export function billingEmail(kind: TrialEmail, billing: BillingRecord, website: 
   const day = emailDay(closes ?? now);
   const nothing = `Don't want it? Do nothing. Your card won't be charged. Your account closes on ${day}, and rosters, clock ins and the tablet stop. You then have ${CLOSED_ACCOUNT_DAYS} days to download your records.`;
   return kind === "trialSoon"
-    ? build(`Your Eebra trial ends on ${day}`, [`Your free trial is nearly over. It ends on ${day}.`, `Want to keep Eebra? Choose a plan. It's ${PRICE}, with any number of staff. You keep the free time you have left.`, nothing], "Choose a plan", link)
-    : build("Your Eebra trial is about to end", [`Your free trial ends on ${day}.`, `To keep your rosters and clock ins going, choose a plan before then. It's ${PRICE}.`, nothing], "Choose a plan", link);
+    ? build(`Your Eebra trial ends on ${day}`, [`Your free trial is nearly over. It ends on ${day}.`, `Want to keep Eebra? Choose a plan. It's ${PRICE_WORDS}. You keep the free time you have left.`, nothing], "Choose a plan", link)
+    : build("Your Eebra trial is about to end", [`Your free trial ends on ${day}.`, `To keep your rosters and clock ins going, choose a plan before then. It's ${PRICE_WORDS}.`, nothing], "Choose a plan", link);
 }

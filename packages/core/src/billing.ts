@@ -36,6 +36,8 @@ export function dollars(cents: number): string {
 }
 export const periodWord = (kind: PlanKind): string => (kind === "monthly" ? "month" : "year");
 export const pricePhrase = (kind: PlanKind, stores: number): string => `${dollars(planCents(kind, stores))} a ${periodWord(kind)}`;
+// The price in one sentence, said the same way on every page and in every email
+export const PRICE_WORDS = `${dollars(STORE_PRICE_CENTS.monthly)} a month per store, or ${dollars(STORE_PRICE_CENTS.yearly)} a year, with any number of staff`;
 // "2 stores × $59", the sum behind the price
 export function priceWorking(kind: PlanKind, stores: number): string {
   const count = storesToPayFor(stores);

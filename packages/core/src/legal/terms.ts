@@ -4,14 +4,6 @@ export const TERMS = `# Terms of use
 
 Last updated [date]
 
-## The short version
-
-- Eebra helps you build rosters, record hours and estimate wages. It isn't payroll software.
-- Wages are estimates, worked out from the pay rates and rules in Australian awards. You check them and decide what to pay.
-- The first 5 months are free. We ask for a card to start, but nothing is charged unless you choose a plan.
-- You can leave at any time and take your records with you.
-- Nothing here takes away rights the law gives you.
-
 ## Who this is between
 
 These terms are between [full legal name or company], ABN [number] ("Eebra", "we", "us") and the business that signs up ("you"). The person who signs up must be 18 or over and allowed to agree for the business.
