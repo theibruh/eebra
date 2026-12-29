@@ -29,6 +29,8 @@ import { storeTimeZone } from "@eebra/core/kiosk";
 import { STORE_CEILING, SUPPORT_EMAIL } from "@eebra/core/constants";
 import { readOffersFrom, storeNow } from "../shift-offer-store";
 import { holdsAtLeast } from "../query-pages";
+import { matchStores } from "../billing/billing-store";
+import { stripeSettings } from "../stripe/settings";
 
 const storeDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 const storeTableName = process.env.EEBRA_TABLE_NAME!;
@@ -364,6 +366,8 @@ storesRouter.post("/", ownersOnly, async (req, res) => {
     { Put: { TableName: storeTableName, Item: freshRecord, ConditionExpression: "attribute_not_exists(PK)" } },
     activityPut(req.auth!, freshRecord, activityOf.storeAdded(freshRecord.name), stamp),
   ]);
+  // One more store on the plan, when there is one
+  await matchStores(stripeSettings(), orgId);
   res.status(201).json(toStoreView(freshRecord));
 });
 

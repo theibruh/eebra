@@ -701,6 +701,18 @@ export const activityOf = {
   accountReopened(): ActivityEvent {
     return { kind: "store", action: "account.reopen", what: "opened the Eebra account again" };
   },
+  accountClosedByEebra(why: string): ActivityEvent {
+    return { kind: "store", action: "account.closeUnpaid", what: `closed the Eebra account, because ${why}` };
+  },
+  planChosen(price: string): ActivityEvent {
+    return { kind: "store", action: "plan.choose", what: `chose a plan of ${price}` };
+  },
+  planStopped(): ActivityEvent {
+    return { kind: "store", action: "plan.stop", what: "stopped the plan" };
+  },
+  planKept(): ActivityEvent {
+    return { kind: "store", action: "plan.keep", what: "kept the plan after all" };
+  },
 
   // ---- managers, seen by the owner only
   managerInvited(manager: { userId: string; email: string }, storeNames: readonly string[], promoted: boolean): ActivityEvent {

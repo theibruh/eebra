@@ -5,6 +5,7 @@ import type { Request, Response, NextFunction } from "express";
 import type { UserRecord } from "@eebra/core/types";
 import { ACCOUNT_CLOSED_MESSAGE, ACCOUNT_DELETING_MESSAGE, ACCOUNT_READ_ONLY_MESSAGE } from "@eebra/core/account-closing";
 import { readSeenTips } from "@eebra/core/first-time-help";
+import { stripeSettings } from "../stripe/settings";
 
 const jwtVerifier = CognitoJwtVerifier.create({
   userPoolId: process.env.USER_POOL_ID!,
@@ -17,7 +18,9 @@ const docClient = DynamoDBDocumentClient.from(rawClient);
 const tableName = process.env.EEBRA_TABLE_NAME!;
 
 // All a closed account's owner can still send. Everything else they do there is reading.
-const OPEN_WHILE_CLOSED = new Set(["/account/close", "/account/reopen"]);
+const OPEN_WHILE_CLOSED = /^\/(account\/(close|reopen)|billing\/[a-z/]+)$/;
+// And all an owner can send before their card is saved and the trial begins
+const OPEN_BEFORE_TRIAL = /^\/(me|account|billing)\//;
 
 export async function authGuard(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
@@ -62,11 +65,11 @@ export async function authGuard(req: Request, res: Response, next: NextFunction)
       new GetCommand({
         TableName: tableName,
         Key: { PK: `ORG#${userRecord.orgId}`, SK: "META" },
-        ProjectionExpression: "createdAt, closedAt, purgingSince",
+        ProjectionExpression: "createdAt, closedAt, purgingSince, billingStartedAt",
         ConsistentRead: true,
       })
     );
-    const org = orgLookup.Item as { createdAt?: string; closedAt?: string; purgingSince?: string } | undefined;
+    const org = orgLookup.Item as { createdAt?: string; closedAt?: string; purgingSince?: string; billingStartedAt?: string } | undefined;
     // Sign up makes both together, so a sign in without its business is one that was just deleted
     if (!org) {
       res.status(403).json({ error: "User not provisioned in database" });
@@ -82,10 +85,16 @@ export async function authGuard(req: Request, res: Response, next: NextFunction)
         refuse(ACCOUNT_DELETING_MESSAGE);
         return;
       }
-      if (req.method !== "GET" && !OPEN_WHILE_CLOSED.has(req.originalUrl.split("?")[0]!)) {
+      if (req.method !== "GET" && !OPEN_WHILE_CLOSED.test(req.originalUrl.split("?")[0]!)) {
         refuse(ACCOUNT_READ_ONLY_MESSAGE);
         return;
       }
+    }
+
+    // Their team can't exist yet, so only the owner is asked
+    if (userRecord.role === "owner" && !org.closedAt && !org.billingStartedAt && req.method !== "GET" && stripeSettings() && !OPEN_BEFORE_TRIAL.test(req.originalUrl)) {
+      res.status(403).json({ error: "Add a card to start your free trial first", cardNeeded: true });
+      return;
     }
 
     req.auth = {

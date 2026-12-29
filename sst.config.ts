@@ -82,6 +82,18 @@ export default $config({
       },
     });
 
+    // Billing stays switched off until every one of these is set (packages/backend/src/stripe/settings.ts). They sit in the
+    // S3 bucket SST already has, so they add no AWS resource. Set them with "sst secret set", never in this file.
+    const billingSettings = {
+      STRIPE_SECRET_KEY: new sst.Secret("StripeSecretKey", "off").value,
+      // What Stripe signs its messages to us with
+      STRIPE_MESSAGE_SECRET: new sst.Secret("StripeMessageSecret", "off").value,
+      // Scrambles the notes of who had a free trial. Changing it later forgets every past trial.
+      TRIAL_NOTE_KEY: new sst.Secret("TrialNoteKey", "off").value,
+      // Where Stripe sends people back to. Not private, but it differs between dev and live.
+      WEBSITE_ADDRESS: new sst.Secret("WebsiteAddress", "http://localhost:5173").value,
+    };
+
     const eebraApi = new sst.aws.Function("EebraApi", {
       handler: "packages/backend/src/handler.handler",
       url: { cors: false },
@@ -97,13 +109,14 @@ export default $config({
         EEBRA_TABLE_NAME: eebraTable.name,
         USER_POOL_ID: eebraAuth.id,
         USER_POOL_CLIENT_ID: eebraAuthClient.id,
+        ...billingSettings,
       },
       logging: {
         retention: "1 week",
       },
     });
 
-    // Once a night, deletes businesses that closed their account more than 90 days ago. Free at this size: one run a day.
+    // Once a night, looks at every trial and plan, then deletes businesses that closed their account more than 90 days ago. Free at this size: one run a day.
     new sst.aws.CronV2("EebraClosedAccounts", {
       schedule: "cron(30 3 * * ? *)",
       timezone: "Australia/Sydney",
@@ -117,6 +130,7 @@ export default $config({
         environment: {
           EEBRA_TABLE_NAME: eebraTable.name,
           USER_POOL_ID: eebraAuth.id,
+          ...billingSettings,
         },
         logging: {
           retention: "1 week",

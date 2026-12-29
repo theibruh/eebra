@@ -5,6 +5,7 @@ import { createElement, lazy, type ComponentType } from "react";
 
 type Load = () => Promise<{ default: ComponentType }>;
 
+const loadLandingPage: Load = () => import("./pages/LandingPage").then((file) => ({ default: file.LandingPage }));
 const loadKioskPage: Load = () => import("./pages/KioskPage").then((file) => ({ default: file.KioskPage }));
 const loadLoginPage: Load = () => import("./pages/LoginPage").then((file) => ({ default: file.LoginPage }));
 const loadSignupPage: Load = () => import("./pages/SignupPage").then((file) => ({ default: file.SignupPage }));
@@ -25,6 +26,7 @@ const loadReportsPage: Load = () => import("./pages/ReportsPage").then((file) =>
 const loadRecordsPage: Load = () => import("./pages/RecordsPage").then((file) => ({ default: file.RecordsPage }));
 const loadXeroPage: Load = () => import("./pages/XeroPage").then((file) => ({ default: file.XeroPage }));
 const loadXeroReturnPage: Load = () => import("./pages/XeroReturnPage").then((file) => ({ default: file.XeroReturnPage }));
+const loadBillingPage: Load = () => import("./pages/BillingPage").then((file) => ({ default: file.BillingPage }));
 const loadManagersPage: Load = () => import("./pages/ManagersPage").then((file) => ({ default: file.ManagersPage }));
 const loadMyShiftsPage: Load = () => import("./pages/MyShiftsPage").then((file) => ({ default: file.MyShiftsPage }));
 const loadOpenShiftsPage: Load = () => import("./pages/OpenShiftsPage").then((file) => ({ default: file.OpenShiftsPage }));
@@ -85,6 +87,7 @@ function page(load: Load): ComponentType {
   };
 }
 
+export const LandingPage = page(loadLandingPage);
 export const KioskPage = page(loadKioskPage);
 export const LoginPage = page(loadLoginPage);
 export const SignupPage = page(loadSignupPage);
@@ -105,6 +108,7 @@ export const ReportsPage = page(loadReportsPage);
 export const RecordsPage = page(loadRecordsPage);
 export const XeroPage = page(loadXeroPage);
 export const XeroReturnPage = page(loadXeroReturnPage);
+export const BillingPage = page(loadBillingPage);
 export const ManagersPage = page(loadManagersPage);
 export const MyShiftsPage = page(loadMyShiftsPage);
 export const OpenShiftsPage = page(loadOpenShiftsPage);
@@ -138,6 +142,7 @@ const LOADERS: Record<string, Load> = {
   "/records": loadRecordsPage,
   "/xero": loadXeroPage,
   "/xero/return": loadXeroReturnPage,
+  "/billing": loadBillingPage,
   "/managers": loadManagersPage,
   "/my": loadMyShiftsPage,
   "/open-shifts": loadOpenShiftsPage,
@@ -156,9 +161,9 @@ function quietly(load: Load): void {
 }
 
 // Starts on the page in the address before anything else, so it loads beside the sign in check and not after it.
-// Someone who isn't signed in here is about to be sent to sign in, so that page is fetched instead.
+// Someone who isn't signed in here is about to be sent to sign in, or to the landing page from the front door.
 export function loadFirstPage(pathname: string): void {
-  const load = OPEN_TO_ALL.has(pathname) || signedInHere() ? LOADERS[pathname] : loadLoginPage;
+  const load = OPEN_TO_ALL.has(pathname) || signedInHere() ? LOADERS[pathname] : pathname === "/" ? loadLandingPage : loadLoginPage;
   if (load) quietly(load);
 }
 

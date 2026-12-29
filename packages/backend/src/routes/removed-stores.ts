@@ -9,14 +9,15 @@ import {
   settleSecondsLeft,
   storeNameMatches,
 } from "@eebra/core/store-removal";
-import type { AuthenticatedContext, StoreRecord } from "@eebra/core/types";
+import type { StoreRecord } from "@eebra/core/types";
 import { activityOf } from "@eebra/core/activity";
 import { activityPut, saveTogether } from "../activity-log";
 import { listStoresEvenRemoved, readStoreEvenRemoved } from "../live-stores";
 import { describeError } from "../safe-log";
 import { dropConnection } from "../xero/xero-connection";
-import type { KioskDeviceRecord } from "../middleware/kiosk-guard";
-import { queryAllPages } from "../query-pages";
+import { switchOffKiosks } from "../switch-off-kiosks";
+import { matchStores } from "../billing/billing-store";
+import { stripeSettings } from "../stripe/settings";
 import { ID_PATTERN, readBody, readParam } from "../route-helpers";
 import { refusedAt } from "../staff-logins";
 import { deleteStoreStep } from "../store-deletion";
@@ -83,38 +84,6 @@ async function toRemovedView(store: StoreRecord, now: number) {
   };
 }
 
-// Switches off every kiosk of the store for good. The kiosk guard already refuses them while the store is
-// removed; this makes sure a restore never brings a forgotten tablet back to life.
-export async function switchOffKiosks(store: StoreRecord, by: AuthenticatedContext): Promise<void> {
-  const { storeId } = store;
-  const kiosks = await queryAllPages<KioskDeviceRecord>(removalDocClient, {
-    TableName: removalTableName,
-    KeyConditionExpression: "PK = :storePartition AND begins_with(SK, :kioskPrefix)",
-    ExpressionAttributeValues: { ":storePartition": `STORE#${storeId}`, ":kioskPrefix": "KIOSK#" },
-    ConsistentRead: true,
-  });
-  for (const kiosk of kiosks.filter((record) => !record.revokedAt)) {
-    try {
-      const now = new Date().toISOString();
-      await saveTogether([
-        {
-          Update: {
-            TableName: removalTableName,
-            Key: { PK: kiosk.PK, SK: kiosk.SK },
-            UpdateExpression: "SET revokedAt = :now, revokedByUserId = :who, revokedByEmail = :email",
-            ConditionExpression: "attribute_exists(PK) AND revokedAt = :never",
-            ExpressionAttributeValues: { ":now": now, ":who": by.userId, ":email": by.email, ":never": null },
-          },
-        },
-        activityPut(by, store, activityOf.kioskOff(kiosk.label), now),
-      ]);
-    } catch (caught) {
-      // Switched off by someone else a moment ago
-      if (!refusedAt(caught, 0)) throw caught;
-    }
-  }
-}
-
 removedStoresRouter.get("/removed", ownersOnly, async (req, res) => {
   const now = Date.now();
   const removed = (await listStoresEvenRemoved(req.auth!.orgId)).filter(isRemovedStore);
@@ -164,6 +133,7 @@ removedStoresRouter.post("/:storeId/remove", ownersOnly, async (req, res) => {
   // Its Xero connection ends too, and stops counting as one of the few there are. If Xero can't be reached now, deleting
   // the store for good tries again.
   await dropConnection(store, false).catch((caught) => console.error("Xero wasn't disconnected:", describeError(caught)));
+  await matchStores(stripeSettings(), orgId);
   res.json({ store: await toRemovedView(removed, Date.now()) });
 });
 
@@ -197,6 +167,7 @@ removedStoresRouter.post("/:storeId/restore", ownersOnly, async (req, res) => {
       },
       activityPut(req.auth!, store, activityOf.storeRestored(store.name), new Date().toISOString()),
     ]);
+    await matchStores(stripeSettings(), orgId);
     // Nothing else about a removed store can change, so the rest is as it was read
     res.json({ store: toStoreView(store) });
   } catch (caught) {

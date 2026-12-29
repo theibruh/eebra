@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { Link } from "react-router-dom";
 import { CopyrightLine } from "./CopyrightLine";
 import { Wordmark } from "./Wordmark";
 
@@ -13,7 +14,9 @@ export function AuthShell({ heading, blurb, children }: AuthShellProps) {
     <div className="authFrame">
       <section className="authBrandPanel">
         <div className="authBrandStack">
-          <Wordmark sizePx={72} tone="onTeal" />
+          <Link to="/" aria-label="eebra home">
+            <Wordmark sizePx={72} tone="onTeal" />
+          </Link>
           <p className="authTagline">Rosters, sorted!</p>
           <p className="authFullName">Effortless Employee-Based Rostering &amp; Allocation</p>
         </div>

@@ -24,6 +24,22 @@ declare module "sst" {
       "name": string
       "type": "sst.aws.Dynamo"
     }
+    "StripeMessageSecret": {
+      "type": "sst.sst.Secret"
+      "value": string
+    }
+    "StripeSecretKey": {
+      "type": "sst.sst.Secret"
+      "value": string
+    }
+    "TrialNoteKey": {
+      "type": "sst.sst.Secret"
+      "value": string
+    }
+    "WebsiteAddress": {
+      "type": "sst.sst.Secret"
+      "value": string
+    }
   }
 }
 

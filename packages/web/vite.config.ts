@@ -49,7 +49,8 @@ function fontLicences(): Plugin {
 export default defineConfig({
   plugins: [react(), kioskFileList(), fontLicences()],
   // The open source packages in the build ask for their licences to travel with it
-  build: { license: { fileName: "licences.txt" } },
+  // try.html is the working roster on the landing page (src/try), a page of its own so it can't touch a real sign in
+  build: { license: { fileName: "licences.txt" }, rolldownOptions: { input: ["index.html", "try.html"] } },
   server: {
     port: 5173,
     // Lets a Cloudflare quick tunnel reach the dev server for phone testing. Only affects pnpm dev, never a build.

@@ -4,14 +4,6 @@ export const PRIVACY_POLICY = `# Privacy policy
 
 Last updated [date]
 
-## The short version
-
-- Eebra keeps what a business needs to roster people, record their hours and estimate their wages.
-- We don't sell anyone's details, show ads, track your location or use your details to train AI.
-- If you work somewhere that uses Eebra, your workplace decides what goes in about you. You can still come to us with a question or a complaint.
-- Our database is in Sydney.
-- Email us at eebrasupport@gmail.com to see, fix or ask about your details. It's free.
-
 ## Who we are
 
 Eebra is a rostering and time recording website for Australian shops, cafes, restaurants, pubs and hotels. It is run by [full legal name or company], ABN [number], of [business address, a PO box is fine] ("Eebra", "we", "us").
@@ -31,6 +23,7 @@ Your workplace has its own duties about your details. This policy covers what Ee
 | About | What |
 | --- | --- |
 | Owners | Name, email, password, the business's stores and their addresses and settings |
+| Paying for Eebra | The owner's ABN, the type of card with its last 4 digits and end date, the plan, trial and payment dates, and each time an owner agreed to a plan. The full card number goes to Stripe and never reaches Eebra |
 | Managers | Email, password, which stores they run, what they are allowed to do |
 | Everyone on a Staff list | Name, date of birth, job title, contact email and phone if given, start date, full time, part time or casual, award level, and hour limits |
 | Things that change someone's pay | Allowances such as first aid, apprenticeship, being a school student, serving alcohol, and how a salary or roster cycle works |
@@ -74,11 +67,14 @@ We use your date of birth for junior pay rates and for work rules that depend on
 - To record hours, breaks and leave
 - To estimate wages under the award
 - To send sign in codes, invitations and important messages about Eebra
+- To take payments from owners who choose a plan, and give each business one free trial
 - To keep accounts safe and find faults
 - To help when you contact us
 - To meet the law
 
-We don't use it for anything else unless you agree, or the law requires or allows it. If we ever want to send marketing, it will be to owners who said yes, and every email will have a way to stop it.
+**We never** sell your details, show you ads, track where you are or use your details to train AI.
+
+We don't use your details for anything else unless you agree, or the law requires or allows it. If we ever want to send marketing, it will be to owners who said yes, and every email will have a way to stop it.
 
 ## What the computer works out
 
@@ -111,9 +107,10 @@ A business can also print rosters and download its records. A printed roster sho
 | --- | --- | --- |
 | Amazon Web Services | Runs Eebra, stores the database and sign ins, sends sign in emails | Sydney, Australia |
 | Google | Our support email | The United States and other countries where Google has data centres |
+| Stripe | Takes card payments from owners and keeps their receipts. It gets the owner's email and card details, and nothing about staff | The United States and other countries where Stripe works |
 | Xero | Receives hours, dates and pay types, only if the business connects it | Australia, New Zealand and the United States |
 
-So some details can go outside Australia: what you email to us, and what a business sends to Xero. Rosters, clock times and Staff lists are stored in Sydney.
+So some details can go outside Australia: what you email to us, an owner's card and payment details, and what a business sends to Xero. Rosters, clock times and Staff lists are stored in Sydney.
 
 We may also share details if the law or a court requires it, to deal with a serious threat to someone's safety, or with our lawyers, accountants or insurers when they need it. If Eebra is ever sold, the new owner would have to keep to this policy, and we would tell business owners first.
 
@@ -136,6 +133,8 @@ Like any website, the companies that deliver Eebra's pages see your internet add
 | A store the owner deletes for good | Its people, rosters and clock times go. If it has clock times, this can only happen 30 days after the store is removed. The history of who changed what stays with the business, and it still has people's names in it |
 | Xero | The key and the lists from Xero go when the store disconnects. The record of which person is which in Xero, and what was sent, stays until the store is deleted |
 | A business that closes its account | 90 days. Managers, staff and tablets stop working. The owner can still sign in to download the records or open the account again, but nothing can be changed. Then we delete everything, including everyone's sign in. We keep one line with a business number and the dates, and nobody's name |
+| A record that a business had its free trial | 2 years after the business is deleted. It is a scrambled copy of the ABN, the owner's email and Stripe's code for the card. We can check whether a new sign up matches it, but can't read them back |
+| Payments | We delete the owner's card at Stripe when we delete the business. Stripe keeps records of past payments for as long as the law asks it to |
 | Safety copies of our database | Amazon keeps these so we can recover from a disaster. Anything we delete drops out of them within 35 days. So a closed business's records are normally gone from our backups too about 125 days after it closes: 90, then up to 35. Emails to support are separate, see below |
 | Error notes | 1 week. When something breaks, Eebra notes what broke and when. We write these without names or emails |
 | Emails to support | [2 years] after the last message |

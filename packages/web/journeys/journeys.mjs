@@ -42,6 +42,52 @@ const punch = async (tablet, at, time, action) => {
 };
 
 export const journeys = {
+  "the landing page": async ({ open, step }) => {
+    const visitor = await open("visitor", PHONE);
+
+    step("reading it on a phone");
+    await visitor.go("/");
+    await visitor.sees("Know what the week costs before you publish it", "$59 a month", "Your first 5 months are free");
+    await visitor.fits();
+
+    step("opening the working roster and shutting it");
+    await visitor.click("~Open the real roster");
+    await visitor.sees("3 things to fix");
+    await visitor.click("Close");
+    await visitor.seesNot("3 things to fix");
+    // Back on a phone shuts it too, and stays on the page
+    await visitor.click("~Open the real roster");
+    await visitor.sees("3 things to fix");
+    await visitor.run("history.back()");
+    await visitor.seesNot("3 things to fix");
+    await visitor.sees("Know what the week costs before you publish it");
+
+    step("going on to sign up, and back by the logo");
+    await visitor.click("Start 5 months free", { css: ".plan" });
+    await visitor.sees("Create your account");
+    await visitor.click("eebra home");
+    await visitor.sees("Know what the week costs before you publish it");
+
+    step("fixing the made up cafe's week");
+    const cafe = await open("cafe", DESK);
+    await cafe.go("/try.html");
+    await cafe.sees("Corner Café", "2 days need cover");
+    await cafe.choose("~Jack Wilson, Sunday", "~Open");
+    await cafe.choose("~Leo Papas, Sunday", "~Off");
+    await cafe.choose("~Priya Shah, Sunday", "~Close");
+    await cafe.choose("~Jack Wilson, Saturday", "~Off");
+    await cafe.choose("~Priya Shah, Saturday", "~Close");
+    await cafe.sees("Every open hour has enough staff");
+    await cafe.click("Publish week");
+    await cafe.sees("Publish 28 shifts?");
+    await cafe.click("Publish week");
+    await cafe.sees("Published 21 Jan");
+    await cafe.click("This week");
+    await cafe.click("History");
+    await cafe.sees("Publish history", "28 shifts");
+    await cafe.seesNot("before Eebra kept a history");
+  },
+
   "new business": async ({ open, server, at, step }) => {
     const today = sydneyDay();
     const owner = await open("owner", DESK);
@@ -49,24 +95,24 @@ export const journeys = {
 
     step("reading and agreeing to the terms");
     await owner.go("/");
-    await owner.sees("Before you start", "Scroll to the end to continue");
+    await owner.sees("Terms and privacy", "Scroll to the end to continue");
     // Someone who won't agree can still leave with their records
     await owner.click("close your account");
     await owner.sees("Your Eebra account", "Close account");
-    await owner.seesNot("Before you start");
+    await owner.seesNot("Terms and privacy");
     await owner.go("/");
-    await owner.sees("Before you start");
+    await owner.sees("Terms and privacy");
     // The words arrive a moment after the pop-up, and the end only counts once they are there
-    await owner.sees("The short version");
+    await owner.sees("Who this is between");
     await owner.run(`document.querySelector(".firstVisitBox").scrollTo(0, 1e6)`);
     await owner.seesNot("Scroll to the end to continue");
     await owner.tick("I agree to the terms for my business, and I can agree for it");
     await owner.click("Agree and continue");
-    await owner.seesNot("Before you start");
+    await owner.seesNot("Terms and privacy");
 
     step("adding a store");
     await owner.go("/");
-    await owner.seesNot("Before you start");
+    await owner.seesNot("Terms and privacy");
     await owner.sees("Welcome to Eebra", "0 of 6 done");
     await owner.go("/stores");
     await owner.click("Add store");
@@ -598,6 +644,37 @@ export const journeys = {
   },
 
   // Closing stops everyone but leaves the owner the records, and one button brings it all back
+  "signing out": async ({ open, server, step }) => {
+    const { sub, staffSub } = await server("/__shop", { today: sydneyDay() });
+
+    step("the owner presses it by mistake, then means it");
+    const owner = await open("owner", DESK);
+    await owner.signIn(sub);
+    await owner.go("/");
+    await owner.click("Account menu");
+    await owner.click("Sign out");
+    await owner.sees("Sign out?");
+    await owner.click("Stay signed in");
+    await owner.seesNot("Sign out?");
+    await owner.go("/staff");
+    await owner.sees("Ann Nguyen");
+    await owner.click("Account menu");
+    await owner.click("Sign out");
+    await owner.click("Sign out", { css: "dialog" });
+    await owner.sees("Forgot password");
+
+    step("the same on a staff phone");
+    const ann = await open("Ann", PHONE);
+    await ann.signIn(staffSub);
+    await ann.go("/my");
+    await ann.click("Open menu");
+    await ann.click("Sign out");
+    await ann.sees("Sign out?", "Stay signed in");
+    await ann.fits();
+    await ann.click("Sign out", { css: "dialog" });
+    await ann.sees("Forgot password");
+  },
+
   "closing the account": async ({ open, server, step }) => {
     const { sub, ownerEmail, staffSub } = await server("/__shop", { today: sydneyDay() });
     const owner = await open("owner", DESK);

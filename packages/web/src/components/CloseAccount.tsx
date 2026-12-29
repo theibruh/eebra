@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import { CLOSED_ACCOUNT_DAYS, emailMatches } from "@eebra/core/account-closing";
 import { closeAccount, type WhoAmIPayload } from "../api-client";
 import { dateWords } from "../dates";
-import { Popup } from "./FirstVisitDialogs";
+import { Popup } from "./Popup";
 import { RecordsToKeep } from "./RecordsToKeep";
 
 // The owner's Eebra account as a whole, in Settings: the free trial, and closing the account. Closing is
@@ -21,6 +21,7 @@ export function AccountCard({ profile }: { profile: WhoAmIPayload }) {
   const [email, setEmail] = useState("");
   const [working, setWorking] = useState(false);
   const [problem, setProblem] = useState("");
+  const plan = profile.billing?.plan ?? null;
   const trialOver = profile.trialEndsAt ? Date.parse(profile.trialEndsAt) <= Date.now() : false;
 
   function show(next: typeof step) {
@@ -51,7 +52,18 @@ export function AccountCard({ profile }: { profile: WhoAmIPayload }) {
     <section className="settingsCard" id="close-account" ref={card}>
       <h2 className="cardTitle">Your Eebra account</h2>
       <p>For your whole business, with every store in it.</p>
-      {profile.trialEndsAt && (
+      {profile.billing && (
+        <div className="settingsRow">
+          <div className="settingsRowWords">
+            <span>Trial, plan and card</span>
+            <small>See what you pay, change your card or stop your plan</small>
+          </div>
+          <Link className="secondaryButton" to="/billing">
+            Open Billing
+          </Link>
+        </div>
+      )}
+      {!profile.billing && profile.trialEndsAt && (
         <div className="settingsRow">
           <div className="settingsRowWords">
             <span>{trialOver ? `Your free trial ended on ${dateWords(profile.trialEndsAt)}` : `Free trial until ${dateWords(profile.trialEndsAt)}`}</span>
@@ -92,6 +104,13 @@ export function AccountCard({ profile }: { profile: WhoAmIPayload }) {
             <div className="firstVisitBox firstVisitPlain">
               <ul>
                 <li>Straight away, managers and staff can't use Eebra, and the clock in tablets stop. Anyone clocked in now can't clock out.</li>
+                {plan && (
+                  <li>
+                    {profile.billing?.state === "chosen"
+                      ? "The plan you chose won't start, and your card isn't charged."
+                      : "Your plan stops and no more payments are taken. Time you've already paid for isn't refunded, but it's yours to use if you open the account again before it runs out."}
+                  </li>
+                )}
                 <li>For {CLOSED_ACCOUNT_DAYS} days, you can still sign in, download your records, or open the account again.</li>
                 <li>After {CLOSED_ACCOUNT_DAYS} days, every store, roster, clock time and sign in is deleted for good.</li>
               </ul>

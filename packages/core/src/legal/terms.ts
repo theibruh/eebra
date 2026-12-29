@@ -4,14 +4,6 @@ export const TERMS = `# Terms of use
 
 Last updated [date]
 
-## The short version
-
-- Eebra helps you build rosters, record hours and estimate wages. It isn't payroll software.
-- Wages are estimates, worked out from the pay rates and rules in Australian awards. You check them and decide what to pay.
-- The first 5 months are free. We don't ask for a card, and nothing is charged when the trial ends unless you choose a plan.
-- You can leave at any time and take your records with you.
-- Nothing here takes away rights the law gives you.
-
 ## Who this is between
 
 These terms are between [full legal name or company], ABN [number] ("Eebra", "we", "us") and the business that signs up ("you"). The person who signs up must be 18 or over and allowed to agree for the business.
@@ -68,11 +60,21 @@ You, and anyone you invite, must not:
 
 Some of these are also crimes, and we may report them to the police. If you find a security problem by accident, please tell us. We won't treat an honest report as breaking these terms.
 
-## Free trial and price
+## Free trial, price and payments
 
-**Trial.** Your first 5 months are free. We don't ask for card details to start. We will email you at least 14 days before the trial ends, and again in the last few days. If you don't choose a plan, you won't be charged and your account closes. **Rosters, clock ins and the tablet stop working that day.** The owner then has 90 days to sign in and download the records. Each business gets one free trial.
+**Trial.** Your first 5 months are free, from the day you save a card. We ask for your ABN and a card so each business gets one free trial. **Your card isn't charged unless you choose a plan.** We will email you at least 14 days before the trial ends, and again in the last few days. If you don't choose a plan, you won't be charged and your account closes. **Rosters, clock ins and the tablet stop working then.** The owner has 90 days to sign in and download the records. If your business, email or card had a free trial before, you can start with a plan. If you think we've got that wrong, email us.
 
-**Price.** Plans are priced per store, not per employee. We will show you the price, how often you pay and how to cancel before you agree to pay anything. [Paid plans, payments and refunds are added here when billing is built.]
+**Price.** A plan is $59 a month for each store, or $590 a year for each store, with any number of staff. No GST is added. A plan covers at least one store. We show you the total and the date of the first payment before you agree.
+
+**Paying.** If you choose a plan during the trial, the first payment is taken when the trial ends. Otherwise it is taken that day. **Your plan then renews by itself every month or every year, from your saved card, until you stop it.** Stripe takes the payments for us, and your receipts are on the Billing page.
+
+**When your stores change.** If you add a store, or bring back a removed one, your card is charged for the days left until your next payment. If you remove one, the days left come off your next bill.
+
+**Changing between monthly and yearly.** The new price starts at your next payment.
+
+**Stopping.** You can stop your plan at any time on the Billing page. No more payments are taken, and Eebra keeps working until the time you've paid for runs out. Then your account closes. We don't refund the time left, except where these terms or the law say we do.
+
+**If a payment doesn't go through.** We will email you, and everything keeps working for at least 14 days so you can fix it. If it still isn't paid, your plan ends and your account closes.
 
 ## Changes to Eebra, prices and these terms
 
@@ -113,6 +115,7 @@ These limits don't cover fees or refunds one of us owes the other, fraud, injury
 The owner can close the account at any time in Settings. If you can't sign in, email eebrasupport@gmail.com.
 
 - Managers, staff and tablets stop working straight away.
+- If you have a plan, no more payments are taken.
 - For 90 days after it closes, the owner can still sign in and download records. Nothing can be changed.
 - The owner can open the account again in those 90 days. Tablets need to be turned on again, and Xero connected again.
 - After 90 days we delete the records and everyone's sign in. Safety copies are normally gone within another 35 days.

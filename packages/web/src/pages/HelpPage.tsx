@@ -12,7 +12,7 @@ export function HelpPage() {
   const { phase, failure, profile, retry } = useOwnerStores();
   const [search, setSearch] = useState("");
   const ready = phase === "ready" && profile !== null;
-  const groups = ready ? helpFor(profile.role as HelpRole, profile.xero) : [];
+  const groups = ready ? helpFor(profile.role as HelpRole, profile.xero, !!profile.billing) : [];
   const shown = findTopics(groups, search);
   const searching = search.trim() !== "";
   const found = shown.reduce((sum, group) => sum + group.topics.length, 0);

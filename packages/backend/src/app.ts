@@ -4,6 +4,8 @@ import cors from "cors";
 import { healthRouter } from "./routes/health";
 import { meRouter } from "./routes/me";
 import { accountRouter } from "./routes/account";
+import { billingRouter } from "./routes/billing";
+import { stripeMessagesRouter } from "./routes/stripe-messages";
 import { storesRouter } from "./routes/stores";
 import { removedStoresRouter } from "./routes/removed-stores";
 import { staffRouter } from "./routes/staff";
@@ -45,12 +47,16 @@ eebraApp.use((_req, res, next) => {
 // A store of 1,000 people has a longer list of payroll names than the usual 100 KB
 eebraApp.use("/stores/:storeId/payroll-match", express.json({ limit: "300kb" }));
 eebraApp.use("/stores/:storeId/xero/match", express.json({ limit: "300kb" }));
+// Stripe signs the exact bytes it sent, so these are never parsed on the way in
+eebraApp.use("/stripe/messages", express.raw({ type: () => true, limit: "300kb" }));
 eebraApp.use(express.json());
 
 eebraApp.use("/health", healthRouter);
 eebraApp.use("/me", authGuard, meRouter);
 // Closing the whole business's account and opening it again. The sign in check lets these through while it is closed.
 eebraApp.use("/account", authGuard, accountRouter);
+// The owner's trial, card and plan. Also open while the account is closed, since a plan opens it again.
+eebraApp.use("/billing", authGuard, billingRouter);
 eebraApp.use("/attention", authGuard, attentionRouter);
 eebraApp.use("/managers", authGuard, managersRouter);
 eebraApp.use("/activity", authGuard, activityRouter);
@@ -65,6 +71,8 @@ eebraApp.use("/my/times", authGuard, myTimesRouter);
 eebraApp.use("/my/pins", authGuard, myPinsRouter);
 // A kiosk tablet signs in with its own key (kioskGuard inside the router), never a person's token
 eebraApp.use("/kiosk", kioskRouter);
+// Stripe signs its messages with a secret only it and Eebra know
+eebraApp.use("/stripe/messages", stripeMessagesRouter);
 
 // The store scoped mounts must come before /stores, otherwise the owner only stores router would catch their paths first
 eebraApp.use("/stores/:storeId/staff", authGuard, staffRouter);

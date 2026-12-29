@@ -63,7 +63,7 @@ describe("closing the account", () => {
         const reply = await as(who, route.method, route.path, route.body);
         assert.deepEqual([reply.status, reply.body.accountClosed], [403, true], route.label);
       }
-      if (route.path.startsWith("/account/")) continue;
+      if (route.path.startsWith("/account/") || route.path.startsWith("/billing")) continue;
       const reply = await as(w.a.owner, route.method, route.path, route.body);
       if (route.method === "GET") assert.notEqual(reply.body?.accountClosed, true, route.label);
       else assert.deepEqual([reply.status, reply.body.accountClosed], [403, true], route.label);
@@ -237,7 +237,13 @@ describe("agreeing to the terms, and the privacy notice", () => {
   it("asks the owner once, and keeps who agreed, to what and when", async () => {
     const me = await as(w.a.owner, "GET", "/me");
     assert.deepEqual([me.body.termsToAgree, me.body.noticeToSee], [TERMS_VERSION, null]);
-    assert.equal(me.body.trialEndsAt, trialEndsAt(meta().createdAt as string));
+    // The trial starts when the card is saved (billing.test.ts). Until billing is switched on it counts from sign up.
+    assert.equal(me.body.trialEndsAt, null);
+    const key = process.env.STRIPE_SECRET_KEY;
+    process.env.STRIPE_SECRET_KEY = "off";
+    const without = await as(w.a.owner, "GET", "/me");
+    process.env.STRIPE_SECRET_KEY = key;
+    assert.equal(without.body.trialEndsAt, trialEndsAt(meta().createdAt as string));
     assert.equal((await as(w.a.owner, "POST", "/me/agreement", { version: TERMS_VERSION })).status, 204);
     const saved = dynamo.get(org(), `AGREED#${TERMS_VERSION}#${w.a.owner.userId}`)!;
     assert.deepEqual([saved.email, saved.version], [w.a.owner.email, TERMS_VERSION]);

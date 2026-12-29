@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { readLegal, type LegalDocument } from "@eebra/core/legal/reading";
 import { agreeToTerms, markNoticeSeen } from "../api-client";
 import { useSession } from "../session-keeper";
 import { LegalWords } from "./LegalWords";
+import { Popup } from "./Popup";
 
 // The two pop-ups of a first visit. An owner reads the terms to the end, ticks and agrees. Staff and managers are only
 // told what Eebra keeps about them, since nobody can freely say no to their boss.
@@ -36,45 +37,6 @@ function useWords(load: () => Promise<string>): { legal: LegalDocument | null; f
   return { legal, failed, retry: () => setAttempt((count) => count + 1) };
 }
 
-export function Popup({ title, intro, onEscape, children }: { title: string; intro?: string; onEscape?: () => void; children: ReactNode }) {
-  const box = useRef<HTMLDialogElement>(null);
-  const openedAt = useRef(0);
-  useEffect(() => {
-    openedAt.current = Date.now();
-    const dialog = box.current;
-    if (dialog && !dialog.open) dialog.showModal();
-    return () => dialog?.close();
-  }, []);
-  return (
-    <dialog
-      ref={box}
-      className="firstVisit"
-      aria-labelledby="firstVisitTitle"
-      // The second half of a double click on what opened this must not press whatever is now under the mouse
-      onClickCapture={(event) => {
-        if (event.detail > 1 && Date.now() - openedAt.current < 600) {
-          event.preventDefault();
-          event.stopPropagation();
-        }
-      }}
-      onCancel={(event) => {
-        event.preventDefault();
-        onEscape?.();
-      }}
-      // Chrome closes a dialog on a second Escape whatever it is told, so it is simply opened again
-      onClose={(event) => {
-        if (event.currentTarget.isConnected && !event.currentTarget.open) event.currentTarget.showModal();
-      }}
-    >
-      <div className="firstVisitHead">
-        <h2 id="firstVisitTitle">{title}</h2>
-        {intro && <p>{intro}</p>}
-      </div>
-      {children}
-    </dialog>
-  );
-}
-
 function LoadingOrRetry({ failed, retry }: { failed: boolean; retry: () => void }) {
   if (!failed) return <p>Loading the words</p>;
   return (
@@ -86,12 +48,6 @@ function LoadingOrRetry({ failed, retry }: { failed: boolean; retry: () => void 
     </div>
   );
 }
-
-const MAIN_POINTS = [
-  "Wages are estimates, worked out from Australian award rates and rules. Check them before you pay anyone.",
-  "Fair Work law says employers must keep time and wage records for 7 years. Eebra keeps them while your account is open.",
-  "Tell your staff you use Eebra, and only add details you're allowed to.",
-];
 
 export function TermsDialog({ version, onDone }: { version: string; onDone: () => void }) {
   const { leave } = useSession();
@@ -125,19 +81,8 @@ export function TermsDialog({ version, onDone }: { version: string; onDone: () =
   }
 
   return (
-    <Popup title="Before you start" intro="The main points, then the full terms.">
+    <Popup title="Terms and privacy" intro="Please read these before you start.">
       <div className="firstVisitBox" ref={scroller} onScroll={look} tabIndex={0} role="region" aria-label="Terms of use">
-        <p>
-          <strong>The main points</strong>
-        </p>
-        <ul className="firstVisitPoints">
-          {MAIN_POINTS.map((point) => (
-            <li key={point}>{point}</li>
-          ))}
-        </ul>
-        <p>
-          <strong>The full terms</strong>
-        </p>
         {legal ? <LegalWords blocks={legal.blocks} inPopup /> : <LoadingOrRetry failed={failed} retry={retry} />}
       </div>
       <div className="firstVisitFoot">

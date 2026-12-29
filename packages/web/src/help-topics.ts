@@ -16,6 +16,8 @@ export interface HelpTopic {
   roles?: HelpRole[];
   // Only when this Eebra can connect to Xero, or only when it can't
   xero?: boolean;
+  // Only once billing is switched on, or only while it isn't
+  billing?: boolean;
 }
 
 export interface HelpGroup {
@@ -449,6 +451,33 @@ export const HELP_GROUPS: HelpGroup[] = [
         also: "delete close restore",
       },
       {
+        id: "what-it-costs",
+        billing: true,
+        question: "What does Eebra cost, and when am I charged?",
+        answer: ["The first 5 months are free. After that it's $59 a month per store, or $590 a year, with any number of staff.", "You're only charged if you choose a plan on the Billing page. If you don't, your account closes when the trial ends and you have 90 days to download your records.", "Choose a plan during the trial and you keep the free time you have left. The first payment is the day it ends."],
+        link: { to: "/billing", label: "Open Billing" },
+        roles: ["owner"],
+        also: "price trial free pay money subscription charge gst",
+      },
+      {
+        id: "change-card",
+        billing: true,
+        question: "How do I change my card or get a receipt?",
+        answer: ["On the Billing page, press Change card or Open receipts. Both open a page run by Stripe, who look after our card payments. Your card number never reaches Eebra.", "If a payment didn't go through, change the card if you need to, then press Pay now. Everything keeps working while you fix it, until the date shown there."],
+        link: { to: "/billing", label: "Open Billing" },
+        roles: ["owner"],
+        also: "invoice failed declined payment expired tax",
+      },
+      {
+        id: "stop-plan",
+        billing: true,
+        question: "How do I stop my plan?",
+        answer: ["On the Billing page, press Stop my plan. No more payments are taken, and Eebra keeps working until the time you've paid for runs out. Then your account closes.", "Changed your mind before then? Press Keep my plan on the same page.", "To change between monthly and yearly, press Change to yearly or Change to monthly. The new price starts at your next payment."],
+        link: { to: "/billing", label: "Open Billing" },
+        roles: ["owner"],
+        also: "cancel subscription refund yearly monthly switch",
+      },
+      {
         id: "close-account",
         question: "How do I close my Eebra account?",
         answer: ["Open Settings, press Close account at the bottom, and follow the steps. Managers, staff and tablets stop straight away.", "For 90 days you can still sign in to download your records or open the account again. Then everything is deleted.", "Employers must make and keep employee records for 7 years (Fair Work Act 2009, section 535), so download a copy of each store first. Pay, leave balances and super come from your payroll provider."],
@@ -603,9 +632,9 @@ export const HELP_GROUPS: HelpGroup[] = [
   },
 ];
 
-export function helpFor(role: HelpRole, xero = false): HelpGroup[] {
+export function helpFor(role: HelpRole, xero = false, billing = false): HelpGroup[] {
   return HELP_GROUPS.filter((group) => group.roles.includes(role))
-    .map((group) => ({ ...group, topics: group.topics.filter((topic) => (!topic.roles || topic.roles.includes(role)) && (topic.xero === undefined || topic.xero === xero)) }))
+    .map((group) => ({ ...group, topics: group.topics.filter((topic) => (!topic.roles || topic.roles.includes(role)) && (topic.xero === undefined || topic.xero === xero) && (topic.billing === undefined || topic.billing === billing)) }))
     .filter((group) => group.topics.length > 0);
 }
 

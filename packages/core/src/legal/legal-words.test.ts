@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { NOTICE_VERSION, TERMS_VERSION } from "../legal-versions.ts";
 import { CLOSED_ACCOUNT_DAYS, TRIAL_MONTHS } from "../account-closing.ts";
+import { dollars, PAYMENT_GRACE_DAYS, STORE_PRICE_CENTS, TRIAL_EMAIL_DAYS, TRIAL_RECORD_YEARS } from "../billing.ts";
 import { SUPPORT_EMAIL } from "../constants.ts";
 import { PRIVACY_POLICY } from "./privacy-policy.ts";
 import { readLegal } from "./reading.ts";
@@ -14,8 +15,8 @@ import { TERMS } from "./terms.ts";
 // which asks them all again, and remember the terms promise 30 days' notice. If it is only a typo, keep the version.
 // Either way check the new words against the law and the code, then put the new fingerprint here.
 const CHECKED = {
-  policy: "ed9fa7a21072a351",
-  terms: { version: "draft-2026-12-29", fingerprint: "5d95310125f045e4" },
+  policy: "4f445e258bed885e",
+  terms: { version: "draft-2026-12-29b", fingerprint: "492f31c7efce8a9a" },
   notice: { version: "draft-2026-12-29", fingerprint: "05d780b11d9cf67a" },
 };
 const fingerprint = (words: string) => createHash("sha256").update(words).digest("hex").slice(0, 16);
@@ -35,6 +36,9 @@ test("the numbers promised are the ones the code uses", () => {
   assert.match(PRIVACY_POLICY, new RegExp(`closes its account \\| ${CLOSED_ACCOUNT_DAYS} days`));
   assert.match(TERMS, new RegExp(`After ${CLOSED_ACCOUNT_DAYS} days we delete`));
   assert.match(TERMS, new RegExp(`first ${TRIAL_MONTHS} months are free`));
+  assert.ok(TERMS.includes(`${dollars(STORE_PRICE_CENTS.monthly)} a month for each store, or ${dollars(STORE_PRICE_CENTS.yearly)} a year for each store`));
+  assert.ok(TERMS.includes(`for at least ${PAYMENT_GRACE_DAYS} days so you can fix it`) && TERMS.includes(`at least ${TRIAL_EMAIL_DAYS} days before the trial ends`));
+  assert.ok(PRIVACY_POLICY.includes(`| ${TRIAL_RECORD_YEARS} years after the business is deleted`));
   for (const words of [PRIVACY_POLICY, TERMS, STAFF_NOTICE]) {
     for (const [email] of words.matchAll(/[\w.+-]+@[\w-]+\.[\w.]*\w/g)) assert.equal(email, SUPPORT_EMAIL);
   }

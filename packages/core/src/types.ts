@@ -29,6 +29,8 @@ export interface OrgRecord {
   // Set while the account is closed, with the index keys the daily delete finds it by (account-closing.ts)
   closedAt?: string;
   closedByEmail?: string;
+  // Set once a card was saved and the trial began, or a plan did. Nothing can be changed before that (billing.ts)
+  billingStartedAt?: string;
   // The 90 days are over and the delete has begun, so there is no way back
   purgingSince?: string;
 }

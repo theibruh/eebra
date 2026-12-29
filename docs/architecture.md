@@ -6,11 +6,37 @@ Everything runs in one AWS account in `ap-southeast-2`, defined in `sst.config.t
 
 ## How the website loads
 
-- Each page is a file of its own (`packages/web/src/lazy-pages.ts`), fetched when it is first opened. The page in the address starts loading before the sign in check (someone signed out gets the sign in page instead). About 2.5 seconds later the pages that person opens all day are fetched in the background, unless the phone is saving data. Staff pages and the kiosk never load award data.
+- Each page is a file of its own (`packages/web/src/lazy-pages.ts`), fetched when it is first opened. The page in the address starts loading before the sign in check (someone signed out gets the sign in page instead, or the landing page at `/`). About 2.5 seconds later the pages that person opens all day are fetched in the background, unless the phone is saving data. Staff pages and the kiosk never load award data.
 - `components/PageLoader.tsx` keeps the last page up until the next is ready, says "Opening the page" when that takes over a quarter of a second, and shows a card with a way out when a file can't be fetched or a page breaks.
 - **The kiosk without Wi-Fi:** the build lists the kiosk page's files in a `kiosk-files` tag in `index.html` (`vite.config.ts`), and `public/kiosk-sw.js` keeps every one of them. The build fails if the kiosk page isn't found, so the list can't go missing quietly.
 - The fonts (Inter and Space Grotesk, open licence) are our own files in `packages/web/src/fonts`, so no visitor's browser asks Google for them. The two everyday ones are in the kiosk's kept files too, and the build adds their licences to `licences.txt`.
-- All stylesheets are imported in one fixed order in `styles.ts`, so how pages are split never changes which rule wins. New ones go at the end.
+- All stylesheets are imported in one fixed order in `styles.ts`, so how pages are split never changes which rule wins. New ones go at the end. The landing page is the one exception: its styles load with the page, and every rule starts at `.landing`.
+
+## The landing page and the working roster (29 Dec 2026)
+
+`/` is the Dashboard for someone signed in and the landing page (`pages/LandingPage.tsx`) for everyone else. A wall tablet goes to its kiosk, and signing out from the Dashboard still ends on the sign in page. Prices, trial length, reminder days and the support address come from `@eebra/core`, so the page can't disagree with the app. The pictures in `src/pictures` are real screenshots of a made up cafe.
+
+"Open the real roster" shows `try.html` in a frame: the app itself, with only the server pretend.
+
+```
+ BROWSER (nothing here reaches AWS)
++--------------------------+  (1) opens    +--------------------------------------+
+| LandingPage.tsx          |-------------->| try.html in a frame                  |
+| "3 things to fix" list   |               | made-up-browser.ts: own clock, own   |
+|                          |<--------------|   storage, every request answered    |
++--------------------------+  (4) what is  | cafe.tsx: the real App, Roster page  |
+                              fixed so far |        | (2) asks        ^ (3) answer |
+                                           |        v                 |            |
+                                           | cafe-server.ts + cafe-data.json      |
+                                           +--------------------------------------+
+```
+
+1. The frame is only fetched when someone presses the button. "Start again" makes a new one.
+2. The app asks for rosters and saves shifts as always. `made-up-browser.ts` catches every request, refuses other websites, and swaps `localStorage` and `sessionStorage` before the app loads, so someone really signed in to Eebra in the same browser isn't touched.
+3. `cafe-server.ts` answers from what the real API once said about the cafe (`cafe-data.json`), keeps changes in memory, and uses `@eebra/core` for every rule. The Roster page fully works. Other pages open but don't save, and pages with nothing behind them say so.
+4. After each answer it tells the landing page which of the three problems are fixed.
+
+The cafe lives on 21 January 2027. When the API's answers change shape, `cafe-data.json` has to follow: the "landing page" journey fixes the week and publishes it, so a mismatch fails on GitHub.
 
 ## Request flow
 
@@ -835,6 +861,34 @@ BROWSER                                      AWS
 - **The words** live in `packages/core/src/legal` and are shown at `/privacy` and `/terms` without a sign in. `legal-words.test.ts` fails when they change, until someone decides if `TERMS_VERSION` or `NOTICE_VERSION` moves. Moving one asks everyone again.
 - **Deleting a person** writes `FORMER#<staffId>` in the same transaction: name, date of birth, job, level, type, start date, usual shifts, pay details, `payInputs` (what the wage estimate needs, so past weeks can still be costed), who removed them and when. Phone, email and PIN go. Only the owner's Records download shows it.
 
+## Billing: the free trial, plans and payments (29 Dec 2026)
+
+Built and switched off. Without `STRIPE_SECRET_KEY`, `STRIPE_MESSAGE_SECRET`, `WEBSITE_ADDRESS` and `TRIAL_NOTE_KEY` (32 bytes, base64), `/billing` answers 404, `/me` has `billing: null`, nobody is asked for a card and no account closes by itself.
+
+```
+BROWSER                                    AWS                                       STRIPE
+1 /billing    POST /billing/card {abn} --> EebraApi: customer, card page         --> address of its page
+2 Stripe's own page: the card is typed there and never reaches Eebra             <-- owner
+3 back        POST /billing/card/done  --> reads the finished page               --> card, fingerprint
+                                           one transaction: BILLING, META, 3 TRIALUSED notes
+                                           a note already there: no trial, a plan only
+4 a plan      POST /billing/plan       --> hold, PLANAGREED, then the plan       --> charged now, or at trial end
+5 later       POST /billing/stop, keep, pay, portal, refresh                     --> then read back and saved
+6             POST /stripe/messages    <-- "something changed", signed           <-- Stripe
+                                           Eebra asks Stripe and saves the answer
+7 every night at 3:30am                --> EebraClosedAccounts: ask again, email what is due,
+                                           close what ran out, then the 90 day deletes
+```
+
+- **Stripe is always right.** Nothing in a message is believed. It only makes `refreshBilling` look again, so late, repeated or out of order messages do no harm. `askedStripeAt` stops an older answer replacing a newer one.
+- **States** (`billingStateOf` in `@eebra/core/billing`): `needsCard`, `trialUsed`, `trial`, `chosen`, `paying`, `failed`, `stopping`, `over`. Prices live in the same file. The code makes Stripe's prices and its receipts page the first time they are needed.
+- **Never charged twice.** The price on the owner's screen is sent back and must match. `planBusyUntil` holds a second tap off for a minute, and a plan whose answer was lost is found at Stripe before another is started.
+- **Changing monthly and yearly** takes nothing now. The change waits as `nextKind` and the nightly look makes it at Stripe in the last 3 days (`changePlanIfDue`), so stores that come and go before then are still counted by the day. **A store added** is charged for the days left at once, a store removed is credit on the next bill (`matchStores`, tried again every night).
+- **Nothing closes without a warning.** `closesAt` counts 14 days from when the email really went out, and a late email moves the trial's end to the day it names, so with no mailer (`billing/mailer.ts`, until Amazon's email service is on) no trial or failed payment closes an account. A plan the owner stopped closes when its time runs out.
+- **Closing the account** stops the payments first. Stripe is asked what is really running, not our own record, and if it doesn't answer the account stays open. A plan that turns up later on a closed account is stopped too (`refreshBilling`). Stripe writes a renewal's bill about an hour before charging it, so stopping in that hour drops the bill. **Deleting a business** deletes the Stripe customer first, and its trial notes lose the business's id and go two years later.
+- **One trial for each business:** the ABN, email and Stripe's card fingerprint are scrambled with HMAC and `TRIAL_NOTE_KEY`. Changing that key forgets every past trial.
+- **Web:** `AccountGate` sends an owner with no card to `/billing` (Records, Reports, Help and Settings stay open). `BillingReminder` is the line on the Dashboard and the price of one more store.
+
 ## Help (25 Dec 2026)
 
 `/help` is for every role and has no route of its own. The answers live in `packages/web/src/help-topics.ts` as plain data (question, short steps, a link to the page, other words people search with, which roles see it). Rename a button on a screen and its words must change there too. Support goes to `SUPPORT_EMAIL` in `@eebra/core/constants`, the only place the address is written.
@@ -909,6 +963,9 @@ One DynamoDB table, keys `PK` and `SK`, plus index `gsi1` on `GSI1PK` and `GSI1S
 | Org | `ORG#<orgId>` | `META` | post confirmation Lambda. Holds `ownerEmail` and `staffAccountCount`. Optional `closedAt`, `closedByEmail` (gsi1 `CLOSEDACCOUNTS` / `<closedAt>#<orgId>` while closed) and `purgingSince` |
 | User | `ORG#<orgId>` | `USER#<userId>` (gsi1 `SUB#<sub>` / `USER`) | post confirmation Lambda (owners), `/managers` (managers), the staff access route (staff). Optional `staffLinks`, `firstSignedInAt`, `inviteSentAt` (an invite is sent again at most once in 5 minutes), `adminAccess`, `seenTips`, `showTips`, `homeStoreId`, `agreedTerms` and `seenNotice` (`version`, `at`) |
 | Terms agreement | `ORG#<orgId>` | `AGREED#<version>#<userId>` | `POST /me/agreement`. Who, which version and when. Never changed |
+| Billing | `ORG#<orgId>` | `BILLING` (gsi1 `BILLING` / `<orgId>`) | `/billing`, Stripe's messages and the nightly look. ABN, Stripe's customer id, card type with last 4 digits and expiry, plan, trial dates, `failedSince`, which emails went out |
+| Plan agreement | `ORG#<orgId>` | `PLANAGREED#<at>` | `POST /billing/plan`. Who said yes, when, and the price they saw. Never changed |
+| Trial already used | `TRIALUSED#<abn, email or card>#<scrambled>` | `USED` | saved with the card. Loses `orgId` when the business is deleted and gets gsi1 `TRIALUSED` / the day it goes, two years later |
 | Deleted business | `DELETEDACCOUNTS` | `<deletedAt>#<orgId>` | the daily delete. `closedAt` and `deletedAt`, nobody's name |
 | Former staff | `STORE#<storeId>` | `FORMER#<staffId>` | staff delete. What an employer must keep for 7 years. Owner's Records download only |
 | Activity record | `ORG#<orgId>` | `ACTIVITY#<at>#<id>` (gsi1 `ACT#<storeId>` / `<at>#<id>`, none for managers' records) | every owner and manager change, in the same transaction. Never changed or deleted |

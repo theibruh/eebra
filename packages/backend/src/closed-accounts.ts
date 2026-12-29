@@ -2,12 +2,15 @@ import { DynamoDBClient, ConditionalCheckFailedException } from "@aws-sdk/client
 import { DeleteCommand, DynamoDBDocumentClient, GetCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { CLOSED_ACCOUNTS_KEY, closedLongEnough } from "@eebra/core/account-closing";
 import type { AuthenticatedContext, OrgRecord, StoreRecord, UserRecord } from "@eebra/core/types";
+import { eebraItself } from "./account-state";
 import { saveTogether } from "./activity-log";
+import { forgetBilling } from "./billing/billing-store";
 import { listStoresEvenRemoved } from "./live-stores";
 import { queryAllPages } from "./query-pages";
 import { describeError } from "./safe-log";
 import { deleteCognitoLogin } from "./staff-logins";
 import { deleteStoreStep } from "./store-deletion";
+import { stripeSettings } from "./stripe/settings";
 
 // Deletes every business whose account has been closed for 90 days. Run once a day by a timer, never by a request.
 // Each run starts from what is still there, so one that is cut off is simply finished by the next. The order matters:
@@ -81,24 +84,9 @@ async function deleteBusiness(orgId: string, now: number, deadline: number): Pro
     }
   }
 
-  const by: AuthenticatedContext = {
-    orgId,
-    userId: "eebra",
-    cognitoSub: "eebra",
-    email: org.closedByEmail ?? "Eebra",
-    role: "owner",
-    storeIds: [],
-    staffLinks: [],
-    adminAccess: false,
-    firstSignedInAt: null,
-    seenTips: [],
-    showTips: false,
-    homeStoreId: null,
-    agreedTerms: null,
-    seenNotice: null,
-    orgCreatedAt: null,
-    accountClosedAt: closedAt,
-  };
+  // The plan and card at Stripe first, while what Eebra knows about them is still here
+  await forgetBilling(stripeSettings(), orgId, now);
+  const by = eebraItself(orgId, closedAt, org.closedByEmail);
   for (const store of await listStoresEvenRemoved(orgId)) {
     if (!(await deleteWholeStore(by, store, now, deadline))) return "unfinished";
   }
