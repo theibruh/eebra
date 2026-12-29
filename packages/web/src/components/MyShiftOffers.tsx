@@ -69,7 +69,7 @@ export function MyShiftOffers({ offers, manyStores, onChanged }: { offers: MyOff
                 </p>
               ))}
               {offer.shift.staffNote && <p className="myShiftNote">{offer.shift.staffNote}</p>}
-              {offer.fromName && <p className="myChangeQuiet">{offer.toMe ? `${offer.fromName} asks if you can work this for them` : `${offer.fromName} can't work it`}</p>}
+              {offer.fromName && <p className="myChangeQuiet">{offer.toMe ? `${offer.fromName} asks if you can work this for them` : `${offer.fromName} offered this to everyone who could work it`}</p>}
               {offer.state !== "open" && <p className={offer.state === "yours" ? "myChangeAgreed" : "myChangeQuiet"}>{STATE_WORDS[offer.state]}</p>}
               {offer.state === "open" && !offer.asked && (
                 <div className="myOfferButtons">
@@ -85,7 +85,7 @@ export function MyShiftOffers({ offers, manyStores, onChanged }: { offers: MyOff
               )}
               {offer.state === "open" && offer.asked && (
                 <>
-                  <p className="myChangeAgreed">{offer.toMe ? "You said yes. Waiting for a manager." : "You asked for this. Waiting for a manager."}</p>
+                  <p className="myChangeAgreed">{offer.toMe ? "You said yes. It isn't your shift until a manager approves it." : "You asked for this. It isn't your shift until a manager approves it."}</p>
                   {offer.block && <p className="myChangeQuiet">{offer.block}, so it can't be given to you now.</p>}
                   <button type="button" className="linkButton myToggle" disabled={busy !== null} onClick={() => void send(offer, "takeBack")}>
                     {busy === key ? "Saving" : "I don't want it any more"}
@@ -98,6 +98,23 @@ export function MyShiftOffers({ offers, manyStores, onChanged }: { offers: MyOff
       </ul>
     </section>
   );
+}
+
+// How an offer is going, then what to do next. Eebra messages nobody, and only a manager can move the shift.
+function offerWords(offer: MyOwnOffer): [standing: string, next: string] {
+  if (offer.changed) return ["This shift can't be given away now.", "It's still yours, so call your store and talk to your manager."];
+  if (offer.saidNo) return [`${offer.toName} said no.`, "It's still your shift. To offer it to someone else, press Keep my shift first. Or call your store and talk to your manager."];
+  if (offer.askedCount > 0) {
+    if (offer.toName) return [`${offer.toName} said yes.`, "Now call your store, tell your manager they agreed, and ask for it to be approved. It's up to your manager, and it's still your shift until then."];
+    return [
+      offer.askedCount === 1 ? "1 person wants this shift." : `${offer.askedCount} people want this shift.`,
+      "Now call your store and ask your manager to choose who gets it. It's up to them, and it's still your shift until they do.",
+    ];
+  }
+  return [
+    `You offered this to ${offer.toName ?? "everyone who could work it"}.`,
+    "Eebra doesn't message them, so talk to them yourself too. If the shift is soon, call your store. It's still your shift until your manager gives it to someone.",
+  ];
 }
 
 // Under one of the person's own shifts still to come: offer it to others, or see how an offer is going
@@ -140,20 +157,14 @@ export function OfferOwnShift({ storeId, date, offer, onChanged }: { storeId: st
   }
 
   const waiting = offer?.status === "open";
-  let standing = "";
-  if (waiting && offer.changed) standing = "This shift can't be given away now, so talk to your manager. It's still yours.";
-  else if (waiting) {
-    const asked = offer.askedCount === 0 ? "" : offer.askedCount === 1 ? " 1 person wants it." : ` ${offer.askedCount} people want it.`;
-    standing = offer.saidNo
-      ? `${offer.toName} said no.`
-      : `You offered this to ${offer.toName ?? "everyone who could work it"}.${asked}`;
-  }
+  const [standing, next] = waiting ? offerWords(offer) : ["", ""];
   return (
     <div className="myOffer">
       {waiting && (
         <>
-          <p className="myOfferWords">{standing}
-            {!offer.changed && " It's still your shift until a manager gives it to someone."}</p>
+          <p className="myOfferWords">
+            <strong>{standing}</strong> {next}
+          </p>
           <button type="button" className="linkButton myOfferLink" disabled={busy} onClick={() => void run(() => keepMyShift(storeId, date))}>
             {busy ? "Saving" : "Keep my shift"}
           </button>
@@ -173,8 +184,11 @@ export function OfferOwnShift({ storeId, date, offer, onChanged }: { storeId: st
             void run(() => offerMyShift(storeId, date, who === "" ? null : who));
           }}
         >
+          <p>
+            <strong>Sick?</strong> Call your store now. Don't wait for someone to take it.
+          </p>
           {people === null && <p>Checking who could work it</p>}
-          {people !== null && people.length === 0 && <p>Nobody with a sign in is free to work it. Talk to your manager.</p>}
+          {people !== null && people.length === 0 && <p>Nobody else can take this shift right now. They may be working, away, or not set up to sign in. It's still your shift, so call your store and talk to your manager.</p>}
           {people !== null && people.length > 0 && (
             <>
               <label className="fieldLabel" htmlFor={fieldId}>
@@ -188,7 +202,7 @@ export function OfferOwnShift({ storeId, date, offer, onChanged }: { storeId: st
                   </option>
                 ))}
               </select>
-              <p>It stays your shift until a manager gives it to someone. Eebra doesn't message them, they see it on My shifts, so let them know.</p>
+              <p>They'll see it on My shifts, but Eebra doesn't message them, so talk to them yourself too. If the shift is soon, call your store. It stays your shift until your manager gives it to someone.</p>
             </>
           )}
           <div className="myOfferButtons">

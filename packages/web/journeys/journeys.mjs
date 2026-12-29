@@ -503,9 +503,9 @@ export const journeys = {
     const ben = await open("Ben", PHONE);
     await ben.signIn(benSub);
     await ben.go("/my");
-    await ben.sees("Shifts you can ask for", "Ann Nguyen can't work it");
+    await ben.sees("Shifts you can ask for", "Ann Nguyen offered this to everyone who could work it");
     await ben.doubleClick("Ask for this shift");
-    await ben.sees("You asked for this. Waiting for a manager.");
+    await ben.sees("You asked for this. It isn't your shift until a manager approves it.");
     await ben.fits();
 
     step("the manager giving it to them");
