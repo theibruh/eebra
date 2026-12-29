@@ -173,7 +173,15 @@ export function BillingPage() {
               {problem}
             </p>
           )}
-          {started && <TrialStarted view={view} />}
+          {started && (
+            <TrialStarted
+              view={view}
+              onPlans={() => {
+                setStarted(false);
+                window.scrollTo(0, 0);
+              }}
+            />
+          )}
           <Standing
             parts={parts}
             started={started}
@@ -425,20 +433,23 @@ function StartTrial({ abn: saved, working, onAddCard }: { abn: string | null; wo
   );
 }
 
-function TrialStarted({ view }: { view: BillingView }) {
+function TrialStarted({ view, onPlans }: { view: BillingView; onPlans: () => void }) {
   return (
     <section className="settingsCard" role="status">
       <h2 className="cardTitle billingHeadline">Your free trial has started</h2>
       <p className="billingPrice">Free until {dateWords(view.trialEndsAt!)}</p>
       <ul className="billingPoints">
         <li>Your {view.card ? cardWords(view.card) : "card"} is saved. It hasn't been charged.</li>
-        <li>You're only charged if you choose a plan, on this page.</li>
+        <li>You're only charged if you choose a plan. Do that now or later, on the Billing page in the menu.</li>
         <li>Your Dashboard reminds you in the last 14 days.</li>
       </ul>
       <div className="settingsButtons billingButtons">
         <Link className="primaryButton" to={view.stores === 0 ? "/stores?add=1" : "/"}>
           {view.stores === 0 ? "Add my first store" : "Go to my Dashboard"}
         </Link>
+        <button type="button" className="secondaryButton" onClick={onPlans}>
+          Choose a plan
+        </button>
       </div>
     </section>
   );

@@ -74,14 +74,14 @@ function businessGroup(isOwner: boolean, billing: boolean): NavGroup {
     label: "Business",
     entries: [
       { label: "Stores", to: "/stores", hint: "Opening hours, award and rules" },
+      // Once billing is switched on, for the owner. High up, so a phone shows it without scrolling the menu
+      ...(billing ? [BILLING_ENTRY] : []),
       SHIFTS_ENTRY,
       { label: "Kiosk", to: "/kiosks", hint: "The tablet staff clock in on" },
       // Only the owner can invite or change managers, or download a whole store
       ...(isOwner ? [MANAGERS_ENTRY] : []),
       { label: "Activity", to: "/activity", hint: "Who changed what, and when" },
       ...(isOwner ? [RECORDS_ENTRY] : []),
-      // Once billing is switched on, for the owner
-      ...(billing ? [BILLING_ENTRY] : []),
     ],
   };
 }
@@ -102,7 +102,7 @@ interface NavPlan {
   groups: NavGroup[];
   // The phone bottom bar, four at most
   bottom: NavEntry[];
-  // Own pages that sit in the desktop account menu
+  // Pages that sit in the desktop account menu
   own: NavEntry[];
 }
 
@@ -125,7 +125,8 @@ function navPlanFor(profile: WhoAmIPayload | null, activeLabel: string): NavPlan
     bar: [DASHBOARD_ENTRY, ROSTER_ENTRY, ...(worksShifts ? [MY_SHIFTS_ENTRY] : [])],
     groups: [TEAM_GROUP, profile?.xero ? { ...HOURS_GROUP, entries: [...HOURS_GROUP.entries, XERO_ENTRY] } : HOURS_GROUP, businessGroup(profile?.role === "owner", !!profile?.billing)],
     bottom: [DASHBOARD_ENTRY, ROSTER_ENTRY, SHIFTS_ENTRY, ...(profile ? [MY_SHIFTS_ENTRY] : [])],
-    own: profile && !worksShifts ? [MY_SHIFTS_ENTRY] : [],
+    // Billing is in the Business menu too, but the account menu is where most people look for it
+    own: [...(profile && !worksShifts ? [MY_SHIFTS_ENTRY] : []), ...(profile?.role === "owner" && profile.billing ? [BILLING_ENTRY] : [])],
   };
 }
 
