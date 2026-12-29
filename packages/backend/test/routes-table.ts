@@ -45,6 +45,18 @@ export function allRoutes(w: World): Route[] {
     { label: "POST /me/notice-seen", method: "POST", path: "/me/notice-seen", body: { version: NOTICE_VERSION }, kind: "self" },
     { label: "POST /account/close", method: "POST", path: "/account/close", body: { confirmEmail: w.a.owner.email, hasRecords: true }, kind: "self" },
     { label: "POST /account/reopen", method: "POST", path: "/account/reopen", body: {}, kind: "self" },
+    // Owner only, but they change the caller's own business, so billing.test.ts tries the other roles and businesses
+    { label: "GET /billing", method: "GET", path: "/billing", kind: "self" },
+    { label: "POST /billing/card", method: "POST", path: "/billing/card", body: { abn: "51 824 753 556" }, kind: "self" },
+    { label: "POST /billing/card/done", method: "POST", path: "/billing/card/done", body: { sessionId: "cs_test_1" }, kind: "self" },
+    { label: "POST /billing/plan", method: "POST", path: "/billing/plan", body: { plan: "monthly", cents: 11800 }, kind: "self" },
+    { label: "POST /billing/stop", method: "POST", path: "/billing/stop", body: {}, kind: "self" },
+    { label: "POST /billing/keep", method: "POST", path: "/billing/keep", body: {}, kind: "self" },
+    { label: "POST /billing/pay", method: "POST", path: "/billing/pay", body: {}, kind: "self" },
+    { label: "POST /billing/refresh", method: "POST", path: "/billing/refresh", body: {}, kind: "self" },
+    { label: "POST /billing/portal", method: "POST", path: "/billing/portal", body: { only: "card" }, kind: "self" },
+    // Like a tablet, Stripe proves itself its own way, so every person's token is refused (billing.test.ts signs real ones)
+    { label: "POST /stripe/messages", method: "POST", path: "/stripe/messages", body: { type: "invoice.paid", data: { object: { customer: "cus_1" } } }, kind: "kiosk" },
     { label: "GET /attention", method: "GET", path: `/attention?today=${today}`, kind: "team" },
     // Owners and managers only; each store's notes are filtered to the caller's stores (inbox.test.ts covers it)
     { label: "GET /inbox", method: "GET", path: "/inbox", kind: "team" },

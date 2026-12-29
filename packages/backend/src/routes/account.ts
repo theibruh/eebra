@@ -1,15 +1,12 @@
 import { Router } from "express";
-import { CLOSED_ACCOUNTS_KEY, deletesAt, emailMatches } from "@eebra/core/account-closing";
-import { activityOf } from "@eebra/core/activity";
-import { activityPut, saveTogether } from "../activity-log";
-import { listStoresEvenRemoved } from "../live-stores";
+import { deletesAt, emailMatches } from "@eebra/core/account-closing";
+import { inGoodStanding } from "@eebra/core/billing";
+import { closeAccountNow, openAccountAgain, switchOffEverything } from "../account-state";
+import { readBilling, standingOf, stopPlanForSure } from "../billing/billing-store";
 import { readBody } from "../route-helpers";
 import { describeError } from "../safe-log";
-import { refusedAt } from "../staff-logins";
-import { dropConnection } from "../xero/xero-connection";
-import { switchOffKiosks } from "./removed-stores";
-
-const accountTableName = process.env.EEBRA_TABLE_NAME!;
+import { stripeSettings } from "../stripe/settings";
+import { StripeError } from "../stripe/stripe-client";
 
 // The owner closes the business's whole Eebra account, or opens it again within 90 days. Closing deletes nothing. The
 // sign in check (auth-guard.ts) then stops everyone else and lets the owner only read; closed-accounts.ts deletes the
@@ -39,37 +36,28 @@ accountRouter.post("/close", async (req, res) => {
   }
   let closedAt = caller.accountClosedAt;
   if (!closedAt) {
-    const now = new Date().toISOString();
-    try {
-      await saveTogether([
-        {
-          Update: {
-            TableName: accountTableName,
-            Key: { PK: `ORG#${caller.orgId}`, SK: "META" },
-            UpdateExpression: "SET closedAt = :now, closedByEmail = :email, GSI1PK = :closed, GSI1SK = :order",
-            ConditionExpression: "attribute_exists(PK) AND attribute_not_exists(closedAt)",
-            ExpressionAttributeValues: { ":now": now, ":email": caller.email, ":closed": CLOSED_ACCOUNTS_KEY, ":order": `${now}#${caller.orgId}` },
-          },
-        },
-        activityPut(caller, null, activityOf.accountClosed(), now),
-      ]);
-      closedAt = now;
-    } catch (caught) {
-      if (!refusedAt(caught, 0)) throw caught;
+    // No more payments, before anything closes. If Stripe can't be reached the account stays open, so nobody is ever
+    // charged for a closed one.
+    const settings = stripeSettings();
+    const billing = settings ? await readBilling(caller.orgId) : null;
+    // Even with no plan saved: one may have started whose answer was lost
+    if (settings && billing) {
+      try {
+        await stopPlanForSure(settings, billing);
+      } catch (caught) {
+        if (!(caught instanceof StripeError)) throw caught;
+        console.error("A plan wasn't stopped, so the account stayed open:", describeError(caught));
+        res.status(409).json({ error: "We couldn't stop your payments just now, so your account is still open. Try again in a minute" });
+        return;
+      }
+    }
+    closedAt = await closeAccountNow(caller);
+    if (!closedAt) {
       res.status(409).json({ error: "The account was just changed somewhere else. Reload the page" });
       return;
     }
   }
-  // The account is already closed to everyone, so a tablet or Xero that can't be switched off now is only a leftover.
-  // Opening the account again switches the tablets off first, and the final delete ends Xero.
-  for (const store of await listStoresEvenRemoved(caller.orgId)) {
-    try {
-      await switchOffKiosks(store, caller);
-      await dropConnection(store, false);
-    } catch (caught) {
-      console.error("A closed account's kiosk or Xero wasn't switched off:", describeError(caught));
-    }
-  }
+  await switchOffEverything(caller);
   res.json({ closedAt, deletesAt: deletesAt(closedAt) });
 });
 
@@ -77,23 +65,15 @@ accountRouter.post("/reopen", async (req, res) => {
   if (!readBody(req, res, [])) return;
   const caller = req.auth!;
   if (caller.accountClosedAt) {
-    // Before it opens, so there is never a moment where a forgotten tablet works again
-    for (const store of await listStoresEvenRemoved(caller.orgId)) await switchOffKiosks(store, caller);
-    try {
-      await saveTogether([
-        {
-          Update: {
-            TableName: accountTableName,
-            Key: { PK: `ORG#${caller.orgId}`, SK: "META" },
-            UpdateExpression: "REMOVE closedAt, closedByEmail, GSI1PK, GSI1SK",
-            ConditionExpression: "closedAt = :seen AND attribute_not_exists(purgingSince)",
-            ExpressionAttributeValues: { ":seen": caller.accountClosedAt },
-          },
-        },
-        activityPut(caller, null, activityOf.accountReopened(), new Date().toISOString()),
-      ]);
-    } catch (caught) {
-      if (!refusedAt(caught, 0)) throw caught;
+    // The trial or the plan ran out, so only a plan opens it (routes/billing.ts)
+    if (stripeSettings()) {
+      const billing = await readBilling(caller.orgId);
+      if (billing && !inGoodStanding(standingOf(billing)) && standingOf(billing) !== "needsCard") {
+        res.status(409).json({ error: "Your free time has run out. Choose a plan on the Billing page to open your account again" });
+        return;
+      }
+    }
+    if (!(await openAccountAgain(caller, caller.accountClosedAt))) {
       res.status(409).json({ error: "The account was just changed somewhere else. Reload the page" });
       return;
     }

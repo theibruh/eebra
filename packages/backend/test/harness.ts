@@ -12,6 +12,12 @@ process.env.XERO_CLIENT_SECRET = "TESTXEROSECRET";
 process.env.XERO_RETURN_URL = "http://localhost:5173/xero/return";
 process.env.XERO_TOKEN_KEY = Buffer.alloc(32, 7).toString("base64");
 
+// So is billing, with a pretend Stripe
+process.env.STRIPE_SECRET_KEY = "sk_test_EEBRA";
+process.env.STRIPE_MESSAGE_SECRET = "whsec_eebratest";
+process.env.WEBSITE_ADDRESS = "http://localhost:5173";
+process.env.TRIAL_NOTE_KEY = Buffer.alloc(32, 9).toString("base64");
+
 import { localMomentIn } from "@eebra/core/kiosk";
 import { randomUUID } from "node:crypto";
 import { Agent, request, type IncomingMessage, type Server } from "node:http";
@@ -24,11 +30,14 @@ import { ulid } from "ulid";
 import { FakeDynamo } from "./fakes/fake-dynamo.ts";
 import { FakeCognito } from "./fakes/fake-cognito.ts";
 import { FakeXero } from "./fakes/xero.ts";
+import { FakeStripe } from "./fakes/stripe.ts";
 
 export const dynamo = new FakeDynamo();
 export const cognito = new FakeCognito();
 export const xero = new FakeXero();
 xero.install();
+export const stripe = new FakeStripe();
+stripe.install();
 
 type SendFunction = (command: never) => Promise<unknown>;
 (DynamoDBDocumentClient.prototype as unknown as { send: SendFunction }).send = ((command: never) =>
@@ -83,6 +92,7 @@ export function resetWorld(): void {
   dynamo.reset();
   cognito.reset();
   xero.reset();
+  stripe.reset();
   takeErrors();
 }
 
@@ -175,6 +185,8 @@ export function seedOrg(label = "a"): Org {
     ownerEmail: email,
     staffAccountCount: 0,
     createdAt: stamp(),
+    // Its card is saved and its trial has begun, so nothing asks for one (billing.test.ts starts without)
+    billingStartedAt: stamp(),
   });
   dynamo.put({
     PK: `ORG#${orgId}`,

@@ -4,6 +4,7 @@ import { ConditionalCheckFailedException, DynamoDBClient } from "@aws-sdk/client
 import { BatchGetCommand, DynamoDBDocumentClient, GetCommand, QueryCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import type { AuthenticatedContext, StaffLink } from "@eebra/core/types";
 import { deletesAt, trialEndsAt } from "@eebra/core/account-closing";
+import { billingViewOf } from "@eebra/core/billing";
 import { isTipId } from "@eebra/core/first-time-help";
 import { NOTICE_VERSION, TERMS_VERSION, type SeenWording, type TermsAgreementRecord } from "@eebra/core/legal-versions";
 import { isRemovedStore } from "@eebra/core/store-removal";
@@ -11,6 +12,8 @@ import { saveTogether } from "../activity-log";
 import { readLiveStore } from "../live-stores";
 import { refusedAt } from "../staff-logins";
 import { ID_PATTERN, readBody } from "../route-helpers";
+import { readBilling } from "../billing/billing-store";
+import { stripeSettings } from "../stripe/settings";
 import { xeroSettings } from "../xero/settings";
 
 const meDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
@@ -134,14 +137,24 @@ async function readStaffPlaces(auth: AuthenticatedContext): Promise<StaffPlace[]
   return places.sort((left, right) => left.storeName.localeCompare(right.storeName));
 }
 
+// What the owner's pages need to know about their trial or plan, on every page: whether a card is still needed, what to
+// remind them of, and what one more store costs
+async function readOwnBilling(auth: AuthenticatedContext) {
+  if (auth.role !== "owner" || !stripeSettings()) return null;
+  const found = await readBilling(auth.orgId);
+  const { state, plan, trialEndsAt: endsAt, payBy, ended } = billingViewOf(found, 0, auth.accountClosedAt !== null, Date.now());
+  return { state, plan, trialEndsAt: endsAt, payBy, ended };
+}
+
 export const meRouter = Router();
 
 meRouter.get("/", async (req, res) => {
   const authContext = req.auth!;
   // Owners are their own owner, which saves a read
-  const [ownerEmail, staffPlaces] = await Promise.all([
+  const [ownerEmail, staffPlaces, billing] = await Promise.all([
     authContext.role === "owner" ? Promise.resolve(authContext.email) : readOwnerEmail(authContext.orgId),
     readStaffPlaces(authContext),
+    readOwnBilling(authContext),
     recordFirstSignIn(authContext),
   ]);
   res.json({
@@ -165,7 +178,9 @@ meRouter.get("/", async (req, res) => {
     termsToAgree: authContext.role === "owner" && authContext.agreedTerms !== TERMS_VERSION ? TERMS_VERSION : null,
     noticeToSee: authContext.role !== "owner" && authContext.seenNotice !== NOTICE_VERSION ? NOTICE_VERSION : null,
     // The owner's business only: when its free trial ends, and when a closed account is deleted
-    trialEndsAt: authContext.role === "owner" && authContext.orgCreatedAt ? trialEndsAt(authContext.orgCreatedAt) : null,
+    trialEndsAt: billing ? billing.trialEndsAt : authContext.role === "owner" && authContext.orgCreatedAt ? trialEndsAt(authContext.orgCreatedAt) : null,
+    // Null for everyone but the owner, and until billing is switched on
+    billing,
     closedAt: authContext.accountClosedAt,
     deletesAt: authContext.accountClosedAt ? deletesAt(authContext.accountClosedAt) : null,
     // Whether this Eebra has its Xero keys, so nothing about Xero shows until it does
