@@ -110,13 +110,13 @@ export function LandingPage() {
               <div>
                 <img src={boxTuesday} width={415} height={330} loading="lazy" alt="Close, 2pm to 10pm, $507.75" />
                 <h3>
-                  Tuesday, Australia Day<span>Double, because it's a public holiday.</span>
+                  Tuesday, Australia Day<span>Double his Wednesday pay, because it's a public holiday.</span>
                 </h3>
               </div>
               <div>
                 <img src={boxSunday} width={418} height={343} loading="lazy" alt="Close, 2pm to 10pm, $399.43, 7 hours of overtime" />
                 <h3>
-                  Sunday<span>7 of these hours are overtime, because he passes 38 hours for the week.</span>
+                  Sunday<span>Sundays are time and a half for him. 7 of these hours are overtime at double time, because he passes 38 hours for the week.</span>
                 </h3>
               </div>
             </div>

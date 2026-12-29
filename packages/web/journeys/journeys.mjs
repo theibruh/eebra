@@ -82,6 +82,10 @@ export const journeys = {
     await cafe.sees("Publish 28 shifts?");
     await cafe.click("Publish week");
     await cafe.sees("Published 21 Jan");
+    await cafe.click("This week");
+    await cafe.click("History");
+    await cafe.sees("Publish history", "28 shifts");
+    await cafe.seesNot("before Eebra kept a history");
   },
 
   "new business": async ({ open, server, at, step }) => {

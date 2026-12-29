@@ -54,19 +54,21 @@ function rosterAnswer(method: string, storeId: string, weekStart: string, rest: 
       .filter(([path]) => /\/rosters\/[\d-]+$/.test(path) && path !== key)
       .flatMap(([, other]) => other.shifts)
       .filter((shift) => shift.date >= addDays(weekStart, -21) && shift.date <= addDays(weekStart, 13));
+  // The recording has the published week but not its history, which holds that one publish
+  week.history ??= week.published ? [{ at: week.published.at, byEmail: OWNER, firstPublish: true, shiftCount: week.published.shifts.length, changeCount: 0, changes: [], names: {}, agreements: {} }] : [];
   const touch = () => {
     week.status ??= "draft";
     week.updatedAt = stamp();
   };
 
   if (method === "GET" && rest === "") return reply(200, { ...week, nearbyShifts: around() });
-  if (method === "GET" && rest === "history") return reply(200, { entries: week.history ?? [], nextBefore: null });
+  if (method === "GET" && rest === "history") return reply(200, { entries: week.history, nextBefore: null });
 
   if (method === "POST" && rest === "publish") {
     const at = stamp();
     const shifts = week.shifts.map(toPublishedShift);
     const changes = week.published ? publishedChanges(week.published.shifts, shifts) : [];
-    week.history = [{ at, byEmail: OWNER, firstPublish: !week.published, shiftCount: shifts.length, changeCount: changes.length, changes, names: {}, agreements: {} }, ...(week.history ?? [])];
+    week.history = [{ at, byEmail: OWNER, firstPublish: !week.published, shiftCount: shifts.length, changeCount: changes.length, changes, names: {}, agreements: {} }, ...week.history];
     Object.assign(week, { status: "published", updatedAt: at, published: { at, byUserId: saved["/me"].userId, byEmail: OWNER, shifts } });
     return reply(200, { status: week.status, updatedAt: at, published: week.published, lockedAt: null, lockedByEmail: null });
   }
