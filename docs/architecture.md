@@ -6,11 +6,37 @@ Everything runs in one AWS account in `ap-southeast-2`, defined in `sst.config.t
 
 ## How the website loads
 
-- Each page is a file of its own (`packages/web/src/lazy-pages.ts`), fetched when it is first opened. The page in the address starts loading before the sign in check (someone signed out gets the sign in page instead). About 2.5 seconds later the pages that person opens all day are fetched in the background, unless the phone is saving data. Staff pages and the kiosk never load award data.
+- Each page is a file of its own (`packages/web/src/lazy-pages.ts`), fetched when it is first opened. The page in the address starts loading before the sign in check (someone signed out gets the sign in page instead, or the landing page at `/`). About 2.5 seconds later the pages that person opens all day are fetched in the background, unless the phone is saving data. Staff pages and the kiosk never load award data.
 - `components/PageLoader.tsx` keeps the last page up until the next is ready, says "Opening the page" when that takes over a quarter of a second, and shows a card with a way out when a file can't be fetched or a page breaks.
 - **The kiosk without Wi-Fi:** the build lists the kiosk page's files in a `kiosk-files` tag in `index.html` (`vite.config.ts`), and `public/kiosk-sw.js` keeps every one of them. The build fails if the kiosk page isn't found, so the list can't go missing quietly.
 - The fonts (Inter and Space Grotesk, open licence) are our own files in `packages/web/src/fonts`, so no visitor's browser asks Google for them. The two everyday ones are in the kiosk's kept files too, and the build adds their licences to `licences.txt`.
-- All stylesheets are imported in one fixed order in `styles.ts`, so how pages are split never changes which rule wins. New ones go at the end.
+- All stylesheets are imported in one fixed order in `styles.ts`, so how pages are split never changes which rule wins. New ones go at the end. The landing page is the one exception: its styles load with the page, and every rule starts at `.landing`.
+
+## The landing page and the working roster (29 Dec 2026)
+
+`/` is the Dashboard for someone signed in and the landing page (`pages/LandingPage.tsx`) for everyone else. A wall tablet goes to its kiosk, and signing out from the Dashboard still ends on the sign in page. Prices, trial length, reminder days and the support address come from `@eebra/core`, so the page can't disagree with the app. The pictures in `src/pictures` are real screenshots of a made up cafe.
+
+"Open the real roster" shows `try.html` in a frame: the app itself, with only the server pretend.
+
+```
+ BROWSER (nothing here reaches AWS)
++--------------------------+  (1) opens    +--------------------------------------+
+| LandingPage.tsx          |-------------->| try.html in a frame                  |
+| "3 things to fix" list   |               | made-up-browser.ts: own clock, own   |
+|                          |<--------------|   storage, every request answered    |
++--------------------------+  (4) what is  | cafe.tsx: the real App, Roster page  |
+                              fixed so far |        | (2) asks        ^ (3) answer |
+                                           |        v                 |            |
+                                           | cafe-server.ts + cafe-data.json      |
+                                           +--------------------------------------+
+```
+
+1. The frame is only fetched when someone presses the button. "Start again" makes a new one.
+2. The app asks for rosters and saves shifts as always. `made-up-browser.ts` catches every request, refuses other websites, and swaps `localStorage` and `sessionStorage` before the app loads, so someone really signed in to Eebra in the same browser isn't touched.
+3. `cafe-server.ts` answers from what the real API once said about the cafe (`cafe-data.json`), keeps changes in memory, and uses `@eebra/core` for every rule. The Roster page fully works. Other pages open but don't save, and pages with nothing behind them say so.
+4. After each answer it tells the landing page which of the three problems are fixed.
+
+The cafe lives on 21 January 2027. When the API's answers change shape, `cafe-data.json` has to follow: the "landing page" journey fixes the week and publishes it, so a mismatch fails on GitHub.
 
 ## Request flow
 
