@@ -49,24 +49,24 @@ export const journeys = {
 
     step("reading and agreeing to the terms");
     await owner.go("/");
-    await owner.sees("Before you start", "Scroll to the end to continue");
+    await owner.sees("Terms and privacy", "Scroll to the end to continue");
     // Someone who won't agree can still leave with their records
     await owner.click("close your account");
     await owner.sees("Your Eebra account", "Close account");
-    await owner.seesNot("Before you start");
+    await owner.seesNot("Terms and privacy");
     await owner.go("/");
-    await owner.sees("Before you start");
+    await owner.sees("Terms and privacy");
     // The words arrive a moment after the pop-up, and the end only counts once they are there
-    await owner.sees("The short version");
+    await owner.sees("Who this is between");
     await owner.run(`document.querySelector(".firstVisitBox").scrollTo(0, 1e6)`);
     await owner.seesNot("Scroll to the end to continue");
     await owner.tick("I agree to the terms for my business, and I can agree for it");
     await owner.click("Agree and continue");
-    await owner.seesNot("Before you start");
+    await owner.seesNot("Terms and privacy");
 
     step("adding a store");
     await owner.go("/");
-    await owner.seesNot("Before you start");
+    await owner.seesNot("Terms and privacy");
     await owner.sees("Welcome to Eebra", "0 of 6 done");
     await owner.go("/stores");
     await owner.click("Add store");

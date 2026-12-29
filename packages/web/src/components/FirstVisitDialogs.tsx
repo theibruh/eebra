@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { dollars, STORE_PRICE_CENTS, TRIAL_MONTHS } from "@eebra/core/billing";
 import { readLegal, type LegalDocument } from "@eebra/core/legal/reading";
 import { agreeToTerms, markNoticeSeen } from "../api-client";
 import { useSession } from "../session-keeper";
@@ -88,13 +87,6 @@ function LoadingOrRetry({ failed, retry }: { failed: boolean; retry: () => void 
   );
 }
 
-const MAIN_POINTS = [
-  `The first ${TRIAL_MONTHS} months are free. After that it's ${dollars(STORE_PRICE_CENTS.monthly)} a month per store, or ${dollars(STORE_PRICE_CENTS.yearly)} a year, and only if you choose a plan.`,
-  "Wages are estimates, worked out from Australian award rates and rules. Check them before you pay anyone.",
-  "Fair Work law says employers must keep time and wage records for 7 years. Eebra keeps them while your account is open.",
-  "Tell your staff you use Eebra, and only add details you're allowed to.",
-];
-
 export function TermsDialog({ version, onDone }: { version: string; onDone: () => void }) {
   const { leave } = useSession();
   const { legal, failed, retry } = useWords(() => import("@eebra/core/legal/terms").then((file) => file.TERMS));
@@ -127,19 +119,8 @@ export function TermsDialog({ version, onDone }: { version: string; onDone: () =
   }
 
   return (
-    <Popup title="Before you start" intro="The main points, then the full terms.">
+    <Popup title="Terms and privacy" intro="Please read these before you start.">
       <div className="firstVisitBox" ref={scroller} onScroll={look} tabIndex={0} role="region" aria-label="Terms of use">
-        <p>
-          <strong>The main points</strong>
-        </p>
-        <ul className="firstVisitPoints">
-          {MAIN_POINTS.map((point) => (
-            <li key={point}>{point}</li>
-          ))}
-        </ul>
-        <p>
-          <strong>The full terms</strong>
-        </p>
         {legal ? <LegalWords blocks={legal.blocks} inPopup /> : <LoadingOrRetry failed={failed} retry={retry} />}
       </div>
       <div className="firstVisitFoot">

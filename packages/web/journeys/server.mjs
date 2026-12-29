@@ -23,6 +23,8 @@ globalThis.Date = class extends RealDate {
 const testFolder = new URL("../../backend/test/", import.meta.url);
 const backend = await import(new URL("harness.ts", testFolder).href);
 const { TERMS_VERSION, NOTICE_VERSION } = await import(new URL("../../core/src/legal-versions.ts", import.meta.url).href);
+// The tests switch billing on. Here it is off, as it is on the real website until launch, so nobody is asked for a card.
+process.env.STRIPE_SECRET_KEY = "off";
 backend.showErrorsForDebugging();
 await backend.startServer();
 

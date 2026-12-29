@@ -11,10 +11,10 @@ import {
   periodWord,
   planCents,
   PLAN_KINDS,
+  PRICE_WORDS,
   pricePhrase,
   priceWorking,
   readAbn,
-  STORE_PRICE_CENTS,
   storesToPayFor,
   TRIAL_MONTHS,
   YEARLY_SAVING_CENTS,
@@ -32,7 +32,6 @@ import "./billing-page.css";
 // The owner's trial, plan, card and receipts. Card numbers are only typed on Stripe's own page, which this one sends them
 // to and gets them back from. Every number says where it comes from, and nothing is charged without a pop-up saying so.
 
-const PRICE_WORDS = `${dollars(STORE_PRICE_CENTS.monthly)} a month per store, or ${dollars(STORE_PRICE_CENTS.yearly)} a year`;
 const wordsOf = (caught: unknown) => (caught instanceof Error ? caught.message : "Something went wrong. Try again");
 
 // Coming back from Stripe, the address says what happened. It is taken out at once, so a reload or a kept link does
@@ -388,7 +387,7 @@ function StartTrial({ abn: saved, working, onAddCard }: { abn: string | null; wo
   return (
     <section className="settingsCard">
       <h2 className="cardTitle billingHeadline">Start your {TRIAL_MONTHS} free months</h2>
-      <p>Use everything, with any number of stores and staff. You won't be charged unless you choose a plan.</p>
+      <p>Everything is free for {TRIAL_MONTHS} months, for all your stores and staff. You won't be charged unless you choose a plan.</p>
       <form className="billingStart" onSubmit={submit} noValidate>
         <div>
           <label className="fieldLabel" htmlFor="billingAbn">
@@ -420,7 +419,7 @@ function StartTrial({ abn: saved, working, onAddCard }: { abn: string | null; wo
         <button type="submit" className="primaryButton" disabled={working}>
           {working ? "Opening the card page" : "Add a card"}
         </button>
-        <p className="billingSmall">Next is Stripe, the company that looks after our card payments. Your card number goes to them, never to Eebra. After the trial a plan is {PRICE_WORDS}.</p>
+        <p className="billingSmall">Next is Stripe, the company that looks after our card payments. Your card number goes to them, never to Eebra. After the free months, a plan is {PRICE_WORDS}.</p>
       </form>
     </section>
   );

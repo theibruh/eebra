@@ -42,7 +42,6 @@
 .firstVisitHead p { margin: 4px 0 0; color: var(--text-secondary); }
 .firstVisitBox { flex: 0 1 auto; min-height: 120px; margin: 4px 24px; padding: 4px 16px; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-md); overscroll-behavior: contain; }
 .firstVisitPlain { padding: 0; border: 0; }
-.firstVisitPoints { margin: 4px 0 8px; padding: 10px 14px 10px 32px; border-radius: var(--radius-md); background: var(--cream-pale); }
 .firstVisitFoot { display: flex; flex-direction: column; gap: 8px; padding: 12px 24px 20px; }
 .firstVisitHint { margin: 0; font-size: 14px; color: var(--text-secondary); }
 .firstVisitTick { display: flex; align-items: center; gap: 10px; min-height: var(--touch-min); cursor: pointer; }
