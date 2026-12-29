@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import { CLOSED_ACCOUNT_DAYS, emailMatches } from "@eebra/core/account-closing";
 import { closeAccount, type WhoAmIPayload } from "../api-client";
 import { dateWords } from "../dates";
-import { Popup } from "./FirstVisitDialogs";
+import { Popup } from "./Popup";
 import { RecordsToKeep } from "./RecordsToKeep";
 
 // The owner's Eebra account as a whole, in Settings: the free trial, and closing the account. Closing is

@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { readLegal, type LegalDocument } from "@eebra/core/legal/reading";
 import { agreeToTerms, markNoticeSeen } from "../api-client";
 import { useSession } from "../session-keeper";
 import { LegalWords } from "./LegalWords";
+import { Popup } from "./Popup";
 
 // The two pop-ups of a first visit. An owner reads the terms to the end, ticks and agrees. Staff and managers are only
 // told what Eebra keeps about them, since nobody can freely say no to their boss.
@@ -34,45 +35,6 @@ function useWords(load: () => Promise<string>): { legal: LegalDocument | null; f
     };
   }, [attempt]);
   return { legal, failed, retry: () => setAttempt((count) => count + 1) };
-}
-
-export function Popup({ title, intro, onEscape, children }: { title: string; intro?: string; onEscape?: () => void; children: ReactNode }) {
-  const box = useRef<HTMLDialogElement>(null);
-  const openedAt = useRef(0);
-  useEffect(() => {
-    openedAt.current = Date.now();
-    const dialog = box.current;
-    if (dialog && !dialog.open) dialog.showModal();
-    return () => dialog?.close();
-  }, []);
-  return (
-    <dialog
-      ref={box}
-      className="firstVisit"
-      aria-labelledby="firstVisitTitle"
-      // The second half of a double click on what opened this must not press whatever is now under the mouse
-      onClickCapture={(event) => {
-        if (event.detail > 1 && Date.now() - openedAt.current < 600) {
-          event.preventDefault();
-          event.stopPropagation();
-        }
-      }}
-      onCancel={(event) => {
-        event.preventDefault();
-        onEscape?.();
-      }}
-      // Chrome closes a dialog on a second Escape whatever it is told, so it is simply opened again
-      onClose={(event) => {
-        if (event.currentTarget.isConnected && !event.currentTarget.open) event.currentTarget.showModal();
-      }}
-    >
-      <div className="firstVisitHead">
-        <h2 id="firstVisitTitle">{title}</h2>
-        {intro && <p>{intro}</p>}
-      </div>
-      {children}
-    </dialog>
-  );
 }
 
 function LoadingOrRetry({ failed, retry }: { failed: boolean; retry: () => void }) {

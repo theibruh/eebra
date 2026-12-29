@@ -2,8 +2,8 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { asksNothing } from "@eebra/core/clock-inbox";
 import { CopyrightLine } from "./CopyrightLine";
+import { SignOutQuestion } from "./SignOutQuestion";
 import { Wordmark } from "./Wordmark";
-import { useSession } from "../session-keeper";
 import { fetchInbox, fetchMyNotices, lastInboxCount, lastNoticeCount, onInboxChange, onNoticesSeen, rememberInboxCount, type InboxPayload, type WhoAmIPayload } from "../api-client";
 
 interface AppFrameProps {
@@ -415,10 +415,9 @@ function DrawerLink({ entry, activeLabel, onClose }: { entry: NavEntry; activeLa
 
 export function AppFrame({ activeLabel: pageLabel, title, subtitle, profile, bandAside, children }: AppFrameProps) {
   const initials = profile ? profile.email.slice(0, 2).toUpperCase() : "";
-  const { leave } = useSession();
   const [panelOpen, setPanelOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [leaving, setLeaving] = useState(false);
+  const [askingToLeave, setAskingToLeave] = useState(false);
   const accountAreaRef = useRef<HTMLDivElement>(null);
   const avatarButtonRef = useRef<HTMLButtonElement>(null);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
@@ -467,13 +466,15 @@ export function AppFrame({ activeLabel: pageLabel, title, subtitle, profile, ban
     };
   }, [drawerOpen]);
 
-  async function handleSignOut() {
-    setLeaving(true);
-    try {
-      await leave();
-    } catch {
-      setLeaving(false);
-    }
+  function askToLeave() {
+    setPanelOpen(false);
+    setDrawerOpen(false);
+    setAskingToLeave(true);
+  }
+  function stay() {
+    setAskingToLeave(false);
+    // The menu it was pressed in is gone, so focus goes back to whichever button opens it on this screen
+    requestAnimationFrame(() => (avatarButtonRef.current?.offsetParent ? avatarButtonRef : menuButtonRef).current?.focus());
   }
 
   const closed = Boolean(profile?.closedAt);
@@ -540,13 +541,8 @@ export function AppFrame({ activeLabel: pageLabel, title, subtitle, profile, ban
                     {entry.label}
                   </Link>
                 ))}
-                <button
-                  type="button"
-                  className="accountPanelItem"
-                  disabled={leaving}
-                  onClick={() => void handleSignOut()}
-                >
-                  {leaving ? "Signing out" : "Sign out"}
+                <button type="button" className="accountPanelItem" onClick={askToLeave}>
+                  Sign out
                 </button>
               </div>
             )}
@@ -582,18 +578,15 @@ export function AppFrame({ activeLabel: pageLabel, title, subtitle, profile, ban
             </nav>
             <div className="drawerFoot">
               {profile && <AccountIdentity profile={profile} />}
-              <button
-                type="button"
-                className="drawerSignOut"
-                disabled={leaving}
-                onClick={() => void handleSignOut()}
-              >
-                {leaving ? "Signing out" : "Sign out"}
+              <button type="button" className="drawerSignOut" onClick={askToLeave}>
+                Sign out
               </button>
             </div>
           </aside>
         </>
       )}
+
+      {askingToLeave && <SignOutQuestion onStay={stay} />}
 
       <div className="appBand">
         <div className="appBandHeading">

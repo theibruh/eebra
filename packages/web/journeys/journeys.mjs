@@ -644,6 +644,37 @@ export const journeys = {
   },
 
   // Closing stops everyone but leaves the owner the records, and one button brings it all back
+  "signing out": async ({ open, server, step }) => {
+    const { sub, staffSub } = await server("/__shop", { today: sydneyDay() });
+
+    step("the owner presses it by mistake, then means it");
+    const owner = await open("owner", DESK);
+    await owner.signIn(sub);
+    await owner.go("/");
+    await owner.click("Account menu");
+    await owner.click("Sign out");
+    await owner.sees("Sign out?");
+    await owner.click("Stay signed in");
+    await owner.seesNot("Sign out?");
+    await owner.go("/staff");
+    await owner.sees("Ann Nguyen");
+    await owner.click("Account menu");
+    await owner.click("Sign out");
+    await owner.click("Sign out", { css: "dialog" });
+    await owner.sees("Forgot password");
+
+    step("the same on a staff phone");
+    const ann = await open("Ann", PHONE);
+    await ann.signIn(staffSub);
+    await ann.go("/my");
+    await ann.click("Open menu");
+    await ann.click("Sign out");
+    await ann.sees("Sign out?", "Stay signed in");
+    await ann.fits();
+    await ann.click("Sign out", { css: "dialog" });
+    await ann.sees("Forgot password");
+  },
+
   "closing the account": async ({ open, server, step }) => {
     const { sub, ownerEmail, staffSub } = await server("/__shop", { today: sydneyDay() });
     const owner = await open("owner", DESK);

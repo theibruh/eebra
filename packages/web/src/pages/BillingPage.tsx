@@ -24,7 +24,7 @@ import {
 import { SUPPORT_EMAIL } from "@eebra/core/constants";
 import { cardPageFor, choosePlan, fetchBilling, fetchWhoAmI, finishCard, keepPlan, ownerPageFor, payNow, refreshBilling, stopPlan, type WhoAmIPayload } from "../api-client";
 import { AppFrame } from "../components/AppFrame";
-import { Popup } from "../components/FirstVisitDialogs";
+import { Popup } from "../components/Popup";
 import { dateWords } from "../dates";
 import "./settings-page.css";
 import "./billing-page.css";
