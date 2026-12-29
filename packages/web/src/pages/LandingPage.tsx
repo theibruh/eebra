@@ -12,6 +12,9 @@ import phoneReport from "../pictures/m-report.webp";
 import phoneRoster from "../pictures/m-roster.webp";
 import phoneSunday from "../pictures/m-sunday.webp";
 import myShifts from "../pictures/my.webp";
+import offerSam from "../pictures/offer-1.webp";
+import offerPriya from "../pictures/offer-2.webp";
+import offerChoose from "../pictures/offer-3.webp";
 import report from "../pictures/report.webp";
 import roster from "../pictures/roster.webp";
 // Loaded with this page only, unlike the app's styles: every rule in it starts at .landing, so the order can't matter
@@ -100,26 +103,35 @@ export function LandingPage() {
               <h2>Same person. Same hours. Three very different prices.</h2>
               <p className="soft">These are Leo's shifts at Corner Café, a casual on the Restaurant award. Every shift on your roster shows its own price, so you see the dear ones while you can still change them.</p>
             </div>
-            <div className="days">
-              <div>
+            <ul className="days">
+              <li>
                 <img src={boxWednesday} width={415} height={330} loading="lazy" alt="Close, 2pm to 10pm, $253.87" />
                 <h3>
-                  Wednesday<span>His casual rate for 7 and a half paid hours.</span>
+                  Wednesday
+                  <strong>$253.87</strong>
+                  <em>A normal day</em>
                 </h3>
-              </div>
-              <div>
+                <p className="soft">His casual rate for 7 and a half paid hours.</p>
+              </li>
+              <li>
                 <img src={boxTuesday} width={415} height={330} loading="lazy" alt="Close, 2pm to 10pm, $507.75" />
                 <h3>
-                  Tuesday, Australia Day<span>Double his Wednesday pay, because it's a public holiday.</span>
+                  Australia Day
+                  <strong>$507.75</strong>
+                  <em className="more">$253.88 more</em>
                 </h3>
-              </div>
-              <div>
+                <p className="soft">Double his Wednesday pay, because it's a public holiday.</p>
+              </li>
+              <li>
                 <img src={boxSunday} width={418} height={343} loading="lazy" alt="Close, 2pm to 10pm, $399.43, 7 hours of overtime" />
                 <h3>
-                  Sunday<span>Sundays are time and a half for him. 7 of these hours are overtime at double time, because he passes 38 hours for the week.</span>
+                  Sunday
+                  <strong>$399.43</strong>
+                  <em className="more">$145.56 more</em>
                 </h3>
-              </div>
-            </div>
+                <p className="soft">Sundays are time and a half for him. 7 of these hours are overtime at double time, because he passes 38 hours for the week.</p>
+              </li>
+            </ul>
             <p className="small soft daysNote">Estimates before super, at January 2027 rates.</p>
           </div>
         </section>
@@ -136,7 +148,7 @@ export function LandingPage() {
             </div>
             <div>
               <div className="pic d">
-                <img src={issues} width={2506} height={1236} loading="lazy" alt="Warnings above the roster: two days need cover, and Jack has a shift on his day off" />
+                <img src={issues} width={2506} height={1286} loading="lazy" alt="Warnings above the roster: two days need cover, and Jack has a shift on his day off" />
               </div>
               <div className="phone m">
                 <img src={phoneSunday} width={780} height={1688} loading="lazy" alt="Sunday on a phone, with nobody on from 7am to 10am marked in red" />
@@ -194,7 +206,7 @@ export function LandingPage() {
             </div>
             <div>
               <div className="pic d">
-                <img src={report} width={2506} height={1010} loading="lazy" alt="A report comparing rostered and clocked hours and cost for each person" />
+                <img src={report} width={2506} height={1128} loading="lazy" alt="A report comparing rostered and clocked hours and cost for each person" />
               </div>
               <div className="phone m">
                 <img src={phoneReport} width={780} height={1688} loading="lazy" alt="The wage report on a phone, comparing rostered and clocked cost" />
@@ -218,13 +230,46 @@ export function LandingPage() {
 
         <section className="band">
           <div className="w two z">
-            <div className="phone">
-              <img src={myShifts} width={780} height={1688} loading="lazy" alt="Sam's shifts for the week on a phone" />
+            <div className="stand">
+              <div className="phone">
+                <img src={myShifts} width={780} height={1688} loading="lazy" alt="Sam's shifts for the week on a phone" />
+              </div>
             </div>
             <div className="stack">
               <h2>Publish once. Nobody asks when they're on.</h2>
-              <p>Your team see their own shifts on their phone. They can ask for time off, say when they can work, and offer a shift to someone else.</p>
+              <p>Your team see their own shifts on their phone. They can ask for time off and say when they can work.</p>
               <p>There's nothing to install.</p>
+            </div>
+          </div>
+        </section>
+
+        <section className="band cream" id="cover">
+          <div className="w cover">
+            <div className="stack">
+              <h2>Someone can't make it? You pick who covers.</h2>
+              <p>See what each person would cost before you choose. Nothing changes on the roster until you say yes.</p>
+              <ol className="steps">
+                <li>
+                  <b>Sam can't work Sunday</b> Sam offers the shift to the team
+                </li>
+                <li>
+                  <b>Priya and Ann ask for it</b> Only people who are free that day see it
+                </li>
+                <li>
+                  <b>You choose</b> Ann would be on overtime, so Ann costs more
+                </li>
+              </ol>
+            </div>
+            <div className="stage">
+              <div className="card">
+                <img src={offerSam} width={760} height={276} loading="lazy" alt="Sam's Sunday shift, 7am to 3pm, with a link that says Can't work it? Offer it" />
+              </div>
+              <div className="card">
+                <img src={offerPriya} width={760} height={691} loading="lazy" alt="Priya's phone, showing Sam's Sunday shift and a button that says Ask for this shift" />
+              </div>
+              <div className="card">
+                <img src={offerChoose} width={760} height={1176} loading="lazy" alt="Priya adds $62.46 to the week's wages and Ann adds $94.78, each with a button that says Give them the shift" />
+              </div>
             </div>
           </div>
         </section>
@@ -264,10 +309,9 @@ export function LandingPage() {
               <p>Hire five more people and your bill stays the same. Use everything for {TRIAL_MONTHS} months, with your real team and real rosters, before you pay anything.</p>
             </div>
             <div className="plan stack">
+              <span className="first">Your first {TRIAL_MONTHS} months are free</span>
               <span className="big">{dollars(STORE_PRICE_CENTS.monthly)} a month</span>
-              <p className="soft">
-                Per store. Or {dollars(STORE_PRICE_CENTS.yearly)} for a year. Your first {TRIAL_MONTHS} months are free.
-              </p>
+              <p className="soft">Per store. Or {dollars(STORE_PRICE_CENTS.yearly)} for a year.</p>
               <ul>
                 <li>Every feature, and as many staff as you like</li>
                 <li>The same price for every award</li>

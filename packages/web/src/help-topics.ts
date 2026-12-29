@@ -546,9 +546,10 @@ export const HELP_GROUPS: HelpGroup[] = [
         question: "I can't work a shift. What do I do?",
         answer: [
           "On My shifts, press Can't work it? Offer it under the shift, and pick one person or everyone who could work it.",
+          "Eebra doesn't message them, so talk to them yourself too. When someone says yes, call your store and ask your manager to approve it.",
           "It stays your shift until a manager gives it to someone else. Then it moves off your shifts.",
           "Changed your mind? Press Keep my shift before that.",
-          "Sick, or the shift is soon? Call your manager.",
+          "Sick? Call your store now, don't wait for someone to take it. Call too if the shift is soon.",
         ],
         link: { to: "/my", label: "Open My shifts" },
         also: "swap trade give away cover",
