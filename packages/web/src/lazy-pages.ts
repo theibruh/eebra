@@ -5,6 +5,7 @@ import { createElement, lazy, type ComponentType } from "react";
 
 type Load = () => Promise<{ default: ComponentType }>;
 
+const loadLandingPage: Load = () => import("./pages/LandingPage").then((file) => ({ default: file.LandingPage }));
 const loadKioskPage: Load = () => import("./pages/KioskPage").then((file) => ({ default: file.KioskPage }));
 const loadLoginPage: Load = () => import("./pages/LoginPage").then((file) => ({ default: file.LoginPage }));
 const loadSignupPage: Load = () => import("./pages/SignupPage").then((file) => ({ default: file.SignupPage }));
@@ -86,6 +87,7 @@ function page(load: Load): ComponentType {
   };
 }
 
+export const LandingPage = page(loadLandingPage);
 export const KioskPage = page(loadKioskPage);
 export const LoginPage = page(loadLoginPage);
 export const SignupPage = page(loadSignupPage);
@@ -159,9 +161,9 @@ function quietly(load: Load): void {
 }
 
 // Starts on the page in the address before anything else, so it loads beside the sign in check and not after it.
-// Someone who isn't signed in here is about to be sent to sign in, so that page is fetched instead.
+// Someone who isn't signed in here is about to be sent to sign in, or to the landing page from the front door.
 export function loadFirstPage(pathname: string): void {
-  const load = OPEN_TO_ALL.has(pathname) || signedInHere() ? LOADERS[pathname] : loadLoginPage;
+  const load = OPEN_TO_ALL.has(pathname) || signedInHere() ? LOADERS[pathname] : pathname === "/" ? loadLandingPage : loadLoginPage;
   if (load) quietly(load);
 }
 

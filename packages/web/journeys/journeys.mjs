@@ -42,6 +42,42 @@ const punch = async (tablet, at, time, action) => {
 };
 
 export const journeys = {
+  "the landing page": async ({ open, step }) => {
+    const visitor = await open("visitor", PHONE);
+
+    step("reading it on a phone");
+    await visitor.go("/");
+    await visitor.sees("Know what the week costs before you publish it", "$59 a month", "Your first 5 months are free");
+    await visitor.fits();
+
+    step("opening the working roster and shutting it");
+    await visitor.click("~Open the real roster");
+    await visitor.sees("3 things to fix");
+    await visitor.click("Close");
+    await visitor.seesNot("3 things to fix");
+
+    step("going on to sign up, and back by the logo");
+    await visitor.click("Start 5 months free", { css: ".plan" });
+    await visitor.sees("Create your account");
+    await visitor.click("eebra home");
+    await visitor.sees("Know what the week costs before you publish it");
+
+    step("fixing the made up cafe's week");
+    const cafe = await open("cafe", DESK);
+    await cafe.go("/try.html");
+    await cafe.sees("Corner Café", "2 days need cover");
+    await cafe.choose("~Jack Wilson, Sunday", "~Open");
+    await cafe.choose("~Leo Papas, Sunday", "~Off");
+    await cafe.choose("~Priya Shah, Sunday", "~Close");
+    await cafe.choose("~Jack Wilson, Saturday", "~Off");
+    await cafe.choose("~Priya Shah, Saturday", "~Close");
+    await cafe.sees("Every open hour has enough staff");
+    await cafe.click("Publish week");
+    await cafe.sees("Publish 28 shifts?");
+    await cafe.click("Publish week");
+    await cafe.sees("Published 21 Jan");
+  },
+
   "new business": async ({ open, server, at, step }) => {
     const today = sydneyDay();
     const owner = await open("owner", DESK);
