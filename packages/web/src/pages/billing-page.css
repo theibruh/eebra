@@ -31,5 +31,5 @@
 .billingReminder a { display: inline-flex; align-items: center; min-height: var(--touch-min); text-decoration: underline; text-underline-offset: 3px; }
 
 @media (max-width: 640px) {
-  .billingStack .primaryButton, .billingStack .settingsRow .secondaryButton, .billingStack .settingsRow .dangerButton { width: 100%; }
+  .billingStack .primaryButton, .billingStack .billingButtons .secondaryButton, .billingStack .settingsRow .secondaryButton, .billingStack .settingsRow .dangerButton { width: 100%; }
 }
