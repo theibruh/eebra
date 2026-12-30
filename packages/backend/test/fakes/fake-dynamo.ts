@@ -64,6 +64,11 @@ export class FakeDynamo {
     this.failures.push({ command, match, error });
   }
 
+  // Forgets failures that were set up but never used
+  clearFailures(): void {
+    this.failures.length = 0;
+  }
+
   // Direct table access for setting up and checking, outside the app
   put(item: Item): void {
     this.items.set(rawKey(item as unknown as TableKey), structuredClone(item));

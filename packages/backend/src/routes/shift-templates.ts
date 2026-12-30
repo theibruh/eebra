@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { DynamoDBClient, TransactionCanceledException } from "@aws-sdk/client-dynamodb";
+import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient, GetCommand } from "@aws-sdk/lib-dynamodb";
 import { ulid } from "ulid";
 import { unknownKey } from "../route-helpers";
@@ -12,6 +12,7 @@ import { activityOf } from "@eebra/core/activity";
 import { activityPut, saveTogether } from "../activity-log";
 import { requireStoreAccess, readGatedStore, readGatedStoreId } from "../middleware/store-gate";
 import { holdsAtLeast, queryAllPages } from "../query-pages";
+import { wasRefused } from "../table-busy";
 
 const templateDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 const templateTableName = process.env.EEBRA_TABLE_NAME!;
@@ -303,7 +304,7 @@ shiftTemplatesRouter.patch("/:templateId", async (req, res) => {
     const saved = await templateDocClient.send(new GetCommand({ TableName: templateTableName, Key: itemKey, ConsistentRead: true }));
     res.json(toTemplateView((saved.Item as ShiftTemplateRecord | undefined) ?? { ...current, ...after, breaks, updatedAt: editStamp }, store));
   } catch (caught) {
-    if (caught instanceof TransactionCanceledException) {
+    if (wasRefused(caught)) {
       // Having just read the template, a failed check means it was changed or deleted meanwhile
       if (savedStamp !== null || caught.CancellationReasons?.[0]?.Code !== "ConditionalCheckFailed") {
         res.status(409).json({ error: "This shift was just changed somewhere else. Reload and try again" });
@@ -336,7 +337,7 @@ shiftTemplatesRouter.delete("/:templateId", async (req, res) => {
     ]);
     res.status(204).end();
   } catch (caught) {
-    if (caught instanceof TransactionCanceledException) {
+    if (wasRefused(caught)) {
       if (caught.CancellationReasons?.[0]?.Code !== "ConditionalCheckFailed") {
         res.status(409).json({ error: "This shift was just changed somewhere else. Reload and try again" });
         return;

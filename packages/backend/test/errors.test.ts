@@ -1,5 +1,6 @@
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { TransactionCanceledException } from "@aws-sdk/client-dynamodb";
 import { call, dynamo, resetWorld, startServer, stopServer, takeErrors } from "./harness.ts";
 import { buildWorld, type World } from "./world.ts";
 
@@ -43,6 +44,29 @@ describe("error handling", () => {
     const reply = await call("POST", "/stores", { token: world.a.owner.token, rawBody: "{oops" });
     assert.equal(reply.status, 400);
     assert.match(reply.body.error, /JSON/i);
+  });
+
+  it("says it is busy, not broken, when the table is at its limit", async () => {
+    const named = (name: string) => Object.assign(new Error("Throughput exceeds the limit for table eebra-test-table"), { name });
+    const cancelled = (...codes: string[]) =>
+      new TransactionCanceledException({ message: "Transaction cancelled", $metadata: {}, CancellationReasons: codes.map((Code) => ({ Code })) });
+    const cases: [Error, number][] = [
+      [named("ThrottlingException"), 503],
+      [named("ProvisionedThroughputExceededException"), 503],
+      [named("RequestLimitExceeded"), 503],
+      [cancelled("None", "ThrottlingError"), 503],
+      [cancelled("ProvisionedThroughputExceeded", "TransactionConflict"), 503],
+      // Something else was wrong too, so trying again wouldn't help
+      [cancelled("ThrottlingError", "ConditionalCheckFailed"), 500],
+      [cancelled("None"), 500],
+    ];
+    for (const [failure, status] of cases) {
+      dynamo.failNext("QueryCommand", failure);
+      const reply = await call("GET", "/stores", { token: world.a.owner.token });
+      assert.equal(reply.status, status, failure.name);
+      assert.ok(!reply.text.includes("eebra-test-table"));
+      assert.equal(takeErrors().length, 1);
+    }
   });
 
   it("does not leak internals when something truly unexpected fails", async () => {

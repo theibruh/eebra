@@ -25,6 +25,7 @@ import {
   queryEvery,
   checkWeekStart,
 } from "./roster-store";
+import { wasRefused } from "../table-busy";
 
 // Publish, its history, lock and unlock.
 
@@ -367,7 +368,7 @@ rosterPublishRouter.post("/:weekStart/lock", async (req, res) => {
     // The condition means nothing else changed, so this is what was saved
     res.json(toWeekStatusView({ ...header, status: "locked", lockedAt: stamp, lockedByEmail: req.auth!.email, updatedAt: stamp }));
   } catch (caught) {
-    if (caught instanceof TransactionCanceledException) {
+    if (wasRefused(caught)) {
       res.status(409).json({ error: "This week changed while locking. Reload and try again" });
       return;
     }

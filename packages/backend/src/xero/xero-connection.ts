@@ -1,9 +1,10 @@
-import { ConditionalCheckFailedException, DynamoDBClient, TransactionCanceledException } from "@aws-sdk/client-dynamodb";
+import { ConditionalCheckFailedException, DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { DeleteCommand, DynamoDBDocumentClient, GetCommand, PutCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { XERO_CONNECTIONS_CEILING, type XeroLists, type XeroMatch } from "@eebra/core/xero-timesheets";
 import { saveTogether, type TransactItem } from "../activity-log";
 import { seal, sha256, unseal, xeroSettings, type XeroSettings } from "./settings";
 import { XeroError, endConnection, readBusinesses, tokensFromRefresh, type XeroBusiness, type XeroTokens } from "./xero-client";
+import { wasRefused } from "../table-busy";
 
 // A store's connection to Xero, in the store partition: XERO#CONNECTION (the sign in, locked), XERO#STATE (a connect under
 // way), XERO#LISTS (names, ids and pay types read from Xero) and XERO#MATCH (which is which). Xero's free plan allows five
@@ -185,7 +186,7 @@ async function tryConnect(record: XeroConnectionRecord, seen: number | null, bus
   try {
     await saveTogether([connectionPut({ ...record, status: "connected", business, choices: [], connectedAt: new Date().toISOString() }, seen), businessesPut(saved, businesses), activity]);
   } catch (caught) {
-    if (!(caught instanceof TransactionCanceledException)) throw caught;
+    if (!wasRefused(caught)) throw caught;
     const connectionMoved = caught.CancellationReasons?.[0]?.Code === "ConditionalCheckFailed";
     return connectionMoved ? "changed" : "busy";
   }

@@ -1,5 +1,6 @@
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { TransactionCanceledException } from "@aws-sdk/client-dynamodb";
 import { localMomentIn } from "@eebra/core/kiosk";
 import { weekStartFor } from "@eebra/core/roster-week";
 import { call, dynamo, resetWorld, seedStaff, startServer, stopServer, takeErrors } from "./harness.ts";
@@ -76,6 +77,25 @@ describe("kiosk clock in and out", () => {
   function timeRecords(storeId = world.storeA1) {
     return dynamo.partition(`STORE#${storeId}`, "TIME#");
   }
+
+  it("answers 503 when the table is at its limit, so the tablet keeps the tap, and the next try works", async () => {
+    const made = await makeKiosk();
+    await setPin(world.staffA1, "4821");
+    const busy = () =>
+      new TransactionCanceledException({ message: "busy", $metadata: {}, CancellationReasons: [{ Code: "None" }, { Code: "ThrottlingError" }] });
+    for (const [action, done] of [["clockIn", 201], ["mealStart", 200], ["breakEnd", 200], ["clockOut", 200]] as const) {
+      dynamo.failNext("TransactWriteCommand", busy());
+      // A break is one plain write when it has nothing else to save, and that can be turned away too
+      dynamo.failNext("UpdateCommand", Object.assign(new Error("busy"), { name: "ThrottlingException" }), (input) => JSON.stringify(input.Key).includes("TIME#"));
+      const refused = await clock(made.key, action);
+      assert.equal(refused.status, 503, `${action}: ${refused.text}`);
+      assert.equal(takeErrors().length, 1);
+      dynamo.clearFailures();
+      const again = await clock(made.key, action);
+      assert.equal(again.status, done, `${action}: ${again.text}`);
+    }
+    assert.equal(timeRecords().length, 1);
+  });
 
   it("clocks a full shift: in, meal break, back, rest break, back, out, with server times and the kiosk of every tap", async () => {
     const made = await makeKiosk();

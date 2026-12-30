@@ -41,6 +41,7 @@ import {
 import { ULID_SHAPE, OWN_OPEN_FIELDS, readStaffFields } from "./staff-fields";
 import { staffAccessRouter } from "./staff-access-routes";
 import { wagePersonOf } from "../worked-hours";
+import { wasRefused } from "../table-busy";
 
 // A level can only be picked from the award the store pays under. Both answers are 409
 // because the store's award is saved state: it may be unset, or changed since the page loaded.
@@ -397,7 +398,7 @@ staffRouter.patch("/:staffId", async (req, res) => {
       res.status(403).json(ADMIN_GONE_REFUSAL);
       return;
     }
-    if (caught instanceof TransactionCanceledException) {
+    if (wasRefused(caught)) {
       // Having just read the record, a failed check means someone changed or deleted it meanwhile
       if (savedStamp !== null || !refusedAt(caught, 0)) {
         res.status(409).json({ error: "This person was just changed somewhere else. Reload and try again" });
@@ -547,7 +548,7 @@ staffRouter.delete("/:staffId", async (req, res) => {
     ]);
     res.status(204).end();
   } catch (caught) {
-    if (caught instanceof TransactionCanceledException) {
+    if (wasRefused(caught)) {
       const stillThere = await readStaffRecord(storeIdFrom(res), staffId);
       if (stillThere) {
         const why = stillThere.userId ? "was just given a sign in" : stillThere.updatedAt !== saved.updatedAt ? "was just changed somewhere else" : "clocked in or out at that moment";

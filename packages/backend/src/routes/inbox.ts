@@ -1,5 +1,5 @@
 import { Router, type Request, type Response } from "express";
-import { DynamoDBClient, ConditionalCheckFailedException, TransactionCanceledException } from "@aws-sdk/client-dynamodb";
+import { DynamoDBClient, ConditionalCheckFailedException } from "@aws-sdk/client-dynamodb";
 import { BatchGetCommand, DynamoDBDocumentClient, GetCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { clockTimesWords, lastTimeOf,
   INBOX_NOTES_PER_STORE,
@@ -45,6 +45,7 @@ import { listLiveStores } from "../live-stores";
 import { queryAllPages, queryUpTo } from "../query-pages";
 import { ID_PATTERN, readBody, readParam } from "../route-helpers";
 import { closeWithoutClockOut, type ClockRecord } from "./kiosk";
+import { wasRefused } from "../table-busy";
 
 const inboxDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 const inboxTableName = process.env.EEBRA_TABLE_NAME!;
@@ -505,7 +506,7 @@ clockTimesRouter.post("/:date/:staffId/:timeId/decision", async (req, res) => {
       res.status(403).json(ADMIN_GONE_REFUSAL);
       return;
     }
-    if (!(caught instanceof TransactionCanceledException)) throw caught;
+    if (!wasRefused(caught)) throw caught;
     const earlier = await inboxDocClient.send(new GetCommand({ TableName: inboxTableName, Key: { PK: partition, SK: decision.SK }, ConsistentRead: true }));
     const made = earlier.Item as ClockDecisionRecord | undefined;
     res.status(409).json({

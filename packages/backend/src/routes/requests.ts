@@ -1,5 +1,5 @@
 import { Router, type Request, type Response } from "express";
-import { DynamoDBClient, ConditionalCheckFailedException, TransactionCanceledException } from "@aws-sdk/client-dynamodb";
+import { DynamoDBClient, ConditionalCheckFailedException } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient, GetCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { ulid } from "ulid";
 import type { RosterShiftRecord, StaffRecord } from "@eebra/core/types";
@@ -28,6 +28,7 @@ import { readLiveStore } from "../live-stores";
 import { queryAllPages } from "../query-pages";
 import { ID_PATTERN, readBody, readParam } from "../route-helpers";
 import { ASKED_TOO_MUCH_MESSAGE, ASK_CLASH_MESSAGE, askPut, askedTooMuch, isAskClash, readAskState, type AskState } from "../ask-guard";
+import { wasRefused } from "../table-busy";
 
 const requestDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 const requestTableName = process.env.EEBRA_TABLE_NAME!;
@@ -461,7 +462,7 @@ storeRequestsRouter.post("/", async (req, res) => {
       res.status(403).json(ADMIN_GONE_REFUSAL);
       return;
     }
-    if (caught instanceof TransactionCanceledException) {
+    if (wasRefused(caught)) {
       res.status(409).json({ error: ASK_CLASH_MESSAGE });
       return;
     }
@@ -547,7 +548,7 @@ storeRequestsRouter.post("/:startDate/:requestId/decision", async (req, res) => 
       res.status(403).json(ADMIN_GONE_REFUSAL);
       return;
     }
-    if (caught instanceof TransactionCanceledException) {
+    if (wasRefused(caught)) {
       res.status(409).json({ error: "Someone just changed this request. Reload to see it." });
       return;
     }

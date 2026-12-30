@@ -27,6 +27,7 @@ import {
   type LoginSummary,
   type StaffAccessStatus,
 } from "@eebra/core/staff-access";
+import { wasRefused } from "./table-busy";
 
 // Shared by the staff routes (invite, list, remove, delete) and the managers route (remove a
 // manager who also had shift links). Logins are USER# items in the org partition.
@@ -291,7 +292,7 @@ export function refusedAt(caught: unknown, position: number): boolean {
 }
 
 export function isTransactionRefusal(caught: unknown): boolean {
-  return caught instanceof TransactionCanceledException;
+  return wasRefused(caught);
 }
 
 // The update that sets or clears a Staff list entry's login, only if it still points where we read it.

@@ -32,6 +32,7 @@ import { xeroRouter } from "./routes/xero";
 import { recordsRouter } from "./routes/records";
 import { reportsRouter } from "./routes/reports";
 import { isClashOnly } from "./activity-log";
+import { isTableBusy } from "./table-busy";
 import { authGuard } from "./middleware/auth-guard";
 import "./augmentations";
 
@@ -125,6 +126,12 @@ eebraApp.use((err: unknown, _req: express.Request, res: express.Response, next: 
   // Two saves kept meeting on the same item. Nothing was saved, so trying again is the right answer.
   if (isClashOnly(err)) {
     res.status(409).json({ error: "Something else changed at the same moment. Try again" });
+    return;
+  }
+  // The table is at its limit for this second (sst.config.ts). The website says to try again in a minute.
+  if (isTableBusy(err)) {
+    console.error("The table is at its limit:", describeError(err));
+    res.status(503).json({ error: "Eebra is busy right now. Try again in a minute" });
     return;
   }
   console.error("Unhandled error:", describeError(err));

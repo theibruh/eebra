@@ -1,6 +1,6 @@
 import { WEEKDAY_NAMES } from "@eebra/core/roster-week";
 import { Router, type Request, type Response, type NextFunction } from "express";
-import { DynamoDBClient, TransactionCanceledException } from "@aws-sdk/client-dynamodb";
+import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import {
   DynamoDBDocumentClient,
   QueryCommand,
@@ -31,6 +31,7 @@ import { readOffersFrom, storeNow } from "../shift-offer-store";
 import { holdsAtLeast } from "../query-pages";
 import { matchStores } from "../billing/billing-store";
 import { stripeSettings } from "../stripe/settings";
+import { wasRefused } from "../table-busy";
 
 const storeDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 const storeTableName = process.env.EEBRA_TABLE_NAME!;
@@ -573,7 +574,7 @@ storesRouter.patch("/:storeId", ownersOnly, requireStoreAccess, async (req, res)
     }
     res.json(toStoreView(saved));
   } catch (caught) {
-    if (caught instanceof TransactionCanceledException) {
+    if (wasRefused(caught)) {
       if (lockedOnVersion || caught.CancellationReasons?.[0]?.Code !== "ConditionalCheckFailed") {
         res.status(409).json({ error: "This store was changed by someone else just now. Reload and try again." });
         return;

@@ -9,6 +9,7 @@ import { requireStoreAccess, readGatedStore, readGatedStoreId } from "../middlew
 import { generatePin, hashPin } from "../kiosk-secrets";
 import { queryAllPages } from "../query-pages";
 import { ID_PATTERN, readBody, readParam } from "../route-helpers";
+import { wasRefused } from "../table-busy";
 
 const pinDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 const pinTableName = process.env.EEBRA_TABLE_NAME!;
@@ -88,7 +89,7 @@ export async function writePin(
     ]);
     return record;
   } catch (caught) {
-    if (!(caught instanceof TransactionCanceledException)) throw caught;
+    if (!wasRefused(caught)) throw caught;
     return caught.CancellationReasons?.[0]?.Code === "ConditionalCheckFailed" ? "gone" : "clash";
   }
 }

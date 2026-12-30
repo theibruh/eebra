@@ -1,5 +1,5 @@
 import { Router, type Response } from "express";
-import { DynamoDBClient, ConditionalCheckFailedException, TransactionCanceledException } from "@aws-sdk/client-dynamodb";
+import { DynamoDBClient, ConditionalCheckFailedException } from "@aws-sdk/client-dynamodb";
 import {
   BatchGetCommand,
   DeleteCommand,
@@ -69,6 +69,7 @@ import type { TransactItem } from "../activity-log";
 import { heldTapTooOld, heldTapDay, pinFromSeal, readHeldTap, ruleHeldTap, type HeldTap, type HeldTapWhy } from "@eebra/core/held-taps";
 import { type ClockEntry, readAnswers, readClockEntries, readShiftSiblings, settleSiblings } from "../clock-records";
 import { buildNote, lateMealBreakNote, noteKeysOf, notePuts, notesForRecord, type NoteKeys } from "../clock-notes";
+import { wasRefused } from "../table-busy";
 
 const kioskRouteDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 const kioskRouteTableName = process.env.EEBRA_TABLE_NAME!;
@@ -514,7 +515,7 @@ export async function closeWithoutClockOut(record: ClockRecord, nowIso: string):
   try {
     await kioskRouteDocClient.send(new TransactWriteCommand({ TransactItems: closeWithoutClockOutItems(record, nowIso) }));
   } catch (caught) {
-    if (caught instanceof TransactionCanceledException) return null;
+    if (wasRefused(caught)) return null;
     throw caught;
   }
   // Worked out again only for the answer: the notes written above carry their own ids
@@ -851,7 +852,7 @@ async function saveClock(
         }),
       );
     } catch (caught) {
-      if (!(caught instanceof TransactionCanceledException)) throw caught;
+      if (!wasRefused(caught)) throw caught;
       const reasons = caught.CancellationReasons ?? [];
       if (reasons[0]?.Code === "ConditionalCheckFailed") return { kind: "gone" };
       if (reasons[1]?.Code === "ConditionalCheckFailed") return { kind: "switchedOff" };
@@ -952,7 +953,7 @@ async function saveClock(
       );
     }
   } catch (caught) {
-    if (!(caught instanceof ConditionalCheckFailedException) && !(caught instanceof TransactionCanceledException)) throw caught;
+    if (!(caught instanceof ConditionalCheckFailedException) && !wasRefused(caught)) throw caught;
     return { kind: "clash" };
   }
   return { kind: "saved", record: next, staleClosed: null };
@@ -1078,7 +1079,7 @@ async function saveHeld(items: TransactItem[]): Promise<boolean> {
     return true;
   } catch (caught) {
     // Another request for the same tap, or another note, a moment ago. The next try finds out.
-    if (caught instanceof TransactionCanceledException) return false;
+    if (wasRefused(caught)) return false;
     throw caught;
   }
 }

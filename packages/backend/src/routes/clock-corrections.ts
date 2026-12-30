@@ -1,5 +1,5 @@
 import { Router, type Request, type Response } from "express";
-import { DynamoDBClient, TransactionCanceledException } from "@aws-sdk/client-dynamodb";
+import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocumentClient, GetCommand } from "@aws-sdk/lib-dynamodb";
 import { ulid } from "ulid";
 import { activityOf } from "@eebra/core/activity";
@@ -32,6 +32,7 @@ import { readGatedStore, readGatedStoreId, requireStoreAccess } from "../middlew
 import { ID_PATTERN, readBody, readParam } from "../route-helpers";
 import { closeWithoutClockOut, readNearbyShifts, type ClockRecord } from "./kiosk";
 import { correctionView } from "./times";
+import { wasRefused } from "../table-busy";
 
 const correctionDocClient = DynamoDBDocumentClient.from(new DynamoDBClient({}));
 const correctionTableName = process.env.EEBRA_TABLE_NAME!;
@@ -63,7 +64,7 @@ async function saveOrRefuse(res: Response, items: TransactItem[]): Promise<boole
       res.status(403).json(ADMIN_GONE_REFUSAL);
       return false;
     }
-    if (!(caught instanceof TransactionCanceledException)) throw caught;
+    if (!wasRefused(caught)) throw caught;
     res.status(409).json({ error: CHANGED_MEANWHILE });
     return false;
   }

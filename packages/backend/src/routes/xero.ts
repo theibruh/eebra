@@ -31,6 +31,7 @@ import {
 } from "../xero/xero-connection";
 import { readStaffNames } from "../worked-hours";
 import { checkPeriod, peopleOf, readPeriod, sendNext, stillWaiting, type PeriodState } from "../xero/xero-send";
+import { wasRefused } from "../table-busy";
 
 // Sends a store's worked hours to Xero as draft timesheets. Store scoped, under /stores/:storeId/xero. The owner connects,
 // disconnects and decides whether managers may send. Switched off (404, and GET says so) until Xero's keys are set.
@@ -189,7 +190,7 @@ xeroRouter.post(
     try {
       await saveTogether([connectionPut({ ...fresh, choices: businesses.slice(0, 50), business: null }, old?.version ?? null)]);
     } catch (caught) {
-      if (!(caught instanceof TransactionCanceledException)) throw caught;
+      if (!wasRefused(caught)) throw caught;
       res.status(409).json({ error: CHANGED_MESSAGE });
       return;
     }
@@ -258,7 +259,7 @@ xeroRouter.patch("/settings", ownerOnly, async (req, res) => {
         activityPut(req.auth!, store, activityOf.xeroManagersMaySend(body.managersMaySend), new Date().toISOString()),
       ]);
     } catch (caught) {
-      if (!(caught instanceof TransactionCanceledException)) throw caught;
+      if (!wasRefused(caught)) throw caught;
       res.status(409).json({ error: CHANGED_MESSAGE });
       return;
     }
