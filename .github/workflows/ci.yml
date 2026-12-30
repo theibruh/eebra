@@ -8,8 +8,9 @@ on:
 permissions:
   contents: read
 
+# A newer push stops the older run, except on main, where stopping a run could cut a live deploy in half
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -88,3 +89,63 @@ jobs:
           path: journey-output/*.png
           if-no-files-found: ignore
           retention-days: 7
+
+  # Puts main on the live account, after every check above and an Approve click on the "live" environment.
+  # Off until the repo variable LIVE_DEPLOYS is "on". Set up in docs/architecture.md, "Deploys to live".
+  deploy-live:
+    needs: [checks, journeys]
+    if: vars.LIVE_DEPLOYS == 'on' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: live
+    permissions:
+      contents: read
+      id-token: write
+    # One deploy at a time, and never cut off halfway
+    concurrency:
+      group: deploy-live
+      cancel-in-progress: false
+    # Every action is pinned to its exact code, since any step in this job could ask for the pass into AWS
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      # An old approval left waiting would put old code over new
+      - name: Only the newest main
+        run: |
+          newest="$(git ls-remote origin refs/heads/main | cut -f1)"
+          if [ "$newest" != "$GITHUB_SHA" ]; then
+            echo "::error::main has moved on since this run. Approve the newest one instead."
+            exit 1
+          fi
+
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+        with:
+          version: 12
+
+      # No shared cache here, so nothing another run saved can reach live
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 22
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Get a short pass from AWS
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ secrets.LIVE_DEPLOY_ROLE }}
+          role-session-name: eebra-live-deploy
+          aws-region: ap-southeast-2
+          mask-aws-account-id: true
+
+      # This log is public, so live's addresses and IDs are blanked out of it
+      - name: Deploy
+        shell: bash
+        run: |
+          set -o pipefail
+          pnpm exec sst deploy --stage production 2>&1 | sed -uE \
+            -e 's#https://[a-z0-9]+\.lambda-url\.[a-z0-9.-]+#(hidden address)#g' \
+            -e 's#ap-southeast-2_[A-Za-z0-9]+#(hidden pool)#g' \
+            -e 's#[0-9]{12}#(hidden account)#g'

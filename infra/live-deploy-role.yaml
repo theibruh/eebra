@@ -1,0 +1,41 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Lets GitHub deploy Eebra to the live account. Run once in the live account, by hand. Costs nothing.
+
+# No AWS key is saved in GitHub. For each approved deploy GitHub signs a note saying who it is, and AWS swaps
+# that note for a pass that ends within the hour.
+Resources:
+  GitHubSignIn:
+    Type: AWS::IAM::OIDCProvider
+    Properties:
+      Url: https://token.actions.githubusercontent.com
+      ClientIdList:
+        - sts.amazonaws.com
+
+  LiveDeployRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: eebra-live-deploy
+      Description: Used only by approved deploys from the live environment of the Eebra repo
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !Ref GitHubSignIn
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                # Repos made after 15 July 2026 carry their owner and repo numbers here, so nobody can take over
+                # the name later. "live" is the GitHub environment that needs an approval and only takes main.
+                token.actions.githubusercontent.com:sub: repo:theibruh@204904704/eebra@1488289110:environment:live
+      # SST makes and changes everything Eebra is built from, roles included, so it needs full rights. The rule
+      # ProtectLive in the billing account still stops it deleting the database or the sign ins.
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AdministratorAccess
+
+Outputs:
+  RoleArn:
+    Description: Save this in GitHub as LIVE_DEPLOY_ROLE
+    Value: !GetAtt LiveDeployRole.Arn

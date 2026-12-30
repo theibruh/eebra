@@ -12,6 +12,8 @@ export default $config({
     };
   },
   async run() {
+    const isLiveStage = $app.stage === "production";
+
     const eebraTable = new sst.aws.Dynamo("EebraTable", {
       // AWS refuses to delete the table until this is turned off
       deletionProtection: true,
@@ -26,7 +28,18 @@ export default $config({
         gsi1: { hashKey: "GSI1PK", rangeKey: "GSI1SK" },
       },
       transform: {
-        table: { billingMode: "PAY_PER_REQUEST" },
+        // The most the table does each second, so a flood or a runaway loop can't run up a big bill. Past it people
+        // are asked to try again in a minute. Running flat out all day costs about $39 US.
+        table: (args) => {
+          args.billingMode = "PAY_PER_REQUEST";
+          args.onDemandThroughput = { maxReadRequestUnits: 1000, maxWriteRequestUnits: 200 };
+          args.globalSecondaryIndexes = $output(args.globalSecondaryIndexes).apply((indexes) =>
+            (indexes ?? []).map((index) => ({
+              ...index,
+              onDemandThroughput: { maxReadRequestUnits: 200, maxWriteRequestUnits: 200 },
+            })),
+          );
+        },
       },
     });
 
@@ -56,6 +69,8 @@ export default $config({
           autoVerifiedAttributes: ["email"],
           // The email Cognito sends when an owner invites a manager. It must keep {username} and {####}.
           adminCreateUserConfig: {
+            // Nobody can sign up on live until launch day. Take this line out to open the doors.
+            allowAdminCreateUserOnly: isLiveStage,
             inviteMessageTemplate: {
               emailSubject: "You have been invited to Eebra",
               emailMessage:
@@ -138,6 +153,8 @@ export default $config({
       },
     });
 
+    // GitHub's deploy logs are public, so live prints none of these
+    if (isLiveStage) return {};
     return {
       eebraTableName: eebraTable.name,
       userPoolId: eebraAuth.id,

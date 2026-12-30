@@ -2,7 +2,7 @@
 
 How Eebra fits together today, from the outside in, following the C4 levels: context, containers, components. GitHub renders the Mermaid blocks below.
 
-Everything runs in one AWS account in `ap-southeast-2`, defined in `sst.config.ts` (SST v4).
+Everything runs in AWS in `ap-southeast-2`, defined in `sst.config.ts` (SST v4). The dev stage and the live stage (`production`) are separate copies in separate accounts. See "Deploys to live" at the end.
 
 ## How the website loads
 
@@ -1186,3 +1186,32 @@ flowchart LR
   server --> app[Real Express app]
   app --> table[(In memory table)]
 ```
+
+## Deploys to live (31 Dec 2026, not switched on yet)
+
+Live is only ever changed by GitHub, never from a laptop. The job is `deploy-live` in `.github/workflows/ci.yml`.
+
+```mermaid
+flowchart LR
+  merge[1 Merge into main] --> checks[2 Every check and journey]
+  checks --> approve[3 Approve click<br/>GitHub environment live]
+  approve --> pass[4 AWS swaps GitHub's signed note<br/>for a pass of up to an hour]
+  pass --> deploy[5 sst deploy, stage production]
+  subgraph live["Live AWS account"]
+    role[Role eebra-live-deploy] --> parts[Table, sign ins, API, nightly job]
+  end
+  pass --> role
+  deploy --> parts
+  rule[Rule ProtectLive<br/>from the billing account] -. "can't delete the table, its backups or the sign ins" .-> live
+```
+
+- **No AWS key is saved in GitHub.** `infra/live-deploy-role.yaml` makes the role, run once by hand in the live account. It trusts only this repo's `live` environment, by owner and repo number, so a renamed or copied repo gets nothing.
+- **Off until switched on.** The job is skipped unless the repo variable `LIVE_DEPLOYS` is `on`. Before turning it on, the GitHub environment `live` must exist with a required reviewer, `main` as its only branch, and the secret `LIVE_DEPLOY_ROLE`. Otherwise GitHub makes the environment itself, with no approval.
+- **Only the newest main.** An old approval is refused, so old code can't go over new. To go back a version, revert the commit and approve that.
+- **One at a time.** Runs on `main` don't stop each other, and deploys queue. Never press Cancel on a running deploy: it can leave SST's lock behind, and then someone has to run `sst unlock --stage production` with admin access to live.
+- **Public logs.** The repo is public, so live returns no outputs and its address, pool and account number are blanked out of the log.
+- **Sign ups are closed on live** (`allowAdminCreateUserOnly`), until that line is taken out on launch day.
+
+### The table's speed limit
+
+On both stages the table does at most 1,000 reads and 200 writes a second, and `gsi1` 200 of each. AWS treats these as targets, so a short burst can pass them. Once the AWS SDK has used up its own tries, the API answers 503 (`table-busy.ts`) and the website says "Eebra is temporarily unavailable. Try again in a minute". A tap on the kiosk is kept and sent later, as with any server failure. For that to hold, a route that turns a refused save into a 409 must ask `wasRefused`, never check for `TransactionCanceledException` alone, since a busy table cancels transactions too.
